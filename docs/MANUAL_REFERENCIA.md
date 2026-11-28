@@ -4,7 +4,7 @@
 
 **D.A.S.H.** (*Development Amiga Synthesis Hub*) — Lenguaje de alto nivel para Amiga que compila a C
 
-*Actualizado: octubre 2026*
+*Actualizado: noviembre 2026*
 
 ---
 
