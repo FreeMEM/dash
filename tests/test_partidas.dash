@@ -37,8 +37,8 @@ func hasta(p: Partidas, verbo: String) -> [String]
 end
 
 Main
-    a = partidas_entrar("127.0.0.1", 46510, "titan-kaizark", 3, "", "Ana")
-    b = partidas_entrar("127.0.0.1", 46510, "titan-kaizark", 3, "", "Bea")
+    a = partidas_entrar("127.0.0.1", 46510, "titan-kaizark", 1, "", "Ana")
+    b = partidas_entrar("127.0.0.1", 46510, "titan-kaizark", 1, "", "Bea")
     if a.error != "" or b.error != ""
         Print "no se pudo entrar: " + a.error + " " + b.error
         return
