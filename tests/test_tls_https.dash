@@ -1,0 +1,30 @@
+# Test: tls_connect to an HTTPS port (8443) whose server hangs up if the hello has not come 4 s after connecting, as
+# some do (nginx, 5 s). net_connect to 443 or 8443 starts AmiSSL before connecting in a program with tls_*: the first
+# tls_connect started it after connecting, and in the A1200 without JIT that took 8 s (D87 of dashweb). As "localhost",
+# the name the server's certificate has (and the one the hello sends as SNI).
+# emu-net-tls-hurry: 8443
+# emu-needs: amisslmaster.library
+# memcheck
+# expect-out: tls
+# expect-out: eco: hola https
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+
+Main
+    s = net_connect("127.0.0.1", 8443, 5000)
+    t = tls_connect(s, "localhost")
+    if t < 0
+        Print "fallo: " + net_error()
+    else
+        Print "tls"
+        tls_send(t, "hola https\n")
+        respuesta = ""
+        trozo = tls_recv(t, 100, 5000)
+        while trozo != nil
+            respuesta = respuesta + trozo
+            trozo = tls_recv(t, 100, 5000)
+        end
+        Print str_trim(respuesta)
+        tls_close(t)
+    end
+    net_close(s)
+end

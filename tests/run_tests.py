@@ -30,7 +30,8 @@ Tests with "# emu-net: PORT" run in their own boot with FS-UAE's bsdsocket.libra
 network) and an echo server on 127.0.0.1:PORT of the PC (one line in, "eco: <line>" out);
 "# emu-net-tls: PORT" makes it a TLS server, "# emu-http: PORT" an HTTP server that answers every request with JSON:
 its method, path, Content-Type, X-Prueba header and body (lib/red/http.dash); "# emu-net-tls-cert: PORT FILE"
-(repeatable) one more TLS echo server with the certificate of FILE (tests/certs: self-signed). Tests with "# emu-needs: amisslmaster.library" boot
+(repeatable) one more TLS echo server with the certificate of FILE (tests/certs: self-signed); "# emu-net-tls-hurry:
+PORT" one more that hangs up if the TLS hello has not come 4 s after connecting. Tests with "# emu-needs: amisslmaster.library" boot
 the system in $DASH_EMU_SYS_SSL / $DASH_EMU_SYS_32_SSL (tools/emu_sys_amissl.sh), not on the A500.
 Tests with "# emu-needs: muimaster.library" run in a second boot with MUI 5 installed
 ($DASH_EMU_SYS_MUI, $DASH_EMU_SYS_32_MUI: tools/emu_sys_mui.sh); not on the A500 (MUI needs a 68020).
@@ -638,7 +639,7 @@ def emu_net_port(test_file: Path) -> Optional[int]:
     reads one line and answers "eco: <line>" before closing."""
     for l in test_file.read_text().splitlines():
         if l.startswith("# emu-net:") or l.startswith("# emu-net-tls:") or l.startswith("# emu-http:") or \
-                l.startswith("# emu-net-tls-cert:"):
+                l.startswith("# emu-net-tls-cert:") or l.startswith("# emu-net-tls-hurry:"):
             return int(l.split(":", 1)[1].split()[0])
     return None
 
@@ -652,6 +653,14 @@ def emu_tls_certs(test_file: Path) -> dict:
             port, name = l.split(":", 1)[1].split()
             out[int(port)] = PROJECT_ROOT / name
     return out
+
+
+def emu_hurry_ports(tests) -> set:
+    """'# emu-net-tls-hurry: PORT' (dashweb D87): one more TLS echo server, on PORT (the certificate of
+    '# emu-net-tls:'), that hangs up if the client's hello has not come 4 s after connecting, as some HTTPS servers
+    do (nginx, 5 s)."""
+    return {int(l.split(":", 1)[1].split()[0]) for t in tests for l in t.read_text().splitlines()
+            if l.startswith("# emu-net-tls-hurry:")}
 
 
 def emu_cert_ports(tests) -> dict:
@@ -675,12 +684,12 @@ def emu_net_tls(test_file: Path) -> bool:
 
 class _EchoServer:
     """The server of '# emu-net:' tests, in a thread while the emulator runs (TLS on tls_ports)."""
-    def __init__(self, ports, tls_ports=(), http_ports=(), cert_ports=None):
+    def __init__(self, ports, tls_ports=(), http_ports=(), cert_ports=None, hurry_ports=()):
         import http.server
         import json
         import socketserver
         import threading
-        context = self._tls_context() if tls_ports else None
+        context = self._tls_context() if tls_ports or hurry_ports else None
 
         class HTTPHandler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -753,9 +762,15 @@ class _EchoServer:
 
         class TLSServer(socketserver.ThreadingTCPServer):
             context = None
+            hurry = None
 
             def get_request(self):
                 sock, addr = super().get_request()
+                if self.hurry:   # (emu-net-tls-hurry: without the hello in time, it hangs up)
+                    import select
+                    if not select.select([sock], [], [], self.hurry)[0]:
+                        sock.close()
+                        raise OSError("no hello in time")
                 return (self.context or context).wrap_socket(sock, server_side=True), addr
 
             def handle_error(self, request, client_address):
@@ -764,12 +779,16 @@ class _EchoServer:
         socketserver.ThreadingTCPServer.allow_reuse_address = True
         self.servers = [(TLSServer if port in tls_ports else socketserver.ThreadingTCPServer)(
                             ("127.0.0.1", port), HTTPHandler if port in http_ports else Handler)
-                        for port in ports if port not in (cert_ports or {})]
+                        for port in ports if port not in (cert_ports or {}) and port not in hurry_ports]
         import ssl
         for port, pem in (cert_ports or {}).items():   # '# emu-net-tls-cert:' servers, each with its certificate
             server = TLSServer(("127.0.0.1", port), Handler)
             server.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             server.context.load_cert_chain(pem)
+            self.servers.append(server)
+        for port in hurry_ports:
+            server = TLSServer(("127.0.0.1", port), Handler)
+            server.hurry = 4
             self.servers.append(server)
         for server in self.servers:
             threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -874,7 +893,8 @@ def run_emu_tests(tests: List[Path], compiled: set, machine: dict = EMU_MACHINES
         if servers:
             server = _EchoServer(sorted({emu_net_port(t) for t in servers}),
                                  {emu_net_port(t) for t in servers if emu_net_tls(t)},
-                                 {emu_net_port(t) for t in servers if emu_http(t)}, emu_cert_ports(servers))
+                                 {emu_net_port(t) for t in servers if emu_http(t)}, emu_cert_ports(servers),
+                                 emu_hurry_ports(servers))
             try:
                 if plain:
                     results += run_emu_boot(plain, machine, rom, os.environ.get(machine["sys_env"]), memcheck,
@@ -1003,7 +1023,8 @@ def run_disk_tests(runnable: List[Path], machine: dict, rom: Optional[str], memc
     machine = dict(machine, config=COFFIN_CONFIG)
     net = [t for t in runnable if emu_net_port(t) is not None]
     server = _EchoServer(sorted({emu_net_port(t) for t in net}), {emu_net_port(t) for t in net if emu_net_tls(t)},
-                         {emu_net_port(t) for t in net if emu_http(t)}, emu_cert_ports(net)) if net else None
+                         {emu_net_port(t) for t in net if emu_http(t)}, emu_cert_ports(net),
+                         emu_hurry_ports(net)) if net else None
     try:
         # a program that hangs would leave every later one without its turn: boot again from the next one
         results, todo = [], list(runnable)

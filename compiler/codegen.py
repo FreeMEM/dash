@@ -14281,10 +14281,29 @@ static STRPTR _dash_net_resolve(STRPTR host) {
 }
 
 /* TCP connection to host:port, giving up after timeout_ms; the socket or -1 */
+/* AmiSSL started before connecting to the HTTPS ports, 443 and 8443 (dashweb D87), in a program with tls_*: the first tls_connect
+   started it after the connection, and on a 68020 that is several seconds (8 s in the emulator without JIT)
+   with the server waiting for the hello; some cut at 5 s (nginx). A weak pointer: in dashc it is NULL when the
+   program has no TLS (hunk.c) */
+#ifdef _DASH_HAS_TLS
+extern BOOL (*_dash_weak_tls_pre)(void);   /* (TLS_RUNTIME) */
+#else
+#define _dash_weak_tls_pre ((BOOL (*)(void))0)
+#endif
+
+static void _dash_net_tls_early(LONG port) {
+    if ((port == 443 || port == 8443) && _dash_weak_tls_pre) {
+        const char *e = _dash_net_err;
+        _dash_weak_tls_pre();      /* (if it fails, tls_connect will say why) */
+        _dash_net_err = e;
+    }
+}
+
 static LONG _dash_net_connect(STRPTR host, LONG port, LONG timeout_ms) {
     struct sockaddr_in sa;
     LONG sock, on = 1, off = 0, err = 0;
     socklen_t len = sizeof(err);
+    _dash_net_tls_early(port);
     if (!_dash_net_lookup(host, &sa.sin_addr)) return -1;
     sock = socket(AF_INET, SOCK_STREAM, 0);
     if (sock < 0) { _dash_net_err = "no se puede abrir un socket"; return -1; }
@@ -14494,6 +14513,7 @@ static LONG _dash_net_connect_start(STRPTR host, LONG port, LONG timeout_ms) {
     LONG sock, i;
     if (!host || !_dash_net_init()) return -1;
     if (_dash_net_npend == _DASH_NET_PENDING) { _dash_net_err = "demasiadas conexiones a la vez"; return -1; }
+    _dash_net_tls_early(port);
     sock = socket(AF_INET, SOCK_STREAM, 0);
     if (sock < 0) { _dash_net_err = "no se puede abrir un socket"; return -1; }
     _dash_net_watch(sock);
@@ -15156,8 +15176,26 @@ static BOOL _dash_tls_init(void) {
     if (!_dash_tls_ctx) { _dash_net_err = "error de TLS"; return FALSE; }
     SSL_CTX_set_default_verify_paths(_dash_tls_ctx);
     SSL_CTX_set_verify(_dash_tls_ctx, SSL_VERIFY_PEER, _dash_tls_verify);
+    /* Only the classic key exchanges (dashweb D87). AmiSSL 5.27 (OpenSSL 3.5) offers X25519MLKEM768 first,
+       with a 1.2 KB key share, and the servers that speak it (Cloudflare: example.com, dash.freemem.space)
+       take it: on a 68020 making and opening that key takes tens of seconds and the server hangs up while
+       it waits (about 5 s). X25519 first and the NIST curves for the rest */
+    SSL_CTX_set1_groups_list(_dash_tls_ctx, "X25519:P-256:P-384");
     return TRUE;
 }
+
+/* What net_connect calls before connecting to an HTTPS port (D87). Of the data, it touches only
+   _dash_tls_used, which only tls_connect and tls_connect_start touch: dashc puts a weak pointer's
+   function in a program when it touches data the program uses, and _dash_tls_init touches the
+   network's (SocketBase) and _dash_tls_ctx, which the TLS cleanup of every program with net_ uses */
+static BOOL _dash_tls_used = FALSE;
+
+static BOOL _dash_tls_pre(void) {
+    _dash_tls_used = TRUE;
+    return _dash_tls_init();
+}
+
+BOOL (*_dash_weak_tls_pre)(void) = _dash_tls_pre;
 
 static void _dash_tls_cleanup(void) {
     LONG i;
@@ -15195,6 +15233,7 @@ static void _dash_tls_name(SSL *ssl, STRPTR host) {
 static LONG _dash_tls_connect(LONG sock, STRPTR host) {
     LONG slot, r;
     SSL *ssl;
+    _dash_tls_used = TRUE;
     if (sock < 0 || !host || !_dash_tls_init()) return -1;
     for (slot = 0; slot < _DASH_TLS_MAX && _dash_tls_ssl[slot]; slot++) ;
     if (slot == _DASH_TLS_MAX) { _dash_net_err = "demasiadas conexiones TLS"; return -1; }
@@ -15227,6 +15266,7 @@ static SSL *_dash_tls_get(LONG t) {
 static LONG _dash_tls_connect_start(LONG sock, STRPTR host, LONG timeout_ms) {
     LONG slot, on = 1;
     SSL *ssl;
+    _dash_tls_used = TRUE;
     if (sock < 0 || !host || !_dash_tls_init()) return -1;
     for (slot = 0; slot < _DASH_TLS_MAX && _dash_tls_ssl[slot]; slot++) ;
     if (slot == _DASH_TLS_MAX) { _dash_net_err = "demasiadas conexiones TLS"; return -1; }
@@ -27592,6 +27632,8 @@ class CodeGenerator(ASTVisitor):
         if self.uses_text_io or self.uses_net:
             parts.append(CTemplates.TEXT_IO_RUNTIME)
         if self.uses_net:
+            if self.uses_tls:
+                parts.append("#define _DASH_HAS_TLS 1\n")
             parts.append(CTemplates.NET_RUNTIME)
         if self.uses_tls:
             parts.append(CTemplates.TLS_RUNTIME)

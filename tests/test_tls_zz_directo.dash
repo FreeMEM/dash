@@ -5,13 +5,32 @@
 # Test: TLS with AmiSSL over a net_ socket. The runner's echo server on 127.0.0.1:40879 speaks
 # TLS with a certificate for 127.0.0.1 signed by the test CA in the emulated AmiSSL:Certs.
 # emu-net-tls: 40879
+# Y primero, como test_tls_https.dash, a un 8443 que cuelga si el saludo no llega en 4 s (D87 de dashweb).
+# emu-net-tls-hurry: 8443
 # emu-needs: amisslmaster.library
+# expect-out: https: eco: hola https
 # expect-out: tls
 # expect-out: eco: hola dash
 # expect-out: nombre: hostname mismatch
 # expect-out: sin socket: -1
 
 Main
+    s0 = net_connect("127.0.0.1", 8443, 5000)
+    t0 = tls_connect(s0, "localhost")
+    if t0 < 0
+        Print "https: fallo: " + net_error()
+    else
+        tls_send(t0, "hola https\n")
+        r0 = ""
+        trozo0 = tls_recv(t0, 100, 5000)
+        while trozo0 != nil
+            r0 = r0 + trozo0
+            trozo0 = tls_recv(t0, 100, 5000)
+        end
+        Print "https: " + str_trim(r0)
+        tls_close(t0)
+    end
+    net_close(s0)
     s = net_connect("127.0.0.1", 40879, 5000)
     t = tls_connect(s, "127.0.0.1")
     if t < 0
