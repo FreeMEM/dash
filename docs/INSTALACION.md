@@ -48,7 +48,7 @@ Lo que necesitan los programas hechos con Dash, en un Amiga real o emulado:
 - **68000 o superior.** Con `./dash --fpu`, un 68020 con FPU 68881/68882. Con `./dash --cpu N`, esa CPU o mejor.
 - **MUI** (`mui_*`): MUI 3.8 (muimaster.library V19) o MUI 5, y un 68020 o superior.
 - **Red** (`net_*`): una pila TCP/IP (`bsdsocket.library`: Roadshow, AmiTCP, Miami...).
-- **HTTPS** (`tls_*`): además, AmiSSL 5.1 o posterior, que pide un 68020 o superior.
+- **HTTPS** (`tls_*`): además, AmiSSL 5.1 o posterior, o la 6, que pide un 68020 o superior.
 - **ReAction** (`ra_*`): las clases de ReAction de AmigaOS 3.2.
 - **Interfaces de red y WiFi** (`net_ifs_read`, `wifi_read`): Roadshow. **USB** (`usb_hid_*`): Poseidon.
 
@@ -544,10 +544,12 @@ En el Amiga, MUI 3.8 (muimaster.library V19) o MUI 5 instalado y un 68020 o supe
 ## Paso 8: Red y HTTPS (opcional)
 
 `net_*` usa la `bsdsocket.library` del sistema (en FS-UAE, la que emula con la red del PC). `tls_*` necesita
-AmiSSL 5.1 o posterior:
+AmiSSL 5.1 o posterior, o la 6 (un programa funciona con cualquiera de las dos sola):
 
 ```bash
 tools/get_amissl.sh                                    # SDK y librerías en ~/.cache/dash-amissl
+AMISSL_VERSION=6.1 tools/get_amissl.sh                 # AmiSSL 6 en x6/ (para tools/amissl_doble.py y los tests)
+DASH_AMISSL_X=x6 tools/emu_sys_amissl.sh ~/.cache/dash-emu/sys31ssl6 ~/.cache/dash-emu/sys31   # AmiSSL 6 sola
 tools/emu_sys_amissl.sh ~/.cache/dash-emu/sys31ssl ~/.cache/dash-emu/sys31
 tools/emu_sys_amissl.sh ~/.cache/dash-emu/sys32ssl ~/.cache/dash-emu/sys32
 export DASH_EMU_SYS_SSL=~/.cache/dash-emu/sys31ssl DASH_EMU_SYS_32_SSL=~/.cache/dash-emu/sys32ssl

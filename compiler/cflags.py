@@ -101,7 +101,8 @@ def amissl_flags(sources) -> list:
     include = os.path.join(sdk, "include")
     if not os.path.isfile(os.path.join(include, "amissl", "amissl.h")):
         raise FileNotFoundError(f"AmiSSL SDK not found in {sdk}: run tools/get_amissl.sh or set DASH_AMISSL_SDK")
-    return ["-I" + include]
+    # (runtime/amissl: dash_amissl.h, the functions for AmiSSL 5 and 6 at once; tools/amissl_doble.py)
+    return ["-I" + include, "-I" + os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "amissl")]
 
 
 # C from outside (dashweb D10): each "@link file" of the program is written in the C as

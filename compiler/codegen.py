@@ -14758,9 +14758,11 @@ static LONG _dash_net_udp_from_port(void) { return _dash_net_from_port; }
 
 """
 
-    # TLS (dashweb D11): AmiSSL 5 over the sockets of NET_RUNTIME. A connection is a
+    # TLS (dashweb D11): AmiSSL 5 or 6 over the sockets of NET_RUNTIME. A connection is a
     # LONG (slot in a small table, -1 = none). The server certificate and its name are
     # verified against AmiSSL:Certs. AmiSSL opens on first use and closes at exit.
+    # AmiSSL 6 (OpenSSL 4) has none of AmiSSL 5's APIs and its functions sit elsewhere in its
+    # table: runtime/amissl/dash_amissl.h (tools/amissl_doble.py) calls the one of whichever opened.
     TLS_RUNTIME = """\
 /* Dash TLS Runtime */
 #include <proto/amisslmaster.h>
@@ -14768,6 +14770,8 @@ static LONG _dash_net_udp_from_port(void) { return _dash_net_from_port; }
 #include <libraries/amisslmaster.h>
 #include <libraries/amissl.h>
 #include <amissl/amissl.h>
+static BOOL _dash_tls_v4 = FALSE;    /* AmiSSL 6 opened (its API, OpenSSL 4), not AmiSSL 5 */
+#include <dash_amissl.h>
 #include <utility/tagitem.h>
 #include <errno.h>
 #include <devices/timer.h>
@@ -14990,17 +14994,35 @@ static void _dash_tls_trust_clear(void) {
 }
 
 /* A name of a certificate in words: its CN, with its O in brackets; the whole name if it has no CN */
+/* One field of a name (its common name, its organization): what X509_NAME_get_text_by_NID did, which AmiSSL 6 no
+   longer has; its length, or -1 */
+static LONG _dash_tls_name_field(X509_NAME *nm, int nid, char *out, LONG max) {
+    int i = X509_NAME_get_index_by_NID(nm, nid, -1);
+    X509_NAME_ENTRY *e;
+    ASN1_STRING *d;
+    const unsigned char *p;
+    LONG n;
+    out[0] = 0;
+    if (i < 0 || !(e = X509_NAME_get_entry(nm, i)) || !(d = X509_NAME_ENTRY_get_data(e)) || !(p = ASN1_STRING_get0_data(d)))
+        return -1;
+    n = strlen((const char *)p);
+    if (n >= max) n = max - 1;
+    memcpy(out, p, n);
+    out[n] = 0;
+    return n;
+}
+
 static void _dash_tls_name_text(X509_NAME *nm, char *out, LONG max) {
     char o[64];
     LONG n;
     out[0] = 0;
     if (!nm) return;
-    if (X509_NAME_get_text_by_NID(nm, NID_commonName, out, max) <= 0) {
+    if (_dash_tls_name_field(nm, NID_commonName, out, max) <= 0) {
         X509_NAME_oneline(nm, out, max);
         return;
     }
     n = strlen(out);
-    if (X509_NAME_get_text_by_NID(nm, NID_organizationName, o, sizeof(o)) > 0 && strcmp(o, out) &&
+    if (_dash_tls_name_field(nm, NID_organizationName, o, sizeof(o)) > 0 && strcmp(o, out) &&
         n + (LONG)strlen(o) + 4 < max) {
         out[n++] = ' ';
         out[n++] = '(';
@@ -15110,15 +15132,21 @@ static BOOL _dash_tls_init(void) {
     if (!AmiSSLMasterBase) AmiSSLMasterBase = OpenLibrary((CONST_STRPTR)"amisslmaster.library", AMISSLMASTER_MIN_VERSION);
     if (!AmiSSLMasterBase) { _dash_net_err = "no hay AmiSSL (amisslmaster.library)"; return FALSE; }
     if (!_dash_tls_open) {
-        /* the API of the SDK (AmiSSL 5.27) first, then older ones down to 5.1 (OpenSSL 3.0, all that is
-           used here): an AmiSSL serves programs built for its own API or an older one, not a newer one */
+        /* AmiSSL 6 (OpenSSL 4) first; then the API of the SDK (AmiSSL 5.27) and older ones down to 5.1
+           (OpenSSL 3.0, all that is used here): an AmiSSL 5 serves programs built for its own API or an older
+           one, and AmiSSL 6 only its own (dash_amissl.h calls the functions of whichever opened) */
         LONG v;
+        _dash_tls_v4 = TRUE;
+        _dash_tls_open = OpenAmiSSLTags(DASH_AMISSL_V41X, AmiSSL_UsesOpenSSLStructs, FALSE,
+                                        AmiSSL_GetAmiSSLBase, (ULONG)&AmiSSLBase, AmiSSL_GetAmiSSLExtBase, (ULONG)&AmiSSLExtBase,
+                                        AmiSSL_SocketBase, (ULONG)SocketBase, AmiSSL_ErrNoPtr, (ULONG)&_dash_tls_errno, TAG_DONE) == 0;
+        if (!_dash_tls_open) _dash_tls_v4 = FALSE;
         for (v = AMISSL_CURRENT_VERSION; v >= AMISSL_V303 && !_dash_tls_open; v--)
             _dash_tls_open = OpenAmiSSLTags(v, AmiSSL_UsesOpenSSLStructs, FALSE,
                                             AmiSSL_GetAmiSSLBase, (ULONG)&AmiSSLBase, AmiSSL_GetAmiSSLExtBase, (ULONG)&AmiSSLExtBase,
                                             AmiSSL_SocketBase, (ULONG)SocketBase, AmiSSL_ErrNoPtr, (ULONG)&_dash_tls_errno, TAG_DONE) == 0;
         if (!_dash_tls_open) {
-            _dash_net_err = "no se puede abrir AmiSSL (hace falta AmiSSL 5.1 o posterior)";
+            _dash_net_err = "no se puede abrir AmiSSL (hace falta AmiSSL 5.1 o posterior, o la 6)";
             return FALSE;
         }
     }
@@ -15158,7 +15186,8 @@ static void _dash_tls_name(SSL *ssl, STRPTR host) {
     }
     if (n == 4 && X509_VERIFY_PARAM_set1_ip(SSL_get0_param(ssl), a, 4)) return;
     SSL_set_tlsext_host_name(ssl, host);
-    SSL_set1_host(ssl, (char *)host);
+    /* (what SSL_set1_host did, which AmiSSL 6 no longer has) */
+    X509_VERIFY_PARAM_set1_host(SSL_get0_param(ssl), (char *)host, 0);
 }
 
 /* TLS over a connected socket, checking the certificate and that it is for host:

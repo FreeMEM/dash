@@ -115,7 +115,7 @@ errors").
   with no limit on images at once (previously 64); disk fonts, including outline fonts (minimum
   size 2: with 1 or 0, AmigaOS 3.2's diskfont and bullet write outside their memory), and RGB colors
 - **Network** — With `bsdsocket.library` (any stack: Roadshow, AmiTCP, MiamiDx): TCP as client and as
-  server (`net_listen`, `net_accept`), UDP with broadcast (`net_udp_*`) and TLS with AmiSSL (5.1 or later, or
+  server (`net_listen`, `net_accept`), UDP with broadcast (`net_udp_*`) and TLS with AmiSSL (5.1 or later, or 6; or
   earlier ones) that checks the certificate; step-by-step connections, without waiting; the TLS session with each
   server is resumed on the next connection; `net_signal` wakes the program when the network has something; the
   network also from a `task_start` task. HTTP is not a builtin: each program implements it over TCP and TLS
@@ -141,7 +141,7 @@ errors").
   with its headers (`@header`) and declared C functions (`@extern`)
 
 Programs need Kickstart 3.0 or higher (they use exec V39 memory pools) and run on
-a 68000. MUI (3.8 or 5) and TLS (AmiSSL 5.1 or later) require a 68020 or higher. Some functions require
+a 68000. MUI (3.8 or 5) and TLS (AmiSSL 5.1 or later, or 6) require a 68020 or higher. Some functions require
 more: networking, a TCP/IP stack; `net_ifs_read` and `wifi_read`, Roadshow; `usb_hid_*`, Poseidon; ReAction, the
 AmigaOS 3.2 classes.
 

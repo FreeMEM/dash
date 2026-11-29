@@ -4937,7 +4937,7 @@ NET_FUNCTIONS = {
 }
 
 # =============================================================================
-# TLS (dashweb D11): AmiSSL 5 over net_ sockets. Connections are LONG (-1 = none).
+# TLS (dashweb D11): AmiSSL 5 or 6 over net_ sockets. Connections are LONG (-1 = none).
 # =============================================================================
 
 TLS_FUNCTIONS = {

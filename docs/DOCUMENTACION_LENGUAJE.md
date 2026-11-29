@@ -393,7 +393,7 @@ Por `bsdsocket.library` (Roadshow, MiamiDx, AmiTCP...):
   `net_peer`, `net_port`).
 - UDP (`net_udp_open`, `net_udp_send`, `net_udp_recv`, `net_udp_from`), también a toda la red local
   (`"255.255.255.255"`).
-- TLS con AmiSSL 5.1 o posterior (`tls_connect`, 68020+); reanuda la sesión con el mismo servidor.
+- TLS con AmiSSL 5.1 o posterior, o la 6 (`tls_connect`, 68020+); reanuda la sesión con el mismo servidor.
 - Conexión sin esperar (`net_connect_start`, `tls_connect_start`) y `net_signal()`, que despierta al programa
   cuando llega algo.
 - La red también desde una tarea de `task_start`: solo una tarea la usa a la vez.
@@ -598,7 +598,7 @@ conservan. Ver la tabla de equivalencias en el [manual](MANUAL_REFERENCIA.md).
 ## 10. Requisitos de los programas
 
 - Kickstart 3.0 o superior (pools de memoria de exec) y un 68000; cada programa pide 16 KB de pila (32 KB si usa MUI).
-- MUI 5 y TLS (AmiSSL 5.1 o posterior) necesitan un 68020 o superior; ReAction, AmigaOS 3.2 (o 3.5+).
+- MUI 5 y TLS (AmiSSL 5.1 o posterior, o la 6) necesitan un 68020 o superior; ReAction, AmigaOS 3.2 (o 3.5+).
 - Los textos del programa se escriben en UTF-8 y llegan al Amiga en Latin-1.
 
 [Volver al índice](#indice)

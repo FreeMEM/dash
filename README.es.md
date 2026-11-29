@@ -115,7 +115,7 @@ de ejecución").
   sin tope de imágenes a la vez (antes, 64); fuentes de disco, también vectoriales (tamaño
   mínimo 2: con 1 o 0, diskfont y bullet de AmigaOS 3.2 escriben fuera de su memoria), y colores RGB
 - **Red** — Con `bsdsocket.library` (cualquier pila: Roadshow, AmiTCP, MiamiDx): TCP como cliente y como
-  servidor (`net_listen`, `net_accept`), UDP con difusión (`net_udp_*`) y TLS con AmiSSL (5.1 o posterior, o
+  servidor (`net_listen`, `net_accept`), UDP con difusión (`net_udp_*`) y TLS con AmiSSL (5.1 o posterior, o la 6; o
   las anteriores) que comprueba el certificado; conexiones por pasos, sin esperar; la sesión TLS de cada
   servidor se reanuda en la siguiente conexión; `net_signal` despierta al programa cuando la red tiene algo; la
   red también desde una tarea de `task_start`. HTTP no es un builtin: cada programa lo hace sobre TCP y TLS
@@ -141,7 +141,7 @@ de ejecución").
   con sus cabeceras (`@header`) y funciones de C declaradas (`@extern`)
 
 Los programas necesitan Kickstart 3.0 o superior (usan los pools de memoria de exec V39) y funcionan en
-un 68000. MUI (3.8 o 5) y TLS (AmiSSL 5.1 o posterior) piden un 68020 o superior. Algunas funciones piden
+un 68000. MUI (3.8 o 5) y TLS (AmiSSL 5.1 o posterior, o la 6) piden un 68020 o superior. Algunas funciones piden
 más: la red, una pila TCP/IP; `net_ifs_read` y `wifi_read`, Roadshow; `usb_hid_*`, Poseidon; ReAction, las
 clases de AmigaOS 3.2.
 
