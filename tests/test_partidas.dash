@@ -1,0 +1,130 @@
+# Test: lib/red/partidas.dash contra el servidor de partidas de verdad (el runner lo arranca en el PC, abierto, en el
+# puerto 46510; sin él, el test se salta). Dos jugadores en el mismo programa: entran sin pase, uno crea una 1v1 y el
+# otro se une con el código, se mandan el estado por UDP, un evento seguro y el resultado.
+# emu-partidas: 46510
+# expect-out: entrar: abierto 40 Ana Bea
+# expect-out: buscar: 1
+# expect-out: lista: 1v1 1 2 mapa=puerto Ana
+# expect-out: dentro: 0 1 1 2
+# expect-out: jugadores: Ana Bea
+# expect-out: empieza: 3000
+# expect-out: eco: true true
+# expect-out: estados: 170 85
+# expect-out: ev: 0 GOLPE 1 25
+# expect-out: acaba: 1 false
+# expect-out: clasificacion: 0
+# expect-out: fuera:
+# expect-out: no: CODIGO
+# expect-out: fin
+
+import "lib/red/partidas.dash"
+
+# Lee de p hasta un aviso con ese verbo (lo demás lo apunta partidas_leer), como mucho 5 s
+func hasta(p: Partidas, verbo: String) -> [String]
+    desde = time_ms()
+    while time_ms() - desde < 5000
+        f = partidas_leer(p)
+        if f.length > 0
+            if f[0] == verbo
+                return f
+            end
+        else
+            time_delay(1)
+        end
+    end
+    var nada: [String] = []
+    return nada
+end
+
+Main
+    a = partidas_entrar("127.0.0.1", 46510, "titan-kaizark", 3, "", "Ana")
+    b = partidas_entrar("127.0.0.1", 46510, "titan-kaizark", 3, "", "Bea")
+    if a.error != "" or b.error != ""
+        Print "no se pudo entrar: " + a.error + " " + b.error
+        return
+    end
+    Print "entrar: " + a.modo + " #{a.bloque} " + a.apodo + " " + b.apodo
+
+    partidas_crear(a, "1v1", true, "mapa=puerto")
+    servidores = partidas_buscar("titan-kaizark", 1000)
+    Print "buscar: #{servidores.length}"
+    l = partidas_lista(b)
+    if l.length == 1
+        Print "lista: " + l[0][5:]
+    end
+    partidas_unirse(b, a.codigo)
+    Print "dentro: #{a.puesto} #{a.equipo} #{b.puesto} #{b.equipo}"
+    while a.apodos[1] == ""
+        if hasta(a, "JUGADOR").length == 0
+            Print "sin Bea"
+            return
+        end
+    end
+    Print "jugadores: " + a.apodos[0] + " " + a.apodos[1]
+
+    partidas_listo(a, true)
+    partidas_listo(b, true)
+    while a.listos[1] == 0
+        if hasta(a, "JUGADOR").length == 0
+            Print "sin listo"
+            return
+        end
+    end
+    partidas_empezar(a)
+    f = hasta(a, "EMPIEZA")
+    hasta(b, "EMPIEZA")
+    Print "empieza: " + f[2]
+
+    # el UDP: toques hasta el eco
+    desde = time_ms()
+    while (not a.eco or not b.eco) and time_ms() - desde < 5000
+        partidas_toque(a)
+        partidas_toque(b)
+        time_delay(5)
+        while partidas_recibir(a) > 0
+        end
+        while partidas_recibir(b) > 0
+        end
+    end
+    Print "eco: #{a.eco} #{b.eco}"
+
+    ra = buffer_alloc(40)
+    rb = buffer_alloc(40)
+    buffer_fill(ra, 0, 40, 0xAA)
+    buffer_fill(rb, 0, 40, 0x55)
+    desde = time_ms()
+    while (a.recibido[1] == 0 or b.recibido[0] == 0) and time_ms() - desde < 5000
+        partidas_estado(a, ra)
+        partidas_estado(b, rb)
+        time_delay(5)
+        while partidas_recibir(a) > 0
+        end
+        while partidas_recibir(b) > 0
+        end
+    end
+    Print "estados: #{buffer_get_byte(partidas_robot(b, 0), 39)} #{buffer_get_byte(partidas_robot(a, 1), 0)}"
+    buffer_free(ra)
+    buffer_free(rb)
+
+    partidas_ev(a, "GOLPE 1 25")
+    f = hasta(b, "EV")
+    Print "ev: " + f[1] + " " + f[2]
+
+    partidas_resultado(a, 1, "golpes=1-0")
+    partidas_resultado(b, 1, "")
+    hasta(a, "ACABA")
+    Print "acaba: #{a.ganador} #{a.cuenta}"
+
+    c = partidas_clasificacion(a, "1v1", "semana", 10)
+    Print "clasificacion: #{c.length}"
+
+    partidas_salir(b)
+    hasta(b, "FUERA")
+    Print "fuera: [" + b.codigo + "]"
+    partidas_unirse(b, "ZZZZ")
+    Print "no: " + b.error
+
+    partidas_cerrar(a)
+    partidas_cerrar(b)
+    Print "fin"
+end
