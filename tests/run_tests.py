@@ -54,6 +54,7 @@ tools/emu_sys_rtg.sh); skipped without it.
 import os
 import sys
 import re
+import shutil
 import subprocess
 import argparse
 from pathlib import Path
@@ -638,7 +639,7 @@ def emu_net_port(test_file: Path) -> Optional[int]:
     reads one line and answers "eco: <line>" before closing."""
     for l in test_file.read_text().splitlines():
         if l.startswith("# emu-net:") or l.startswith("# emu-net-tls:") or l.startswith("# emu-http:") or \
-                l.startswith("# emu-net-tls-cert:"):
+                l.startswith("# emu-net-tls-cert:") or l.startswith("# emu-partidas:"):
             return int(l.split(":", 1)[1].split()[0])
     return None
 
@@ -671,6 +672,58 @@ def emu_net_tls(test_file: Path) -> bool:
     """'# emu-net-tls: PORT' (dashweb D11): the echo server speaks TLS, with a certificate for
     127.0.0.1 and localhost signed by the test CA of tools/emu_sys_amissl.sh."""
     return any(l.startswith("# emu-net-tls:") for l in test_file.read_text().splitlines())
+
+
+def emu_partidas(test_file: Path) -> bool:
+    """'# emu-partidas: PORT' (lib/red/partidas.dash): the game server of ~/Projects/partidas, open to everyone, on
+    PORT of the PC (TCP and UDP, all addresses: the test also looks for it by broadcast). The binary is
+    $DASH_PARTIDAS, or partidas in the PATH, or ~/Projects/partidas/target/release/partidas; without it, a SKIP."""
+    return any(l.startswith("# emu-partidas:") for l in test_file.read_text().splitlines())
+
+
+def partidas_binary() -> Optional[str]:
+    for b in (os.environ.get("DASH_PARTIDAS"), shutil.which("partidas"),
+              str(Path.home() / "Projects/partidas/target/release/partidas")):
+        if b and Path(b).is_file() and os.access(b, os.X_OK):
+            return b
+    return None
+
+
+class _PartidasServer:
+    """The servers of '# emu-partidas:' tests, while the emulator runs."""
+    def __init__(self, ports):
+        import tempfile
+        self.dir = tempfile.TemporaryDirectory(prefix="dash-partidas-")
+        self.procs = []
+        for port in ports:
+            conf = Path(self.dir.name) / f"{port}.toml"
+            conf.write_text(f'modo = "abierto"\nescucha = "0.0.0.0:{port}"\nnombre = "Pruebas de Dash"\n'
+                            f'[[juego]]\nnombre = "titan-kaizark"\n')
+            self.procs.append(subprocess.Popen([partidas_binary(), "servir", str(conf)],
+                                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        time.sleep(0.3)
+
+    def close(self):
+        for p in self.procs:
+            p.terminate()
+            try:
+                p.wait(5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+        self.dir.cleanup()
+
+
+def net_servers(tests) -> list:
+    """The PC servers these network tests need: echo, TLS and HTTP (_EchoServer) and partidas"""
+    echo = [t for t in tests if not emu_partidas(t)]
+    games = sorted({emu_net_port(t) for t in tests if emu_partidas(t)})
+    out = []
+    if echo:
+        out.append(_EchoServer(sorted({emu_net_port(t) for t in echo}), {emu_net_port(t) for t in echo if emu_net_tls(t)},
+                               {emu_net_port(t) for t in echo if emu_http(t)}, emu_cert_ports(echo)))
+    if games:
+        out.append(_PartidasServer(games))
+    return out
 
 
 class _EchoServer:
@@ -870,11 +923,13 @@ def run_emu_tests(tests: List[Path], compiled: set, machine: dict = EMU_MACHINES
             for t in ssl_tests:
                 print(f"  {prefix}/{t.stem}: SKIP (needs ${machine['sys_env']}_SSL, see tools/emu_sys_amissl.sh)")
             ssl_tests = []
+        if not partidas_binary():
+            for t in [t for t in plain if emu_partidas(t)]:
+                print(f"  {prefix}/{t.stem}: SKIP (needs the partidas server: $DASH_PARTIDAS)")
+            plain = [t for t in plain if not emu_partidas(t)]
         servers = plain + ssl_tests
         if servers:
-            server = _EchoServer(sorted({emu_net_port(t) for t in servers}),
-                                 {emu_net_port(t) for t in servers if emu_net_tls(t)},
-                                 {emu_net_port(t) for t in servers if emu_http(t)}, emu_cert_ports(servers))
+            started = net_servers(servers)
             try:
                 if plain:
                     results += run_emu_boot(plain, machine, rom, os.environ.get(machine["sys_env"]), memcheck,
@@ -883,7 +938,8 @@ def run_emu_tests(tests: List[Path], compiled: set, machine: dict = EMU_MACHINES
                     results += run_emu_boot(ssl_tests, machine, rom, ssl_system, memcheck,
                                             extra_config="bsdsocket_library = 1\n")
             finally:
-                server.close()
+                for server in started:
+                    server.close()
     if mui and not machine["mui_sys_env"]:
         for t in mui:   # MUI 5 for AmigaOS 3 is built for the 68020
             print(f"  {prefix}/{t.stem}: SKIP (MUI needs a 68020)")
@@ -1001,9 +1057,12 @@ def run_disk_tests(runnable: List[Path], machine: dict, rom: Optional[str], memc
     sys.path.insert(0, str(PROJECT_ROOT / "tools"))
     from emu_run import COFFIN_CONFIG
     machine = dict(machine, config=COFFIN_CONFIG)
+    if not partidas_binary():
+        for t in [t for t in runnable if emu_partidas(t)]:
+            print(f"  {prefix}/{t.stem}: SKIP (needs the partidas server: $DASH_PARTIDAS)")
+        runnable = [t for t in runnable if not emu_partidas(t)]
     net = [t for t in runnable if emu_net_port(t) is not None]
-    server = _EchoServer(sorted({emu_net_port(t) for t in net}), {emu_net_port(t) for t in net if emu_net_tls(t)},
-                         {emu_net_port(t) for t in net if emu_http(t)}, emu_cert_ports(net)) if net else None
+    started = net_servers(net)
     try:
         # a program that hangs would leave every later one without its turn: boot again from the next one
         results, todo = [], list(runnable)
@@ -1018,7 +1077,7 @@ def run_disk_tests(runnable: List[Path], machine: dict, rom: Optional[str], memc
             todo = todo[hung + 1:]
         return results
     finally:
-        if server:
+        for server in started:
             server.close()
 
 

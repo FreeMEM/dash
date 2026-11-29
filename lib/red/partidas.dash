@@ -1,0 +1,639 @@
+# Juegos en red con un servidor de partidas (el protocolo: PROTOCOLO.md del servidor "partidas").
+#
+# Todo sin esperar, para llamarlo en cada fotograma: los sockets se miran con tiempo 0 y lo que llega se guarda en
+# búferes propios. Solo esperan partidas_entrar y las órdenes de menú (crear, unirse, lista, clasificación).
+#
+#   p = partidas_entrar("192.168.1.10", 46510, "titan-kaizark", 3, partidas_pase("titan-kaizark"), "Invitado")
+#   if p.error != ""
+#       Print "no se pudo entrar: " + p.error       # el código del servidor (CADUCADO, LICENCIA...) o uno de red
+#   end
+#   partidas_crear(p, "1v1", false, "mapa=puerto")  # p.codigo: las 4 letras para dárselas al otro
+#   partidas_listo(p, true)
+#   ...
+#   f = partidas_leer(p)                 # la siguiente línea del servidor, en campos; [] si no hay ninguna
+#   if f.length > 0 and f[0] == "EMPIEZA"
+#       ...
+#   end
+#   partidas_estado(p, mi_robot)         # 10 veces por segundo: un búfer de p.bloque bytes
+#   while partidas_recibir(p) > 0        # los datagramas que hayan llegado
+#   end
+#   for i in (0..5)
+#       if p.recibido[i] > 0             # hay estado del robot del puesto i: partidas_robot(p, i) es su dirección
+#           x = buffer_get_long(partidas_robot(p, i), 0)
+#       end
+#   end
+#   partidas_cerrar(p)
+#
+# Los avisos del servidor que cambian la partida (DENTRO, JUGADOR, SALE, ANFITRION, EMPIEZA, ACABA, FUERA) se
+# apuntan en p solos al leerlos; partidas_leer los devuelve también para que el juego reaccione.
+
+const PARTIDAS_PUERTO = 46510
+const PARTIDAS_PUESTOS = 6
+const _PARTIDAS_TCP = 2048
+const _PARTIDAS_UDP = 600
+
+struct Partidas
+    error: String                 # "" si todo va bien; si no, el código del último NO, o RED, CORTADA, TIEMPO
+    # los jugadores de la partida, por puesto ("" en apodos: sitio libre)
+    apodos: [String]
+    equipos: [Int]
+    listos: [Int]
+    con_pase: [Int]
+    recibido: [Int]               # el tic con que llegó el último estado de ese puesto + 1 (0: ninguno)
+    edad: [Int]                   # cuánto tenía en el servidor, en décimas de segundo
+    sock: Int = -1
+    udp: Int = -1
+    host: String = ""             # la dirección del servidor ("a.b.c.d")
+    puerto_udp: Int = 0
+    jugador: Int = 0
+    modo: String = ""             # oficial, cuentas o abierto
+    clasifica: Bool = false       # entraste con pase: tus partidas pueden contar
+    ficha: Int = 0
+    bloque: Int = 40              # bytes del estado de un robot
+    apodo: String = ""
+    cortada: Bool = false
+    # lo recibido por TCP sin leer: los bytes [ini, fin) de tbuf
+    tbuf: Int = 0
+    ini: Int = 0
+    fin: Int = 0
+    # la partida: codigo "" si no estás en ninguna
+    codigo: String = ""
+    formato: String = ""
+    opciones: String = ""
+    puesto: Int = -1
+    equipo: Int = 0
+    anfitrion: Int = -1
+    jugando: Bool = false
+    semilla: Int = 0
+    cuenta_atras: Int = 0
+    ganador: Int = 0              # el de la última ACABA: 1, 2, 0 empate, -1 en disputa
+    cuenta: Bool = false          # la última ACABA fue a las clasificaciones
+    # UDP
+    ubuf: Int = 0                 # el último datagrama recibido
+    ebuf: Int = 0                 # el que se envía
+    robots: Int = 0               # el último estado de cada puesto: PARTIDAS_PUESTOS bloques seguidos
+    tic: Int = 0
+    eco: Bool = false             # llegó un ECO: el UDP pasa
+    eco_ms: Int = -1              # lo que tardó el último TOQUE en volver
+    toque_ms: Int = 0             # cuándo se mandó el último TOQUE
+end
+
+# === Entrar y salir ===
+
+# Un pase de Hangar para este juego, o "" si no hay (sin cuenta, sin red...): partidas_pase_motivo dice por qué
+var partidas_pase_motivo: String = ""
+
+func partidas_pase(juego: String) -> String
+    salida = run_capture("Hangar PASE JUEGO=" + juego, 15000)
+    for l in str_split(salida, "\n")
+        l2 = str_trim(l)
+        if str_starts(l2, "PASE ")
+            partidas_pase_motivo = ""
+            return str_trim(l2[5:])
+        end
+        if str_starts(l2, "NO ")
+            partidas_pase_motivo = str_trim(l2[3:])
+            return ""
+        end
+    end
+    partidas_pase_motivo = "HANGAR"
+    return ""
+end
+
+func _partidas_nueva() -> Partidas
+    var a: [String] = []
+    var e: [Int] = []
+    var l: [Int] = []
+    var c: [Int] = []
+    var r: [Int] = []
+    var d: [Int] = []
+    for i in (1..PARTIDAS_PUESTOS)
+        a.push("")
+        e.push(0)
+        l.push(0)
+        c.push(0)
+        r.push(0)
+        d.push(0)
+    end
+    p = Partidas("", a, e, l, c, r, d)
+    return p
+end
+
+# Conecta y dice HOLA. pase "" entra sin pase (con apodo, solo en servidores abiertos). Mira p.error.
+func partidas_entrar(host: String, puerto: Int, juego: String, version: Int, pase: String, apodo: String) -> Partidas
+    p = _partidas_nueva()
+    dir = net_resolve(host)
+    if dir == nil
+        p.error = "RED"
+        return p
+    end
+    p.host = dir
+    p.sock = net_connect(dir, puerto, 10000)
+    if p.sock < 0
+        p.error = "RED"
+        return p
+    end
+    p.tbuf = buffer_alloc(_PARTIDAS_TCP)
+    p.ubuf = buffer_alloc(_PARTIDAS_UDP)
+    p.ebuf = buffer_alloc(_PARTIDAS_UDP)
+    p.robots = buffer_alloc(PARTIDAS_PUESTOS * 64)
+    if pase == ""
+        net_send(p.sock, "HOLA 1 " + juego + " " + "#{version}" + " - " + apodo + "\n")
+    else
+        net_send(p.sock, "HOLA 1 " + juego + " " + "#{version}" + " " + pase + "\n")
+    end
+    f = partidas_esperar(p, "BIENVENIDO", 10000)
+    if p.error != ""
+        _partidas_soltar(p)
+        return p
+    end
+    p.udp = net_udp_open(0)
+    if p.udp < 0
+        p.error = "RED"
+        _partidas_soltar(p)
+    end
+    return p
+end
+
+# Se despide y lo cierra todo
+func partidas_cerrar(p: Partidas)
+    if p.sock >= 0 and not p.cortada
+        net_send(p.sock, "ADIOS\n")
+    end
+    _partidas_soltar(p)
+end
+
+func _partidas_soltar(p: Partidas)
+    if p.sock >= 0
+        net_close(p.sock)
+        p.sock = -1
+    end
+    if p.udp >= 0
+        net_close(p.udp)
+        p.udp = -1
+    end
+    if p.tbuf != 0
+        buffer_free(p.tbuf)
+        buffer_free(p.ubuf)
+        buffer_free(p.ebuf)
+        buffer_free(p.robots)
+        p.tbuf = 0
+    end
+end
+
+# === Líneas del servidor ===
+
+# Manda una orden tal cual (sin el salto de línea)
+func partidas_mandar(p: Partidas, linea: String)
+    if p.sock >= 0 and not p.cortada
+        if net_send(p.sock, linea + "\n") < 0
+            p.cortada = true
+        end
+    end
+end
+
+# Lo que haya llegado por TCP, sin esperar más de espera_ms; false si se cortó
+func _partidas_llenar(p: Partidas, espera_ms: Int) -> Bool
+    if p.cortada or p.sock < 0
+        return false
+    end
+    if p.ini > 0
+        buffer_copy(p.tbuf, 0, p.tbuf, p.ini, p.fin - p.ini)
+        p.fin = p.fin - p.ini
+        p.ini = 0
+    end
+    if p.fin >= _PARTIDAS_TCP
+        p.fin = 0                 # una línea más larga que el búfer: el servidor no las manda
+    end
+    n = net_recv_buffer(p.sock, p.tbuf + p.fin, _PARTIDAS_TCP - p.fin, espera_ms)
+    if n < 0
+        p.cortada = true
+        if p.error == ""
+            p.error = "CORTADA"
+        end
+        return false
+    end
+    p.fin = p.fin + n
+    return true
+end
+
+# La siguiente línea entera ya recibida, o nil
+func _partidas_linea(p: Partidas) -> String
+    i = p.ini
+    while i < p.fin
+        if buffer_get_byte(p.tbuf, i) == 10
+            n = i - p.ini
+            if n > 0 and buffer_get_byte(p.tbuf, i - 1) == 13
+                n = n - 1
+            end
+            s = str_from_buffer(p.tbuf, p.ini, n)
+            p.ini = i + 1
+            return s
+        end
+        i = i + 1
+    end
+    return nil
+end
+
+# La siguiente línea del servidor partida en campos (el último campo de EV, AVISO, ADIOS y NO lleva el resto de la
+# línea con sus espacios); [] si no ha llegado ninguna entera. Con la conexión cortada, ["CORTADA"].
+func partidas_leer(p: Partidas) -> [String]
+    l = _partidas_linea(p)
+    if l == nil
+        _partidas_llenar(p, 0)
+        l = _partidas_linea(p)
+    end
+    if l == nil
+        var nada: [String] = []
+        if p.cortada
+            nada.push("CORTADA")
+        end
+        return nada
+    end
+    f = _partidas_campos(l)
+    _partidas_apuntar(p, f)
+    return f
+end
+
+# Los campos de una línea; en las de texto libre, lo que sigue queda junto en el último
+func _partidas_campos(l: String) -> [String]
+    t = str_split(l, " ")
+    var tope: Int = 0
+    if t[0] == "EV" or t[0] == "AVISO"
+        tope = 2
+    end
+    if t[0] == "ADIOS"
+        tope = 3
+    end
+    if t[0] == "NO"
+        tope = 4
+    end
+    if tope == 0 or t.length <= tope
+        return t
+    end
+    var f: [String] = []
+    for i in (0..tope - 2)
+        f.push(t[i])
+    end
+    f.push(str_join(t[tope - 1:], " "))
+    return f
+end
+
+# Lee hasta una línea que empiece por verbo (o un NO, o ADIOS) y la devuelve; lo de en medio se apunta en p y se
+# pierde para el juego. Con NO o sin respuesta a tiempo, p.error dice el código ("TIEMPO" si no llegó nada).
+func partidas_esperar(p: Partidas, verbo: String, espera_ms: Int) -> [String]
+    desde = time_ms()
+    while true
+        l = _partidas_linea(p)
+        if l != nil
+            f = _partidas_campos(l)
+            _partidas_apuntar(p, f)
+            if f[0] == verbo
+                p.error = ""
+                return f
+            end
+            if f[0] == "NO" and f.length > 2
+                p.error = f[2]
+                return f
+            end
+            if f[0] == "ADIOS"
+                p.error = "CORTADA"
+                p.cortada = true
+                return f
+            end
+        else
+            queda = espera_ms - (time_ms() - desde)
+            if queda <= 0
+                p.error = "TIEMPO"
+                var nada: [String] = []
+                return nada
+            end
+            if not _partidas_llenar(p, queda)
+                var nada2: [String] = []
+                return nada2
+            end
+        end
+    end
+    var nada3: [String] = []
+    return nada3
+end
+
+# Lo que cambia la partida, apuntado en p
+func _partidas_apuntar(p: Partidas, f: [String])
+    v = f[0]
+    if v == "BIENVENIDO" and f.length >= 8
+        p.jugador = Int(f[1])
+        p.modo = f[2]
+        p.clasifica = f[3] == "1"
+        p.puerto_udp = Int(f[4])
+        p.ficha = Int(f[5])
+        p.bloque = Int(f[6])
+        p.apodo = f[7]
+    end
+    if v == "DENTRO" and f.length >= 6
+        _partidas_vaciar(p)
+        p.codigo = f[1]
+        p.formato = f[2]
+        p.puesto = Int(f[3])
+        p.equipo = Int(f[4])
+        p.opciones = f[5]
+    end
+    if v == "JUGADOR" and f.length >= 6
+        i = Int(f[1])
+        if i >= 0 and i < PARTIDAS_PUESTOS
+            p.equipos[i] = Int(f[2])
+            p.listos[i] = Int(f[3])
+            p.con_pase[i] = Int(f[4])
+            p.apodos[i] = f[5]
+            if i == p.puesto
+                p.equipo = p.equipos[i]
+            end
+        end
+    end
+    if v == "SALE" and f.length >= 2
+        i = Int(f[1])
+        if i >= 0 and i < PARTIDAS_PUESTOS
+            p.apodos[i] = ""
+            p.recibido[i] = 0
+        end
+    end
+    if v == "ANFITRION" and f.length >= 2
+        p.anfitrion = Int(f[1])
+    end
+    if v == "EMPIEZA" and f.length >= 3
+        p.jugando = true
+        p.semilla = Int(f[1])
+        p.cuenta_atras = Int(f[2])
+        for i in (0..PARTIDAS_PUESTOS - 1)
+            p.recibido[i] = 0
+        end
+    end
+    if v == "ACABA" and f.length >= 3
+        p.jugando = false
+        p.ganador = Int(f[1])
+        p.cuenta = f[2] == "1"
+    end
+    if v == "FUERA"
+        _partidas_vaciar(p)
+    end
+    if v == "ADIOS"
+        p.cortada = true
+    end
+end
+
+func _partidas_vaciar(p: Partidas)
+    p.codigo = ""
+    p.puesto = -1
+    p.anfitrion = -1
+    p.jugando = false
+    p.eco = false
+    for i in (0..PARTIDAS_PUESTOS - 1)
+        p.apodos[i] = ""
+        p.equipos[i] = 0
+        p.listos[i] = 0
+        p.con_pase[i] = 0
+        p.recibido[i] = 0
+    end
+end
+
+# === Órdenes de menú (esperan la respuesta) ===
+
+# Las partidas públicas abiertas: cada una "código formato ocupadas plazas opciones anfitrión"
+func partidas_lista(p: Partidas) -> [String]
+    var r: [String] = []
+    partidas_mandar(p, "LISTA")
+    desde = time_ms()
+    while time_ms() - desde < 10000 and not p.cortada
+        f = partidas_leer(p)
+        if f.length == 0
+            _partidas_llenar(p, 100)
+        else
+            if f[0] == "ABIERTA" and f.length >= 7
+                r.push(str_join(f[1:], " "))
+            end
+            if f[0] == "FIN"
+                return r
+            end
+        end
+    end
+    return r
+end
+
+# Crea una partida ("1v1", "2v2" o "3v3"); opciones "" si ninguna. true si ya estás dentro (p.codigo)
+func partidas_crear(p: Partidas, formato: String, publica: Bool, opciones: String) -> Bool
+    l = "CREAR " + formato
+    if publica
+        l = l + " publica"
+    else
+        l = l + " privada"
+    end
+    if opciones != ""
+        l = l + " " + opciones
+    end
+    partidas_mandar(p, l)
+    partidas_esperar(p, "DENTRO", 10000)
+    return p.error == ""
+end
+
+func partidas_unirse(p: Partidas, codigo: String) -> Bool
+    partidas_mandar(p, "UNIRSE " + codigo)
+    partidas_esperar(p, "DENTRO", 10000)
+    return p.error == ""
+end
+
+# Las filas de una clasificación: cada una "puesto puntos ganadas empatadas perdidas apodo"; la tuya, si la hay,
+# en partidas_tuya. formato "1v1"... o "todos"; periodo "semana", "total" o "2026-W48".
+var partidas_tuya: String = ""
+
+func partidas_clasificacion(p: Partidas, formato: String, periodo: String, cuantos: Int) -> [String]
+    var r: [String] = []
+    partidas_tuya = ""
+    partidas_mandar(p, "CLASIFICACION " + formato + " " + periodo + " " + "#{cuantos}")
+    desde = time_ms()
+    while time_ms() - desde < 10000 and not p.cortada
+        f = partidas_leer(p)
+        if f.length == 0
+            _partidas_llenar(p, 100)
+        else
+            if f[0] == "PUESTO" and f.length >= 7
+                r.push(str_join(f[1:], " "))
+            end
+            if f[0] == "TUYO" and f.length >= 7
+                partidas_tuya = str_join(f[1:], " ")
+            end
+            if f[0] == "NO"
+                p.error = f[2]
+                return r
+            end
+            if f[0] == "FIN"
+                return r
+            end
+        end
+    end
+    return r
+end
+
+# === Órdenes sin espera (la respuesta llega por partidas_leer) ===
+
+func partidas_equipo(p: Partidas, equipo: Int)
+    partidas_mandar(p, "EQUIPO " + "#{equipo}")
+end
+
+func partidas_listo(p: Partidas, listo: Bool)
+    if listo
+        partidas_mandar(p, "LISTO 1")
+    else
+        partidas_mandar(p, "LISTO 0")
+    end
+end
+
+func partidas_empezar(p: Partidas)
+    partidas_mandar(p, "EMPEZAR")
+end
+
+# Algo que tiene que llegar seguro a los demás (texto ASCII, hasta 200)
+func partidas_ev(p: Partidas, texto: String)
+    partidas_mandar(p, "EV " + texto)
+end
+
+# ganador: 1 o 2 (equipo), 0 empate; detalle "" o sin espacios
+func partidas_resultado(p: Partidas, ganador: Int, detalle: String)
+    if detalle == ""
+        partidas_mandar(p, "RESULTADO " + "#{ganador}")
+    else
+        partidas_mandar(p, "RESULTADO " + "#{ganador}" + " " + detalle)
+    end
+end
+
+func partidas_salir(p: Partidas)
+    partidas_mandar(p, "SALIR")
+end
+
+func partidas_ping(p: Partidas)
+    partidas_mandar(p, "PING " + "#{time_ms()}")
+end
+
+# === UDP ===
+
+func _partidas_cabecera(p: Partidas, tipo: Int)
+    buffer_set_byte(p.ebuf, 0, 0x50)
+    buffer_set_byte(p.ebuf, 1, tipo)
+    buffer_set_word(p.ebuf, 2, p.tic)
+    buffer_set_long(p.ebuf, 4, p.ficha)
+end
+
+# Abre el camino por el router y mide: mandarlo tras entrar en una partida, cada 500 ms hasta que p.eco
+func partidas_toque(p: Partidas)
+    if p.udp < 0
+        return
+    end
+    _partidas_cabecera(p, 0)
+    buffer_set_word(p.ebuf, 2, 0)
+    p.toque_ms = time_ms()
+    buffer_set_long(p.ebuf, 8, p.toque_ms)
+    net_udp_send_buffer(p.udp, p.host, p.puerto_udp, p.ebuf, 12)
+end
+
+# Manda el estado de tu robot: robot es un búfer (o una dirección) con p.bloque bytes
+func partidas_estado(p: Partidas, robot: Int)
+    if p.udp < 0
+        return
+    end
+    p.tic = (p.tic + 1) & 0xFFFF
+    _partidas_cabecera(p, 1)
+    buffer_copy(p.ebuf, 8, robot, 0, p.bloque)
+    net_udp_send_buffer(p.udp, p.host, p.puerto_udp, p.ebuf, 8 + p.bloque)
+end
+
+# Un datagrama que haya llegado, sin esperar: su tipo (2 ESTADOS, 3 ECO), o 0 si no había ninguno. Los ESTADOS se
+# copian a p.robots y p.recibido; el ECO pone p.eco y p.eco_ms.
+func partidas_recibir(p: Partidas) -> Int
+    if p.udp < 0
+        return 0
+    end
+    n = net_udp_recv_buffer(p.udp, p.ubuf, _PARTIDAS_UDP, 0)
+    if n < 8
+        return 0
+    end
+    if buffer_get_byte(p.ubuf, 0) != 0x50
+        return -1
+    end
+    tipo = buffer_get_byte(p.ubuf, 1)
+    if tipo == 3 and n == 12
+        if buffer_get_long(p.ubuf, 8) == p.toque_ms
+            p.eco = true
+            p.eco_ms = time_ms() - p.toque_ms
+        end
+        return 3
+    end
+    if tipo == 2
+        cuantos = buffer_get_byte(p.ubuf, 4)
+        b = buffer_get_byte(p.ubuf, 5)
+        if b != p.bloque or n < 8 + cuantos * (4 + b)
+            return -1
+        end
+        k = 0
+        while k < cuantos
+            o = 8 + k * (4 + b)
+            k = k + 1
+            i = buffer_get_byte(p.ubuf, o)
+            if i < PARTIDAS_PUESTOS
+                tic = buffer_get_word(p.ubuf, o + 2)
+                # solo si es más nuevo que el que ya hay (o el primero)
+                ant = p.recibido[i] - 1
+                if ant < 0 or (((tic - ant) & 0xFFFF) > 0 and ((tic - ant) & 0xFFFF) < 32768)
+                    buffer_copy(p.robots, i * 64, p.ubuf, o + 4, b)
+                    p.recibido[i] = tic + 1
+                    p.edad[i] = buffer_get_byte(p.ubuf, o + 1)
+                end
+            end
+        end
+        return 2
+    end
+    return -1
+end
+
+# La dirección del último estado recibido del robot del puesto i (p.bloque bytes); mirar antes p.recibido[i] > 0
+func partidas_robot(p: Partidas, i: Int) -> Int
+    return p.robots + i * 64
+end
+
+# === Red local ===
+
+# Busca servidores en la red local durante espera_ms: cada uno "dirección puerto modo abiertas jugadores nombre"
+# (modo 0 abierto, 1 cuentas, 2 oficial)
+func partidas_buscar(juego: String, espera_ms: Int) -> [String]
+    var r: [String] = []
+    s = net_udp_open(0)
+    if s < 0
+        return r
+    end
+    b = buffer_alloc(64)
+    azar = time_ms() & 0x7FFFFFFF
+    buffer_set_byte(b, 0, 0x50)
+    buffer_set_byte(b, 1, 8)
+    buffer_set_word(b, 2, 1)
+    buffer_set_long(b, 4, azar)
+    n = str_to_buffer(juego, b, 8)
+    net_udp_send_buffer(s, "255.255.255.255", PARTIDAS_PUERTO, b, 8 + n)
+    desde = time_ms()
+    queda = espera_ms
+    while queda > 0
+        m = net_udp_recv_buffer(s, b, 64, queda)
+        if m >= 12
+            if buffer_get_byte(b, 0) == 0x50 and buffer_get_byte(b, 1) == 9 and buffer_get_long(b, 4) == azar
+                l = net_udp_from() + " " + "#{buffer_get_word(b, 2)}" + " " + "#{buffer_get_byte(b, 8)}"
+                l = l + " " + "#{buffer_get_byte(b, 9)}" + " " + "#{buffer_get_word(b, 10)}"
+                r.push(l + " " + str_from_buffer(b, 12, m - 12))
+            end
+        end
+        if m < 0
+            queda = 0
+        else
+            queda = espera_ms - (time_ms() - desde)
+        end
+    end
+    buffer_free(b)
+    net_close(s)
+    return r
+end
