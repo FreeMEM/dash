@@ -32639,7 +32639,8 @@ static {ret_type} {method_name}({params_str}) {{
         return None
 
     def _literal_list_decl(self, node: ASTNode) -> Optional[str]:
-        """The "[T]" of a list literal whose elements are all Strings, all Ints or all lists of the same type."""
+        """The "[T]" of a list literal whose elements are all Strings, all numbers (Int, or Float, Double or Fixed
+        if any is) or all lists of the same type."""
         if not isinstance(node, ArrayLiteral) or not node.elements:
             return None
         kinds = set()
@@ -32650,6 +32651,14 @@ static {ret_type} {method_name}({params_str}) {{
                 kinds.add("String")
             elif isinstance(e, NumberLiteral) and isinstance(e.value, int):
                 kinds.add("Int")
+            elif self._is_double_expr(e):
+                kinds.add("Double")
+            elif self._is_fixed_expr(e):
+                kinds.add("Fixed")
+            elif self._is_float_expr(e):
+                # [[1.5, 2.5], [k * 2.0, 0.0 - k]]: un for sobre ella daba listas de Int y q[0] leia los bits del
+                # Float como un entero (lo vio el usuario en la cabina de Titan Force)
+                kinds.add("Float")
             elif list_elem_type(self._declared_type_of(e)) is not None:
                 # [a, b] with a, b: [String] (lo vio la sesión de Hangar)
                 kinds.add(self._declared_type_of(e))
@@ -32657,6 +32666,10 @@ static {ret_type} {method_name}({params_str}) {{
                 kinds.add("[String]")
             else:
                 return None
+        for num in ("Double", "Fixed", "Float"):
+            # (los enteros de una lista con decimales son decimales: [1.5, 0])
+            if num in kinds and kinds <= {num, "Int"}:
+                kinds = {num}
         if len(kinds) != 1 or None in kinds:
             return None
         return f"[{kinds.pop()}]"

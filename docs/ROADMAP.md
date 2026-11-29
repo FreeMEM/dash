@@ -1212,6 +1212,11 @@ Lorraine (suite ofimática en Dash, `~/Projects/lorraine`) encarga lo que le fal
       BPTR/BSTR, volúmenes, bloques del dispositivo) y aviso de las funciones de ficheros. Ejemplo
       `examples/handler_ram.dash`; con este modo, un lector de DashFS de solo lectura (repo local `dashfs-amiga`).
       Plan y bitácora en `docs/HANDLER_LOOP.md`. `tests/test_handler_*`
+- [x] Listas de listas de decimales escritas en el sitio (2026-11-29, lo vio el usuario en la cabina de Titan Force):
+      con `--gcc`, `for q in [[1.5, 2.5], [k * 2.0, 0.0]]` daba a `q` el tipo de lista de Int y `q[0]` eran los bits
+      del Float leídos como entero. La lista escrita en el sitio da ya su tipo de número (Float, Double o Fixed si
+      algún elemento lo es; los enteros sueltos entre decimales, decimales). El camino directo ya iba bien.
+      `tests/test_for_each_listas_decimales`
 
 ## Notas y Decisiones
 
@@ -1243,6 +1248,8 @@ Lorraine (suite ofimática en Dash, `~/Projects/lorraine`) encarga lo que le fal
 - **Trasfondo**: monitor del sistema (CPU, memoria, discos, red, WiFi) dibujado en el fondo del Workbench, como
   commodity. https://github.com/FreeMEM/trasfondo, v0.5 publicada.
 - **Ratonera** (en desarrollo): una curva de aceleración para cada ratón, también los USB de Poseidon.
+- **Titan Force** (en desarrollo): robots gigantes en 3D por un barrio, con el motor 3D por software de
+  `lib/motor3d.dash` (y MiniGL). Hace crecer Dash con un juego exigente: lo que le falta se arregla en Dash.
 
 ---
 
