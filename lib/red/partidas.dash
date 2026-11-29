@@ -3,7 +3,7 @@
 # Todo sin esperar, para llamarlo en cada fotograma: los sockets se miran con tiempo 0 y lo que llega se guarda en
 # búferes propios. Solo esperan partidas_entrar y las órdenes de menú (crear, unirse, lista, clasificación).
 #
-#   p = partidas_entrar("192.168.1.10", 46510, "titan-kaizark", 3, partidas_pase("titan-kaizark"), "Invitado")
+#   p = partidas_entrar("192.168.1.10", 46510, "titan-kaizark", 1, partidas_pase("titan-kaizark"), "Invitado")
 #   if p.error != ""
 #       Print "no se pudo entrar: " + p.error       # el código del servidor (CADUCADO, LICENCIA...) o uno de red
 #   end
