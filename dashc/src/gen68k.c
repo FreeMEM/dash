@@ -1382,15 +1382,32 @@ static void args_to_stack(Node **a, int n, const char *str)
         push_d0();
         return;
     }
+    int *tys = str ? xmalloc(sizeof(int) * n) : NULL;
     reserve_args(n);
     for (i = 0; i < n; i++) {
         if (str && str[i] == 2) float_value(a[i]);
         else if (str && str[i] == 3) dbl_value(a[i]);
         else if (str && str[i] == 4) fix_value(a[i]);
-        else if (str && str[i]) str_value(a[i]);
-        else value(a[i]);
+        else if (str && str[i] == 1) {
+            /* un número que pasa a texto, aún como número: se pasa después (dashweb D88) */
+            tys[i] = gen_expr(a[i]);
+            need_value(a[i], tys[i]);
+        } else value(a[i]);
         store_d0_arg(i);
     }
+    /* Los números que pasan a texto, todos seguidos y tras calcular todas las partes (dashweb D88): DashString_from_int
+       y los demás escriben en 16 huecos que van rotando, y una parte de después que llamara a algo con 16 números
+       pasados a texto pisaba los de antes ("10: " + siete() + " " + f(10) daba "10: 2"). Aquí no hay nada entre ellos
+       y la unión, y son como mucho INTERP_TANDA */
+    for (i = 0; str && i < n; i++) {
+        int ty = tys[i];
+        if (str[i] != 1 || !(ty == TY_INT || ty == TY_CHAR || ty == TY_FLOAT || ty == TY_DOUBLE || ty == TY_FIXED ||
+                             ty == TY_BOOL)) continue;
+        load_arg_d0(i);
+        to_str(ty);
+        store_d0_arg(i);
+    }
+    xfree(tys);
 }
 
 /* "a#{x}b": DashString_join(n, trozos), con los trozos en un array en la pila. Con muchos trozos, los primeros se

@@ -353,6 +353,12 @@ static void store_d0_arg(int i)
     else w(0x2E80);                                    /* move.l d0,(sp) */
 }
 
+static void load_arg_d0(int i)
+{
+    if (i) { w(0x202F); w(4 * i); }                    /* move.l 4i(sp),d0 */
+    else w(0x2017);                                    /* move.l (sp),d0 */
+}
+
 /* v a una variable de los datos (sin pasar por d0) */
 static void store_var_data(Var *v, long off)
 {
