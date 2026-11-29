@@ -355,6 +355,7 @@ static void reserve_args(int n)
 }
 static void reserve2(void) { reserve_args(2); }
 static void store_d0_arg(int i) { mem64(0, 0, 31, SLOT * i); }
+static void load_arg_d0(int i) { mem64(1, 0, 31, SLOT * i); }
 static void store_arg_imm(int i, long k) { mov_imm(XT, k); mem64(0, XT, 31, SLOT * i); }
 
 static void store_var_data(Var *v, long off)

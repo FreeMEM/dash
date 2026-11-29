@@ -1,0 +1,52 @@
+# Test: un número de una concatenación no lo pisa otra parte que llame a algo (D88 de dashweb). Los números se pasan a
+# texto en 16 huecos que van rotando: una llamada de después con 16 números pasados a texto pisaba los de antes
+# ("10: " + siete() + " " + f(10) daba "10: 2"). Con +, con dos partes, con interpolación, con un Float y con 20
+# números en una línea entre llamadas.
+# expect-out: uno: 7 1
+# expect-out: dos: 7/t3:6
+# expect-out: 7t4:8
+# expect-out: tres 7 1 8
+# expect-out: cuatro: 1.5 1
+# expect-out: 1 2 7 1 5 6 7 1 9 10 7 1 13 14 7 1 17 18 7 1
+# expect-out: orden: 1 2 3
+
+var cuenta: Int = 0
+
+func siete() -> Int
+    return 7
+end
+
+# pasa n números a texto y da 1
+func conv(n: Int) -> Int
+    k = 0
+    for i in (1..n)
+        t = "x" + i + "@" + k
+        k = k + t.length
+    end
+    return 1
+end
+
+func texto(n: Int) -> String
+    conv(20)
+    return "t" + n + ":" + (n * 2)
+end
+
+func medio() -> Float
+    return 1.5
+end
+
+func siguiente() -> Int
+    cuenta = cuenta + 1
+    conv(20)
+    return cuenta
+end
+
+Main
+    Print "uno: " + siete() + " " + conv(20)
+    Print "dos: " + siete() + "/" + texto(3)
+    Print siete() + texto(4)
+    Print "tres #{siete()} #{conv(30)} #{siete() + 1}"
+    Print "cuatro: " + medio() + " " + conv(20)
+    Print "" + 1 + " " + 2 + " " + siete() + " " + conv(20) + " " + 5 + " " + 6 + " " + siete() + " " + conv(20) + " " + 9 + " " + 10 + " " + siete() + " " + conv(20) + " " + 13 + " " + 14 + " " + siete() + " " + conv(20) + " " + 17 + " " + 18 + " " + siete() + " " + conv(20)
+    Print "orden: " + siguiente() + " " + siguiente() + " " + siguiente()
+end

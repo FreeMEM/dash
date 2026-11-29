@@ -30947,11 +30947,33 @@ static {ret_type} {method_name}({params_str}) {{
             # String concatenation: numbers on either side are converted
             if node.operator == "+" and (left_str or right_str):
                 self.uses_strings = True
-                parts = [(c, self._concat_hint(c)) for c in self._concat_parts(node)]
+                nodes = self._concat_nodes(node)
+                codes = [self._string_operand(n, self._is_string_expr(n)) for n in nodes]
+                # (dashweb D88) numbers are converted into 16 rotating buffers (DashString_from_int...) and the join takes
+                # the pointers: a part that calls something with 16 numbers turned into text overwrote the ones before
+                # ("10: " + siete() + " " + f(10) gave "10: 2"). Then every part but the literals goes first, in order,
+                # to a temporary, and the join only converts those (nothing called between them and the join)
+                decls = []
+                if any(self._conv_of(c) for c in codes) and any(self._has_call(n) for n in nodes):
+                    for i, c in enumerate(codes):
+                        if re.fullmatch(r'"(?:[^"\\]|\\.)*"', c):
+                            continue
+                        self._dj_n = getattr(self, "_dj_n", 0) + 1
+                        t = f"_dash_dj{self._dj_n}"
+                        conv = self._conv_of(c)
+                        if conv:
+                            fn, ctype = conv
+                            decls.append(f"{ctype} {t} = {c[len(fn) + 1:-1]};")
+                            codes[i] = f"{fn}({t})"
+                        else:
+                            decls.append(f"__typeof__({c}) {t} = {c};")
+                            codes[i] = t
+                parts = [(c, self._concat_hint(c)) for c in codes]
                 if len(parts) > 2 and parts[0][0] == '""':   # "#{a}#{b}" starts with "" (transformer)
                     parts = parts[1:]
                 if len(parts) == 2:
-                    return f"DashString_concat_h({parts[0][0]}, {parts[0][1]}, {parts[1][0]}, {parts[1][1]})"
+                    code = f"DashString_concat_h({parts[0][0]}, {parts[0][1]}, {parts[1][0]}, {parts[1][1]})"
+                    return f"({{ {' '.join(decls)} {code}; }})" if decls else code
                 # a + b + c...: one allocation for the whole chain, in groups of 6
                 # (numbers are converted into 16 rotating buffers)
                 code = None
@@ -30960,7 +30982,7 @@ static {ret_type} {method_name}({params_str}) {{
                     parts = parts[6 - (1 if code else 0):]
                     code = (f"DashString_join_h({len(group)}, (STRPTR[]){{{', '.join(c for c, _ in group)}}}, "
                             f"(const LONG[]){{{', '.join(h for _, h in group)}}})")
-                return code
+                return f"({{ {' '.join(decls)} {code}; }})" if decls else code
             # List + list: a new list with the elements of both
             if node.operator == "+" and self._is_array_concat(node):
                 self.uses_arrays = self.uses_array_concat = True
@@ -32008,6 +32030,27 @@ static {ret_type} {method_name}({params_str}) {{
             code = self._string_operand(part, self._is_string_expr(part))
             self.emit(f"{self.context.indent}_dash_str_append(&{name}, {code});\n")
         return True
+
+    # (dashweb D88) the conversions of a number to text that write into 16 rotating buffers, and the C type of their value
+    _CONVS = (("DashString_from_int", "LONG"), ("DashString_from_char", "char"), ("DashString_from_float", "float"),
+              ("DashString_from_double", "double"), ("DashString_from_fixed", "LONG"))
+
+    def _conv_of(self, code: str):
+        """(function, C type) if code is one of those conversions of a value (the whole code), else None"""
+        for fn, ctype in self._CONVS:
+            if code.startswith(fn + "(") and code.endswith(")"):
+                return fn, ctype
+        return None
+
+    def _has_call(self, node) -> bool:
+        """True if the expression calls a function or method (that could turn numbers into text)"""
+        if isinstance(node, (FunctionCall, MethodCall)):
+            return True
+        if isinstance(node, list):
+            return any(self._has_call(n) for n in node)
+        if isinstance(node, ASTNode):
+            return any(self._has_call(v) for v in vars(node).values() if isinstance(v, (ASTNode, list)))
+        return False
 
     def _concat_nodes(self, node: ASTNode) -> List[ASTNode]:
         """AST operands of a chain of string concatenations, left to right."""
