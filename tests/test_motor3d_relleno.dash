@@ -1,0 +1,330 @@
+# Test: el relleno de lib/motor3d.dash (m3d_tri y m3d_tri_tex), que avanza de fila en fila con cociente y resto
+# enteros, pinta exactamente los mismos pixeles que el de antes (coma flotante y divisiones en cada fila, copiado aqui
+# como ref_tri y ref_tri_tex): triangulos al azar, pequenos, grandes, recortados por los bordes y con textura.
+#
+# expect-out: lisos iguales: 400 de 400
+# expect-out: con textura iguales: 400 de 400
+# emu-needs: mathieeedoubtrans.library
+
+import "lib/motor3d.dash"
+
+var semilla: Int = 12345
+
+func azar(n: Int) -> Int
+    semilla = (semilla * 1103515245 + 12345) & 0x7FFFFFFF
+    return (semilla >> 8) % n
+end
+
+# una coordenada en dieciseisavos de pixel: casi siempre dentro, a veces fuera o muy lejos
+func coord(lado: Int) -> Int
+    k = azar(10)
+    if k < 6
+        return azar(lado * 16)
+    end
+    if k < 9
+        return azar(lado * 48) - lado * 16
+    end
+    return azar(4000000) - 2000000
+end
+
+func iguales(a: Int, b: Int, n: Int) -> Bool
+    for i in (0..n - 1)
+        if buffer_get_byte(a, i) != buffer_get_byte(b, i)
+            return false
+        end
+    end
+    return true
+end
+
+func ref_tri(m: M3d, x0: Int, y0: Int, x1: Int, y1: Int, x2: Int, y2: Int, lapiz: Int)
+    buf = m.pant
+    an = m.an
+    al = m.al
+    if y1 < y0
+        t = x0
+        x0 = x1
+        x1 = t
+        t = y0
+        y0 = y1
+        y1 = t
+    end
+    if y2 < y0
+        t = x0
+        x0 = x2
+        x2 = t
+        t = y0
+        y0 = y2
+        y2 = t
+    end
+    if y2 < y1
+        t = x1
+        x1 = x2
+        x2 = t
+        t = y1
+        y1 = y2
+        y2 = t
+    end
+    if y2 <= y0
+        return
+    end
+    # primera y ultima fila cuyo centro (y * 16 + 8) queda dentro
+    ya = (y0 + 7) / 16
+    if y0 + 7 < 0
+        ya = 0 - ((7 - y0) / 16)
+    end
+    yb = (y2 + 7) / 16
+    if y2 + 7 < 0
+        yb = 0 - ((7 - y2) / 16)
+    end
+    if ya < 0
+        ya = 0
+    end
+    if yb > al
+        yb = al
+    end
+    if yb <= ya
+        return
+    end
+    dl = y2 - y0
+    for y in (ya..yb - 1)
+        cy = y * 16 + 8
+        xl = x0 + Int(Float(x2 - x0) * Float(cy - y0) / Float(dl))
+        xs = 0
+        if cy < y1
+            xs = x0 + Int(Float(x1 - x0) * Float(cy - y0) / Float(y1 - y0))
+        else
+            if y2 == y1
+                xs = x1
+            else
+                xs = x1 + Int(Float(x2 - x1) * Float(cy - y1) / Float(y2 - y1))
+            end
+        end
+        izq = xl
+        der = xs
+        if xs < xl
+            izq = xs
+            der = xl
+        end
+        # columnas cuyo centro (x * 16 + 8) cae en [izq, der)
+        a = (izq + 7) / 16
+        if izq + 7 < 0
+            a = 0
+        end
+        b = (der + 7) / 16
+        if der + 7 < 0
+            b = 0
+        end
+        if a < 0
+            a = 0
+        end
+        if b > an
+            b = an
+        end
+        if b > a
+            buffer_fill(buf, y * an + a, b - a, lapiz)
+        end
+    end
+end
+
+func ref_tri_tex(m: M3d, x0: Int, y0: Int, u0: Int, v0: Int, x1: Int, y1: Int, u1: Int, v1: Int, x2: Int, y2: Int,
+                 u2: Int, v2: Int, tex: Int, lado: Int, tabla: Int)
+    buf = m.pant
+    an = m.an
+    al = m.al
+    if y1 < y0
+        t = x0
+        x0 = x1
+        x1 = t
+        t = y0
+        y0 = y1
+        y1 = t
+        t = u0
+        u0 = u1
+        u1 = t
+        t = v0
+        v0 = v1
+        v1 = t
+    end
+    if y2 < y0
+        t = x0
+        x0 = x2
+        x2 = t
+        t = y0
+        y0 = y2
+        y2 = t
+        t = u0
+        u0 = u2
+        u2 = t
+        t = v0
+        v0 = v2
+        v2 = t
+    end
+    if y2 < y1
+        t = x1
+        x1 = x2
+        x2 = t
+        t = y1
+        y1 = y2
+        y2 = t
+        t = u1
+        u1 = u2
+        u2 = t
+        t = v1
+        v1 = v2
+        v2 = t
+    end
+    if y2 <= y0
+        return
+    end
+    ya = (y0 + 7) / 16
+    if y0 + 7 < 0
+        ya = 0 - ((7 - y0) / 16)
+    end
+    yb = (y2 + 7) / 16
+    if y2 + 7 < 0
+        yb = 0 - ((7 - y2) / 16)
+    end
+    if ya < 0
+        ya = 0
+    end
+    if yb > al
+        yb = al
+    end
+    if yb <= ya
+        return
+    end
+    dl = y2 - y0
+    for y in (ya..yb - 1)
+        cy = y * 16 + 8
+        xl = x0 + Int(Float(x2 - x0) * Float(cy - y0) / Float(dl))
+        ul = u0 + (u2 - u0) * (cy - y0) / dl
+        vl = v0 + (v2 - v0) * (cy - y0) / dl
+        xs = x1
+        us = u1
+        vs = v1
+        if cy < y1
+            xs = x0 + Int(Float(x1 - x0) * Float(cy - y0) / Float(y1 - y0))
+            us = u0 + (u1 - u0) * (cy - y0) / (y1 - y0)
+            vs = v0 + (v1 - v0) * (cy - y0) / (y1 - y0)
+        else
+            if y2 != y1
+                xs = x1 + Int(Float(x2 - x1) * Float(cy - y1) / Float(y2 - y1))
+                us = u1 + (u2 - u1) * (cy - y1) / (y2 - y1)
+                vs = v1 + (v2 - v1) * (cy - y1) / (y2 - y1)
+            end
+        end
+        if xs < xl
+            t = xs
+            xs = xl
+            xl = t
+            t = us
+            us = ul
+            ul = t
+            t = vs
+            vs = vl
+            vl = t
+        end
+        if xs > xl
+            a = (xl + 7) / 16
+            if xl + 7 < 0
+                a = 0 - ((7 - xl) / 16)
+            end
+            b = (xs + 7) / 16
+            if xs + 7 < 0
+                b = 0 - ((7 - xs) / 16)
+            end
+            # paso por pixel en 16.16: (u en 1/64 de texel) * 16 * 65536 / 64 / (x en 1/16 de pixel)
+            du = Int(Float(us - ul) * 16384.0 / Float(xs - xl))
+            dv = Int(Float(vs - vl) * 16384.0 / Float(xs - xl))
+            # u, v en el centro del primer pixel
+            ini = a * 16 + 8 - xl
+            uu = ul * 1024 + (du / 16) * ini
+            vv = vl * 1024 + (dv / 16) * ini
+            if a < 0
+                uu = uu - du * a
+                vv = vv - dv * a
+                a = 0
+            end
+            if b > an
+                b = an
+            end
+            if b > a
+                buffer_tex_span(buf, y * an + a, b - a, tex, lado, uu, vv, du, dv, tabla)
+            end
+        end
+    end
+end
+
+Main
+    m = m3d_nuevo(64, 48, 8, 1, false)
+    n = m.an * m.al
+    otro = buffer_alloc(n)
+    bien = 0
+    for k in (0..399)
+        buffer_fill(m.pant, 0, n, 0)
+        buffer_fill(otro, 0, n, 0)
+        x0 = coord(64)
+        y0 = coord(48)
+        x1 = x0 + azar(200) - 100
+        y1 = y0 + azar(200) - 100
+        x2 = coord(64)
+        y2 = coord(48)
+        if k % 3 == 0
+            x2 = x0 + azar(60) - 30
+            y2 = y0 + azar(60) - 30
+        end
+        lap = 1 + azar(200)
+        m3d_tri(m, x0, y0, x1, y1, x2, y2, lap)
+        pant = m.pant
+        m.pant = otro
+        ref_tri(m, x0, y0, x1, y1, x2, y2, lap)
+        m.pant = pant
+        if iguales(m.pant, otro, n)
+            bien = bien + 1
+        end
+    end
+    Print "lisos iguales: #{bien} de 400"
+    # una textura de 16 x 16 (lado 4) con un dibujo y la tabla texel -> lapiz tal cual
+    tex = buffer_alloc(256)
+    for i in (0..255)
+        buffer_set_byte(tex, i, (i * 7 + (i >> 4) * 3) & 255)
+    end
+    tabla = buffer_alloc(256)
+    for i in (0..255)
+        buffer_set_byte(tabla, i, i)
+    end
+    bien = 0
+    for k in (0..399)
+        buffer_fill(m.pant, 0, n, 0)
+        buffer_fill(otro, 0, n, 0)
+        x0 = coord(64)
+        y0 = coord(48)
+        x1 = x0 + azar(300) - 150
+        y1 = y0 + azar(300) - 150
+        x2 = coord(64)
+        y2 = coord(48)
+        if k % 3 == 0
+            x2 = x0 + azar(60) - 30
+            y2 = y0 + azar(60) - 30
+        end
+        u0 = azar(2048)
+        v0 = azar(2048)
+        u1 = azar(2048)
+        v1 = azar(2048)
+        u2 = azar(2048)
+        v2 = azar(2048)
+        m3d_tri_tex(m, x0, y0, u0, v0, x1, y1, u1, v1, x2, y2, u2, v2, tex, 4, tabla)
+        pant = m.pant
+        m.pant = otro
+        ref_tri_tex(m, x0, y0, u0, v0, x1, y1, u1, v1, x2, y2, u2, v2, tex, 4, tabla)
+        m.pant = pant
+        if iguales(m.pant, otro, n)
+            bien = bien + 1
+        end
+    end
+    Print "con textura iguales: #{bien} de 400"
+    buffer_free(tex)
+    buffer_free(tabla)
+    buffer_free(otro)
+    m3d_liberar(m)
+end

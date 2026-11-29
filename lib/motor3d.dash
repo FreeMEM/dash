@@ -26,6 +26,11 @@
 #     m3d_pintar(m)                      los triangulos puestos, de lejos a cerca
 #     m3d_volcar(m)                      a la pantalla; despues screen_flip()
 #
+# Para un 68030 (los triangulos pequenos son casi todo el tiempo): el relleno avanza de fila en fila con cociente y
+# resto enteros (los mismos pixeles que dividiendo en cada fila); m3d_poner quita las caras de espaldas con las
+# esquinas de la pantalla antes de cualquier cuenta en coma flotante; y m3d_normales(malla), una vez despues de
+# cargarla (y otra si se mueven sus esquinas), deja la luz de cada cara de un solo hueso en dos productos.
+#
 # Matrices de 3x4: [r00, r01, r02, tx, r10, r11, r12, ty, r20, r21, r22, tz]. Ejes: x a la derecha, y arriba, z
 # adelante. Las esquinas de la pantalla van en dieciseisavos de pixel.
 #
@@ -77,6 +82,19 @@ struct M3dMalla
     sy: [Int]
     # con MiniGL, cada textura del modelo en MiniGL
     gl_tex: [Int]
+    # m3d_normales: la normal de cada triangulo en los ejes de su hueso (de largo 1) y si no vale (esquinas en huesos
+    # distintos o en el mundo); vacias, la luz se calcula con las esquinas transformadas, como siempre
+    tnx: [Float]
+    tny: [Float]
+    tnz: [Float]
+    tmix: [Bool]
+    # la luz y la direccion de arriba en los ejes de cada hueso (de m3d_transformar, con normales)
+    hlx: [Float]
+    hly: [Float]
+    hlz: [Float]
+    hux: [Float]
+    huy: [Float]
+    huz: [Float]
 end
 
 struct M3d
@@ -394,6 +412,261 @@ func m3d_tri(m: M3d, x0: Int, y0: Int, x1: Int, y1: Int, x2: Int, y2: Int, lapiz
         gl_end()
         return
     end
+    if x0 > 16777216 or x0 < -16777216 or x1 > 16777216 or x1 < -16777216 or x2 > 16777216 or x2 < -16777216 or y0 > 16777216 or y0 < -16777216 or y1 > 16777216 or y1 < -16777216 or y2 > 16777216 or y2 < -16777216
+        _m3d_tri_f(m, x0, y0, x1, y1, x2, y2, lapiz)
+        return
+    end
+    buf = m.pant
+    an = m.an
+    al = m.al
+    tr = lapiz >= 256
+    v0 = 0
+    v1 = 0
+    v2 = 0
+    v3 = 0
+    if tr
+        la = lapiz & 255
+        lb = (lapiz >> 8) & 255
+        ln = lapiz >> 16
+        v0 = _m3d_fila(la, lb, ln, 0)
+        v1 = _m3d_fila(la, lb, ln, 1)
+        v2 = _m3d_fila(la, lb, ln, 2)
+        v3 = _m3d_fila(la, lb, ln, 3)
+    end
+    if y1 < y0
+        t = x0
+        x0 = x1
+        x1 = t
+        t = y0
+        y0 = y1
+        y1 = t
+    end
+    if y2 < y0
+        t = x0
+        x0 = x2
+        x2 = t
+        t = y0
+        y0 = y2
+        y2 = t
+    end
+    if y2 < y1
+        t = x1
+        x1 = x2
+        x2 = t
+        t = y1
+        y1 = y2
+        y2 = t
+    end
+    if y2 <= y0
+        return
+    end
+    # primera y ultima fila cuyo centro (y * 16 + 8) queda dentro
+    ya = (y0 + 7) / 16
+    if y0 + 7 < 0
+        ya = 0 - ((7 - y0) / 16)
+    end
+    yb = (y2 + 7) / 16
+    if y2 + 7 < 0
+        yb = 0 - ((7 - y2) / 16)
+    end
+    if ya < 0
+        ya = 0
+    end
+    if yb > al
+        yb = al
+    end
+    if yb <= ya
+        return
+    end
+    dl = y2 - y0
+    # Cada lado avanza de fila en fila (16 dieciseisavos) con cociente y resto enteros: da lo mismo que
+    # x0 + (x2 - x0) * (cy - y0) / dl truncado, sin multiplicar ni dividir en cada fila (en un 030, las divisiones y
+    # la coma flotante de cada fila eran casi todo el relleno de los triangulos pequenos)
+    la = x2 - x0
+    ld = dl
+    lt = ya * 16 + 8 - y0
+    lq = 0
+    lr = 0
+    if la > -32768 and la < 32768 and lt > -32768 and lt < 32768
+        ln = la * lt
+        lq = ln / ld
+        lr = ln - lq * ld
+    else
+        lq = Int(Float(la) * Float(lt) / Float(ld))
+        lr = Int(Float(la) * Float(lt) - Float(lq) * Float(ld))
+    end
+    while lr < 0
+        lq = lq - 1
+        lr = lr + ld
+    end
+    while lr >= ld
+        lq = lq + 1
+        lr = lr - ld
+    end
+    lsq = (la * 16) / ld
+    lsr = la * 16 - lsq * ld
+    if lsr < 0
+        lsq = lsq - 1
+        lsr = lsr + ld
+    end
+    corto = 0
+    ca = 0
+    cd = 1
+    ct = 0
+    cn = 0
+    cq = 0
+    cr = 0
+    csq = 0
+    csr = 0
+    for y in (ya..yb - 1)
+        cy = y * 16 + 8
+        xl = x0 + lq
+        if lq < 0 and lr > 0
+            xl = xl + 1
+        end
+        xs = x1
+        if cy < y1
+            if corto == 0
+                ca = x1 - x0
+                cd = y1 - y0
+                ct = cy - y0
+                cq = 0
+                cr = 0
+                if ca > -32768 and ca < 32768 and ct > -32768 and ct < 32768
+                    cn = ca * ct
+                    cq = cn / cd
+                    cr = cn - cq * cd
+                else
+                    cq = Int(Float(ca) * Float(ct) / Float(cd))
+                    cr = Int(Float(ca) * Float(ct) - Float(cq) * Float(cd))
+                end
+                while cr < 0
+                    cq = cq - 1
+                    cr = cr + cd
+                end
+                while cr >= cd
+                    cq = cq + 1
+                    cr = cr - cd
+                end
+                csq = (ca * 16) / cd
+                csr = ca * 16 - csq * cd
+                if csr < 0
+                    csq = csq - 1
+                    csr = csr + cd
+                end
+                corto = 1
+            end
+            xs = x0 + cq
+            if cq < 0 and cr > 0
+                xs = xs + 1
+            end
+            cq = cq + csq
+            cr = cr + csr
+            if cr >= cd
+                cq = cq + 1
+                cr = cr - cd
+            end
+        elif y2 != y1
+            if corto != 2
+                ca = x2 - x1
+                cd = y2 - y1
+                ct = cy - y1
+                cq = 0
+                cr = 0
+                if ca > -32768 and ca < 32768 and ct > -32768 and ct < 32768
+                    cn = ca * ct
+                    cq = cn / cd
+                    cr = cn - cq * cd
+                else
+                    cq = Int(Float(ca) * Float(ct) / Float(cd))
+                    cr = Int(Float(ca) * Float(ct) - Float(cq) * Float(cd))
+                end
+                while cr < 0
+                    cq = cq - 1
+                    cr = cr + cd
+                end
+                while cr >= cd
+                    cq = cq + 1
+                    cr = cr - cd
+                end
+                csq = (ca * 16) / cd
+                csr = ca * 16 - csq * cd
+                if csr < 0
+                    csq = csq - 1
+                    csr = csr + cd
+                end
+                corto = 2
+            end
+            xs = x1 + cq
+            if cq < 0 and cr > 0
+                xs = xs + 1
+            end
+            cq = cq + csq
+            cr = cr + csr
+            if cr >= cd
+                cq = cq + 1
+                cr = cr - cd
+            end
+        end
+        lq = lq + lsq
+        lr = lr + lsr
+        if lr >= ld
+            lq = lq + 1
+            lr = lr - ld
+        end
+        izq = xl
+        der = xs
+        if xs < xl
+            izq = xs
+            der = xl
+        end
+        # columnas cuyo centro (x * 16 + 8) cae en [izq, der)
+        a = (izq + 7) / 16
+        if izq + 7 < 0
+            a = 0
+        end
+        b = (der + 7) / 16
+        if der + 7 < 0
+            b = 0
+        end
+        if a < 0
+            a = 0
+        end
+        if b > an
+            b = an
+        end
+        if b > a
+            if tr
+                r = y & 3
+                vr = v0
+                if r == 1
+                    vr = v1
+                end
+                if r == 2
+                    vr = v2
+                end
+                if r == 3
+                    vr = v3
+                end
+                _m3d_tramo(buf, y * an, a, b, vr)
+            else
+                buffer_fill(buf, y * an + a, b - a, lapiz)
+            end
+        end
+    end
+end
+
+# m3d_tri con coma flotante en cada fila (la de antes): para coordenadas enormes, que se saldrian de 32 bits con los
+# pasos enteros
+func _m3d_tri_f(m: M3d, x0: Int, y0: Int, x1: Int, y1: Int, x2: Int, y2: Int, lapiz: Int)
+    if m.gl
+        gl_texture_bind(0)
+        gl_begin(M3D_GL_TRIANGULOS)
+        _m3d_gl_lapiz(m, lapiz, 1.0)
+        _m3d_gl_tri(x0, y0, x1, y1, x2, y2)
+        gl_end()
+        return
+    end
     buf = m.pant
     an = m.an
     al = m.al
@@ -516,6 +789,506 @@ end
 # correccion de perspectiva): cada linea es una llamada a buffer_tex_span. tex: la textura (2^lado de lado); tabla:
 # 256 bytes, texel -> lapiz.
 func m3d_tri_tex(m: M3d, x0: Int, y0: Int, u0: Int, v0: Int, x1: Int, y1: Int, u1: Int, v1: Int, x2: Int, y2: Int,
+                 u2: Int, v2: Int, tex: Int, lado: Int, tabla: Int)
+    if x0 > 16777216 or x0 < -16777216 or x1 > 16777216 or x1 < -16777216 or x2 > 16777216 or x2 < -16777216 or y0 > 16777216 or y0 < -16777216 or y1 > 16777216 or y1 < -16777216 or y2 > 16777216 or y2 < -16777216 or u0 > 1048576 or u0 < -1048576 or u1 > 1048576 or u1 < -1048576 or u2 > 1048576 or u2 < -1048576 or v0 > 1048576 or v0 < -1048576 or v1 > 1048576 or v1 < -1048576 or v2 > 1048576 or v2 < -1048576
+        _m3d_tri_tex_f(m, x0, y0, u0, v0, x1, y1, u1, v1, x2, y2, u2, v2, tex, lado, tabla)
+        return
+    end
+    buf = m.pant
+    an = m.an
+    al = m.al
+    if y1 < y0
+        t = x0
+        x0 = x1
+        x1 = t
+        t = y0
+        y0 = y1
+        y1 = t
+        t = u0
+        u0 = u1
+        u1 = t
+        t = v0
+        v0 = v1
+        v1 = t
+    end
+    if y2 < y0
+        t = x0
+        x0 = x2
+        x2 = t
+        t = y0
+        y0 = y2
+        y2 = t
+        t = u0
+        u0 = u2
+        u2 = t
+        t = v0
+        v0 = v2
+        v2 = t
+    end
+    if y2 < y1
+        t = x1
+        x1 = x2
+        x2 = t
+        t = y1
+        y1 = y2
+        y2 = t
+        t = u1
+        u1 = u2
+        u2 = t
+        t = v1
+        v1 = v2
+        v2 = t
+    end
+    if y2 <= y0
+        return
+    end
+    ya = (y0 + 7) / 16
+    if y0 + 7 < 0
+        ya = 0 - ((7 - y0) / 16)
+    end
+    yb = (y2 + 7) / 16
+    if y2 + 7 < 0
+        yb = 0 - ((7 - y2) / 16)
+    end
+    if ya < 0
+        ya = 0
+    end
+    if yb > al
+        yb = al
+    end
+    if yb <= ya
+        return
+    end
+    dl = y2 - y0
+    # (la de antes multiplica en 32 bits la diferencia de u o v por las filas: en un triangulo gigante se desborda.
+    # Ahi, la de antes, para pintar lo mismo)
+    du_a = u1 - u0
+    du_b = u2 - u0
+    du_c = u2 - u1
+    dv_a = v1 - v0
+    dv_b = v2 - v0
+    dv_c = v2 - v1
+    if dl >= 65536 or du_a >= 32768 or du_a <= -32768 or du_b >= 32768 or du_b <= -32768 or du_c >= 32768 or du_c <= -32768 or dv_a >= 32768 or dv_a <= -32768 or dv_b >= 32768 or dv_b <= -32768 or dv_c >= 32768 or dv_c <= -32768
+        _m3d_tri_tex_f(m, x0, y0, u0, v0, x1, y1, u1, v1, x2, y2, u2, v2, tex, lado, tabla)
+        return
+    end
+    # (como en m3d_tri: x, u y v avanzan de fila en fila con cociente y resto enteros, lo mismo que la division
+    # truncada de cada fila)
+    la = x2 - x0
+    ld = dl
+    lt = ya * 16 + 8 - y0
+    lq = 0
+    lr = 0
+    if la > -32768 and la < 32768 and lt > -32768 and lt < 32768
+        ln = la * lt
+        lq = ln / ld
+        lr = ln - lq * ld
+    else
+        lq = Int(Float(la) * Float(lt) / Float(ld))
+        lr = Int(Float(la) * Float(lt) - Float(lq) * Float(ld))
+    end
+    while lr < 0
+        lq = lq - 1
+        lr = lr + ld
+    end
+    while lr >= ld
+        lq = lq + 1
+        lr = lr - ld
+    end
+    lsq = (la * 16) / ld
+    lsr = la * 16 - lsq * ld
+    if lsr < 0
+        lsq = lsq - 1
+        lsr = lsr + ld
+    end
+    lua = u2 - u0
+    lud = dl
+    lut = ya * 16 + 8 - y0
+    luq = 0
+    lur = 0
+    if lua > -32768 and lua < 32768 and lut > -32768 and lut < 32768
+        lun = lua * lut
+        luq = lun / lud
+        lur = lun - luq * lud
+    else
+        luq = Int(Float(lua) * Float(lut) / Float(lud))
+        lur = Int(Float(lua) * Float(lut) - Float(luq) * Float(lud))
+    end
+    while lur < 0
+        luq = luq - 1
+        lur = lur + lud
+    end
+    while lur >= lud
+        luq = luq + 1
+        lur = lur - lud
+    end
+    lusq = (lua * 16) / lud
+    lusr = lua * 16 - lusq * lud
+    if lusr < 0
+        lusq = lusq - 1
+        lusr = lusr + lud
+    end
+    lva = v2 - v0
+    lvd = dl
+    lvt = ya * 16 + 8 - y0
+    lvq = 0
+    lvr = 0
+    if lva > -32768 and lva < 32768 and lvt > -32768 and lvt < 32768
+        lvn = lva * lvt
+        lvq = lvn / lvd
+        lvr = lvn - lvq * lvd
+    else
+        lvq = Int(Float(lva) * Float(lvt) / Float(lvd))
+        lvr = Int(Float(lva) * Float(lvt) - Float(lvq) * Float(lvd))
+    end
+    while lvr < 0
+        lvq = lvq - 1
+        lvr = lvr + lvd
+    end
+    while lvr >= lvd
+        lvq = lvq + 1
+        lvr = lvr - lvd
+    end
+    lvsq = (lva * 16) / lvd
+    lvsr = lva * 16 - lvsq * lvd
+    if lvsr < 0
+        lvsq = lvsq - 1
+        lvsr = lvsr + lvd
+    end
+    corto = 0
+    ca = 0
+    cd = 1
+    ct = 0
+    cn = 0
+    cq = 0
+    cr = 0
+    csq = 0
+    csr = 0
+    cua = 0
+    cud = 1
+    cut = 0
+    cun = 0
+    cuq = 0
+    cur = 0
+    cusq = 0
+    cusr = 0
+    cva = 0
+    cvd = 1
+    cvt = 0
+    cvn = 0
+    cvq = 0
+    cvr = 0
+    cvsq = 0
+    cvsr = 0
+    for y in (ya..yb - 1)
+        cy = y * 16 + 8
+        xl = x0 + lq
+        if lq < 0 and lr > 0
+            xl = xl + 1
+        end
+        ul = u0 + luq
+        if luq < 0 and lur > 0
+            ul = ul + 1
+        end
+        vl = v0 + lvq
+        if lvq < 0 and lvr > 0
+            vl = vl + 1
+        end
+        xs = x1
+        us = u1
+        vs = v1
+        if cy < y1
+            if corto == 0
+                ca = x1 - x0
+                cd = y1 - y0
+                ct = cy - y0
+                if ca > -32768 and ca < 32768 and ct > -32768 and ct < 32768
+                    cn = ca * ct
+                    cq = cn / cd
+                    cr = cn - cq * cd
+                else
+                    cq = Int(Float(ca) * Float(ct) / Float(cd))
+                    cr = Int(Float(ca) * Float(ct) - Float(cq) * Float(cd))
+                end
+                while cr < 0
+                    cq = cq - 1
+                    cr = cr + cd
+                end
+                while cr >= cd
+                    cq = cq + 1
+                    cr = cr - cd
+                end
+                csq = (ca * 16) / cd
+                csr = ca * 16 - csq * cd
+                if csr < 0
+                    csq = csq - 1
+                    csr = csr + cd
+                end
+                cua = u1 - u0
+                cud = y1 - y0
+                cut = cy - y0
+                if cua > -32768 and cua < 32768 and cut > -32768 and cut < 32768
+                    cun = cua * cut
+                    cuq = cun / cud
+                    cur = cun - cuq * cud
+                else
+                    cuq = Int(Float(cua) * Float(cut) / Float(cud))
+                    cur = Int(Float(cua) * Float(cut) - Float(cuq) * Float(cud))
+                end
+                while cur < 0
+                    cuq = cuq - 1
+                    cur = cur + cud
+                end
+                while cur >= cud
+                    cuq = cuq + 1
+                    cur = cur - cud
+                end
+                cusq = (cua * 16) / cud
+                cusr = cua * 16 - cusq * cud
+                if cusr < 0
+                    cusq = cusq - 1
+                    cusr = cusr + cud
+                end
+                cva = v1 - v0
+                cvd = y1 - y0
+                cvt = cy - y0
+                if cva > -32768 and cva < 32768 and cvt > -32768 and cvt < 32768
+                    cvn = cva * cvt
+                    cvq = cvn / cvd
+                    cvr = cvn - cvq * cvd
+                else
+                    cvq = Int(Float(cva) * Float(cvt) / Float(cvd))
+                    cvr = Int(Float(cva) * Float(cvt) - Float(cvq) * Float(cvd))
+                end
+                while cvr < 0
+                    cvq = cvq - 1
+                    cvr = cvr + cvd
+                end
+                while cvr >= cvd
+                    cvq = cvq + 1
+                    cvr = cvr - cvd
+                end
+                cvsq = (cva * 16) / cvd
+                cvsr = cva * 16 - cvsq * cvd
+                if cvsr < 0
+                    cvsq = cvsq - 1
+                    cvsr = cvsr + cvd
+                end
+                corto = 1
+            end
+            xs = x0 + cq
+            if cq < 0 and cr > 0
+                xs = xs + 1
+            end
+            us = u0 + cuq
+            if cuq < 0 and cur > 0
+                us = us + 1
+            end
+            vs = v0 + cvq
+            if cvq < 0 and cvr > 0
+                vs = vs + 1
+            end
+            cq = cq + csq
+            cr = cr + csr
+            if cr >= cd
+                cq = cq + 1
+                cr = cr - cd
+            end
+            cuq = cuq + cusq
+            cur = cur + cusr
+            if cur >= cud
+                cuq = cuq + 1
+                cur = cur - cud
+            end
+            cvq = cvq + cvsq
+            cvr = cvr + cvsr
+            if cvr >= cvd
+                cvq = cvq + 1
+                cvr = cvr - cvd
+            end
+        elif y2 != y1
+            if corto != 2
+                ca = x2 - x1
+                cd = y2 - y1
+                ct = cy - y1
+                if ca > -32768 and ca < 32768 and ct > -32768 and ct < 32768
+                    cn = ca * ct
+                    cq = cn / cd
+                    cr = cn - cq * cd
+                else
+                    cq = Int(Float(ca) * Float(ct) / Float(cd))
+                    cr = Int(Float(ca) * Float(ct) - Float(cq) * Float(cd))
+                end
+                while cr < 0
+                    cq = cq - 1
+                    cr = cr + cd
+                end
+                while cr >= cd
+                    cq = cq + 1
+                    cr = cr - cd
+                end
+                csq = (ca * 16) / cd
+                csr = ca * 16 - csq * cd
+                if csr < 0
+                    csq = csq - 1
+                    csr = csr + cd
+                end
+                cua = u2 - u1
+                cud = y2 - y1
+                cut = cy - y1
+                if cua > -32768 and cua < 32768 and cut > -32768 and cut < 32768
+                    cun = cua * cut
+                    cuq = cun / cud
+                    cur = cun - cuq * cud
+                else
+                    cuq = Int(Float(cua) * Float(cut) / Float(cud))
+                    cur = Int(Float(cua) * Float(cut) - Float(cuq) * Float(cud))
+                end
+                while cur < 0
+                    cuq = cuq - 1
+                    cur = cur + cud
+                end
+                while cur >= cud
+                    cuq = cuq + 1
+                    cur = cur - cud
+                end
+                cusq = (cua * 16) / cud
+                cusr = cua * 16 - cusq * cud
+                if cusr < 0
+                    cusq = cusq - 1
+                    cusr = cusr + cud
+                end
+                cva = v2 - v1
+                cvd = y2 - y1
+                cvt = cy - y1
+                if cva > -32768 and cva < 32768 and cvt > -32768 and cvt < 32768
+                    cvn = cva * cvt
+                    cvq = cvn / cvd
+                    cvr = cvn - cvq * cvd
+                else
+                    cvq = Int(Float(cva) * Float(cvt) / Float(cvd))
+                    cvr = Int(Float(cva) * Float(cvt) - Float(cvq) * Float(cvd))
+                end
+                while cvr < 0
+                    cvq = cvq - 1
+                    cvr = cvr + cvd
+                end
+                while cvr >= cvd
+                    cvq = cvq + 1
+                    cvr = cvr - cvd
+                end
+                cvsq = (cva * 16) / cvd
+                cvsr = cva * 16 - cvsq * cvd
+                if cvsr < 0
+                    cvsq = cvsq - 1
+                    cvsr = cvsr + cvd
+                end
+                corto = 2
+            end
+            xs = x1 + cq
+            if cq < 0 and cr > 0
+                xs = xs + 1
+            end
+            us = u1 + cuq
+            if cuq < 0 and cur > 0
+                us = us + 1
+            end
+            vs = v1 + cvq
+            if cvq < 0 and cvr > 0
+                vs = vs + 1
+            end
+            cq = cq + csq
+            cr = cr + csr
+            if cr >= cd
+                cq = cq + 1
+                cr = cr - cd
+            end
+            cuq = cuq + cusq
+            cur = cur + cusr
+            if cur >= cud
+                cuq = cuq + 1
+                cur = cur - cud
+            end
+            cvq = cvq + cvsq
+            cvr = cvr + cvsr
+            if cvr >= cvd
+                cvq = cvq + 1
+                cvr = cvr - cvd
+            end
+        end
+        lq = lq + lsq
+        lr = lr + lsr
+        if lr >= ld
+            lq = lq + 1
+            lr = lr - ld
+        end
+        luq = luq + lusq
+        lur = lur + lusr
+        if lur >= lud
+            luq = luq + 1
+            lur = lur - lud
+        end
+        lvq = lvq + lvsq
+        lvr = lvr + lvsr
+        if lvr >= lvd
+            lvq = lvq + 1
+            lvr = lvr - lvd
+        end
+        if xs < xl
+            t = xs
+            xs = xl
+            xl = t
+            t = us
+            us = ul
+            ul = t
+            t = vs
+            vs = vl
+            vl = t
+        end
+        if xs > xl
+            a = (xl + 7) / 16
+            if xl + 7 < 0
+                a = 0 - ((7 - xl) / 16)
+            end
+            b = (xs + 7) / 16
+            if xs + 7 < 0
+                b = 0 - ((7 - xs) / 16)
+            end
+            # paso por pixel en 16.16: (u en 1/64 de texel) * 16 * 65536 / 64 / (x en 1/16 de pixel)
+            # (enteros cuando caben en 32 bits: la misma division truncada)
+            du = 0
+            if us - ul > -131072 and us - ul < 131072
+                du = (us - ul) * 16384 / (xs - xl)
+            else
+                du = Int(Float(us - ul) * 16384.0 / Float(xs - xl))
+            end
+            dv = 0
+            if vs - vl > -131072 and vs - vl < 131072
+                dv = (vs - vl) * 16384 / (xs - xl)
+            else
+                dv = Int(Float(vs - vl) * 16384.0 / Float(xs - xl))
+            end
+            # u, v en el centro del primer pixel
+            ini = a * 16 + 8 - xl
+            uu = ul * 1024 + (du / 16) * ini
+            vv = vl * 1024 + (dv / 16) * ini
+            if a < 0
+                uu = uu - du * a
+                vv = vv - dv * a
+                a = 0
+            end
+            if b > an
+                b = an
+            end
+            if b > a
+                buffer_tex_span(buf, y * an + a, b - a, tex, lado, uu, vv, du, dv, tabla)
+            end
+        end
+    end
+end
+
+# m3d_tri_tex con coma flotante y divisiones en cada fila (la de antes), para coordenadas enormes
+func _m3d_tri_tex_f(m: M3d, x0: Int, y0: Int, u0: Int, v0: Int, x1: Int, y1: Int, u1: Int, v1: Int, x2: Int, y2: Int,
                  u2: Int, v2: Int, tex: Int, lado: Int, tabla: Int)
     buf = m.pant
     an = m.an
@@ -694,7 +1467,8 @@ end
 # ---------------- modelos ----------------
 
 func m3d_malla() -> M3dMalla
-    return M3dMalla([], [], [], [], [], [], [], [], [], [], [], 8, -1, 0.0, [], [], [], [], 0, 0, 0, 0, [], [], [], [], [], [])
+    return M3dMalla([], [], [], [], [], [], [], [], [], [], [], 8, -1, 0.0, [], [], [], [], 0, 0, 0, 0, [], [], [], [], [], [],
+                    [], [], [], [], [], [], [], [], [], [])
 end
 
 # Una esquina (en el sistema de su hueso; -1: en el mundo); devuelve su numero
@@ -927,6 +1701,30 @@ func m3d_transformar(m: M3d, ml: M3dMalla, huesos: [[Float]], v_ini: Int, v_fin:
     for h in (0..huesos.length - 1)
         cam.push(m3d_mul(m.vista, huesos[h]))
     end
+    if ml.tnx.length > 0
+        # (con m3d_normales: la luz y arriba pasadas a los ejes de cada hueso, con la traspuesta de su giro)
+        while ml.hlx.length < huesos.length
+            ml.hlx.push(0.0)
+            ml.hly.push(0.0)
+            ml.hlz.push(0.0)
+            ml.hux.push(0.0)
+            ml.huy.push(0.0)
+            ml.huz.push(0.0)
+        end
+        for h in (0..huesos.length - 1)
+            c = cam[h]
+            s = Float(sqrt(c[0] * c[0] + c[4] * c[4] + c[8] * c[8]))
+            if s <= 0.0
+                s = 1.0
+            end
+            ml.hlx[h] = (c[0] * m.lcx + c[4] * m.lcy + c[8] * m.lcz) / s
+            ml.hly[h] = (c[1] * m.lcx + c[5] * m.lcy + c[9] * m.lcz) / s
+            ml.hlz[h] = (c[2] * m.lcx + c[6] * m.lcy + c[10] * m.lcz) / s
+            ml.hux[h] = (c[0] * m.ux + c[4] * m.uy + c[8] * m.uz) / s
+            ml.huy[h] = (c[1] * m.ux + c[5] * m.uy + c[9] * m.uz) / s
+            ml.huz[h] = (c[2] * m.ux + c[6] * m.uy + c[10] * m.uz) / s
+        end
+    end
     vs = m.vista
     for i in (v_ini..v_fin)
         mm = vs
@@ -952,7 +1750,11 @@ end
 # Los triangulos [t_ini, t_fin] (con sus esquinas ya transformadas) a la lista del fotograma: los de espaldas se
 # quitan (doble: se pintan como si miraran aqui; interior >= 0: se pintan de ese lapiz); luz por cara; con trama, la
 # trama entre tonos y la niebla. oculto >= 0: los de ese hueso no (la cabeza, con la camara dentro).
+# Si en la pantalla el triangulo esta claramente de espaldas o de cara (con margen para el redondeo de las esquinas),
+# se sabe sin la normal en 3D: los de espaldas se quitan sin mas cuentas. Con m3d_normales, la luz de los que van a un
+# solo hueso son dos productos con su normal, sin la raiz ni las divisiones de cada triangulo.
 func m3d_poner(m: M3d, ml: M3dMalla, t_ini: Int, t_fin: Int, doble: Bool, interior: Int, oculto: Int)
+    con_normales = ml.tnx.length == ml.ta.length and ml.hlx.length > 0
     for k in (t_ini..t_fin)
         a0 = ml.ta[k]
         a1 = ml.tb[k]
@@ -961,94 +1763,204 @@ func m3d_poner(m: M3d, ml: M3dMalla, t_ini: Int, t_fin: Int, doble: Bool, interi
         z1 = ml.qz[a1]
         z2 = ml.qz[a2]
         if z0 > M3D_CERCA and z1 > M3D_CERCA and z2 > M3D_CERCA and not (oculto >= 0 and ml.vh[a0] == oculto)
-            ux = ml.qx[a1] - ml.qx[a0]
-            uy = ml.qy[a1] - ml.qy[a0]
-            uz = z1 - z0
-            wx = ml.qx[a2] - ml.qx[a0]
-            wy = ml.qy[a2] - ml.qy[a0]
-            wz = z2 - z0
-            # (la camara es zurda: derecha, arriba, adelante; w x u da la normal hacia fuera)
-            nx = wy * uz - wz * uy
-            ny = wz * ux - wx * uz
-            nz = wx * uy - wy * ux
-            cara = nx * ml.qx[a0] + ny * ml.qy[a0] + nz * z0
-            lap = -1
-            tt = ml.tt[k]
-            zm = (z0 + z1 + z2) / 3.0
-            if cara >= 0.0 and doble
-                nx = 0.0 - nx
-                ny = 0.0 - ny
-                nz = 0.0 - nz
-                cara = -1.0
+            # lado: 1 de cara, -1 de espaldas, 0 no se sabe con las esquinas en la pantalla
+            lado = 0
+            ex = ml.sx[a1] - ml.sx[a0]
+            ey = ml.sy[a1] - ml.sy[a0]
+            fx = ml.sx[a2] - ml.sx[a0]
+            fy = ml.sy[a2] - ml.sy[a0]
+            if ex > -32768 and ex < 32768 and ey > -32768 and ey < 32768 and fx > -32768 and fx < 32768 and fy > -32768 and fy < 32768
+                d = ex * fy - ey * fx
+                mg = 8
+                if ex < 0
+                    mg = mg - 2 * ex
+                else
+                    mg = mg + 2 * ex
+                end
+                if ey < 0
+                    mg = mg - 2 * ey
+                else
+                    mg = mg + 2 * ey
+                end
+                if fx < 0
+                    mg = mg - 2 * fx
+                else
+                    mg = mg + 2 * fx
+                end
+                if fy < 0
+                    mg = mg - 2 * fy
+                else
+                    mg = mg + 2 * fy
+                end
+                if d > mg
+                    lado = -1
+                elif d < 0 - mg
+                    lado = 1
+                end
             end
-            if cara < 0.0
-                ln = Float(sqrt(nx * nx + ny * ny + nz * nz))
+            if lado != -1 or doble or interior >= 0
+                lap = -1
+                tt = ml.tt[k]
+                zm = (z0 + z1 + z2) / 3.0
+                pintar = false
                 nivel = 1
                 luz = 0.3
-                if ln > 0.0
-                    dl = (nx * m.lcx + ny * m.lcy + nz * m.lcz) / ln
-                    if dl < 0.0
-                        dl = 0.0
+                if lado != 0 and con_normales and not ml.tmix[k]
+                    # (la normal del triangulo con la luz y arriba en los ejes de su hueso)
+                    if lado == 1 or doble
+                        h = ml.vh[a0]
+                        dl = ml.tnx[k] * ml.hlx[h] + ml.tny[k] * ml.hly[h] + ml.tnz[k] * ml.hlz[h]
+                        dc = ml.tnx[k] * ml.hux[h] + ml.tny[k] * ml.huy[h] + ml.tnz[k] * ml.huz[h]
+                        if lado == -1
+                            dl = 0.0 - dl
+                            dc = 0.0 - dc
+                        end
+                        if dl < 0.0
+                            dl = 0.0
+                        end
+                        if dc < 0.0
+                            dc = 0.0
+                        end
+                        luz = 0.3 + 0.55 * dl + 0.25 * dc
+                        if luz > 1.0
+                            luz = 1.0
+                        end
+                        nivel = Int(luz * 7.4)
+                        if nivel > 7
+                            nivel = 7
+                        end
+                        pintar = true
+                    else
+                        lap = interior
+                        tt = -1
                     end
-                    dc = (nx * m.ux + ny * m.uy + nz * m.uz) / ln
-                    if dc < 0.0
-                        dc = 0.0
-                    end
-                    luz = 0.3 + 0.55 * dl + 0.25 * dc
-                    if luz > 1.0
-                        luz = 1.0
-                    end
-                    nivel = Int(luz * 7.4)
-                    if nivel > 7
-                        nivel = 7
-                    end
-                end
-                if tt >= 0
-                    lap = nivel
                 else
-                    if m.trama
-                        # 4 tonos; entre dos, la trama en 4 pasos; de lejos, la niebla
-                        sl = (luz - 0.3) / 0.7 * 3.0
-                        if sl < 0.0
-                            sl = 0.0
-                        end
-                        if sl > 3.0
-                            sl = 3.0
-                        end
-                        nf = m3d_niebla(m, zm)
-                        if nf > 0
-                            lap = m3d_trama(ml.tcol[k] + Int(sl + 0.5), M3D_NIEBLA, nf)
-                        else
-                            tono = Int(sl)
-                            if tono > 2
-                                lap = ml.tcol[k] + 3
-                            else
-                                lap = m3d_trama(ml.tcol[k] + tono, ml.tcol[k] + tono + 1, Int((sl - Float(tono)) * 4.0) * 4)
+                    ux = ml.qx[a1] - ml.qx[a0]
+                    uy = ml.qy[a1] - ml.qy[a0]
+                    uz = z1 - z0
+                    wx = ml.qx[a2] - ml.qx[a0]
+                    wy = ml.qy[a2] - ml.qy[a0]
+                    wz = z2 - z0
+                    # (la camara es zurda: derecha, arriba, adelante; w x u da la normal hacia fuera)
+                    nx = wy * uz - wz * uy
+                    ny = wz * ux - wx * uz
+                    nz = wx * uy - wy * ux
+                    cara = nx * ml.qx[a0] + ny * ml.qy[a0] + nz * z0
+                    if cara >= 0.0 and doble
+                        nx = 0.0 - nx
+                        ny = 0.0 - ny
+                        nz = 0.0 - nz
+                        cara = -1.0
+                    end
+                    if cara < 0.0
+                        ln = Float(sqrt(nx * nx + ny * ny + nz * nz))
+                        if ln > 0.0
+                            dl = (nx * m.lcx + ny * m.lcy + nz * m.lcz) / ln
+                            if dl < 0.0
+                                dl = 0.0
+                            end
+                            dc = (nx * m.ux + ny * m.uy + nz * m.uz) / ln
+                            if dc < 0.0
+                                dc = 0.0
+                            end
+                            luz = 0.3 + 0.55 * dl + 0.25 * dc
+                            if luz > 1.0
+                                luz = 1.0
+                            end
+                            nivel = Int(luz * 7.4)
+                            if nivel > 7
+                                nivel = 7
                             end
                         end
+                        pintar = true
                     else
-                        if ml.tonos == 4
-                            lap = ml.tcol[k] + nivel / 2
-                        else
-                            lap = ml.tcol[k] + nivel
+                        if interior >= 0
+                            lap = interior
+                            tt = -1
                         end
                     end
                 end
-            else
-                if interior >= 0
-                    lap = interior
-                    tt = -1
+                if pintar
+                    if tt >= 0
+                        lap = nivel
+                    else
+                        if m.trama
+                            # 4 tonos; entre dos, la trama en 4 pasos; de lejos, la niebla
+                            sl = (luz - 0.3) / 0.7 * 3.0
+                            if sl < 0.0
+                                sl = 0.0
+                            end
+                            if sl > 3.0
+                                sl = 3.0
+                            end
+                            nf = m3d_niebla(m, zm)
+                            if nf > 0
+                                lap = m3d_trama(ml.tcol[k] + Int(sl + 0.5), M3D_NIEBLA, nf)
+                            else
+                                tono = Int(sl)
+                                if tono > 2
+                                    lap = ml.tcol[k] + 3
+                                else
+                                    lap = m3d_trama(ml.tcol[k] + tono, ml.tcol[k] + tono + 1, Int((sl - Float(tono)) * 4.0) * 4)
+                                end
+                            end
+                        else
+                            if ml.tonos == 4
+                                lap = ml.tcol[k] + nivel / 2
+                            else
+                                lap = ml.tcol[k] + nivel
+                            end
+                        end
+                    end
                 end
-            end
-            if lap >= 0
-                if ml.sesgo_lapiz >= 0 and ml.tcol[k] == ml.sesgo_lapiz
-                    zm = zm + ml.sesgo
+                if lap >= 0
+                    if ml.sesgo_lapiz >= 0 and ml.tcol[k] == ml.sesgo_lapiz
+                        zm = zm + ml.sesgo
+                    end
+                    zm = zm + ml.tsesgo[k]
+                    _m3d_anadir(m, ml.sx[a0], ml.sy[a0], ml.sx[a1], ml.sy[a1], ml.sx[a2], ml.sy[a2], lap, ml, tt, k, zm)
                 end
-                zm = zm + ml.tsesgo[k]
-                _m3d_anadir(m, ml.sx[a0], ml.sy[a0], ml.sx[a1], ml.sy[a1], ml.sx[a2], ml.sy[a2], lap, ml, tt, k, zm)
             end
         end
     end
+end
+
+# Las normales de los triangulos de la malla en los ejes de su hueso, para que m3d_poner calcule la luz con dos
+# productos (las de esquinas en huesos distintos o en el mundo, como siempre). Despues de cargarla, y otra vez si se
+# mueven sus esquinas (una abolladura).
+func m3d_normales(ml: M3dMalla)
+    var nx: [Float] = []
+    var ny: [Float] = []
+    var nz: [Float] = []
+    var mix: [Bool] = []
+    for k in (0..ml.ta.length - 1)
+        a0 = ml.ta[k]
+        a1 = ml.tb[k]
+        a2 = ml.tc[k]
+        ux = ml.vx[a1] - ml.vx[a0]
+        uy = ml.vy[a1] - ml.vy[a0]
+        uz = ml.vz[a1] - ml.vz[a0]
+        wx = ml.vx[a2] - ml.vx[a0]
+        wy = ml.vy[a2] - ml.vy[a0]
+        wz = ml.vz[a2] - ml.vz[a0]
+        x = wy * uz - wz * uy
+        y = wz * ux - wx * uz
+        z = wx * uy - wy * ux
+        ln = Float(sqrt(x * x + y * y + z * z))
+        if ln > 0.0
+            x = x / ln
+            y = y / ln
+            z = z / ln
+        end
+        nx.push(x)
+        ny.push(y)
+        nz.push(z)
+        mix.push(ml.vh[a0] < 0 or ml.vh[a1] != ml.vh[a0] or ml.vh[a2] != ml.vh[a0] or ln <= 0.0)
+    end
+    ml.tnx = nx
+    ml.tny = ny
+    ml.tnz = nz
+    ml.tmix = mix
 end
 
 func _m3d_anadir(m: M3d, x0: Int, y0: Int, x1: Int, y1: Int, x2: Int, y2: Int, lapiz: Int, ml: M3dMalla, tt: Int,
