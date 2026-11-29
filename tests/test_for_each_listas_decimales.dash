@@ -1,0 +1,32 @@
+# Test: for sobre una lista de listas de decimales escrita en el sitio. La variable del bucle es una lista de
+# Float (con --gcc salia una lista de Int y q[0] eran los bits del Float leidos como entero: lo vio el usuario en
+# la cabina de Titan Force). Tambien con un entero suelto entre decimales y con Int y String, que ya iban.
+# expect-out: par 1.5 2.5
+# expect-out: par 0.6 -0.3
+# expect-out: mezcla 1.0 0.5
+# expect-out: suma 4.6
+# expect-out: ent 10 20
+# expect-out: txt a b
+# expect-out: fin
+
+Main
+    k = 0.3
+    for q in [[1.5, 2.5], [k * 2.0, 0.0 - k]]
+        Print "par #{q[0]} #{q[1]}"
+    end
+    for q in [[1, 0.5]]
+        Print "mezcla #{q[0]} #{q[1]}"
+    end
+    s = 0.0
+    for q in [[1.5, 2.5], [k * 2.0, 0.0]]
+        s = s + q[0] + q[1]
+    end
+    Print "suma #{s}"
+    for q in [[10, 20]]
+        Print "ent #{q[0]} #{q[1]}"
+    end
+    for q in [["a", "b"]]
+        Print "txt #{q[0]} #{q[1]}"
+    end
+    Print "fin"
+end
