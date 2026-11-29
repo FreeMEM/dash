@@ -65,6 +65,8 @@
 #define OPENSSL_sk_zero(___st) (_dash_tls_v4 ? LP1NR(0x1b7e, OPENSSL_sk_zero , OPENSSL_STACK *, ___st, a0, , AMISSL_BASE_NAME) : LP1NR(0x24c6, OPENSSL_sk_zero , OPENSSL_STACK *, ___st, a0, , AMISSL_BASE_NAME))
 #undef RAND_seed
 #define RAND_seed(___buf, ___num) (_dash_tls_v4 ? LP2NR(0x1746, RAND_seed , const void *, ___buf, a0, int, ___num, d0, , AMISSL_BASE_NAME) : LP2NR(0x1f86, RAND_seed , const void *, ___buf, a0, int, ___num, d0, , AMISSL_BASE_NAME))
+#undef SSL_CTX_ctrl
+#define SSL_CTX_ctrl(___ctx, ___cmd, ___larg, ___parg) (_dash_tls_v4 ? LP4(0x19e6, long, SSL_CTX_ctrl , SSL_CTX *, ___ctx, a0, int, ___cmd, d0, long, ___larg, d1, void *, ___parg, a1, , AMISSL_BASE_NAME) : LP4(0x22a4, long, SSL_CTX_ctrl , SSL_CTX *, ___ctx, a0, int, ___cmd, d0, long, ___larg, d1, void *, ___parg, a1, , AMISSL_BASE_NAME))
 #undef SSL_CTX_free
 #define SSL_CTX_free(___a) (_dash_tls_v4 ? LP1NR(0x17be, SSL_CTX_free , SSL_CTX *, ___a, a0, , AMISSL_BASE_NAME) : LP1NR(0x2016, SSL_CTX_free , SSL_CTX *, ___a, a0, , AMISSL_BASE_NAME))
 #undef SSL_CTX_new

@@ -393,7 +393,9 @@ Por `bsdsocket.library` (Roadshow, MiamiDx, AmiTCP...):
   `net_peer`, `net_port`).
 - UDP (`net_udp_open`, `net_udp_send`, `net_udp_recv`, `net_udp_from`), también a toda la red local
   (`"255.255.255.255"`).
-- TLS con AmiSSL 5.1 o posterior, o la 6 (`tls_connect`, 68020+); reanuda la sesión con el mismo servidor.
+- TLS con AmiSSL 5.1 o posterior, o la 6 (`tls_connect`, 68020+); reanuda la sesión con el mismo servidor. En un programa con `tls_*`,
+  `net_connect` a los puertos 443 y 8443 arranca AmiSSL antes de conectar (hay servidores que cortan a los 5 s sin
+  saludo, y en un 68020 el arranque tarda varios), y solo se ofrecen claves clásicas (X25519, P-256, P-384).
 - Conexión sin esperar (`net_connect_start`, `tls_connect_start`) y `net_signal()`, que despierta al programa
   cuando llega algo.
 - La red también desde una tarea de `task_start`: solo una tarea la usa a la vez.
