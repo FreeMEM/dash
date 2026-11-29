@@ -50,7 +50,8 @@ def main():
     # (el SDK de MUI, tools/get_mui_sdk.sh: sus cabeceras no van en git)
     sys.path.insert(0, str(REPO))
     from compiler.cflags import mui_sdk
-    inc = [f"-I{HERE}", f"-I{AMISSL}/include", f"-I{os.path.join(mui_sdk(), 'C', 'include')}"]
+    # (runtime/amissl: dash_amissl.h, las funciones de AmiSSL 5 y 6 a la vez; tools/amissl_doble.py)
+    inc = [f"-I{HERE}", f"-I{AMISSL}/include", f"-I{REPO / 'runtime' / 'amissl'}", f"-I{os.path.join(mui_sdk(), 'C', 'include')}"]
     run([GCC, *FLAGS, *inc, "-c", str(src), "-o", str(build / "dashlib.o")])
     run([GCC, *FLAGS, *inc, "-DDASH_MEMCHECK", "-c", str(src), "-o", str(build / "dashlib_mc.o")])
     common = objects(build, FLAGS, "", "-m68000")

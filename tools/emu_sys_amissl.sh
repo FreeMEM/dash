@@ -9,6 +9,8 @@
 #   export DASH_EMU_SYS_SSL=~/.cache/dash-emu/sys31ssl
 #   tools/emu_sys_amissl.sh ~/.cache/dash-emu/sys32ssl ~/.cache/dash-emu/sys32
 #   export DASH_EMU_SYS_32_SSL=~/.cache/dash-emu/sys32ssl      # for --emu-32
+#   DASH_AMISSL_X=x6 tools/emu_sys_amissl.sh ~/.cache/dash-emu/sys31ssl6   # AmiSSL 6 alone (AMISSL_VERSION=6.1
+#                                                                          # tools/get_amissl.sh)
 #
 # The test CA is made once in ~/.cache/dash-amissl/testca (openssl on the PC).
 set -e
@@ -16,7 +18,7 @@ set -e
 out=$1
 base=${2:-$DASH_EMU_SYS}
 dir=${DASH_AMISSL_DIR:-$HOME/.cache/dash-amissl}
-ssl=$dir/x/AmiSSL
+ssl=$dir/${DASH_AMISSL_X:-x}/AmiSSL
 [ -d "$base/Libs" ] || { echo "no Workbench files in '$base' (set DASH_EMU_SYS)" >&2; exit 2; }
 [ -f "$ssl/Libs/AmigaOS3/amisslmaster.library" ] || { echo "no AmiSSL in $ssl (tools/get_amissl.sh)" >&2; exit 2; }
 ca=$dir/testca
