@@ -76,3 +76,23 @@ static int gen_ranged(Node *n)
     }
     return 0;
 }
+
+/* un argumento que es una constante, un literal de texto o una variable en un registro: a su sitio de la pila
+   sin pasar por d0 (move.l #k/dN,4i(sp)); con i < 0, encima de la pila (move.l #k/dN,-(sp)) */
+static int arg_direct(Node *e, int i)
+{
+    Var v;
+    int op = i < 0 ? 0x2F00 : i ? 0x2F40 : 0x2E80;
+    if (e->kind == E_STR) {
+        w(op | 0x3C);                                   /* move.l #texto,... */
+        add_reloc((uint32_t)obj->code.n, HK_DATA, NULL);
+        l(dash_lit(e->x->str, e->x->len));
+    } else if (simple(e, &v) && (v.kind == V_CONST || v.kind == V_REG)) {
+        op_ea(op, &v);                                  /* move.l v,... */
+        keep_alive(e);
+    } else
+        return 0;
+    if (i > 0) w(4 * i);
+    if (i < 0) sp_depth += 4;
+    return 1;
+}

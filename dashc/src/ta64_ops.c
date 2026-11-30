@@ -239,6 +239,11 @@ static struct { uint32_t off; const char *s; int len; } *dash_lits;
 static int n_dash_lits, cap_dash_lits;
 static int lit_init_label = -1;
 static int autoclose, print_flush;
+static void dash_lits_undo(uint32_t data_n)
+{
+    while (n_dash_lits && dash_lits[n_dash_lits - 1].off >= data_n) n_dash_lits--;
+}
+
 static uint32_t dash_lit(const char *s, int len)
 {
     int i;
@@ -866,3 +871,13 @@ static void amiga_store(int off, int size)
 }
 
 static void amiga_addr(int off) { add_imm(0, XA0, off); }
+
+/* un literal a un registro: por x0 (como value) */
+static void load_lit_reg(int reg, const char *str, int len)
+{
+    Var t;
+    load_str_lit(str, len);
+    t.kind = V_REG;
+    t.reg = reg;
+    store_d0(&t);
+}

@@ -1370,6 +1370,8 @@ static void dbl_value(Node *n)
    todos primero y luego cada uno a su hueco: así se calculan de izquierda a derecha. */
 static void float_value(Node *n);
 
+static int arg_direct(Node *e, int i);   /* (t68k_opt.c) */
+
 static void args_to_stack(Node **a, int n, const char *str)
 {
     int i;
@@ -1378,6 +1380,7 @@ static void args_to_stack(Node **a, int n, const char *str)
         else if (str && str[0] == 3) dbl_value(a[0]);
         else if (str && str[0] == 4) fix_value(a[0]);
         else if (str && str[0]) str_value(a[0]);
+        else if (arg_direct(a[0], -1)) return;
         else value(a[0]);
         push_d0();
         return;
@@ -1392,7 +1395,8 @@ static void args_to_stack(Node **a, int n, const char *str)
             /* un número que pasa a texto, aún como número: se pasa después (dashweb D88) */
             tys[i] = gen_expr(a[i]);
             need_value(a[i], tys[i]);
-        } else value(a[i]);
+        } else if (!(str && str[i]) && arg_direct(a[i], i)) continue;
+        else value(a[i]);
         store_d0_arg(i);
     }
     /* Los números que pasan a texto, todos seguidos y tras calcular todas las partes (dashweb D88): DashString_from_int
@@ -1957,10 +1961,15 @@ static int gen_arr_index(Node *n)
 {
     int t = expr_type(n->a);
     Var va;
+    Var vi;
     if (arr_local(n->a, &va)) {
         /* la lista es una variable local: el índice primero y la lista directa a a0, sin pasar por la pila */
         value(n->b);
         keep_alive(n->a);
+        load_a0(&va);
+    } else if (n->a->kind == E_VAR && simple(n->b, &vi) && simple(n->a, &va) && va.kind == V_GLOBAL) {
+        /* una lista global con un índice que no llama a nada (no la puede cambiar): igual, sin la pila */
+        value(n->b);
         load_a0(&va);
     } else {
         value(n->a);
@@ -3277,7 +3286,8 @@ static int gen_inline(Node *n, Func *f, int idx, int branch_to, int when_true)
                              (b->type != TY_FLOAT || expr_type(a) == TY_FLOAT) &&
                              (b->type != TY_DOUBLE || expr_type(a) == TY_DOUBLE) &&
                              (b->type != TY_FIXED || expr_type(a) == TY_FIXED);
-            if (!simple_arg) {
+            int lit_arg = !simple_arg && a->kind == E_STR && IS_STRLIKE(b->type);   /* (a su registro sin d0) */
+            if (!simple_arg && !lit_arg) {
                 if (b->type == TY_FLOAT) float_value(a);
                 else if (b->type == TY_FIXED) fix_value(a);
                 else if (b->type == TY_DOUBLE && expr_type(a) != TY_DOUBLE) dbl_value(a);
@@ -3294,8 +3304,10 @@ static int gen_inline(Node *n, Func *f, int idx, int branch_to, int when_true)
                 b->entry_loops = loops.n;
             }
             if (simple_arg && t.kind == V_REG) load_var(t.reg, &sv);   /* move.l x,dN */
+            else if (lit_arg && t.kind == V_REG) load_lit_reg(t.reg, a->x->str, a->x->len);   /* move.l #texto,dN */
             else {
                 if (simple_arg) load_var(0, &sv);
+                if (lit_arg) value(a);
                 store_d0(&t);
             }
             if ((IS_STRLIKE(b->type) || IS_OBJ(b->type)) && param_set[idx][i]) {
@@ -6665,7 +6677,7 @@ static void undo(Mark *m)
 {
     obj->code.n = m->code_n;
     obj->data.n = m->data_n;
-    while (n_dash_lits && dash_lits[n_dash_lits - 1].off >= m->data_n) n_dash_lits--;   /* (sus datos ya no están) */
+    dash_lits_undo(m->data_n);                         /* (sus datos ya no están) */
     obj->relocs.n = m->relocs_n;
     labels_undo(m->labels_n, m->fixups_n);
     fixups.n = m->fixups_n;
