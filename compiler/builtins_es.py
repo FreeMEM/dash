@@ -120,6 +120,16 @@ DESC_ES = {
     "beam_lines": "Las líneas de una imagen de la pantalla: 313 en PAL, 263 en NTSC",
     "video_pal": "true en un Amiga PAL (50 imágenes por segundo), false en NTSC (60)",
     "vblank_count": "Las imágenes mostradas (VBlanks) desde la primera llamada, que da 0",
+    "scroll_screen_open": "Abre una pantalla width x height (del chipset, sin barra de título) que enseña parte de un "
+                          "bitmap total_width x total_height: scroll_set mueve la ventana por hardware, píxel a píxel",
+    "scroll_set": "Dónde está la ventana de una pantalla de scroll en su bitmap (su esquina de arriba a la izquierda): "
+                  "enseguida, o con screen_double_buffer en el siguiente screen_flip",
+    "scroll_x": "La x de la ventana en el bitmap de la pantalla de scroll",
+    "scroll_y": "La y de la ventana en el bitmap de la pantalla de scroll",
+    "scroll_map": "La pantalla de scroll enseña una capa de un mapa de tiles, pintada con los fotogramas de un BOB: "
+                  "scroll_camera la recorre entera pintando las columnas que entran",
+    "scroll_camera": "Enseña el mapa de scroll_map desde x, y (píxeles del nivel): pinta los tiles que entran y mueve la "
+                     "ventana (scroll_set)",
     "bitmap_create": "Crea un bitmap",
     "bitmap_load": "Carga un bitmap IFF",
     "bitmap_save": "Guarda un bitmap IFF",

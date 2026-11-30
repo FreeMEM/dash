@@ -302,13 +302,15 @@ if there is no public screen.
 Prepara dos imágenes para la pantalla propia: desde ahora los `gfx_*` dibujan en la escondida y `screen_flip` la
 enseña. Así se ve cada fotograma entero, sin parpadeo. Se dibuja sobre la pantalla, no en ventanas: es para juegos
 y demos a pantalla completa. Devuelve `false` sin pantalla propia, con una pública (`screen_clone_wb`) o antes de
-AmigaOS 3.0. Llamarlo otra vez no hace nada.
+AmigaOS 3.0. Llamarlo otra vez no hace nada. En una pantalla de `scroll_screen_open`, el segundo bitmap es como el
+primero y empieza con lo que tenía.
 """,
         "en": """\
 Sets up two pictures for the program's own screen: from now on the `gfx_*` functions draw on the hidden one and
 `screen_flip` shows it. Each frame is seen whole, without flicker. Drawing goes on the screen, not in windows: it is
 for full-screen games and demos. Returns `false` without a screen of its own, with a public one (`screen_clone_wb`)
-or before AmigaOS 3.0. Calling it again does nothing.
+or before AmigaOS 3.0. Calling it again does nothing. On a `scroll_screen_open` screen, the second bitmap is like the
+first and starts with what it had.
 """,
         "see": ["screen_flip", "screen_open_custom"],
     },
@@ -316,12 +318,14 @@ or before AmigaOS 3.0. Calling it again does nothing.
         "es": """\
 Enseña lo dibujado en la imagen escondida y pasa a dibujar en la otra. Espera a la pantalla, un fotograma como
 mucho, así que marca el ritmo del bucle: 50 vueltas por segundo en PAL. La imagen nueva tiene lo de hace dos
-fotogramas: hay que borrar o repintar lo que se mueve. Devuelve `false` si ahora no pudo cambiarla.
+fotogramas: hay que borrar o repintar lo que se mueve. Devuelve `false` si ahora no pudo cambiarla. En una pantalla
+de `scroll_screen_open` pone a la vez la ventana de `scroll_set`.
 """,
         "en": """\
 Shows what was drawn on the hidden picture and moves on to drawing on the other one. It waits for the display, one
 frame at most, so it sets the pace of the loop: 50 turns a second on PAL. The new picture holds what was there two
-frames ago: what moves has to be cleared or repainted. Returns `false` if it could not swap now.
+frames ago: what moves has to be cleared or repainted. Returns `false` if it could not swap now. On a
+`scroll_screen_open` screen it also sets the window of `scroll_set`.
 """,
         "see": ["screen_double_buffer"],
     },

@@ -972,6 +972,58 @@ GRAPHICS_ADVANCED = {
         needs_gfx=True,
         description="Frames shown (VBlanks) since the first call, which returns 0"
     ),
+    "scroll_screen_open": BuiltinFunc(
+        name="scroll_screen_open",
+        params=["width", "height", "total_width", "total_height", "depth"],
+        return_type="BOOL",
+        c_template="_dash_scroll_screen_open(${width}, ${height}, ${total_width}, ${total_height}, ${depth})",
+        needs_gfx=True,
+        description="Open a screen width x height (chipset, no title bar) showing part of a bitmap total_width x "
+                    "total_height: scroll_set moves the window over it by hardware, pixel by pixel"
+    ),
+    "scroll_set": BuiltinFunc(
+        name="scroll_set",
+        params=["x", "y"],
+        return_type="void",
+        c_template="_dash_scroll_set(${x}, ${y})",
+        needs_gfx=True,
+        description="Where the visible window of a scroll screen is in its bitmap (its top left corner): at once, "
+                    "or with screen_double_buffer in the next screen_flip"
+    ),
+    "scroll_x": BuiltinFunc(
+        name="scroll_x",
+        params=[],
+        return_type="LONG",
+        c_template="_dash_scroll_get(0)",
+        needs_gfx=True,
+        description="The x of the visible window in the scroll screen's bitmap"
+    ),
+    "scroll_y": BuiltinFunc(
+        name="scroll_y",
+        params=[],
+        return_type="LONG",
+        c_template="_dash_scroll_get(1)",
+        needs_gfx=True,
+        description="The y of the visible window in the scroll screen's bitmap"
+    ),
+    "scroll_map": BuiltinFunc(
+        name="scroll_map",
+        params=["map", "layer", "bob"],
+        return_type="BOOL",
+        c_template="_dash_scroll_map(${map}, ${layer}, ${bob})",
+        needs_gfx=True,
+        description="The scroll screen shows a layer of a tile map, painted with the frames of a BOB: scroll_camera "
+                    "moves over it as far as it goes, painting the columns that come in"
+    ),
+    "scroll_camera": BuiltinFunc(
+        name="scroll_camera",
+        params=["x", "y"],
+        return_type="void",
+        c_template="_dash_scroll_camera(${x}, ${y})",
+        needs_gfx=True,
+        description="Shows the map of scroll_map from x, y (pixels of the level): paints the tiles that come in and "
+                    "moves the window (scroll_set)"
+    ),
 
     # Bitmap Operations
     "bitmap_create": BuiltinFunc(

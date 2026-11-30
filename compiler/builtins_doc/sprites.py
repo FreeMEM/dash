@@ -26,6 +26,11 @@ bitmap con su máscara, y se puede dibujar en él con `bitmap_draw_to`.
 **Mapas de tiles** (`tilemap_*`): un nivel hecho de celdas, con capas y objetos, como el que guarda el editor de
 mapas de Forja o de la extensión. Se pinta con los fotogramas de un BOB.
 
+**Scroll de hardware** (`scroll_*`): una pantalla que enseña parte de un bitmap más ancho y la mueve píxel a píxel
+sin copiar nada (`scroll_screen_open`, `scroll_set`). Con un mapa de tiles, `scroll_map` y `scroll_camera` pintan
+solo las columnas que entran, y el nivel puede ser todo lo largo que se quiera: un juego de scroll lateral a 50
+imágenes por segundo en un A500. Ejemplo: `examples/scroll_moto.dash`.
+
 **El copper** (`copper_*`): una lista de instrucciones que cambian registros del chip de vídeo en una línea concreta
 de la pantalla, para degradados de fondo y otros efectos. `copper_set` cambia una instrucción de la lista ya
 instalada. Para demos: `beam_line` (la línea que dibuja el haz), `beam_lines` y `vblank_count` (las imágenes
@@ -59,6 +64,11 @@ on it with `bitmap_draw_to`.
 **Tile maps** (`tilemap_*`): a level made of cells, with layers and objects, like the one saved by the map editor
 in Forja or the extension. It is painted with the frames of a BOB.
 
+**Hardware scrolling** (`scroll_*`): a screen that shows part of a wider bitmap and moves it pixel by pixel,
+copying nothing (`scroll_screen_open`, `scroll_set`). With a tile map, `scroll_map` and `scroll_camera` paint only
+the columns that come in, and the level can be as long as you like: a side-scrolling game at 50 frames a second on
+an A500. Example: `examples/scroll_moto.dash`.
+
 **The copper** (`copper_*`): a list of instructions that change video chip registers at a given line of the
 screen, for background gradients and other effects. `copper_set` changes an instruction of the list already
 installed. For demos: `beam_line` (the line the beam draws), `beam_lines` and `vblank_count` (the frames shown).
@@ -69,7 +79,7 @@ go.
 Pictures come from IFF ILBM files, the ones Deluxe Paint, PPaint and Forja's sprite editor save.
 """,
         "example": ["tests/test_doc_sprites.dash", "tests/test_doc_tiles.dash", "tests/test_doc_bitmaps.dash"],
-        "function_examples": ["tests/test_doc_sprite.dash", "tests/test_doc_bob.dash"],
+        "function_examples": ["tests/test_doc_sprite.dash", "tests/test_doc_bob.dash", "tests/test_doc_scroll.dash"],
     },
 }
 
@@ -321,15 +331,22 @@ Changes where it will go; it shows on the next `bob_draw`.
 """, ["bob_draw"]),
     "bob_draw": _f(_BOB_ES + """\
 Lo pinta en su posición y fotograma, guardando antes lo que tapa. Si ya estaba pintado, primero lo quita del sitio
-de antes: para moverlo basta `bob_pos` y `bob_draw`. Con varios BOBs que se tocan, se quitan en orden inverso al
-que se pintaron.
+de antes: para moverlo basta `bob_pos` y `bob_draw`. Con varios BOBs que se tocan (a menos de 16 píxeles), se quitan
+en orden inverso al que se pintaron. Con `screen_double_buffer`, cada búfer guarda lo suyo: en cada imagen,
+`bob_erase` y `bob_draw` en el búfer escondido. Se recorta a los bordes del bitmap.
 """, _BOB_EN + """\
 Paints it at its position and frame, saving first what it covers. If it was already painted, it removes it from
-the old place first: to move it, `bob_pos` and `bob_draw` are enough. With several overlapping BOBs, remove them in
-the reverse order they were painted.
+the old place first: to move it, `bob_pos` and `bob_draw` are enough. With several BOBs that touch (closer than 16
+pixels), remove them in the reverse order they were painted. With `screen_double_buffer`, each buffer keeps its own:
+every frame, `bob_erase` and `bob_draw` on the hidden buffer. It is cut to the bitmap's edges.
 """, ["bob_erase", "bob_paste", "bob_pos"]),
-    "bob_erase": _f(_BOB_ES + "\nLo quita devolviendo lo que tapaba.\n",
-                    _BOB_EN + "\nRemoves it, putting back what it covered.\n", ["bob_draw"]),
+    "bob_erase": _f(_BOB_ES + """\
+Lo quita devolviendo lo que tapaba donde dibujan ahora los `gfx_*`. Con `screen_double_buffer`, en el búfer
+escondido: el que se ve guarda su BOB hasta que le toca otra vez.
+""", _BOB_EN + """\
+Removes it, putting back what it covered where the `gfx_*` functions draw now. With `screen_double_buffer`, on the
+hidden buffer: the one shown keeps its BOB until its turn comes again.
+""", ["bob_draw"]),
     "bob_frame": _f(_BOB_ES + """\
 - `frame`: el fotograma, desde 0; da la vuelta (con 4 fotogramas, el 5 es el 1).
 
@@ -359,13 +376,20 @@ Says the picture is a strip of frames that wide, when they are not square.
 - `x`, `y`: dónde.
 
 Pinta ese fotograma en `x`, `y` con su color 0 transparente, sin guardar lo que tapa ni moverlo de donde esté.
-Para juegos que repintan la pantalla entera en cada fotograma, y para dibujar el mismo BOB en muchos sitios.
+Para juegos que repintan la pantalla entera en cada fotograma, y para dibujar el mismo BOB en muchos sitios. Se
+recorta a los bordes del bitmap, así que un BOB puede entrar por un lado. En una pantalla (sin ventana) Dash programa
+el blitter él mismo: una pasada por plano con la máscara, o una sola para todos en una pantalla de
+`scroll_screen_open`. Un BOB de 16 x 16 de 5 planos tarda 0,34 ms en un A1200 y 0,9 en un A500 (con el blitter del
+sistema eran 1,6 y 3,4).
 """, _BOB_EN + """\
 - `frame`: the frame.
 - `x`, `y`: where.
 
 Paints that frame at `x`, `y` with its colour 0 transparent, without saving what it covers or moving it from where
-it is. For games that repaint the whole screen every frame, and to draw the same BOB in many places.
+it is. For games that repaint the whole screen every frame, and to draw the same BOB in many places. It is cut to
+the bitmap's edges, so a BOB can come in from a side. On a screen (no window) Dash programs the blitter itself: one
+pass a plane with the mask, or a single one for all of them on a `scroll_screen_open` screen. A 16 x 16 BOB of 5
+planes takes 0.34 ms on an A1200 and 0.9 on an A500 (with the system's blitter it was 1.6 and 3.4).
 """, ["bob_draw", "screen_double_buffer"]),
     "bob_free": _f(_BOB_ES + "\nLo quita de la pantalla si estaba pintado y libera su memoria.\n",
                    _BOB_EN + "\nRemoves it from the screen if it was painted and frees its memory.\n", ["bob_erase"]),

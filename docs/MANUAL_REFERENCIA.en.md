@@ -57,7 +57,7 @@ Dash is a high-level programming language designed for writing applications and 
 - Clear, modern syntax inspired by Ruby and Python
 - Native integration with AmigaOS (Intuition, Graphics, DOS, Exec, Commodities, Locale...)
 - Simplified window and graphics system
-- 1082 built-in functions (each one explained in [BUILTINS.en.md](BUILTINS.en.md)) for graphics, audio, files, networking (TCP, UDP,
+- 1122 built-in functions (each one explained in [BUILTINS.en.md](BUILTINS.en.md)) for graphics, audio, files, networking (TCP, UDP,
   TLS), GUI (GadTools, ReAction, MUI), commodities, catalogs, date and time, disks and WiFi, and more
 - Structs with methods (lightweight object-oriented programming)
 - Automatic memory management with Reference Counting
@@ -1843,7 +1843,41 @@ bob_frame(0, 2)                     # a strip of squares (48x16 = 3 frames of 16
 bob_free(0)                         # removes it from the screen and frees it
 ```
 
-With several bobs that overlap: erase them in the reverse order to the one they were drawn in.
+With several bobs that overlap: erase them in the reverse order to the one they were drawn in. `bob_draw` and
+`bob_paste` are cut to the bitmap's edges (a bob can come in from a side) and, on a screen with no window, Dash
+programs the blitter itself: one pass a plane with the mask (0.34 ms for a 16 x 16 bob on an A1200, 0.9 on an A500).
+With `screen_double_buffer`, each buffer keeps what the bob covers: every frame, `bob_erase` and `bob_draw` on the
+hidden one.
+
+### Hardware scrolling
+
+A screen that shows part of a wider bitmap and moves it pixel by pixel copying nothing, like side-scrolling games.
+It runs on an A500 at 50 frames a second. The whole example: `examples/scroll_moto.dash`.
+
+```
+scroll_screen_open(320, 256, 672, 256, 4)   # 320 x 256 shows of a 672 x 256 bitmap, 4 planes
+screen_double_buffer()
+scroll_set(100, 0)                          # the corner of what shows, inside the bitmap
+x = scroll_x()
+
+# with a tile map: a level as long as you like
+scroll_map(0, 0, 1)                         # map 0, layer 0, tiles in the frames of bob 1
+while camera < end_x
+    bob_erase(2)
+    scroll_camera(camera, 0)                # paints the columns that come in and moves the window
+    bob_pos(2, scroll_x() + 80, y)          # a bob at x 80 of what shows
+    bob_draw(2)
+    screen_flip()                           # shows the drawn buffer with its window
+    camera = camera + 2
+end
+```
+
+The bitmap keeps a strip of the level that goes round: each column of the map is painted in its place and, if it
+fits, again one turn further on, so the window always sees the level whole. That is why the total width must be at
+least twice the visible one plus a tile. Moving 2 pixels a frame paints a column every 8 frames. Hardware sprites do
+not move with the scroll (for a score panel or anything fixed). What shows is moved by writing the plane pointers
+and `BPLCON1` in the copper list during the vertical blank; `ScrollVPort` took 5 ms on an A500 and was late for the
+frame.
 
 ### Copper
 

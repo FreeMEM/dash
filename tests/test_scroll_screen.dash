@@ -1,0 +1,88 @@
+# Test: scroll screens (scroll_screen_open, lo pidió el usuario para Fragua): scroll_set keeps the window inside the
+# bitmap, and the copper list that graphics builds (what the chipset runs) starts the picture there: the plane
+# pointers give the word and BPLCON1 the pixel. With screen_double_buffer, screen_flip shows the drawn buffer with
+# its offset. scroll_map and scroll_camera paint the level as it comes in (tests/lib/scroll_comun.dash). The same
+# by ./dash: test_scroll_screen_directo.dash (without the copper list, which needs C).
+#
+# expect-c: static BOOL _dash_scroll_screen_open(LONG width, LONG height, LONG tw, LONG th, LONG depth)
+# expect-out: abierta: true 320 x 200
+# expect-out: scroll_set(0, 0): 0 0
+# expect-out: cobre: 0 0 0
+# expect-out: scroll_set(1, 5): 1 5
+# expect-out: cobre: 0 1 5
+# expect-out: scroll_set(17, 16): 17 16
+# expect-out: cobre: 0 17 16
+# expect-out: scroll_set(352, 3): 352 3
+# expect-out: cobre: 0 352 3
+# expect-out: scroll_set(400, 40): 352 16
+# expect-out: cobre: 0 352 16
+# expect-out: scroll_set(-5, -1): 0 0
+# expect-out: cobre: 0 0 0
+# expect-out: mapa: ............ cambio 0 0
+# expect-out: doble: true
+# expect-out: cobre: 1 33 2
+# expect-out: cobre: 0 50 0
+# expect-out: mapa doble: ............ cambio 0 0
+# expect-out: fin
+
+import "lib/scroll_comun.dash"
+
+@header "#include <graphics/gfxbase.h>"
+@header "#include <graphics/copper.h>"
+
+# Where the picture starts according to the copper list of the display: which of the screen's two bitmaps,
+# x and y (b * 1000000 + y * 1000 + x). The last BPL1PTH/L, BPLCON1 and DDFSTRT of the list; a fetch one word early
+# (DDFSTRT before 0x38, the usual one of a low resolution screen 320 wide) shows from 16 - delay pixels after the
+# pointer (Dash moves the window by writing the pointers and BPLCON1 in that list: ScrollVPort was too slow)
+@native func cobre() -> Int
+"""
+    struct cprlist *cl = GfxBase->ActiView ? GfxBase->ActiView->LOFCprList : NULL;
+    UWORD *p;
+    LONG i, b, off, x, y, delay = 0, ddf = 0x38;
+    ULONG pt = 0;
+    if (!cl) return -1;
+    p = cl->start;
+    for (i = 0; i < cl->MaxCount; i++, p += 2) {
+        if (p[0] == 0xFFFF && p[1] == 0xFFFE) break;
+        if (p[0] == 0x0E0) pt = (pt & 0xFFFF) | ((ULONG)p[1] << 16);
+        if (p[0] == 0x0E2) pt = (pt & 0xFFFF0000UL) | p[1];
+        if (p[0] == 0x102) delay = p[1] & 15;
+        if (p[0] == 0x092) ddf = p[1];
+    }
+    for (b = 0; b < 2; b++) {
+        struct BitMap *bm = _dash_scr_bm[b];
+        if (!bm || pt + 2 < (ULONG)bm->Planes[0] || pt >= (ULONG)bm->Planes[0] + (ULONG)bm->BytesPerRow * bm->Rows) continue;
+        off = pt + 2 - (ULONG)bm->Planes[0];
+        y = off / bm->BytesPerRow;
+        x = (off % bm->BytesPerRow) * 8 - 16 + (ddf < 0x38 ? 16 - delay : 0);
+        return b * 1000000 + y * 1000 + x;
+    }
+    return -2;
+"""
+end
+
+func cobre_txt() -> String
+    c = cobre()
+    return "#{c / 1000000} #{c % 1000} #{(c / 1000) % 1000}"
+end
+
+Main
+    ok = scroll_screen_open(320, 200, 672, 216, 4)
+    Print "abierta: #{ok} #{screen_width()} x #{screen_height()}"
+    for p in [[0, 0], [1, 5], [17, 16], [352, 3], [400, 40], [-5, -1]]
+        scroll_set(p[0], p[1])
+        Print "scroll_set(#{p[0]}, #{p[1]}): #{scroll_x()} #{scroll_y()}"
+        Print "cobre: #{cobre_txt()}"
+    end
+    Print "mapa: #{scroll_comun_mapa(false)}"
+    Print "doble: #{screen_double_buffer()}"
+    scroll_set(33, 2)
+    screen_flip()
+    Print "cobre: #{cobre_txt()}"
+    scroll_set(50, 0)
+    screen_flip()
+    Print "cobre: #{cobre_txt()}"
+    Print "mapa doble: #{scroll_comun_mapa(true)}"
+    screen_close()
+    Print "fin"
+end
