@@ -8,7 +8,7 @@
 #
 # expect-out: pantalla: bien bien bien bien bien bien mueve
 # expect-out: scroll: bien bien bien bien bien bien mueve
-# expect-out: doble: bien bien
+# expect-out: doble: bien bien otro
 # expect-out: fin
 
 const FW = 12
@@ -113,6 +113,17 @@ func doble() -> String
             r = r + "MAL"
         end
         screen_flip()
+    end
+    # drawn in one buffer and shown, bob_erase in the other does not touch it
+    bob_pos(0, 150, 50)
+    bob_draw(0)
+    screen_flip()
+    bob_erase(0)
+    screen_flip()
+    if gfx_pixel_read(151, 51) == 5
+        r = r + " otro"
+    else
+        r = r + " MALotro"
     end
     bob_free(0)
     return r

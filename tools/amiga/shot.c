@@ -77,11 +77,12 @@ static int save(struct Screen *s, const char *name) {
     struct RasInfo *ri = s->ViewPort.RasInfo;
     /* a planar screen: what shows, the ViewPort's bitmap from its offsets (a scroll screen of Dash, with a bitmap
        bigger than the screen; a double-buffered one shows the bitmap it changed to) */
-    if (planar && ri && ri->BitMap && (GetBitMapAttr(ri->BitMap, BMA_FLAGS) & BMF_STANDARD)) {
+    BOOL use_ri = planar && ri && ri->BitMap && (GetBitMapAttr(ri->BitMap, BMA_FLAGS) & BMF_STANDARD);
+    UBYTE *raw = NULL;
+    LONG rbytes = 0;
+    if (use_ri) {
         bm = ri->BitMap;
         depth = bm->Depth;
-        x0 = ri->RxOffset;
-        y0 = ri->RyOffset;
     }
     BOOL truecolor = !planar && GetBitMapAttr(bm, BMA_DEPTH) > 8 && P96Base;
     UBYTE *image, *row[8];
@@ -97,13 +98,34 @@ static int save(struct Screen *s, const char *name) {
     if (!image) return 0;
     memcpy(image, head, head_len);
     for (x = 0; x < 8; x++) row[x] = image + head_len + w * h * 3 + x * bm->BytesPerRow;
+    if (planar) {
+        /* the rows that show, all at once with no task switching: a double-buffered program changes buffer (and
+           draws on the other) 50 times a second, and a picture read while it does came out torn */
+        LONG d8 = depth > 8 ? 8 : depth, plane;
+        Forbid();
+        if (use_ri) {
+            bm = ri->BitMap;
+            x0 = ri->RxOffset;
+            y0 = ri->RyOffset;
+        }
+        rbytes = (x0 + w + 7) >> 3;
+        raw = AllocVec(h * d8 * rbytes, MEMF_ANY);
+        if (raw)
+            for (y = 0; y < h; y++)
+                for (plane = 0; plane < d8; plane++)
+                    CopyMem(bm->Planes[plane] + (y + y0) * bm->BytesPerRow, raw + (y * d8 + plane) * rbytes, rbytes);
+        Permit();
+        if (!raw) {
+            FreeVec(image);
+            return 0;
+        }
+    }
     {
         UBYTE *p = image + head_len;
         for (y = 0; y < h; y++) {
             if (planar) {
                 LONG plane;
-                for (plane = 0; plane < depth; plane++)
-                    CopyMem(bm->Planes[plane] + (y + y0) * bm->BytesPerRow, row[plane], (x0 + w + 7) >> 3);
+                for (plane = 0; plane < depth; plane++) row[plane] = raw + (y * depth + plane) * rbytes;
             }
             for (x = 0; x < w; x++) {
                 ULONG c = 0;
@@ -129,6 +151,7 @@ static int save(struct Screen *s, const char *name) {
             }
         }
     }
+    if (raw) FreeVec(raw);
     if ((f = Open((STRPTR)name, MODE_NEWFILE))) {
         ok = Write(f, image, head_len + w * h * 3) == head_len + w * h * 3;
         Close(f);
