@@ -20622,6 +20622,43 @@ static BOOL _dash_scroll_late(void) {
     return line >= top;
 }
 
+/* A scroll screen hides the mouse pointer (a game's screen): Intuition shows the pointer of the active window, so a
+   window of its own, borderless and behind everything (backdrop), active, with an empty pointer. It also takes the
+   clicks, that would go to the window of another screen. Closed before the screen */
+#include <graphics/layers.h>
+#ifndef LAYERS_NOBACKFILL
+#define LAYERS_BACKFILL ((struct Hook *)0)
+#define LAYERS_NOBACKFILL ((struct Hook *)1)
+#endif
+static struct Window *_dash_scr_win = NULL;
+static UWORD *_dash_scr_blank = NULL;            /* the empty pointer: 2 control words, 1 row, 2 end words (chip) */
+
+static void _dash_scroll_win_close(void) {
+    if (_dash_scr_win) {
+        ClearPointer(_dash_scr_win);
+        CloseWindow(_dash_scr_win);
+        _dash_scr_win = NULL;
+    }
+    if (_dash_scr_blank) {
+        FreeMem(_dash_scr_blank, 12);
+        _dash_scr_blank = NULL;
+    }
+}
+
+static void _dash_scroll_win_open(void) {
+    if (!(_dash_scr_blank = (UWORD *)AllocMem(12, MEMF_CHIP | MEMF_CLEAR))) return;
+    _dash_scr_win = OpenWindowTags(NULL,
+        WA_CustomScreen, (ULONG)_dash_screen,
+        WA_Left, 0, WA_Top, 0, WA_Width, _dash_screen->Width, WA_Height, _dash_screen->Height,
+        WA_Flags, WFLG_BACKDROP | WFLG_BORDERLESS | WFLG_ACTIVATE | WFLG_RMBTRAP | WFLG_NOCAREREFRESH |
+                  WFLG_SIMPLE_REFRESH,
+        WA_IDCMP, 0,
+        WA_BackFill, (ULONG)LAYERS_NOBACKFILL,   /* (its layer never clears what is drawn on the screen) */
+        TAG_DONE);
+    if (_dash_scr_win) SetPointer(_dash_scr_win, _dash_scr_blank, 1, 16, 0, 0);
+    else _dash_scroll_win_close();
+}
+
 /* The screen closed: its bitmap (SA_BitMap: it outlives the screen) goes */
 static void _dash_scroll_closed(void) {
     WaitBlit();
@@ -20806,6 +20843,7 @@ static void _dash_close_screen(void) {
         _dash_dbuf_free();
         if (_dash_screen_closing) _dash_screen_closing(_dash_screen);
         if (_dash_rp == &_dash_screen->RastPort) _dash_rp = NULL;
+        _dash_scroll_win_close();
         CloseScreen(_dash_screen);
         _dash_screen = NULL;
         _dash_own_screen = FALSE;
@@ -20861,6 +20899,7 @@ static BOOL _dash_scroll_screen_open(LONG width, LONG height, LONG tw, LONG th, 
     _dash_scr_x = _dash_scr_y = 0;
     _dash_scop.mode = -1;
     if (!_dash_win) _dash_rp = &_dash_screen->RastPort;
+    _dash_scroll_win_open();
     return TRUE;
 }
 
@@ -27715,6 +27754,9 @@ static BOOL _dash_rtg_open_screen(LONG width, LONG height, LONG depth, STRPTR ti
         if (_dash_screen_closing) _dash_screen_closing(_dash_screen);
 #endif
         if (_dash_rp == &_dash_screen->RastPort) _dash_rp = NULL;
+#ifdef _DASH_HAS_SCROLL
+        _dash_scroll_win_close();
+#endif
         CloseScreen(_dash_screen);
 #ifdef _DASH_HAS_SCROLL
         _dash_scroll_closed();

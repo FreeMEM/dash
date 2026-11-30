@@ -15,8 +15,8 @@ const ALTO = 256
 const TOTAL = 672          # lo que se ve + 22 tiles: lo menos es 320 + 2 * 16
 const TILE = 16
 const COLUMNAS = 400       # el nivel: 400 tiles de ancho (6400 píxeles)
-const FILAS = 13           # la cueva; debajo, el marcador
-const MARCADOR = 208       # la línea donde empieza el marcador
+const FILAS = 14           # la cueva; debajo, el marcador
+const MARCADOR = 224       # la línea donde empieza el marcador (32 líneas)
 
 # los tiles: los fotogramas del BOB 1 (en el mapa, 0 es vacío y 1 el primer fotograma)
 const LLENO = 1
@@ -138,23 +138,23 @@ end
 func suelo(c) -> Int
     t = c % 48
     if t < 10
-        return 11
+        return 12
     elif t < 14
-        return 11 - (t - 9)        # sube 4
+        return 12 - (t - 9)        # sube 4
     elif t < 26
-        return 7
+        return 8
     elif t < 30
-        return 7 + (t - 25)        # baja 4
+        return 8 + (t - 25)        # baja 4
     elif t < 36
-        return 11
+        return 12
     elif t < 38
-        return 11 - (t - 35)       # sube 2
+        return 12 - (t - 35)       # sube 2
     elif t < 44
-        return 9
+        return 10
     elif t < 46
-        return 9 + (t - 43)        # baja 2
+        return 10 + (t - 43)       # baja 2
     end
-    return 11
+    return 12
 end
 
 func techo(c) -> Int
@@ -250,7 +250,7 @@ func luna()
     sprite_show(0)
 end
 
-# el marcador: un bitmap de 320 x 48 con barras lisas, copiado en cada imagen debajo de la ventana
+# el marcador: un bitmap de 320 x 32 con barras lisas, copiado en cada imagen debajo de la ventana
 func barra(y, color, valor, maximo)
     gfx_pen(0)
     gfx_rect(56, y, 215, y + 8)
@@ -260,8 +260,8 @@ end
 
 func marcador(vel, avance, fin)
     bitmap_draw_to(3)
-    barra(9, ROJO + 1, vel, 8)
-    barra(23, CIAN + 1, avance / 16, fin / 16)
+    barra(6, ROJO + 1, vel, 8)
+    barra(18, CIAN + 1, avance / 16, fin / 16)
     bitmap_draw_screen()
 end
 
@@ -269,12 +269,12 @@ func marcador_crea()
     bitmap_create(3, ANCHO, ALTO - MARCADOR, 4)
     bitmap_draw_to(3)
     gfx_pen(BLANCO)
-    gfx_text_at(8, 16, "VEL")
-    gfx_text_at(8, 30, "META")
+    gfx_text_at(8, 13, "VEL")
+    gfx_text_at(8, 25, "META")
     gfx_pen(AMARILLO + 1)
-    gfx_text_at(236, 16, "NEON")
+    gfx_text_at(236, 13, "NEON")
     gfx_pen(VERDE)
-    gfx_text_at(236, 30, "CUEVA")
+    gfx_text_at(236, 25, "CUEVA")
     gfx_pen(GRIS)
     gfx_line(0, 1, ANCHO - 1, 1)
     bitmap_draw_screen()
