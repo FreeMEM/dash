@@ -1,0 +1,26 @@
+# Test: scroll screens by ./dash straight to hunk (the same as test_scroll_screen.dash, without the copper list):
+# the window kept inside the bitmap, and scroll_map and scroll_camera painting the level as it comes in, also
+# double-buffered (tests/lib/scroll_comun.dash).
+# dash-direct:
+# expect-out: abierta: true 320 x 200
+# expect-out: scroll_set(0, 0): 0 0
+# expect-out: scroll_set(1, 5): 1 5
+# expect-out: scroll_set(17, 16): 17 16
+# expect-out: scroll_set(352, 3): 352 3
+# expect-out: scroll_set(400, 40): 352 16
+# expect-out: scroll_set(-5, -1): 0 0
+# expect-out: mapa: ............ cambio 0 0
+# expect-out: doble: true
+# expect-out: mapa doble: ............ cambio 0 0
+# expect-out: fin
+
+import "lib/scroll_comun.dash"
+
+Main
+    scroll_comun_ventana()
+    Print "mapa: #{scroll_comun_mapa(false)}"
+    Print "doble: #{screen_double_buffer()}"
+    Print "mapa doble: #{scroll_comun_mapa(true)}"
+    screen_close()
+    Print "fin"
+end

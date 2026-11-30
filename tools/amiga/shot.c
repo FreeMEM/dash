@@ -72,8 +72,17 @@ static int save_planes(struct Screen *s, const char *name) {
 
 static int save(struct Screen *s, const char *name) {
     struct BitMap *bm = s->RastPort.BitMap;
-    LONG w = s->Width, h = s->Height, x, y, n, head_len, ok = 0, depth = bm->Depth;
+    LONG w = s->Width, h = s->Height, x, y, n, head_len, ok = 0, depth = bm->Depth, x0 = 0, y0 = 0;
     BOOL planar = (GetBitMapAttr(bm, BMA_FLAGS) & BMF_STANDARD) != 0;
+    struct RasInfo *ri = s->ViewPort.RasInfo;
+    /* a planar screen: what shows, the ViewPort's bitmap from its offsets (a scroll screen of Dash, with a bitmap
+       bigger than the screen; a double-buffered one shows the bitmap it changed to) */
+    if (planar && ri && ri->BitMap && (GetBitMapAttr(ri->BitMap, BMA_FLAGS) & BMF_STANDARD)) {
+        bm = ri->BitMap;
+        depth = bm->Depth;
+        x0 = ri->RxOffset;
+        y0 = ri->RyOffset;
+    }
     BOOL truecolor = !planar && GetBitMapAttr(bm, BMA_DEPTH) > 8 && P96Base;
     UBYTE *image, *row[8];
     ULONG pal[256 * 3];
@@ -94,7 +103,7 @@ static int save(struct Screen *s, const char *name) {
             if (planar) {
                 LONG plane;
                 for (plane = 0; plane < depth; plane++)
-                    CopyMem(bm->Planes[plane] + y * bm->BytesPerRow, row[plane], bm->BytesPerRow);
+                    CopyMem(bm->Planes[plane] + (y + y0) * bm->BytesPerRow, row[plane], (x0 + w + 7) >> 3);
             }
             for (x = 0; x < w; x++) {
                 ULONG c = 0;
@@ -106,8 +115,8 @@ static int save(struct Screen *s, const char *name) {
                     continue;
                 }
                 if (planar) {
-                    LONG plane, offset = x >> 3;
-                    UBYTE mask = 0x80 >> (x & 7);
+                    LONG plane, offset = (x + x0) >> 3;
+                    UBYTE mask = 0x80 >> ((x + x0) & 7);
                     for (plane = 0; plane < depth; plane++)
                         if (row[plane][offset] & mask) c |= 1UL << plane;
                 } else {

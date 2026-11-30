@@ -17709,8 +17709,8 @@ static void _dash_scroll_camera(LONG x, LONG y) {
     if (y > maxy) y = maxy;
     if (x < 0) x = 0;
     if (y < 0) y = 0;
-    b = _dash_dbuf[0] ? _dash_dbuf_back : 0;                 /* the buffer being drawn */
-    bm = _dash_dbuf[0] ? _dash_dbuf[b]->sb_BitMap : _dash_scr_bm[0];
+    b = _dash_scr_db ? _dash_dbuf_back : 0;                 /* the buffer being drawn */
+    bm = _dash_scr_bm[b];
     if (_dash_smap_bm[b] != bm) {                            /* (a buffer it does not know yet) */
         for (c = 0; c < _DASH_SMAP_SLOTS; c++) _dash_smap_col[b][c] = -1;
         _dash_smap_bm[b] = bm;
@@ -20314,6 +20314,7 @@ static struct Screen* _dash_open_screen_custom(LONG width, LONG height, LONG dep
 /* Scroll screens (scroll_screen_open, Fragua): the bitmap is wider (and taller) than what shows; scroll_set moves
    the window over it. Ours, interleaved: one blit draws all the planes of a BOB */
 #define _DASH_HAS_SCROLL 1
+#include <graphics/gfxbase.h>
 static struct BitMap *_dash_scr_bm[2] = {NULL, NULL};   /* 1: the second buffer (screen_double_buffer) */
 static LONG _dash_scr_w = 0, _dash_scr_h = 0, _dash_scr_tw = 0, _dash_scr_th = 0;
 static LONG _dash_scr_x = 0, _dash_scr_y = 0;
@@ -20348,12 +20349,41 @@ static void _dash_il_free(struct BitMap *bm) {
     FreeMem(bm, sizeof(struct BitMap));
 }
 
+static BOOL _dash_scr_db = FALSE;                        /* double-buffered (_dash_scr_bm[1]) */
+
+/* The scroll screen shows bm (one of its two) with the window at the scroll offset: ScrollVPort puts in the copper
+   list the plane pointers (whole words), BPLCON1 (the pixel) and DDFSTRT (a word more of fetch when it is not 0) */
+static void _dash_scroll_show(struct BitMap *bm) {
+    struct ViewPort *vp = &_dash_screen->ViewPort;
+    vp->RasInfo->BitMap = bm;
+    vp->RasInfo->RxOffset = _dash_scr_x;
+    vp->RasInfo->RyOffset = _dash_scr_y;
+    ScrollVPort(vp);
+}
+
+/* After a WaitTOF and a ScrollVPort: TRUE if the beam is already past the lines where the copper loads the screen's
+   plane pointers (they take effect in the next frame) */
+static BOOL _dash_scroll_late(void) {
+    volatile UWORD *vposr = (volatile UWORD *)0xDFF004, *vhposr = (volatile UWORD *)0xDFF006;
+    struct View *v = GfxBase->ActiView;
+    UWORD hi, lo;
+    LONG line, top;
+    do {
+        hi = *vposr;
+        lo = *vhposr;
+    } while (hi != *vposr);
+    line = ((LONG)(hi & 7) << 8) | (lo >> 8);
+    top = (v ? v->DyOffset : 0x2C) + _dash_screen->ViewPort.DyOffset - 4;
+    return line >= top;
+}
+
 /* The screen closed: its bitmap (SA_BitMap: it outlives the screen) goes */
 static void _dash_scroll_closed(void) {
     WaitBlit();
     _dash_il_free(_dash_scr_bm[1]);
     _dash_il_free(_dash_scr_bm[0]);
     _dash_scr_bm[0] = _dash_scr_bm[1] = NULL;
+    _dash_scr_db = FALSE;
     _dash_scr_x = _dash_scr_y = 0;
     _dash_screen_gen++;
 }
@@ -20380,6 +20410,22 @@ static void _dash_dbuf_wait(struct MsgPort *port, BOOL *ok) {
 /* Back to the screen's own bitmap and frees the other (screen_close, or a new screen) */
 static void _dash_dbuf_free(void) {
     if (!_dash_screen) return;
+    if (_dash_scr_db) {
+        WaitBlit();
+        if (_dash_screen->ViewPort.RasInfo->BitMap != _dash_scr_bm[0]) {
+            WaitTOF();
+            _dash_scroll_show(_dash_scr_bm[0]);
+            WaitTOF();
+        }
+        _dash_scr_db = FALSE;
+        _dash_il_free(_dash_scr_bm[1]);
+        _dash_scr_bm[1] = NULL;
+        _dash_screen_gen++;
+        _dash_dbuf_back = 1;
+        if (_dash_rp == &_dash_dbuf_rp) _dash_rp = _dash_dbuf_old_rp;
+        _dash_dbuf_old_rp = NULL;
+        return;
+    }
     if (_dash_dbuf[0] && _dash_dbuf[1]) {
         _dash_dbuf_wait(_dash_dbuf_safe, &_dash_dbuf_safe_ok);
         _dash_dbuf_wait(_dash_dbuf_disp, &_dash_dbuf_disp_ok);
@@ -20394,10 +20440,7 @@ static void _dash_dbuf_free(void) {
     if (_dash_dbuf[0]) FreeScreenBuffer(_dash_screen, _dash_dbuf[0]);
     if (_dash_dbuf[0] || _dash_dbuf[1]) _dash_screen_gen++;
     _dash_dbuf[0] = _dash_dbuf[1] = NULL;
-    if (_dash_scr_bm[1]) {
-        _dash_il_free(_dash_scr_bm[1]);
-        _dash_scr_bm[1] = NULL;
-    }
+
     if (_dash_dbuf_safe) { DeleteMsgPort(_dash_dbuf_safe); _dash_dbuf_safe = NULL; }
     if (_dash_dbuf_disp) { DeleteMsgPort(_dash_dbuf_disp); _dash_dbuf_disp = NULL; }
     _dash_dbuf_safe_ok = _dash_dbuf_disp_ok = TRUE;
@@ -20410,34 +20453,35 @@ static void _dash_dbuf_free(void) {
    public one (other programs' windows draw on it), on AmigaOS before 3.0 or without memory */
 static BOOL _dash_screen_double_buffer(void) {
     LONG i;
-    if (_dash_dbuf[0]) return TRUE;
+    if (_dash_dbuf[0] || _dash_scr_db) return TRUE;
     if (!_dash_screen || !_dash_own_screen || _dash_screen_public) return FALSE;
     if (((struct Library *)IntuitionBase)->lib_Version < 39) return FALSE;
-    _dash_dbuf_safe = CreateMsgPort();
-    _dash_dbuf_disp = CreateMsgPort();
-    if (_dash_dbuf_safe && _dash_dbuf_disp && _dash_scr_bm[0]) {
-        /* a scroll screen: the second bitmap ours too, like the first and with what it has */
+    if (_dash_scr_bm[0]) {
+        /* a scroll screen: the second bitmap ours too, like the first and with what it has. Not Intuition's
+           screen buffers: ChangeScreenBuffer keeps the scroll of the copper list as it was (the window would not
+           move); screen_flip shows it with ScrollVPort, which takes the bitmap and the offsets together */
         struct BitMap *b0 = _dash_scr_bm[0];
-        _dash_scr_bm[1] = _dash_il_alloc(_dash_scr_tw, _dash_scr_th, b0->Depth);
-        if (_dash_scr_bm[1]) {
-            BltBitMap(b0, 0, 0, _dash_scr_bm[1], 0, 0, _dash_scr_tw, _dash_scr_th, 0xC0, 0xFF, NULL);
-            WaitBlit();
+        if (!(_dash_scr_bm[1] = _dash_il_alloc(_dash_scr_tw, _dash_scr_th, b0->Depth))) return FALSE;
+        BltBitMap(b0, 0, 0, _dash_scr_bm[1], 0, 0, _dash_scr_tw, _dash_scr_th, 0xC0, 0xFF, NULL);
+        WaitBlit();
+        _dash_scr_db = TRUE;
+    } else {
+        _dash_dbuf_safe = CreateMsgPort();
+        _dash_dbuf_disp = CreateMsgPort();
+        if (_dash_dbuf_safe && _dash_dbuf_disp) {
             _dash_dbuf[0] = AllocScreenBuffer(_dash_screen, NULL, SB_SCREEN_BITMAP);
-            _dash_dbuf[1] = AllocScreenBuffer(_dash_screen, _dash_scr_bm[1], 0);
+            _dash_dbuf[1] = AllocScreenBuffer(_dash_screen, NULL, SB_COPY_BITMAP);
         }
-    } else if (_dash_dbuf_safe && _dash_dbuf_disp) {
-        _dash_dbuf[0] = AllocScreenBuffer(_dash_screen, NULL, SB_SCREEN_BITMAP);
-        _dash_dbuf[1] = AllocScreenBuffer(_dash_screen, NULL, SB_COPY_BITMAP);
-    }
-    if (!_dash_dbuf[0] || !_dash_dbuf[1]) { _dash_dbuf_free(); return FALSE; }
-    for (i = 0; i < 2; i++) {
-        _dash_dbuf[i]->sb_DBufInfo->dbi_SafeMessage.mn_ReplyPort = _dash_dbuf_safe;
-        _dash_dbuf[i]->sb_DBufInfo->dbi_DispMessage.mn_ReplyPort = _dash_dbuf_disp;
+        if (!_dash_dbuf[0] || !_dash_dbuf[1]) { _dash_dbuf_free(); return FALSE; }
+        for (i = 0; i < 2; i++) {
+            _dash_dbuf[i]->sb_DBufInfo->dbi_SafeMessage.mn_ReplyPort = _dash_dbuf_safe;
+            _dash_dbuf[i]->sb_DBufInfo->dbi_DispMessage.mn_ReplyPort = _dash_dbuf_disp;
+        }
     }
     _dash_dbuf_back = 1;
     _dash_dbuf_rp = _dash_screen->RastPort;   /* its pens, font and modes, on the hidden bitmap */
     _dash_dbuf_rp.Layer = NULL;
-    _dash_dbuf_rp.BitMap = _dash_dbuf[1]->sb_BitMap;
+    _dash_dbuf_rp.BitMap = _dash_scr_db ? _dash_scr_bm[1] : _dash_dbuf[1]->sb_BitMap;
     _dash_dbuf_old_rp = _dash_rp;
     _dash_rp = &_dash_dbuf_rp;
     return TRUE;
@@ -20446,12 +20490,20 @@ static BOOL _dash_screen_double_buffer(void) {
 /* Shows what was drawn and swaps: TRUE if it changed (FALSE without screen_double_buffer, or if Intuition could not
    change it now, as while a menu is open; then it shows on the next flip) */
 static BOOL _dash_screen_flip(void) {
+    if (_dash_scr_db && _dash_screen) {
+        /* a scroll screen: at the start of the next frame, the drawn buffer with the window where scroll_set put
+           it (the copper takes them at the top of the picture, a few lines later). If it got there too late for
+           this frame, one more: the other buffer is not drawn on while it still shows */
+        WaitBlit();
+        WaitTOF();
+        _dash_scroll_show(_dash_scr_bm[_dash_dbuf_back]);
+        if (_dash_scroll_late()) WaitTOF();
+        _dash_dbuf_back ^= 1;
+        _dash_dbuf_rp.BitMap = _dash_scr_bm[_dash_dbuf_back];
+        return TRUE;
+    }
     if (!_dash_dbuf[0] || !_dash_screen) return FALSE;
     _dash_dbuf_wait(_dash_dbuf_disp, &_dash_dbuf_disp_ok);
-    if (_dash_scr_bm[0]) {          /* a scroll screen: where scroll_set put the window, with this buffer */
-        _dash_screen->ViewPort.RasInfo->RxOffset = _dash_scr_x;
-        _dash_screen->ViewPort.RasInfo->RyOffset = _dash_scr_y;
-    }
     if (!ChangeScreenBuffer(_dash_screen, _dash_dbuf[_dash_dbuf_back])) return FALSE;
     _dash_dbuf_safe_ok = _dash_dbuf_disp_ok = FALSE;
     _dash_dbuf_back ^= 1;
@@ -20552,7 +20604,7 @@ static void _dash_scroll_set(LONG x, LONG y) {
     if (y < 0) y = 0;
     _dash_scr_x = x;
     _dash_scr_y = y;
-    if (_dash_dbuf[0]) return;
+    if (_dash_scr_db) return;
     _dash_screen->ViewPort.RasInfo->RxOffset = x;
     _dash_screen->ViewPort.RasInfo->RyOffset = y;
     ScrollVPort(&_dash_screen->ViewPort);
