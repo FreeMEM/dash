@@ -3086,7 +3086,10 @@ static void stbi__jpeg_dequantize(short *data, stbi__uint16 *dequant)
       data[i] *= dequant[i];
 }
 
-static void stbi__jpeg_finish(stbi__jpeg *z)
+// (Dash: a progressive JPEG gets each component's pixels here, after its coefficients, and frees the coefficients
+// as soon as they are used: the peak is the coefficients plus one component, not both whole. A 780x942 one needed
+// about 9 MB and did not fit in an A1200 with 8 MB of fast memory.)
+static int stbi__jpeg_finish(stbi__jpeg *z)
 {
    if (z->progressive) {
       // dequantize and idct the data
@@ -3094,16 +3097,24 @@ static void stbi__jpeg_finish(stbi__jpeg *z)
       for (n=0; n < z->s->img_n; ++n) {
          int w = (z->img_comp[n].x+7) >> 3;
          int h = (z->img_comp[n].y+7) >> 3;
+         z->img_comp[n].raw_data = stbi__malloc_mad2(z->img_comp[n].w2, z->img_comp[n].h2, 15);
+         if (z->img_comp[n].raw_data == NULL)
+            return stbi__err("outofmem", "Out of memory");
+         z->img_comp[n].data = (stbi_uc*) (((size_t) z->img_comp[n].raw_data + 15) & ~15);
          for (j=0; j < h; ++j) {
-            if (STBI__DASH_STOP()) return;
+            if (STBI__DASH_STOP()) return 0;
             for (i=0; i < w; ++i) {
                short *data = z->img_comp[n].coeff + 64 * (i + j * z->img_comp[n].coeff_w);
                stbi__jpeg_dequantize(data, z->dequant[z->img_comp[n].tq]);
                z->idct_block_kernel(z->img_comp[n].data+z->img_comp[n].w2*j*8+i*8, z->img_comp[n].w2, data);
             }
          }
+         STBI_FREE(z->img_comp[n].raw_coeff);
+         z->img_comp[n].raw_coeff = 0;
+         z->img_comp[n].coeff = 0;
       }
    }
+   return 1;
 }
 
 static int stbi__process_marker(stbi__jpeg *z, int m)
@@ -3344,12 +3355,15 @@ static int stbi__process_frame_header(stbi__jpeg *z, int scan)
       z->img_comp[i].coeff = 0;
       z->img_comp[i].raw_coeff = 0;
       z->img_comp[i].linebuf = NULL;
-      z->img_comp[i].raw_data = stbi__malloc_mad2(z->img_comp[i].w2, z->img_comp[i].h2, 15);
-      if (z->img_comp[i].raw_data == NULL)
-         return stbi__free_jpeg_components(z, i+1, stbi__err("outofmem", "Out of memory"));
-      // align blocks for idct using mmx/sse
-      z->img_comp[i].data = (stbi_uc*) (((size_t) z->img_comp[i].raw_data + 15) & ~15);
-      if (z->progressive) {
+      z->img_comp[i].raw_data = NULL;
+      z->img_comp[i].data = NULL;
+      if (!z->progressive) {   // (Dash: a progressive one gets them in stbi__jpeg_finish)
+         z->img_comp[i].raw_data = stbi__malloc_mad2(z->img_comp[i].w2, z->img_comp[i].h2, 15);
+         if (z->img_comp[i].raw_data == NULL)
+            return stbi__free_jpeg_components(z, i+1, stbi__err("outofmem", "Out of memory"));
+         // align blocks for idct using mmx/sse
+         z->img_comp[i].data = (stbi_uc*) (((size_t) z->img_comp[i].raw_data + 15) & ~15);
+      } else {
          // w2, h2 are multiples of 8 (see above)
          z->img_comp[i].coeff_w = z->img_comp[i].w2 / 8;
          z->img_comp[i].coeff_h = z->img_comp[i].h2 / 8;
@@ -3452,7 +3466,7 @@ static int stbi__decode_jpeg_image(stbi__jpeg *j)
       }
    }
    if (j->progressive)
-      stbi__jpeg_finish(j);
+      return stbi__jpeg_finish(j);
    return 1;
 }
 
