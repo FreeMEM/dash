@@ -16255,6 +16255,9 @@ static void _dash_bitmap_free(LONG id) {
     _DashBitmap *b = _dash_bitmap_get(id);
     if (!b) return;
     if (_dash_rp == &b->rp) _dash_bitmap_draw_screen();
+#ifdef _DASH_HAS_CLIP
+    _dash_clip_forget(b->bm);
+#endif
     WaitBlit();
     FreeBitMap(b->bm);
     b->bm = NULL;
@@ -20187,6 +20190,235 @@ static void _dash_before_close(struct Window *win) {
     for (i = 0; i < 3; i++) if (_dash_close_hooks[i]) _dash_close_hooks[i](win);
 }
 #endif
+
+/* gfx_* on a RastPort without a layer (a bitmap's after bitmap_draw_to, a screen's own, the hidden buffer of
+   screen_double_buffer): graphics.library does not clip there, and what went out of the bitmap wrote in other memory
+   (Fragua: a line under a 16 x 16 BOB hung the Amiga). A drawing whose box fits in the bitmap goes as before; one
+   that may go out, through a RastPort of ours like _dash_rp but with a layer (layers.library) over the same bitmap,
+   that cuts it at the edges. Two layers are kept (the two buffers of a double-buffered screen). Rectangles are cut
+   here, with no layer */
+#include <proto/layers.h>
+#include <graphics/layers.h>
+#ifndef LAYERS_NOBACKFILL
+#define LAYERS_BACKFILL ((struct Hook *)0)
+#define LAYERS_NOBACKFILL ((struct Hook *)1)
+#endif
+#define _DASH_HAS_CLIP 1
+static struct { struct BitMap *bm; PLANEPTR p0; UWORD bpr, rows; UBYTE depth; LONG w, h; } _dash_clip_sz;
+static struct { struct Layer_Info *li; struct Layer *ly; struct BitMap *bm; LONG w, h; } _dash_clip_ly[2];
+static LONG _dash_clip_last = 0;
+static struct RastPort _dash_clip_rp;
+
+/* What bm measures where it can be drawn (a planar one, its whole rows of one plane; kept while it is the same) */
+static void _dash_clip_size(struct BitMap *bm) {
+    if (bm == _dash_clip_sz.bm && bm->Planes[0] == _dash_clip_sz.p0 && bm->BytesPerRow == _dash_clip_sz.bpr &&
+        bm->Rows == _dash_clip_sz.rows && bm->Depth == _dash_clip_sz.depth) return;
+    if (GetBitMapAttr(bm, BMA_FLAGS) & BMF_STANDARD) {
+        BOOL il = bm->Depth > 1 && bm->Planes[1] > bm->Planes[0] &&
+                  (ULONG)(bm->Planes[1] - bm->Planes[0]) < bm->BytesPerRow;      /* interleaved */
+        _dash_clip_sz.w = (il ? bm->BytesPerRow / bm->Depth : bm->BytesPerRow) * 8;
+        _dash_clip_sz.h = bm->Rows;
+    } else {
+        _dash_clip_sz.w = GetBitMapAttr(bm, BMA_WIDTH);
+        _dash_clip_sz.h = GetBitMapAttr(bm, BMA_HEIGHT);
+    }
+    _dash_clip_sz.bm = bm;
+    _dash_clip_sz.p0 = bm->Planes[0];
+    _dash_clip_sz.bpr = bm->BytesPerRow;
+    _dash_clip_sz.rows = bm->Rows;
+    _dash_clip_sz.depth = bm->Depth;
+}
+
+/* TRUE if a drawing inside x0..x1, y0..y1 can go straight to _dash_rp: it has a layer, or the box is in its bitmap */
+static BOOL _dash_clip_fits(LONG x0, LONG y0, LONG x1, LONG y1) {
+    struct RastPort *rp = _dash_rp;
+    LONG t;
+    if (!rp || rp->Layer || !rp->BitMap) return TRUE;
+    _dash_clip_size(rp->BitMap);
+    if (x0 > x1) { t = x0; x0 = x1; x1 = t; }
+    if (y0 > y1) { t = y0; y0 = y1; y1 = t; }
+    return x0 >= 0 && y0 >= 0 && x1 < _dash_clip_sz.w && y1 < _dash_clip_sz.h;
+}
+
+static void _dash_clip_drop(LONG i) {
+    if (_dash_clip_ly[i].ly) DeleteLayer(0, _dash_clip_ly[i].ly);
+    if (_dash_clip_ly[i].li) DisposeLayerInfo(_dash_clip_ly[i].li);
+    _dash_clip_ly[i].ly = NULL;
+    _dash_clip_ly[i].li = NULL;
+    _dash_clip_ly[i].bm = NULL;
+}
+
+/* A bitmap goes (NULL: all of them, a screen closed): its layer first */
+static void _dash_clip_forget(struct BitMap *bm) {
+    LONG i;
+    for (i = 0; i < 2; i++)
+        if (_dash_clip_ly[i].ly && (!bm || _dash_clip_ly[i].bm == bm)) _dash_clip_drop(i);
+    if (!bm || _dash_clip_sz.bm == bm) _dash_clip_sz.bm = NULL;
+}
+
+static void _dash_clip_cleanup(void) {
+    _dash_clip_forget(NULL);
+}
+
+/* The RastPort with a layer for _dash_rp as it is now (pens, modes, font, position; after _dash_clip_fits, that
+   measured its bitmap); NULL without memory for the layer: then nothing is drawn */
+static struct RastPort *_dash_clip_on(void) {
+    static BOOL atexit_done = FALSE;
+    struct RastPort *rp = _dash_rp;
+    struct BitMap *bm = rp->BitMap;
+    LONG i, w = _dash_clip_sz.w, h = _dash_clip_sz.h;
+    for (i = 0; i < 2; i++)
+        if (_dash_clip_ly[i].ly && _dash_clip_ly[i].bm == bm && _dash_clip_ly[i].w == w && _dash_clip_ly[i].h == h)
+            break;
+    if (i == 2) {
+        struct Layer_Info *li;
+        struct Layer *ly = NULL;
+        i = _dash_clip_last ^ 1;                       /* the one not used last */
+        _dash_clip_drop(i);
+        if (w < 1 || h < 1 || w > 0x7FFF || h > 0x7FFF || !(li = NewLayerInfo())) return NULL;
+        InstallLayerInfoHook(li, LAYERS_NOBACKFILL);  /* (deleting the layer leaves the bitmap as it is) */
+        ly = CreateUpfrontHookLayer(li, bm, 0, 0, w - 1, h - 1, LAYERSIMPLE, LAYERS_NOBACKFILL, NULL);
+        if (!ly) {
+            DisposeLayerInfo(li);
+            return NULL;
+        }
+        _dash_clip_ly[i].li = li;
+        _dash_clip_ly[i].ly = ly;
+        _dash_clip_ly[i].bm = bm;
+        _dash_clip_ly[i].w = w;
+        _dash_clip_ly[i].h = h;
+        if (!atexit_done) {
+            atexit_done = TRUE;
+            _dash_atexit(_dash_clip_cleanup);
+        }
+    }
+    _dash_clip_last = i;
+    _dash_clip_rp = *rp;
+    _dash_clip_rp.Layer = _dash_clip_ly[i].ly;
+    return &_dash_clip_rp;
+}
+
+/* Back to _dash_rp what drawing changed: the pen position and the step of the line pattern */
+static void _dash_clip_off(void) {
+    _dash_rp->cp_x = _dash_clip_rp.cp_x;
+    _dash_rp->cp_y = _dash_clip_rp.cp_y;
+    _dash_rp->linpatcnt = _dash_clip_rp.linpatcnt;
+    _dash_rp->Flags = _dash_clip_rp.Flags;
+}
+
+/* rp: where to draw something inside x0..x1, y0..y1 (FALSE: nowhere); after it, _DASH_CLIP_END(rp) */
+#define _DASH_CLIP_RP(rp, x0, y0, x1, y1) \\
+    (((rp) = _dash_rp) != NULL && (_dash_clip_fits(x0, y0, x1, y1) || ((rp) = _dash_clip_on()) != NULL))
+#define _DASH_CLIP_END(rp) do { if ((rp) != _dash_rp) _dash_clip_off(); } while (0)
+
+/* A rectangle cut to the bitmap of a RastPort without a layer: FALSE if nothing of it is left */
+static BOOL _dash_clip_rect(LONG *x1, LONG *y1, LONG *x2, LONG *y2) {
+    if (!_dash_rp) return FALSE;
+    if (_dash_rp->Layer || !_dash_rp->BitMap) return TRUE;
+    _dash_clip_size(_dash_rp->BitMap);
+    if (*x1 < 0) *x1 = 0;
+    if (*y1 < 0) *y1 = 0;
+    if (*x2 >= _dash_clip_sz.w) *x2 = _dash_clip_sz.w - 1;
+    if (*y2 >= _dash_clip_sz.h) *y2 = _dash_clip_sz.h - 1;
+    return *x1 <= *x2 && *y1 <= *y2;
+}
+
+static void _dash_gfx_draw(LONG x, LONG y) {
+    struct RastPort *rp;
+    if (!_dash_rp) return;
+    if (!_DASH_CLIP_RP(rp, _dash_rp->cp_x, _dash_rp->cp_y, x, y)) {
+        Move(_dash_rp, x, y);                          /* (the pen moves all the same) */
+        return;
+    }
+    Draw(rp, x, y);
+    _DASH_CLIP_END(rp);
+}
+
+static void _dash_gfx_line(LONG x1, LONG y1, LONG x2, LONG y2) {
+    struct RastPort *rp;
+    if (!_DASH_CLIP_RP(rp, x1, y1, x2, y2)) {
+        if (_dash_rp) Move(_dash_rp, x2, y2);
+        return;
+    }
+    Move(rp, x1, y1);
+    Draw(rp, x2, y2);
+    _DASH_CLIP_END(rp);
+}
+
+static void _dash_gfx_box(LONG x1, LONG y1, LONG x2, LONG y2) {
+    struct RastPort *rp;
+    if (!_DASH_CLIP_RP(rp, x1, y1, x2, y2)) return;
+    Move(rp, x1, y1);
+    Draw(rp, x2, y1);
+    Draw(rp, x2, y2);
+    Draw(rp, x1, y2);
+    Draw(rp, x1, y1);
+    _DASH_CLIP_END(rp);
+}
+
+static void _dash_gfx_pixel(LONG x, LONG y) {
+    if (_dash_rp && _dash_clip_fits(x, y, x, y)) WritePixel(_dash_rp, x, y);
+}
+
+static LONG _dash_gfx_pixel_read(LONG x, LONG y) {
+    return (_dash_rp && _dash_clip_fits(x, y, x, y)) ? ReadPixel(_dash_rp, x, y) : -1;
+}
+
+static void _dash_gfx_rect(LONG x1, LONG y1, LONG x2, LONG y2) {
+    if (_dash_rp && (_dash_clip_fits(x1, y1, x2, y2) || (x1 <= x2 && y1 <= y2 && _dash_clip_rect(&x1, &y1, &x2, &y2))))
+        RectFill(_dash_rp, x1, y1, x2, y2);
+}
+
+static void _dash_gfx_ellipse(LONG cx, LONG cy, LONG rx, LONG ry) {
+    struct RastPort *rp;
+    if (!_DASH_CLIP_RP(rp, cx - rx, cy - ry, cx + rx, cy + ry)) return;
+    DrawEllipse(rp, cx, cy, rx, ry);
+    _DASH_CLIP_END(rp);
+}
+
+/* Text at the pen position: its box from the font (a bold or italic style draws a little further) */
+static void _dash_gfx_text(STRPTR s) {
+    struct RastPort *rp = _dash_rp;
+    LONG n = s ? strlen((const char *)s) : 0, x, y;
+    if (!rp || !n) return;
+    if (!rp->Layer && rp->Font) {
+        x = rp->cp_x;
+        y = rp->cp_y - rp->Font->tf_Baseline;
+        if (!_DASH_CLIP_RP(rp, x, y - 1, x + TextLength(rp, s, n) + rp->Font->tf_XSize,
+                           y + rp->Font->tf_YSize)) return;
+    }
+    Text(rp, s, n);
+    _DASH_CLIP_END(rp);
+}
+
+static void _dash_gfx_text_at(LONG x, LONG y, STRPTR s) {
+    if (!_dash_rp) return;
+    Move(_dash_rp, x, y);
+    _dash_gfx_text(s);
+}
+
+/* gfx_scroll: the part of the rectangle in the bitmap (with a layer, the parts left uncovered would not be cleared) */
+static void _dash_gfx_scroll(LONG dx, LONG dy, LONG x1, LONG y1, LONG x2, LONG y2) {
+    if (_dash_rp && (_dash_clip_fits(x1, y1, x2, y2) || (x1 <= x2 && y1 <= y2 && _dash_clip_rect(&x1, &y1, &x2, &y2))))
+        ScrollRaster(_dash_rp, dx, dy, x1, y1, x2, y2);
+}
+
+/* gfx_copy: the part of w x h that both the source and the destination have in the bitmap */
+static void _dash_gfx_copy(LONG sx, LONG sy, LONG dx, LONG dy, LONG w, LONG h) {
+    if (!_dash_rp || w <= 0 || h <= 0) return;
+    if (!_dash_clip_fits(sx, sy, sx + w - 1, sy + h - 1) || !_dash_clip_fits(dx, dy, dx + w - 1, dy + h - 1)) {
+        LONG d;
+        if (sx < 0) { dx -= sx; w += sx; sx = 0; }
+        if (sy < 0) { dy -= sy; h += sy; sy = 0; }
+        if (dx < 0) { sx -= dx; w += dx; dx = 0; }
+        if (dy < 0) { sy -= dy; h += dy; dy = 0; }
+        if ((d = (sx > dx ? sx : dx) + w - _dash_clip_sz.w) > 0) w -= d;
+        if ((d = (sy > dy ? sy : dy) + h - _dash_clip_sz.h) > 0) h -= d;
+        if (w <= 0 || h <= 0) return;
+    }
+    ClipBlit(_dash_rp, sx, sy, _dash_rp, dx, dy, w, h, 0xC0);
+}
+
 static BOOL _dash_own_screen = FALSE;
 static BOOL _dash_screen_public = FALSE;   /* screen_clone_wb: a public screen others may open windows on */
 static char _dash_screen_pubname[64];
@@ -20416,6 +20648,7 @@ static struct BitMap *_dash_il_alloc(LONG w, LONG h, LONG depth) {
 
 static void _dash_il_free(struct BitMap *bm) {
     if (!bm) return;
+    _dash_clip_forget(bm);
     WaitBlit();
     FreeMem(bm->Planes[0], (ULONG)bm->BytesPerRow * bm->Rows);
     FreeMem(bm, sizeof(struct BitMap));
@@ -20694,6 +20927,7 @@ static void _dash_dbuf_wait(struct MsgPort *port, BOOL *ok) {
 /* Back to the screen's own bitmap and frees the other (screen_close, or a new screen) */
 static void _dash_dbuf_free(void) {
     if (!_dash_screen) return;
+    _dash_clip_forget(NULL);
     if (_dash_scr_db) {
         WaitBlit();
         if (_dash_screen->ViewPort.RasInfo->BitMap != _dash_scr_bm[0]) {
@@ -20844,6 +21078,7 @@ static void _dash_close_screen(void) {
         if (_dash_screen_closing) _dash_screen_closing(_dash_screen);
         if (_dash_rp == &_dash_screen->RastPort) _dash_rp = NULL;
         _dash_scroll_win_close();
+        _dash_clip_forget(NULL);
         CloseScreen(_dash_screen);
         _dash_screen = NULL;
         _dash_own_screen = FALSE;
@@ -21084,31 +21319,63 @@ static void _dash_area_off(void) {
 /* Can an area fill be drawn on _dash_rp now? (without a TmpRas AreaEnd would hang) */
 #define _DASH_AREA_OK() (_dash_rp && _dash_rp->AreaInfo && _dash_rp->TmpRas)
 
+/* (AreaEnd on a RastPort without a layer does not clip either: a fill that may go out of the bitmap, through the
+   RastPort with a layer, _dash_clip_on, that shares the AreaInfo and the TmpRas) */
 static void _dash_fill_ellipse(LONG cx, LONG cy, LONG rx, LONG ry) {
+    struct RastPort *rp;
     _dash_area_on();
-    if (_DASH_AREA_OK()) { AreaEllipse(_dash_rp, cx, cy, rx, ry); AreaEnd(_dash_rp); }
+    if (_DASH_AREA_OK() && _DASH_CLIP_RP(rp, cx - rx, cy - ry, cx + rx, cy + ry)) {
+        AreaEllipse(rp, cx, cy, rx, ry);
+        AreaEnd(rp);
+        _DASH_CLIP_END(rp);
+    }
     _dash_area_off();
 }
 
+static LONG _dash_poly_x0, _dash_poly_y0, _dash_poly_x1, _dash_poly_y1;   /* the box of the polygon's points */
+
 static void _dash_poly_begin(LONG x, LONG y) {
     _dash_area_on();
+    _dash_poly_x0 = _dash_poly_x1 = x;
+    _dash_poly_y0 = _dash_poly_y1 = y;
     if (_DASH_AREA_OK()) AreaMove(_dash_rp, x, y);
 }
 
 static void _dash_poly_add(LONG x, LONG y) {
+    if (x < _dash_poly_x0) _dash_poly_x0 = x;
+    if (x > _dash_poly_x1) _dash_poly_x1 = x;
+    if (y < _dash_poly_y0) _dash_poly_y0 = y;
+    if (y > _dash_poly_y1) _dash_poly_y1 = y;
     if (_DASH_AREA_OK()) AreaDraw(_dash_rp, x, y);
 }
 
 static void _dash_poly_end(void) {
-    if (_DASH_AREA_OK()) AreaEnd(_dash_rp);
+    struct RastPort *rp;
+    if (_DASH_AREA_OK()) {
+        if (_DASH_CLIP_RP(rp, _dash_poly_x0, _dash_poly_y0, _dash_poly_x1, _dash_poly_y1)) {
+            AreaEnd(rp);
+            _DASH_CLIP_END(rp);
+        } else {
+            InitArea(_dash_rp->AreaInfo, _dash_rp->AreaInfo->VctrTbl, _dash_rp->AreaInfo->MaxCount);  /* forgotten */
+        }
+    }
     _dash_area_off();
 }
 
 /* gfx_flood: Flood needs a TmpRas the size of the raster; without one it fills nothing. A window of Dash's has one
-   when the program fills; any other RastPort (a MUI area, the screen) borrows ours while the fill lasts */
+   when the program fills; any other RastPort (a MUI area, the screen) borrows ours while the fill lasts. Without a
+   layer it would stop only at the end of the bitmap's memory (an interleaved one is wider): through the RastPort
+   with a layer */
 static void _dash_flood(LONG x, LONG y, LONG mode) {
+    struct RastPort *rp;
     _dash_area_on();
-    if (_dash_rp && _dash_rp->TmpRas) Flood(_dash_rp, mode, x, y);
+    if (_dash_rp && _dash_rp->TmpRas && _dash_clip_fits(x, y, x, y)) {
+        rp = _dash_rp->Layer ? _dash_rp : _dash_clip_on();
+        if (rp) {
+            Flood(rp, mode, x, y);
+            _DASH_CLIP_END(rp);
+        }
+    }
     _dash_area_off();
 }
 
@@ -27756,6 +28023,9 @@ static BOOL _dash_rtg_open_screen(LONG width, LONG height, LONG depth, STRPTR ti
         if (_dash_rp == &_dash_screen->RastPort) _dash_rp = NULL;
 #ifdef _DASH_HAS_SCROLL
         _dash_scroll_win_close();
+#endif
+#ifdef _DASH_HAS_CLIP
+        _dash_clip_forget(NULL);
 #endif
         CloseScreen(_dash_screen);
 #ifdef _DASH_HAS_SCROLL

@@ -1,0 +1,25 @@
+# Test: the same as test_gfx_clip.dash (tests/lib/gfx_clip_comun.dash), built by ./dash straight to hunk: the
+# gfx_* functions cut at the edges of a bitmap with no layer (a BOB, a scroll screen and its hidden buffer, a
+# plain screen), and the program ends.
+#
+# dash-direct:
+# expect-out: bob: bien linea rect relleno caja draw elipse poligono copia leer
+# expect-out: scroll: bien linea rect relleno caja draw elipse poligono copia leer
+# expect-out: doble: bien linea rect relleno caja draw elipse poligono copia leer
+# expect-out: pantalla: bien linea rect relleno caja draw elipse poligono copia leer
+# expect-out: fin
+
+import "lib/gfx_clip_comun.dash"
+
+Main
+    Print "bob: #{clip_bob()}"
+    scroll_screen_open(320, 200, 384, 216, 4)
+    Print "scroll: #{clip_prueba(384, 216)}"
+    screen_double_buffer()
+    Print "doble: #{clip_prueba(384, 216)}"
+    screen_close()
+    screen_open_custom(320, 200, 3, "clip")
+    Print "pantalla: #{clip_prueba(320, 200)}"
+    screen_close()
+    Print "fin"
+end
