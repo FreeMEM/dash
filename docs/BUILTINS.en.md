@@ -7,14 +7,14 @@
 The ones marked **not implemented** are declared but have no C code:
 using them gives the error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1116 functions, 1116 implemented, 0 not implemented.
+Total: 1124 functions, 1124 implemented, 0 not implemented.
 
 <a id="index"></a>
 
 **Index** of the groups. In each explained function, its name takes you to its group's table and the "index" link, here.
 
 - [Basic graphics](#graphics_basic) (30 functions)
-- [Advanced graphics](#graphics_advanced) (91 functions)
+- [Advanced graphics](#graphics_advanced) (99 functions)
 - [Input (keyboard, mouse, joystick)](#input_functions) (37 functions)
 - [GadTools](#gadtools_functions) (19 functions)
 - [Menus](#menu_functions) (10 functions)
@@ -353,7 +353,8 @@ See also: [`gfx_circle_fill`](#gfx_circle_fill), [`gfx_ellipse`](#gfx_ellipse).
 - `rx`, `ry`: the radii.
 
 An ellipse filled with the pen. It works on any target: if it lacks the system's fill buffers (a MUI area), Dash
-lends it its own while it lasts.
+lends it its own while it lasts. What falls out is cut; an ellipse bigger than 1024 x 1024 pixels is not drawn (the
+system fills it whole in a chip memory buffer before cutting it).
 
 See also: [`gfx_ellipse`](#gfx_ellipse), [`gfx_circle_fill`](#gfx_circle_fill), [`gfx_poly_begin`](#gfx_poly_begin).
 
@@ -472,7 +473,8 @@ See also: [`gfx_poly_begin`](#gfx_poly_begin), [`gfx_poly_end`](#gfx_poly_end).
 
 ### [`gfx_poly_end()`](#graphics_basic_table) · [index](#index)
 
-Closes the polygon joining the last vertex to the first and fills it with the pen.
+Closes the polygon joining the last vertex to the first and fills it with the pen. What falls out is cut; one bigger
+than 1024 x 1024 pixels is not drawn, as with `gfx_ellipse_fill`.
 
 See also: [`gfx_poly_begin`](#gfx_poly_begin), [`gfx_poly_add`](#gfx_poly_add).
 
@@ -530,6 +532,11 @@ on it with `bitmap_draw_to`.
 
 **Tile maps** (`tilemap_*`): a level made of cells, with layers and objects, like the one saved by the map editor
 in Forja or the extension. It is painted with the frames of a BOB.
+
+**Hardware scrolling** (`scroll_*`): a screen that shows part of a wider bitmap and moves it pixel by pixel,
+copying nothing (`scroll_screen_open`, `scroll_set`). With a tile map, `scroll_map` and `scroll_camera` paint only
+the columns that come in, and the level can be as long as you like: a side-scrolling game at 50 frames a second on
+an A500. Example: `examples/scroll_moto.dash`.
 
 **The copper** (`copper_*`): a list of instructions that change video chip registers at a given line of the
 screen, for background gradients and other effects. `copper_set` changes an instruction of the list already
@@ -692,7 +699,7 @@ Main
 end
 ```
 
-**More examples**, small ones, of some functions (they are tests too; the Amiga help shows them in the page of each function they use): `tests/test_doc_sprite.dash`, `tests/test_doc_bob.dash`.
+**More examples**, small ones, of some functions (they are tests too; the Amiga help shows them in the page of each function they use): `tests/test_doc_sprite.dash`, `tests/test_doc_bob.dash`, `tests/test_doc_scroll.dash`.
 
 **The group's functions.** The ones with a link are explained further down.
 
@@ -736,7 +743,7 @@ end
 | [`bob_frames(id)`](#bob_frames) | Int | How many frames a BOB has |  |
 | [`bob_paste(id, frame, x, y)`](#bob_paste) | — | Draw a frame of a BOB at x, y with its mask (colour 0 transparent), without saving what is under it: for games that draw the whole frame each time (double buffering) |  |
 | [`bob_free(id)`](#bob_free) | — | Free BOB memory |  |
-| [`tilemap_create(id, width, height, tile, layers)`](#tilemap_create) | Bool | A new tile map in id (the old one goes): width x height cells (1 to 1024 each), square tiles of 8, 16 or 32 pixels, 1 to 8 layers of empty cells |  |
+| [`tilemap_create(id, width, height, tile, layers)`](#tilemap_create) | Bool | A new tile map in id (the old one goes): width x height cells (up to 1,048,576 a layer, 1 to 65535 a side), square tiles of 8, 16 or 32 pixels, 1 to 8 layers of empty cells |  |
 | [`tilemap_load(id, filename)`](#tilemap_load) | Bool | Load a tile map (IFF FORM FMAP, the one Forja's map editor saves) into id; false if it is not one |  |
 | [`tilemap_save(id, filename)`](#tilemap_save) | Bool | Save a tile map as IFF FORM FMAP; false if it cannot |  |
 | [`tilemap_free(id)`](#tilemap_free) | — | Free a tile map |  |
@@ -783,6 +790,14 @@ end
 | [`beam_lines()`](#beam_lines) | Int | Lines in a frame of the display: 313 on PAL, 263 on NTSC |  |
 | [`video_pal()`](#video_pal) | Bool | true on a PAL Amiga (50 frames a second), false on NTSC (60) |  |
 | [`vblank_count()`](#vblank_count) | Int | Frames shown (VBlanks) since the first call, which returns 0 |  |
+| [`scroll_screen_open(width, height, total_width, total_height, depth)`](#scroll_screen_open) | Bool | Open a screen width x height (chipset, no title bar) showing part of a bitmap total_width x total_height: scroll_set moves the window over it by hardware, pixel by pixel |  |
+| [`scroll_set(x, y)`](#scroll_set) | — | Where the visible window of a scroll screen is in its bitmap (its top left corner): at once, or with screen_double_buffer in the next screen_flip |  |
+| [`scroll_x()`](#scroll_x) | Int | The x of the visible window in the scroll screen's bitmap |  |
+| [`scroll_y()`](#scroll_y) | Int | The y of the visible window in the scroll screen's bitmap |  |
+| [`scroll_map(map, layer, bob)`](#scroll_map) | Bool | The scroll screen shows a layer of a tile map, painted with the frames of a BOB: scroll_camera moves over it as far as it goes, painting the columns that come in |  |
+| [`scroll_camera(x, y)`](#scroll_camera) | — | Shows the map of scroll_map from x, y (pixels of the level): paints the tiles that come in and moves the window (scroll_set) |  |
+| [`scroll_bar(bitmap, lines)`](#scroll_bar) | Bool | The last lines of the scroll screen show a bitmap that does not move (a panel or score), split with the copper: nothing to copy each frame; lines 0 takes it away. The bitmap, in chip memory, as wide as the screen and as deep; false if it cannot |  |
+| [`scroll_touch(x, w)`](#scroll_touch) | — | scroll_camera paints again the map's columns under x .. x + w - 1 (pixels of the level) when they show: after drawing over them, or changing their cells |  |
 | [`bitmap_create(id, width, height, depth)`](#bitmap_create) | Bool | Create bitmap (depth 0: like the screen being drawn on, a graphics card's too) |  |
 | [`bitmap_load(id, filename)`](#bitmap_load) | Bool | Load IFF bitmap |  |
 | [`bitmap_save(id, filename)`](#bitmap_save) | Bool | Save IFF bitmap |  |
@@ -1108,8 +1123,9 @@ See also: [`bob_draw`](#bob_draw).
 
 - `id`: the BOB's number, 0 to 31.
 Paints it at its position and frame, saving first what it covers. If it was already painted, it removes it from
-the old place first: to move it, `bob_pos` and `bob_draw` are enough. With several overlapping BOBs, remove them in
-the reverse order they were painted.
+the old place first: to move it, `bob_pos` and `bob_draw` are enough. With several BOBs that touch (closer than 16
+pixels), remove them in the reverse order they were painted. With `screen_double_buffer`, each buffer keeps its own:
+every frame, `bob_erase` and `bob_draw` on the hidden buffer. It is cut to the bitmap's edges.
 
 See also: [`bob_erase`](#bob_erase), [`bob_paste`](#bob_paste), [`bob_pos`](#bob_pos).
 
@@ -1118,8 +1134,8 @@ See also: [`bob_erase`](#bob_erase), [`bob_paste`](#bob_paste), [`bob_pos`](#bob
 ### [`bob_erase(id)`](#graphics_advanced_table) · [index](#index)
 
 - `id`: the BOB's number, 0 to 31.
-
-Removes it, putting back what it covered.
+Removes it, putting back what it covered where the `gfx_*` functions draw now. With `screen_double_buffer`, on the
+hidden buffer: the one shown keeps its BOB until its turn comes again.
 
 See also: [`bob_draw`](#bob_draw).
 
@@ -1184,7 +1200,10 @@ See also: [`bob_frame`](#bob_frame).
 - `x`, `y`: where.
 
 Paints that frame at `x`, `y` with its colour 0 transparent, without saving what it covers or moving it from where
-it is. For games that repaint the whole screen every frame, and to draw the same BOB in many places.
+it is. For games that repaint the whole screen every frame, and to draw the same BOB in many places. It is cut to
+the bitmap's edges, so a BOB can come in from a side. On a screen (no window) Dash programs the blitter itself: one
+pass a plane with the mask, or a single one for all of them on a `scroll_screen_open` screen. A 16 x 16 BOB of 5
+planes takes 0.34 ms on an A1200 and 0.9 on an A500 (with the system's blitter it was 1.6 and 3.4).
 
 See also: [`bob_draw`](#bob_draw), [`screen_double_buffer`](#screen_double_buffer).
 
@@ -1203,7 +1222,8 @@ See also: [`bob_erase`](#bob_erase).
 ### [`tilemap_create(id, width, height, tile, layers)`](#graphics_advanced_table) → `Bool` · [index](#index)
 
 - `id`: the map's number, 0 to 7.
-- `width`, `height`: how many cells wide and high, 1 to 1024.
+- `width`, `height`: how many cells wide and high: up to 1,048,576 a layer (as 1024 x 1024) in any shape, 1 to
+  65535 a side (a long level: 16000 columns of 64 rows).
 - `tile`: each tile's side in pixels: 8, 16 or 32.
 - `layers`: how many layers, 1 to 8.
 
@@ -1408,7 +1428,7 @@ See also: [`tilemap_layer_add`](#tilemap_layer_add).
 ### [`tilemap_resize(id, width, height)`](#graphics_advanced_table) → `Bool` · [index](#index)
 
 - `id`: the map's number, 0 to 7.
-- `width`, `height`: the new size in cells.
+- `width`, `height`: the new size in cells, within the limits of `tilemap_create`.
 
 What fits stays, counting from the top left corner; the new cells are empty. Returns `false` without memory or with
 sizes out of range.
@@ -1712,6 +1732,113 @@ lost frames are known, which a time does not tell.
 
 See also: [`beam_line`](#beam_line), [`wait_vblank`](#wait_vblank).
 
+<a id="scroll_screen_open"></a>
+
+### [`scroll_screen_open(width, height, total_width, total_height, depth)`](#graphics_advanced_table) → `Bool` · [index](#index)
+
+- `width`, `height`: what shows: 320 x 256 is PAL low resolution.
+- `total_width`, `total_height`: the whole bitmap, wider (and taller for vertical scrolling); the width is rounded
+  up to a multiple of 16.
+- `depth`: the depth, 1 to 8 (5 on a low resolution A500; 4 leaves the blitter more time).
+
+Opens a screen of its own with a chipset mode (never a graphics card's), with no title bar, that shows a window of
+`width` x `height` on a bigger bitmap. `scroll_set` moves that window by hardware, pixel by pixel, copying nothing:
+the smooth scrolling of games. The `gfx_*` functions, BOBs and `screen_double_buffer` work as on any screen of its
+own, with coordinates of the whole bitmap, and hardware sprites do not move with the scroll. The bitmap is
+interleaved: `bob_paste` draws a BOB with a single blitter pass. Returns `false` if it cannot be opened (no chip
+memory left: each buffer takes width x height x planes / 8 bytes). `screen_close` closes it.
+
+See also: [`scroll_set`](#scroll_set), [`scroll_map`](#scroll_map), [`screen_double_buffer`](#screen_double_buffer), [`screen_close`](#screen_close).
+
+<a id="scroll_set"></a>
+
+### [`scroll_set(x, y)`](#graphics_advanced_table) · [index](#index)
+
+- `x`, `y`: the top left corner of what shows, inside the bitmap; it is kept inside it.
+
+Moves the window of a `scroll_screen_open` screen. Without double buffering it shows in the next frame: in a loop,
+`wait_vblank` and then `scroll_set`. With `screen_double_buffer`, it shows at the next `screen_flip`, together with
+what was drawn for that position. Dash writes the plane pointers and `BPLCON1` in the copper list during the
+vertical blank: a few microseconds (with `ScrollVPort` it was 5 ms on an A500).
+
+See also: [`scroll_x`](#scroll_x), [`scroll_camera`](#scroll_camera), [`screen_flip`](#screen_flip).
+
+<a id="scroll_x"></a>
+
+### [`scroll_x()`](#graphics_advanced_table) → `Int` · [index](#index)
+
+Returns the x of what shows inside the bitmap: the one of `scroll_set`, or the one `scroll_camera` set. A BOB at x
+`wx` of the level goes at `wx - camera + scroll_x()` of the bitmap.
+
+See also: [`scroll_y`](#scroll_y), [`scroll_camera`](#scroll_camera).
+
+<a id="scroll_y"></a>
+
+### [`scroll_y()`](#graphics_advanced_table) → `Int` · [index](#index)
+
+Returns the y of what shows inside the bitmap.
+
+See also: [`scroll_x`](#scroll_x).
+
+<a id="scroll_map"></a>
+
+### [`scroll_map(map, layer, bob)`](#graphics_advanced_table) → `Bool` · [index](#index)
+
+- `map`: the tile map (`tilemap_create` or `tilemap_load`).
+- `layer`: the layer painted.
+- `bob`: the BOB with the tiles: tile n of the map is its frame n - 1; its frames give the cell size.
+
+Ties a layer of a map to the scroll screen: from now on `scroll_camera` shows it. The bitmap keeps a strip of the
+level that goes round, so the map can be as long as you like: what the total width has over the visible one must
+fit at least one column of tiles (`total_width` >= `width` * 2 + the tile). Tiles are copied as they are, colour 0
+included; empty cells stay colour 0. Returns `false` without a scroll screen, if there is no such map, layer or BOB,
+or if the bitmap is too narrow. After changing the whole map (another `tilemap_load`), `scroll_map` again; a
+`tilemap_set` shows by itself.
+
+See also: [`scroll_camera`](#scroll_camera), [`scroll_screen_open`](#scroll_screen_open), [`tilemap_create`](#tilemap_create).
+
+<a id="scroll_camera"></a>
+
+### [`scroll_camera(x, y)`](#graphics_advanced_table) · [index](#index)
+
+- `x`, `y`: the corner of what shows, in pixels of the level; it is kept inside the map.
+
+Paints on the buffer being drawn the tile columns that come in (each buffer of `screen_double_buffer` its own) and
+puts the window in its place with `scroll_set`. Moving 2 pixels a frame paints a column every 8 frames. Every
+frame: `bob_erase` of what moves, `scroll_camera`, `bob_draw` and `screen_flip`.
+
+See also: [`scroll_map`](#scroll_map), [`scroll_x`](#scroll_x), [`bob_draw`](#bob_draw).
+
+<a id="scroll_bar"></a>
+
+### [`scroll_bar(bitmap, lines)`](#graphics_advanced_table) → `Bool` · [index](#index)
+
+- `bitmap`: the bitmap shown at the bottom (`bitmap_create`), as wide as the screen and with its planes.
+- `lines`: the lines at the bottom that show it; 0 takes it away.
+
+Splits the scroll screen with the copper, as 8 and 16-bit games did: the level at the top, moving, and in the last
+`lines` lines the first ones of the bitmap, still (the score, the lives). Nothing has to be copied every frame: draw
+on the bitmap (`bitmap_draw_to` and the `gfx_*` functions) only when it changes, and it shows at once. It works with
+`screen_double_buffer`: the panel is the same for both buffers. The bitmap cannot be freed while it shows
+(`bitmap_free` takes the panel away). Returns `false` without a scroll screen, with a bitmap that is not in chip
+memory, narrower or with fewer planes than the screen, if the screen has a `copper_install` list, or if the copper
+list is not the one Dash knows.
+
+See also: [`scroll_screen_open`](#scroll_screen_open), [`bitmap_create`](#bitmap_create), [`bitmap_draw_to`](#bitmap_draw_to).
+
+<a id="scroll_touch"></a>
+
+### [`scroll_touch(x, w)`](#graphics_advanced_table) · [index](#index)
+
+- `x`: the first column of pixels of the level.
+- `w`: how many.
+
+The map's tile columns (`scroll_map`) that fall there are painted again the next time `scroll_camera` shows them
+(on each buffer, in its turn). To clear what was painted over them without saving the background (particles, a
+picture put with `bob_paste`), or after changing cells with `tilemap_set` all at once.
+
+See also: [`scroll_camera`](#scroll_camera), [`tilemap_set`](#tilemap_set).
+
 <a id="bitmap_create"></a>
 
 ### [`bitmap_create(id, width, height, depth)`](#graphics_advanced_table) → `Bool` · [index](#index)
@@ -1772,7 +1899,9 @@ See also: [`bitmap_create`](#bitmap_create).
 - `dx`, `dy`: where it goes on the `gfx_*` target.
 
 Copies that part of the bitmap as it is, colour 0 included. It is the fast way to put up a background or a prepared
-screen.
+screen. What falls out of the bitmap or the destination is not copied. On a screen with no window (the scroll one
+too) or another bitmap, Dash programs the blitter itself: a single pass for all the planes if both bitmaps are
+interleaved.
 
 See also: [`bitmap_blit_mask`](#bitmap_blit_mask), [`bob_paste`](#bob_paste).
 
@@ -1795,7 +1924,7 @@ See also: [`bitmap_blit`](#bitmap_blit), [`bob_paste`](#bob_paste).
 
 - `id`: the bitmap's number, 0 to 31 (the same as the BOBs).
 From now on the `gfx_*` functions draw on that bitmap (or BOB) instead of the screen, until `bitmap_draw_screen`.
-Coordinates count from its corner.
+Coordinates count from its corner. What falls out of the bitmap is cut, as in a window.
 
 See also: [`bitmap_draw_screen`](#bitmap_draw_screen), [`bob_create`](#bob_create).
 
@@ -2116,7 +2245,8 @@ See also: [`screen_open_custom`](#screen_open_custom), [`screen_open_mode`](#scr
 Sets up two pictures for the program's own screen: from now on the `gfx_*` functions draw on the hidden one and
 `screen_flip` shows it. Each frame is seen whole, without flicker. Drawing goes on the screen, not in windows: it is
 for full-screen games and demos. Returns `false` without a screen of its own, with a public one (`screen_clone_wb`)
-or before AmigaOS 3.0. Calling it again does nothing.
+or before AmigaOS 3.0. Calling it again does nothing. On a `scroll_screen_open` screen, the second bitmap is like the
+first and starts with what it had.
 
 See also: [`screen_flip`](#screen_flip), [`screen_open_custom`](#screen_open_custom).
 
@@ -2126,7 +2256,8 @@ See also: [`screen_flip`](#screen_flip), [`screen_open_custom`](#screen_open_cus
 
 Shows what was drawn on the hidden picture and moves on to drawing on the other one. It waits for the display, one
 frame at most, so it sets the pace of the loop: 50 turns a second on PAL. The new picture holds what was there two
-frames ago: what moves has to be cleared or repainted. Returns `false` if it could not swap now.
+frames ago: what moves has to be cleared or repainted. Returns `false` if it could not swap now. On a
+`scroll_screen_open` screen it also sets the window of `scroll_set`.
 
 See also: [`screen_double_buffer`](#screen_double_buffer).
 

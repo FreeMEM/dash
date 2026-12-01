@@ -1,0 +1,149 @@
+# The same as test_bob_paste_clip.dash, built by ./dash straight to hunk.
+# dash-direct:
+# expect-out: pantalla: 0 5 16 17 31 dcha izq arriba abajo esquina 2planos bien
+# expect-out: scroll: 0 5 16 17 31 dcha izq arriba abajo esquina 2planos bien
+# expect-out: fin
+
+const FW = 12
+const FH = 10
+
+# the BOB's pixel (0: transparent) and the background's
+func bobpix(f, x, y) -> Int
+    v = (x * 3 + y * 5 + f * 7) % 8
+    if (x + y) % 5 == 0
+        v = 0
+    end
+    return v
+end
+
+func fondo(x, y) -> Int
+    return (x / 3 + y / 7) % 8
+end
+
+func pinta_fondo(w, h)
+    for y in (0..h - 1 step 7)
+        for x in (0..w - 1 step 3)
+            gfx_pen(fondo(x, y))
+            x2 = x + 2
+            y2 = y + 6
+            if x2 >= w
+                x2 = w - 1
+            end
+            if y2 >= h
+                y2 = h - 1
+            end
+            gfx_rect(x, y, x2, y2)
+        end
+    end
+end
+
+# pastes frame f at x, y and checks the rectangle around it (inside the bitmap w x h); planes: the BOB's colours
+# are taken & mask (a BOB of fewer planes)
+func caso(id, f, x, y, w, h, mascara) -> Bool
+    bob_paste(id, f, x, y)
+    ok = true
+    for py in (y - 2..y + FH + 1)
+        for px in (x - 2..x + FW + 1)
+            if px >= 0 and py >= 0 and px < w and py < h
+                e = fondo(px, py)
+                if px >= x and px < x + FW and py >= y and py < y + FH
+                    b = bobpix(f, px - x, py - y) & mascara
+                    if b != 0
+                        e = b
+                    end
+                end
+                if gfx_pixel_read(px, py) != e
+                    ok = false
+                end
+            end
+        end
+    end
+    return ok
+end
+
+func prueba(w, h) -> String
+    pinta_fondo(w, h)
+    r = ""
+    xs = [0, 5, 16, 17, 31]
+    i = 0
+    for x in xs
+        if caso(0, i % 3, x, 20 + i * 14, w, h, 7)
+            r = r + "#{x} "
+        else
+            r = r + "MAL#{x} "
+        end
+        i = i + 1
+    end
+    if caso(0, 1, w - 5, 100, w, h, 7)
+        r = r + "dcha "
+    else
+        r = r + "MALdcha "
+    end
+    if caso(0, 2, -7, 120, w, h, 7)
+        r = r + "izq "
+    else
+        r = r + "MALizq "
+    end
+    if caso(0, 0, 60, -4, w, h, 7)
+        r = r + "arriba "
+    else
+        r = r + "MALarriba "
+    end
+    if caso(0, 1, 80, h - 3, w, h, 7)
+        r = r + "abajo "
+    else
+        r = r + "MALabajo "
+    end
+    if caso(0, 2, w - 9, h - 6, w, h, 7)
+        r = r + "esquina "
+    else
+        r = r + "MALesquina "
+    end
+    if caso(1, 0, 120, 60, w, h, 3)
+        r = r + "2planos "
+    else
+        r = r + "MAL2planos "
+    end
+    # after the edges: what is around is untouched (a far corner, nothing pasted there)
+    if gfx_pixel_read(200, 200) == fondo(200, 200)
+        r = r + "bien"
+    end
+    return r
+end
+
+func bobs()
+    bob_create(0, FW * 3, FH, 3)
+    bob_frame_width(0, FW)
+    bitmap_draw_to(0)
+    for f in (0..2)
+        for y in (0..FH - 1)
+            for x in (0..FW - 1)
+                gfx_pen(bobpix(f, x, y))
+                gfx_pixel(f * FW + x, y)
+            end
+        end
+    end
+    bitmap_draw_screen()
+    bob_create(1, FW, FH, 2)
+    bitmap_draw_to(1)
+    for y in (0..FH - 1)
+        for x in (0..FW - 1)
+            gfx_pen(bobpix(0, x, y) & 3)
+            gfx_pixel(x, y)
+        end
+    end
+    bitmap_draw_screen()
+end
+
+Main
+    screen_open_custom(320, 256, 3, "clip")
+    bobs()
+    Print "pantalla: #{prueba(320, 256)}"
+    screen_close()
+    # a scroll screen: the bitmap (interleaved) is 352 x 270; bob_paste cuts at its edges
+    scroll_screen_open(320, 256, 352, 270, 3)
+    bobs()
+    Print "scroll: #{prueba(352, 270)}"
+    screen_close()
+    Print "fin"
+end

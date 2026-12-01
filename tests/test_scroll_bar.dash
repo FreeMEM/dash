@@ -1,0 +1,175 @@
+# Test: scroll_bar (lo pidió el usuario, para Fragua): the last lines of a scroll screen show another bitmap, fixed,
+# split with the copper. In the copper list that graphics builds (what the chipset runs): a wait at the panel's
+# line, then the panel's plane pointers (two bytes before each plane: the fetch one word early), BPLCON1 at 0 and
+# the modulos for its rows; above it the screen's pointers still follow scroll_set, also double-buffered. lines 0 and
+# bitmap_free take it away; a bitmap with fewer planes, or no scroll screen, give false. The same by ./dash (without
+# the copper list, which needs C): test_scroll2_directo.dash.
+#
+# expect-out: barra: true
+# expect-out: cobre: 176 bien
+# expect-out: ventana: 0 0
+# expect-out: ventana: 17 3
+# expect-out: ventana: 352 16
+# expect-out: cobre: 176 bien
+# expect-out: doble: true
+# expect-out: ventana: 33 2
+# expect-out: ventana: 50 0
+# expect-out: cobre: 176 bien
+# expect-out: otra: true
+# expect-out: cobre: 180 bien
+# expect-out: quitada: true
+# expect-out: cobre: ninguna 1
+# expect-out: ventana: 50 0
+# expect-out: otra vez: true
+# expect-out: liberada: 1
+# expect-out: 2 planos: false
+# expect-out: sin pantalla: false
+# expect-out: fin
+
+import "lib/scroll2_comun.dash"
+
+@header "#include <graphics/gfxbase.h>"
+@header "#include <graphics/copper.h>"
+
+# The panel in the copper list: its first line from the screen's top (the one after the wait before the moves that
+# load bitmap n's plane pointers: a wait at the end of the line before, past its fetch), and "bien" if the wait is
+# there and those pointers, BPLCON1 and the modulos show its rows from its first pixel where the screen's window
+# starts. The fetch begins E pixels before what shows (the screen's pointer, delay and x say how many), so the
+# panel's pointers go E / 16 words before its planes, its delay is the rest of E, and a row is what a line fetches
+# (the screen's row less its BPL1MOD) plus the modulo ("ninguna": not there)
+@native func cobre_barra(n: Int) -> String
+"""
+    struct View *view = GfxBase->ActiView;
+    struct cprlist *cl = view ? view->LOFCprList : NULL;
+    struct BitMap *bar = _dash_bitmaps[n].bm, *sb = _dash_screen ? _dash_screen->ViewPort.RasInfo->BitMap : NULL;
+    UWORD *c;
+    LONG i, k, last = -1, base = 0, wl = -1, wh = 0, at = -1, sp = -1, con1 = -1, mod = -1, e, q, ok = 1, top;
+    ULONG lo, hi, pt;
+    static char out[64];
+    if (!cl || !bar || !sb) return (STRPTR)"ninguna";
+    top = view->DyOffset + _dash_screen->ViewPort.DyOffset;
+    lo = (ULONG)sb->Planes[0] - 64;
+    hi = (ULONG)sb->Planes[0] + (ULONG)sb->BytesPerRow * sb->Rows;
+    c = cl->start;
+    for (i = 0; i < cl->MaxCount - 1; i++) {
+        UWORD r = c[i * 2], v = c[i * 2 + 1];
+        if (r == 0xFFFF && v == 0xFFFE) break;
+        if (r & 1) {
+            if ((r >> 8) < last) base += 256;
+            last = r >> 8;
+            wl = base + last;
+            wh = r & 0xFE;
+            continue;
+        }
+        if (r == 0x102) con1 = i;
+        if (r == 0x108) mod = i;
+        if (r == 0x0E0 && c[i * 2 + 2] == 0x0E2) {
+            ULONG a = ((ULONG)v << 16) | c[i * 2 + 3];
+            if (sp < 0 && a >= lo && a < hi) sp = i;
+            else if (sp >= 0 && a + 256 >= (ULONG)bar->Planes[0] && a <= (ULONG)bar->Planes[0]) { at = i; break; }
+        }
+    }
+    if (at < 0 || con1 < 0 || mod < 0) return (STRPTR)"ninguna";
+    pt = ((ULONG)c[sp * 2 + 1] << 16) | c[sp * 2 + 3];
+    e = _dash_scr_x + (c[con1 * 2 + 1] & 15) - 8 * (LONG)(pt - ((ULONG)sb->Planes[0] + _dash_scr_y * sb->BytesPerRow));
+    q = (e >> 4) * 2;
+    for (k = 0, i = at; i < cl->MaxCount && !(c[i * 2] & 1); i++) {
+        UWORD r = c[i * 2], v = c[i * 2 + 1];
+        if (r >= 0x0E0 && r < 0x0E0 + 4 * sb->Depth && !(r & 2)) {
+            if ((((ULONG)v << 16) | c[i * 2 + 3]) != (ULONG)bar->Planes[(r - 0x0E0) >> 2] - q) ok = 0;
+            k++;
+        }
+        if (r == 0x102 && (v & 0xFF) != ((e & 15) | ((e & 15) << 4))) ok = 0;
+        if ((r == 0x108 || r == 0x10A) && (WORD)v != (LONG)bar->BytesPerRow - ((LONG)sb->BytesPerRow - (WORD)c[mod * 2 + 1]))
+            ok = 0;
+    }
+    if (wh < 0x80) ok = 0;
+    sprintf(out, "%ld %s", (long)(wl - top + 1), ok && k == sb->Depth ? "bien" : "mal");
+    return (STRPTR)out;
+"""
+end
+
+# Where the screen's picture starts according to the list (its first pointers into the screen's bitmap, above the
+# panel): x and y in the bitmap
+@native func cobre_ventana() -> String
+"""
+    struct cprlist *cl = GfxBase->ActiView ? GfxBase->ActiView->LOFCprList : NULL;
+    struct BitMap *bm = _dash_screen ? _dash_screen->ViewPort.RasInfo->BitMap : NULL;
+    UWORD *c;
+    LONG i, delay = 0, ddf = 0x38, off;
+    ULONG pt = 0, lo, hi;
+    static char out[32];
+    if (!cl || !bm) return (STRPTR)"?";
+    lo = (ULONG)bm->Planes[0] - 2;
+    hi = (ULONG)bm->Planes[0] + (ULONG)bm->BytesPerRow * bm->Rows;
+    c = cl->start;
+    for (i = 0; i < cl->MaxCount; i++) {
+        UWORD r = c[i * 2], v = c[i * 2 + 1];
+        if (r == 0xFFFF && v == 0xFFFE) break;
+        if (r == 0x102 && !pt) delay = v & 15;
+        if (r == 0x092 && !pt) ddf = v;
+        if (r == 0x0E0 && c[i * 2 + 2] == 0x0E2) {
+            ULONG a = ((ULONG)v << 16) | c[i * 2 + 3];
+            if (a >= lo && a < hi) { pt = a; break; }
+        }
+    }
+    for (; i < cl->MaxCount && pt; i++) {          /* (BPLCON1 may come after the pointers) */
+        UWORD r = c[i * 2], v = c[i * 2 + 1];
+        if (r & 1) break;
+        if (r == 0x102) delay = v & 15;
+    }
+    if (!pt) return (STRPTR)"?";
+    off = pt + 2 - (ULONG)bm->Planes[0];
+    sprintf(out, "%ld %ld", (long)((off % bm->BytesPerRow) * 8 - 16 + (ddf < 0x38 ? 16 - delay : 0)),
+            (long)(off / bm->BytesPerRow));
+    return (STRPTR)out;
+"""
+end
+
+# How many moves to BPL1PTH the list has: 1 the screen's, 2 with the panel
+@native func cobre_punteros() -> Int
+"""
+    struct cprlist *cl = GfxBase->ActiView ? GfxBase->ActiView->LOFCprList : NULL;
+    LONG i, n = 0;
+    if (!cl) return -1;
+    for (i = 0; i < cl->MaxCount; i++) {
+        if (cl->start[i * 2] == 0xFFFF && cl->start[i * 2 + 1] == 0xFFFE) break;
+        if (cl->start[i * 2] == 0x0E0) n++;
+    }
+    return n;
+"""
+end
+
+Main
+    scroll_screen_open(320, 200, 672, 216, 4)
+    barra_hace(5, 4)
+    Print "barra: #{scroll_bar(5, 24)}"
+    Print "cobre: #{cobre_barra(5)}"
+    for p in [[0, 0], [17, 3], [352, 16]]
+        scroll_set(p[0], p[1])
+        Print "ventana: #{cobre_ventana()}"
+    end
+    Print "cobre: #{cobre_barra(5)}"
+    Print "doble: #{screen_double_buffer()}"
+    scroll_set(33, 2)
+    screen_flip()
+    Print "ventana: #{cobre_ventana()}"
+    scroll_set(50, 0)
+    screen_flip()
+    Print "ventana: #{cobre_ventana()}"
+    Print "cobre: #{cobre_barra(5)}"
+    Print "otra: #{scroll_bar(5, 20)}"
+    Print "cobre: #{cobre_barra(5)}"
+    Print "quitada: #{scroll_bar(5, 0)}"
+    Print "cobre: #{cobre_barra(5)} #{cobre_punteros()}"
+    Print "ventana: #{cobre_ventana()}"
+    Print "otra vez: #{scroll_bar(5, 24)}"
+    bitmap_free(5)
+    barra_hace(5, 4)
+    Print "liberada: #{cobre_punteros()}"
+    barra_hace(6, 2)
+    Print "2 planos: #{scroll_bar(6, 24)}"
+    screen_close()
+    Print "sin pantalla: #{scroll_bar(5, 24)}"
+    Print "fin"
+end

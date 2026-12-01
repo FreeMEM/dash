@@ -1,0 +1,139 @@
+# Test: bob_draw and bob_erase on a screen (no window): what it covers is saved and put back with the blitter
+# programmed by Dash (the whole words, then only the BOB's pixels with the first and last word masks), cut to the
+# bitmap at the four edges, on a plain screen and on a scroll screen. Double-buffered, each buffer keeps its own
+# save: after moving it a few frames, bob_erase leaves both buffers as they were. The same by ./dash:
+# test_bob_draw_clip_directo.dash.
+#
+# expect-out: pantalla: bien bien bien bien bien bien mueve
+# expect-out: scroll: bien bien bien bien bien bien mueve
+# expect-out: doble: bien bien otro
+# expect-out: fin
+
+const FW = 12
+const FH = 10
+func fondo(x, y) -> Int
+    return (x / 3 + y / 7) % 8
+end
+func pinta_fondo(w, h)
+    for y in (0..h - 1 step 7)
+        for x in (0..w - 1 step 3)
+            gfx_pen(fondo(x, y))
+            x2 = x + 2
+            y2 = y + 6
+            if x2 >= w
+                x2 = w - 1
+            end
+            if y2 >= h
+                y2 = h - 1
+            end
+            gfx_rect(x, y, x2, y2)
+        end
+    end
+end
+func igual(x0, y0, x1, y1) -> Bool
+    for y in (y0..y1)
+        for x in (x0..x1)
+            if gfx_pixel_read(x, y) != fondo(x, y)
+                return false
+            end
+        end
+    end
+    return true
+end
+func prueba(w, h) -> String
+    pinta_fondo(w, h)
+    bob_create(0, FW, FH, 3)
+    bitmap_draw_to(0)
+    gfx_pen(5)
+    gfx_rect(0, 0, FW - 1, FH - 1)
+    gfx_pen(0)
+    gfx_rect(3, 3, 5, 5)
+    bitmap_draw_screen()
+    r = ""
+    for p in [[3, 30], [21, 40], [40, 50], [w - 7, 60], [-5, 70], [50, h - 4]]
+        bob_pos(0, p[0], p[1])
+        bob_draw(0)
+        ax = p[0] + 1
+        if ax < 1
+            ax = 1
+        end
+        a = gfx_pixel_read(ax, p[1] + 1)
+        bob_erase(0)
+        y1 = p[1] + FH + 1
+        if y1 >= h
+            y1 = h - 1
+        end
+        if a == 5 and igual(0, p[1] - 2, w - 1, y1)
+            r = r + "bien "
+        else
+            r = r + "MAL(#{p[0]},#{p[1]}:#{a}) "
+        end
+    end
+    # moved: drawn twice, the first place back as it was
+    bob_pos(0, 100, 100)
+    bob_draw(0)
+    bob_pos(0, 107, 103)
+    bob_draw(0)
+    a = gfx_pixel_read(108, 104)
+    bob_erase(0)
+    if a == 5 and igual(90, 90, 130, 120)
+        r = r + "mueve"
+    else
+        r = r + "MALmueve"
+    end
+    bob_free(0)
+    return r
+end
+func doble() -> String
+    pinta_fondo(320, 256)
+    screen_double_buffer()
+    pinta_fondo(320, 256)
+    bob_create(0, FW, FH, 3)
+    bitmap_draw_to(0)
+    gfx_pen(5)
+    gfx_rect(0, 0, FW - 1, FH - 1)
+    bitmap_draw_screen()
+    for i in (0..5)
+        bob_erase(0)
+        bob_pos(0, 20 + i * 9, 40 + i * 3)
+        bob_draw(0)
+        screen_flip()
+    end
+    r = ""
+    for k in (0..1)
+        bob_erase(0)
+        if k == 1
+            r = r + " "
+        end
+        if igual(0, 30, 319, 70)
+            r = r + "bien"
+        else
+            r = r + "MAL"
+        end
+        screen_flip()
+    end
+    # drawn in one buffer and shown, bob_erase in the other does not touch it
+    bob_pos(0, 150, 50)
+    bob_draw(0)
+    screen_flip()
+    bob_erase(0)
+    screen_flip()
+    if gfx_pixel_read(151, 51) == 5
+        r = r + " otro"
+    else
+        r = r + " MALotro"
+    end
+    bob_free(0)
+    return r
+end
+
+Main
+    screen_open_custom(320, 256, 3, "d")
+    Print "pantalla: #{prueba(320, 256)}"
+    screen_close()
+    scroll_screen_open(320, 256, 352, 270, 3)
+    Print "scroll: #{prueba(352, 270)}"
+    Print "doble: #{doble()}"
+    screen_close()
+    Print "fin"
+end

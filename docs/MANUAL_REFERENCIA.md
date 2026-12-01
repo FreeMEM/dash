@@ -57,7 +57,7 @@ Dash es un lenguaje de programacion de alto nivel disenado para crear aplicacion
 - Sintaxis clara y moderna inspirada en Ruby y Python
 - Integracion nativa con AmigaOS (Intuition, Graphics, DOS, Exec, Commodities, Locale...)
 - Sistema de ventanas y graficos simplificado
-- 1082 funciones built-in (cada una explicada en [BUILTINS.md](BUILTINS.md)) para graficos, audio, archivos, red (TCP, UDP,
+- 1124 funciones built-in (cada una explicada en [BUILTINS.md](BUILTINS.md)) para graficos, audio, archivos, red (TCP, UDP,
   TLS), GUI (GadTools, ReAction, MUI), commodities, catalogos, fecha y hora, discos y WiFi, y mas
 - Structs con metodos (programacion orientada a objetos ligera)
 - Gestion automatica de memoria con Reference Counting
@@ -1843,7 +1843,55 @@ bob_frame(0, 2)                     # una tira de cuadrados (48x16 = 3 frames de
 bob_free(0)                         # lo quita de la pantalla y lo libera
 ```
 
-Con varios bobs que se tapan: borrarlos en orden inverso al de dibujado.
+Con varios bobs que se tapan: borrarlos en orden inverso al de dibujado. `bob_draw` y `bob_paste` recortan a los
+bordes del bitmap (un bob puede entrar por un lado) y, en una pantalla sin ventana, Dash programa el blitter él
+mismo: una pasada por plano con la máscara (0,34 ms un bob de 16 x 16 en un A1200, 0,9 en un A500). Con
+`screen_double_buffer`, cada búfer guarda lo que tapa el bob: en cada imagen, `bob_erase` y `bob_draw` en el
+escondido.
+
+### Scroll de hardware
+
+Una pantalla que enseña parte de un bitmap más ancho y lo mueve píxel a píxel sin copiar nada, como los juegos de
+scroll lateral. Funciona en un A500 a 50 imágenes por segundo. El ejemplo entero: `examples/scroll_moto.dash`.
+
+```
+scroll_screen_open(320, 256, 672, 256, 4)   # se ven 320 x 256 de un bitmap de 672 x 256, 4 planos
+screen_double_buffer()
+scroll_set(100, 0)                          # la esquina de lo que se ve, dentro del bitmap
+x = scroll_x()
+
+# con un mapa de tiles: un nivel tan largo como se quiera
+scroll_map(0, 0, 1)                         # mapa 0, capa 0, tiles en los fotogramas del bob 1
+while camara < fin
+    bob_erase(2)
+    scroll_camera(camara, 0)                # pinta las columnas que entran y mueve la ventana
+    bob_pos(2, scroll_x() + 80, y)          # un bob en la x 80 de lo que se ve
+    bob_draw(2)
+    screen_flip()                           # enseña el búfer dibujado con su ventana
+    camara = camara + 2
+end
+```
+
+El bitmap guarda una franja del nivel que da la vuelta: cada columna del mapa se pinta en su sitio y, si cabe, otra
+vez una vuelta más allá, así que la ventana siempre ve el nivel entero. Por eso el ancho total tiene que ser al menos
+el doble del visible más un tile. Moverse 2 píxeles por imagen pinta una columna cada 8 imágenes. Los sprites de
+hardware no se mueven con el scroll (para un marcador o algo fijo). Lo que se ve se mueve escribiendo los punteros
+de los planos y `BPLCON1` en la lista del copper durante el retrazado vertical; `ScrollVPort` tardaba 5 ms en un
+A500 y llegaba tarde a la imagen.
+
+Un marcador fijo abajo, como en los juegos de 8 y 16 bits: `scroll_bar(bitmap, lineas)` parte la pantalla con el
+copper, y sus últimas líneas enseñan otro bitmap que no se mueve. Se dibuja en él solo cuando cambia; no se copia
+nada en cada imagen. `scroll_touch(x, ancho)` hace que `scroll_camera` vuelva a pintar las columnas del mapa de esa
+parte del nivel: para borrar lo pintado encima sin guardar el fondo.
+
+```
+bitmap_create(5, 320, 24, 4)                # el marcador: tan ancho como la pantalla y con sus planos
+bitmap_draw_to(5)
+gfx_text_at(8, 16, "PUNTOS 0")
+bitmap_draw_screen()
+scroll_bar(5, 24)                           # las 24 líneas de abajo lo enseñan
+scroll_touch(camara + 100, 16)              # esas columnas se vuelven a pintar
+```
 
 ### Copper
 

@@ -1,0 +1,347 @@
+# Scroll suave de hardware: una cueva de 6400 píxeles que pasa a 50 imágenes por segundo, en un A500 y en un A1200
+# sin tarjeta gráfica, con una moto encima y una luna (un sprite de hardware) que no se mueve con el scroll.
+# Estilo de luces: el terreno es una rejilla de LEDs verdes (cada punto vivo con un halo tenue, separado por negro);
+# la moto y los obstáculos son tubos de neón (el centro casi blanco, el color vivo alrededor y un resplandor tenue
+# por fuera): la moto cian, las rocas rojas y los muros amarillos.
+# El joystick (o las flechas) cambia la velocidad; el botón izquierdo del ratón o Esc, salir.
+#
+# Cómo va: la pantalla enseña 320 x 256 de un bitmap de 672 de ancho (scroll_screen_open). scroll_camera pinta
+# las columnas de tiles que entran y mueve la ventana por hardware, píxel a píxel; el bitmap da la vuelta, así que
+# el nivel puede ser todo lo largo que se quiera. Con doble búfer, la moto se borra y se pinta en el búfer que no
+# se ve. El marcador de abajo es otro bitmap que no se mueve: scroll_bar parte la pantalla con el copper, así que
+# no se copia nada en cada imagen.
+
+const ANCHO = 320
+const ALTO = 256
+const TOTAL = 672          # lo que se ve + 22 tiles: lo menos es 320 + 2 * 16
+const TILE = 16
+const COLUMNAS = 400       # el nivel: 400 tiles de ancho (6400 píxeles)
+const FILAS = 14           # la cueva; debajo, el marcador
+const MARCADOR = 224       # la línea donde empieza el marcador (32 líneas)
+
+# los tiles: los fotogramas del BOB 1 (en el mapa, 0 es vacío y 1 el primer fotograma)
+const LLENO = 1
+const SUBE = 2             # rampa que sube hacia la derecha
+const BAJA = 3
+const TECHO = 4            # el borde del techo, con picos
+const ROCA = 5             # una roca de 32 x 16: los tiles 5 y 6
+const MURO = 7             # un muro de 32 x 16: los tiles 7 y 8 (uno encima de otro, más alto)
+
+# la paleta: el verde de los LEDs (halo y punto) y tres tonos por color de neón (resplandor, vivo y centro)
+const VERDE_HALO = 1
+const VERDE = 2
+const CIAN = 3             # 3, 4 y 5: la moto
+const ROJO = 6             # 6, 7 y 8: las rocas
+const AMARILLO = 9         # 9, 10 y 11: los muros
+const BLANCO = 12
+const GRIS = 13
+
+func paleta()
+    gfx_rgb8(0, 0, 0, 0)
+    gfx_rgb8(VERDE_HALO, 0, 100, 0)
+    gfx_rgb8(VERDE, 70, 255, 70)
+    gfx_rgb8(CIAN, 0, 48, 72)
+    gfx_rgb8(CIAN + 1, 0, 200, 255)
+    gfx_rgb8(CIAN + 2, 210, 250, 255)
+    gfx_rgb8(ROJO, 80, 0, 0)
+    gfx_rgb8(ROJO + 1, 255, 40, 40)
+    gfx_rgb8(ROJO + 2, 255, 210, 200)
+    gfx_rgb8(AMARILLO, 72, 60, 0)
+    gfx_rgb8(AMARILLO + 1, 255, 220, 0)
+    gfx_rgb8(AMARILLO + 2, 255, 250, 210)
+    gfx_rgb8(BLANCO, 255, 255, 255)
+    gfx_rgb8(GRIS, 110, 110, 110)
+    sprite_rgb8(0, 0, 220, 220, 200)   # la luna
+    sprite_rgb8(0, 1, 140, 140, 130)
+    sprite_rgb8(0, 2, 255, 255, 255)
+end
+
+# un LED en x, y: el punto vivo con su halo en cruz
+func led(x, y)
+    gfx_pen(VERDE_HALO)
+    gfx_pixel(x - 1, y)
+    gfx_pixel(x + 1, y)
+    gfx_pixel(x, y - 1)
+    gfx_pixel(x, y + 1)
+    gfx_pen(VERDE)
+    gfx_pixel(x, y)
+end
+
+# los LEDs del tile f: uno cada 4 píxeles, donde la forma lo diga
+func leds(f, forma)
+    for y in (1..13 step 4)
+        for x in (1..13 step 4)
+            dentro = true
+            if forma == SUBE
+                dentro = x + y >= 14
+            elif forma == BAJA
+                dentro = y >= x
+            elif forma == TECHO
+                dentro = y < 4 or (y < 8 and x != 13) or (y < 12 and x == 5)
+            end
+            if dentro
+                led(f * TILE + x, y)
+            end
+        end
+    end
+end
+
+# un trazo de neón en el color c (c, c + 1 y c + 2: resplandor, vivo y centro)
+func neon(x1, y1, x2, y2, c)
+    gfx_pen(c)
+    for d in [[-2, 0], [2, 0], [0, -2], [0, 2], [-1, -1], [1, 1], [-1, 1], [1, -1]]
+        gfx_line(x1 + d[0], y1 + d[1], x2 + d[0], y2 + d[1])
+    end
+    gfx_pen(c + 1)
+    for d in [[-1, 0], [1, 0], [0, -1], [0, 1]]
+        gfx_line(x1 + d[0], y1 + d[1], x2 + d[0], y2 + d[1])
+    end
+    gfx_pen(c + 2)
+    gfx_line(x1, y1, x2, y2)
+end
+
+func neon_circulo(cx, cy, r, c)
+    gfx_pen(c)
+    gfx_circle(cx, cy, r + 2)
+    gfx_circle(cx, cy, r - 2)
+    gfx_pen(c + 1)
+    gfx_circle(cx, cy, r + 1)
+    gfx_circle(cx, cy, r - 1)
+    gfx_pen(c + 2)
+    gfx_circle(cx, cy, r)
+end
+
+func tiles()
+    bob_create(1, TILE * 8, TILE, 4)
+    bitmap_draw_to(1)
+    leds(0, LLENO)
+    leds(1, SUBE)
+    leds(2, BAJA)
+    leds(3, TECHO)
+    # la roca (tiles 5 y 6): un contorno de neón rojo
+    x = (ROCA - 1) * TILE
+    neon(x + 3, 13, x + 7, 6, ROJO)
+    neon(x + 7, 6, x + 15, 3, ROJO)
+    neon(x + 15, 3, x + 24, 5, ROJO)
+    neon(x + 24, 5, x + 28, 13, ROJO)
+    neon(x + 11, 11, x + 17, 8, ROJO)
+    # el muro (tiles 7 y 8): ladrillos de neón amarillo
+    x = (MURO - 1) * TILE
+    neon(x + 3, 3, x + 28, 3, AMARILLO)
+    neon(x + 3, 12, x + 28, 12, AMARILLO)
+    neon(x + 3, 3, x + 3, 12, AMARILLO)
+    neon(x + 28, 3, x + 28, 12, AMARILLO)
+    neon(x + 15, 3, x + 15, 12, AMARILLO)
+    bitmap_draw_screen()
+end
+
+# el suelo de cada columna (la fila de arriba de lo lleno): llanos y rampas de un tile por columna
+func suelo(c) -> Int
+    t = c % 48
+    if t < 10
+        return 12
+    elif t < 14
+        return 12 - (t - 9)        # sube 4
+    elif t < 26
+        return 8
+    elif t < 30
+        return 8 + (t - 25)        # baja 4
+    elif t < 36
+        return 12
+    elif t < 38
+        return 12 - (t - 35)       # sube 2
+    elif t < 44
+        return 10
+    elif t < 46
+        return 10 + (t - 43)       # baja 2
+    end
+    return 12
+end
+
+func techo(c) -> Int
+    return 1 + (c / 7) % 3
+end
+
+# el mapa, y dónde pisa la moto en cada píxel del nivel (las rampas, en diagonal): calculado antes, para que el
+# bucle de cada imagen no haga divisiones (en un 68000 son lentas)
+func nivel(pisa: Array)
+    tilemap_create(0, COLUMNAS, FILAS, TILE, 1)
+    for c in (0..COLUMNAS - 1)
+        s = suelo(c)
+        for r in (s..FILAS - 1)
+            tilemap_set(0, 0, c, r, LLENO)
+        end
+        rampa = 0
+        if c > 0 and suelo(c + 1) < s
+            tilemap_set(0, 0, c, s - 1, SUBE)
+            rampa = 1
+        elif c > 0 and suelo(c - 1) < s
+            tilemap_set(0, 0, c, s - 1, BAJA)
+            rampa = 2
+        end
+        t = techo(c)
+        for r in (0..t - 1)
+            tilemap_set(0, 0, c, r, LLENO)
+        end
+        tilemap_set(0, 0, c, t, TECHO)
+        for x in (0..TILE - 1)
+            if rampa == 1
+                pisa.push(s * TILE - x)
+            elif rampa == 2
+                pisa.push((s - 1) * TILE + x)
+            else
+                pisa.push(s * TILE)
+            end
+        end
+    end
+    # los obstáculos, en los llanos largos; la moto los salta (un arco sobre cada uno)
+    for c in (2..COLUMNAS - 8)
+        t = c % 48
+        alto = 0
+        if t == 18 or t == 4
+            tilemap_set(0, 0, c, suelo(c) - 1, ROCA)
+            tilemap_set(0, 0, c + 1, suelo(c) - 1, ROCA + 1)
+            alto = 1
+        elif t == 40
+            tilemap_set(0, 0, c, suelo(c) - 1, MURO)
+            tilemap_set(0, 0, c + 1, suelo(c) - 1, MURO + 1)
+            tilemap_set(0, 0, c, suelo(c) - 2, MURO)
+            tilemap_set(0, 0, c + 1, suelo(c) - 2, MURO + 1)
+            alto = 2
+        end
+        if alto > 0
+            arriba = (suelo(c) - alto) * TILE - 6
+            for d in (-76..75)
+                y = arriba + d * d / 150
+                if y < pisa[c * TILE + 16 + d]
+                    pisa[c * TILE + 16 + d] = y
+                end
+            end
+        end
+    end
+end
+
+# la moto: 48 x 30, toda de neón cian
+func moto()
+    bob_create(2, 48, 30, 4)
+    bitmap_draw_to(2)
+    neon_circulo(10, 21, 6, CIAN)
+    neon_circulo(37, 21, 6, CIAN)
+    neon(10, 21, 20, 15, CIAN)     # basculante
+    neon(20, 15, 31, 15, CIAN)     # depósito
+    neon(31, 15, 37, 21, CIAN)     # horquilla
+    neon(29, 9, 33, 15, CIAN)
+    neon(17, 6, 22, 14, CIAN)      # el piloto: espalda
+    neon(17, 6, 28, 9, CIAN)       # brazos
+    neon_circulo(16, 4, 2, CIAN)   # casco
+    bitmap_draw_screen()
+end
+
+func luna()
+    medio = [3, 5, 6, 7, 7, 8, 8, 8, 8, 8, 8, 7, 7, 6, 5, 3]
+    sprite_create(0, 16, 16)
+    for r in (0..15)
+        bits = 0
+        for x in (8 - medio[r]..7 + medio[r])
+            bits = bits + (1 << (15 - x))
+        end
+        sprite_set_row(0, r, bits, bits & 0x0F0F)
+    end
+    sprite_pos(0, 266, 70)
+    sprite_show(0)
+end
+
+# el marcador: un bitmap de 320 x 32 con barras lisas, en las 32 líneas de abajo (scroll_bar)
+func barra(y, color, valor, maximo)
+    gfx_pen(0)
+    gfx_rect(56, y, 215, y + 8)
+    gfx_pen(color)
+    gfx_rect(56, y, 56 + 159 * valor / maximo, y + 8)
+end
+
+func marcador(vel, avance, fin)
+    bitmap_draw_to(3)
+    barra(6, ROJO + 1, vel, 8)
+    barra(18, CIAN + 1, avance / 16, fin / 16)
+    bitmap_draw_screen()
+end
+
+func marcador_crea()
+    bitmap_create(3, ANCHO, ALTO - MARCADOR, 4)
+    bitmap_draw_to(3)
+    gfx_pen(BLANCO)
+    gfx_text_at(8, 13, "VEL")
+    gfx_text_at(8, 25, "META")
+    gfx_pen(AMARILLO + 1)
+    gfx_text_at(236, 13, "NEON")
+    gfx_pen(VERDE)
+    gfx_text_at(236, 25, "CUEVA")
+    gfx_pen(GRIS)
+    gfx_line(0, 1, ANCHO - 1, 1)
+    bitmap_draw_screen()
+end
+
+func jugar()
+    pisa = [0]
+    pisa.clear()
+    luna()
+    paleta()
+    tiles()
+    nivel(pisa)
+    moto()
+    marcador_crea()
+    screen_double_buffer()
+    scroll_map(0, 0, 1)
+    cam = 0
+    vel = 2
+    fin = (COLUMNAS * TILE) - ANCHO
+    trabajo = 0
+    imagenes = 0
+    v0 = vblank_count()
+    marcador(vel, 0, fin)
+    fijo = scroll_bar(3, ALTO - MARCADOR)       # (si no se puede, se copia en cada imagen debajo de la ventana)
+    while cam < fin and not check_lmb() and not key_down(0x45)
+        t = time_ms()
+        antes = vel
+        if joy_right(1) or key_down(0x4E)
+            vel = vel + 1
+            if vel > 8
+                vel = 8
+            end
+        elif joy_left(1) or key_down(0x4F)
+            vel = vel - 1
+            if vel < 1
+                vel = 1
+            end
+        end
+        cam = cam + vel
+        bob_erase(2)
+        scroll_camera(cam, 0)
+        if vel != antes or imagenes % 32 == 0
+            marcador(vel, cam, fin)
+        end
+        if not fijo
+            bitmap_blit(3, 0, 0, ANCHO, ALTO - MARCADOR, scroll_x(), MARCADOR)
+        end
+        # la moto, a 80 píxeles del borde, con las ruedas en el suelo (el de su punto de en medio)
+        bob_pos(2, 80 + scroll_x(), pisa[cam + 104] - 28)
+        bob_draw(2)
+        trabajo = trabajo + time_ms() - t
+        imagenes = imagenes + 1
+        screen_flip()
+    end
+    perdidas = vblank_count() - v0 - imagenes
+    if imagenes > 0
+        Print "#{imagenes} imágenes; trabajo por imagen: #{trabajo * 10 / imagenes / 10}.#{trabajo * 10 / imagenes % 10} ms; perdidas: #{perdidas}"
+    end
+    sprite_free(0)
+end
+
+Main
+    if scroll_screen_open(ANCHO, ALTO, TOTAL, ALTO, 4)
+        jugar()
+        screen_close()
+    else
+        Print "No se puede abrir la pantalla"
+    end
+end

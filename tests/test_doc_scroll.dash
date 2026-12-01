@@ -1,0 +1,41 @@
+# Scroll de hardware (lo pidió el usuario, para Fragua): un nivel de tiles más largo que el bitmap pasa píxel a
+# píxel con scroll_camera, y un BOB va encima. El ejemplo entero: examples/scroll_moto.dash.
+# expect-out: ventana: 141 0
+# expect-out: suelo: 3
+# expect-out: fin
+
+Main
+    # se ven 320 x 200 de un bitmap de 672 x 200, en 4 planos
+    scroll_screen_open(320, 200, 672, 200, 4)
+    screen_double_buffer()
+    tilemap_create(0, 300, 13, 16, 1)              # 300 columnas: 4800 píxeles de nivel
+    for c in (0..299)
+        tilemap_set(0, 0, c, 11, 1 + c % 2)        # el suelo, tiles 1 y 2
+    end
+    bob_create(1, 32, 16, 4)                       # los tiles: dos fotogramas de 16 x 16
+    bitmap_draw_to(1)
+    gfx_pen(2)
+    gfx_rect(0, 0, 15, 15)
+    gfx_pen(3)
+    gfx_rect(16, 0, 31, 15)
+    bitmap_draw_screen()
+    bob_create(2, 16, 16, 4)                       # lo que se mueve encima
+    bitmap_draw_to(2)
+    gfx_pen(5)
+    gfx_circle_fill(7, 7, 6)
+    bitmap_draw_screen()
+    scroll_map(0, 0, 1)
+    camara = 0
+    while camara < 1200
+        bob_erase(2)
+        scroll_camera(camara, 0)                   # pinta lo que entra y mueve la ventana
+        bob_pos(2, scroll_x() + 100, 160)          # en la x 100 de lo que se ve
+        bob_draw(2)
+        screen_flip()
+        camara = camara + 3
+    end
+    Print "ventana: #{scroll_x()} #{scroll_y()}"
+    Print "suelo: #{gfx_pixel_read(scroll_x() + 5, 180)}"
+    screen_close()
+    Print "fin"
+end

@@ -1,0 +1,89 @@
+# What test_scroll_screen and test_scroll_screen_directo check on a scroll screen (scroll_screen_open): the window
+# kept inside the bitmap, scroll_map and scroll_camera painting the level as it comes in (also going round the
+# bitmap, backwards, with jumps, double-buffered and after tilemap_set). Each check prints a line.
+
+# the map: 200 x 13 cells of 16 pixels; cell (c, r) is tile 1 + (c * 7 + r) mod 3 (the tiles are colours 1 to 3),
+# the last row empty
+func scroll_celda(c, r) -> Int
+    if r >= 12 or c < 0 or c >= 200
+        return 0
+    end
+    return 1 + (c * 7 + r) % 3
+end
+
+func scroll_hace_mapa()
+    tilemap_create(0, 200, 13, 16, 1)
+    for c in (0..199)
+        for r in (0..11)
+            tilemap_set(0, 0, c, r, scroll_celda(c, r))
+        end
+    end
+    bob_create(1, 48, 16, 4)
+    bitmap_draw_to(1)
+    for f in (0..2)
+        gfx_pen(f + 1)
+        gfx_rect(f * 16, 0, f * 16 + 15, 15)
+    end
+    bitmap_draw_screen()
+end
+
+# the level seen from camera cx, cy: some pixels of the window (in the bitmap being drawn), against the map
+func scroll_mira(cx, cy) -> Bool
+    for sx in [0, 7, 15, 16, 17, 160, 300, 319]
+        for sy in [0, 15, 100, 199]
+            wx = cx + sx
+            wy = cy + sy
+            e = scroll_celda(wx / 16, wy / 16)
+            if gfx_pixel_read(scroll_x() + sx, scroll_y() + sy) != e
+                return false
+            end
+        end
+    end
+    return true
+end
+
+func scroll_comun_ventana()
+    ok = scroll_screen_open(320, 200, 672, 216, 4)
+    Print "abierta: #{ok} #{screen_width()} x #{screen_height()}"
+    for p in [[0, 0], [1, 5], [17, 16], [352, 3], [400, 40], [-5, -1]]
+        scroll_set(p[0], p[1])
+        Print "scroll_set(#{p[0]}, #{p[1]}): #{scroll_x()} #{scroll_y()}"
+    end
+end
+
+func scroll_comun_mapa(dobles) -> String
+    r = ""
+    scroll_hace_mapa()
+    if not scroll_map(0, 0, 1)
+        return "scroll_map falla"
+    end
+    cams = [0, 5, 300, 330, 351, 352, 700, 1000, 990, 3100, 10, 2000]
+    for cx in cams
+        cy = (cx / 10) % 9
+        scroll_camera(cx, cy)
+        # (scroll_camera keeps the camera in the map: 200 * 16 - 320 at most)
+        ex = cx
+        if ex > 2880
+            ex = 2880
+        end
+        if scroll_mira(ex, cy)
+            r = r + "."
+        else
+            r = r + "X#{cx}"
+        end
+        if dobles
+            screen_flip()
+        end
+    end
+    # a cell changed: its column is painted again when it shows
+    tilemap_set(0, 0, 130, 3, 0)
+    scroll_camera(2000, 0)
+    a = gfx_pixel_read(scroll_x() + 80, 3 * 16 + 4)
+    if dobles
+        screen_flip()
+        scroll_camera(2000, 0)
+    end
+    b = gfx_pixel_read(scroll_x() + 80, 3 * 16 + 4)
+    r = r + " cambio #{a} #{b}"
+    return r
+end

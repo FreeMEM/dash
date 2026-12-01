@@ -16,14 +16,16 @@ _O_EN = _M_EN + "- `object`: the object's number, from 0.\n"
 
 FUNCS = {
     "tilemap_create": _f(_M_ES + """\
-- `width`, `height`: cuántas celdas de ancho y de alto, de 1 a 1024.
+- `width`, `height`: cuántas celdas de ancho y de alto: hasta 1.048.576 por capa (como 1024 x 1024) con
+  cualquier forma, de 1 a 65535 cada lado (un nivel largo: 16000 columnas de 64 filas).
 - `tile`: el lado de cada tile en píxeles: 8, 16 o 32.
 - `layers`: cuántas capas, de 1 a 8.
 
 Crea un mapa vacío en ese número; el que hubiera se libera. Devuelve `false` con medidas fuera de rango o sin
 memoria.
 """, _M_EN + """\
-- `width`, `height`: how many cells wide and high, 1 to 1024.
+- `width`, `height`: how many cells wide and high: up to 1,048,576 a layer (as 1024 x 1024) in any shape, 1 to
+  65535 a side (a long level: 16000 columns of 64 rows).
 - `tile`: each tile's side in pixels: 8, 16 or 32.
 - `layers`: how many layers, 1 to 8.
 
@@ -122,12 +124,12 @@ Returns its type: 0 tiles. The editor uses other numbers for collision and objec
 - `to`: its new place; the ones in between shift by one.
 """, ["tilemap_layer_add"]),
     "tilemap_resize": _f(_M_ES + """\
-- `width`, `height`: el tamaño nuevo en celdas.
+- `width`, `height`: el tamaño nuevo en celdas, con los topes de `tilemap_create`.
 
 Lo que cabe se queda, contando desde la esquina de arriba a la izquierda; las celdas nuevas van vacías. Devuelve
 `false` sin memoria o con medidas fuera de rango.
 """, _M_EN + """\
-- `width`, `height`: the new size in cells.
+- `width`, `height`: the new size in cells, within the limits of `tilemap_create`.
 
 What fits stays, counting from the top left corner; the new cells are empty. Returns `false` without memory or with
 sizes out of range.

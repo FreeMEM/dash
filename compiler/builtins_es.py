@@ -67,7 +67,7 @@ DESC_ES = {
     "bob_erase": "Borra un BOB (deja el fondo como estaba)",
     "bob_frame": "Pone el fotograma de la animación de un BOB",
     "bob_frame_width": "La imagen del BOB es una tira de fotogramas de ese ancho en píxeles (bob_load lo toma del trozo FRJA de Forja; si no, supone fotogramas cuadrados)",
-    "tilemap_create": "Un mapa de tiles nuevo en id (el que hubiera se va): ancho x alto celdas (de 1 a 1024 cada lado), tiles cuadrados de 8, 16 o 32 píxeles y de 1 a 8 capas de celdas vacías",
+    "tilemap_create": "Un mapa de tiles nuevo en id (el que hubiera se va): ancho x alto celdas (hasta 1.048.576 por capa, de 1 a 65535 cada lado), tiles cuadrados de 8, 16 o 32 píxeles y de 1 a 8 capas de celdas vacías",
     "tilemap_load": "Carga en id un mapa de tiles (IFF FORM FMAP, el que guarda el editor de mapas de Forja); falso si no lo es",
     "tilemap_save": "Guarda un mapa de tiles en IFF FORM FMAP; falso si no se puede",
     "tilemap_free": "Libera un mapa de tiles",
@@ -120,6 +120,21 @@ DESC_ES = {
     "beam_lines": "Las líneas de una imagen de la pantalla: 313 en PAL, 263 en NTSC",
     "video_pal": "true en un Amiga PAL (50 imágenes por segundo), false en NTSC (60)",
     "vblank_count": "Las imágenes mostradas (VBlanks) desde la primera llamada, que da 0",
+    "scroll_screen_open": "Abre una pantalla width x height (del chipset, sin barra de título) que enseña parte de un "
+                          "bitmap total_width x total_height: scroll_set mueve la ventana por hardware, píxel a píxel",
+    "scroll_set": "Dónde está la ventana de una pantalla de scroll en su bitmap (su esquina de arriba a la izquierda): "
+                  "enseguida, o con screen_double_buffer en el siguiente screen_flip",
+    "scroll_x": "La x de la ventana en el bitmap de la pantalla de scroll",
+    "scroll_y": "La y de la ventana en el bitmap de la pantalla de scroll",
+    "scroll_map": "La pantalla de scroll enseña una capa de un mapa de tiles, pintada con los fotogramas de un BOB: "
+                  "scroll_camera la recorre entera pintando las columnas que entran",
+    "scroll_bar": "Las últimas líneas de la pantalla de scroll enseñan un bitmap que no se mueve (un marcador), partida "
+                  "con el copper: nada que copiar en cada imagen; lines 0 lo quita. El bitmap, en memoria de chip, tan "
+                  "ancho como la pantalla y con sus planos; false si no se puede",
+    "scroll_touch": "scroll_camera vuelve a pintar las columnas del mapa bajo x .. x + w - 1 (píxeles del nivel) cuando se "
+                    "ven: tras dibujar encima o cambiar sus celdas",
+    "scroll_camera": "Enseña el mapa de scroll_map desde x, y (píxeles del nivel): pinta los tiles que entran y mueve la "
+                     "ventana (scroll_set)",
     "bitmap_create": "Crea un bitmap",
     "bitmap_load": "Carga un bitmap IFF",
     "bitmap_save": "Guarda un bitmap IFF",
