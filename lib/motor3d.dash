@@ -2330,6 +2330,18 @@ end
 
 # Las texturas de un modelo a MiniGL: cada texel con el color de su tono mas claro (el 7: x 1,3); la luz de la cara
 # (gl_color) llega hasta 1 / 1,3. gl_texture toma una imagen de image_decode: pasan por un BMP de 24 bits en T:.
+# Texturas hechas por el programa para una malla (sus triangulos con tt >= 0 y sus u, v en ml.tuv, en 1/64 de texel):
+# tex, ntex texturas de 2^lado de lado, un byte por texel; tablas, 8 x 256 bytes: el lapiz de cada texel con cada nivel
+# de luz (0 a 7). Las texturas se repiten al salir del borde. Con MiniGL, las sube (con la paleta de ahora).
+func m3d_texturas(m: M3d, ml: M3dMalla, tex: Int, ntex: Int, lado: Int, tablas: Int)
+    ml.tex_base = tex
+    ml.tex_lado = lado
+    ml.tex_tablas = tablas
+    if m.gl
+        _m3d_gl_texturas(m, ml, ntex)
+    end
+end
+
 func _m3d_gl_texturas(m: M3d, ml: M3dMalla, ntex: Int)
     lado = 1 << ml.tex_lado
     lut = buffer_alloc(768)
