@@ -1,5 +1,7 @@
-# Test: a const whose value is not known when compiling
-# expect: const X: the value must be a literal or an integer expression of numbers and earlier constants
+# Test: a const whose expression uses a variable that does not exist (the const goes in each place where it is
+# used, so the error is that of the variable)
+# expect: Variable 'y' is not defined
+# expect-dash: la variable y no existe
 const X = 1 << y
 
 Main

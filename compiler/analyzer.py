@@ -239,6 +239,44 @@ def _plus_operands(expr):
     return out
 
 
+def inline_expr_consts(program: Program):
+    """A const whose value is not a fixed literal (const L = ["a", "b"], a dict, a call...): its expression
+    in each place where it is used, and the const goes away, as ./dash does (subst_consts in dashc/src/gen68k.c).
+    Each use makes its own value: L.push(x) changes a copy, not L."""
+    import copy
+    import dataclasses
+    fixed = (NumberLiteral, FloatLiteral, StringLiteral, BoolLiteral)
+    exprs = {c.name: c.value for c in program.constants if not isinstance(c.value, fixed)}
+    if not exprs:
+        return
+    program.constants = [c for c in program.constants if c.name not in exprs]
+
+    def sub(value, busy):
+        if isinstance(value, VarRef) and value.name in exprs:
+            if value.name in busy:
+                return value                         # const A = [A]: the analyzer says A does not exist
+            return sub(copy.deepcopy(exprs[value.name]), busy | {value.name})
+        if isinstance(value, MemberAccess) and value.object_name in exprs and value.object_name not in busy:
+            obj = sub(copy.deepcopy(exprs[value.object_name]), busy | {value.object_name})
+            return PropertyAccess(object=obj, property=value.member, location=value.location)   # L.length
+        if isinstance(value, list):
+            return [sub(v, busy) for v in value]
+        if isinstance(value, tuple):
+            return tuple(sub(v, busy) for v in value)
+        if isinstance(value, ASTNode) and dataclasses.is_dataclass(value):
+            for f in dataclasses.fields(value):
+                if f.name != "location":
+                    old = getattr(value, f.name)
+                    new = sub(old, busy)
+                    if new is not old:
+                        setattr(value, f.name, new)
+        return value
+
+    for f in dataclasses.fields(program):
+        if f.name != "constants":
+            setattr(program, f.name, sub(getattr(program, f.name), frozenset()))
+
+
 class SemanticAnalyzer(ASTVisitor):
     """
     Performs semantic analysis on the Dash AST.
@@ -268,6 +306,7 @@ class SemanticAnalyzer(ASTVisitor):
     def analyze(self, program: Program) -> AnalysisResult:
         """Perform semantic analysis on the program."""
         self.program = program
+        inline_expr_consts(program)
         self.visit(program)
 
         return AnalysisResult(

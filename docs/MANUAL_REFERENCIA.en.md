@@ -474,11 +474,14 @@ const SCREEN_HEIGHT = 200
 const GAME_TITLE = "Space Invaders"
 const DEBUG_MODE = true
 const AREA = SCREEN_WIDTH * SCREEN_HEIGHT   # integer expression: computed at compile time
+const NOMBRES = ["uno", "dos"]               # any other expression (list, dict...): it goes as is where it is used
 const BIT_FUEGO = 1 << 7
 ```
 
 The value is a literal (number, string, `true`/`false`, `Float`) or an integer expression of numbers and
 constants declared earlier (`+ - * / %` and the bitwise operators); it is computed at compile time, in 32 bits.
+Any other expression (a list, a dict...) goes as is in each place where the constant is used: each use is a
+new value, and changing it does not change the constant. The same with `./dash` and with `--gcc`.
 
 ### Using Constants
 
