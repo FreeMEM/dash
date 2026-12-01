@@ -59,3 +59,13 @@ Tachyon, el 20 %). En la carga entera: QuickJS 30 %, expresiones regulares 6 %, 
 - Un JPEG progresivo de 780x942 (Ko-fi; lo contó Ferrán García) salía roto en Tachyon: stb_image pedía unos 9 MB a
   la vez y en el A1200 de 8 MB de los tests no cabía. Ahora los píxeles de cada componente se toman al final y los
   coeficientes se sueltan al usarlos (PR #235); misma salida en el PC con cinco JPEG.
+
+### 2026-12-01 — R4, primer intento
+- Perfil por rutina con main (estilo y maqueta de Wikipedia): dl_dict_slot 11 %, copias y temporales de texto ~15 %
+  (_dash_tmp_release_f 3,9 %, _dash_str_dup 3,9 %, _dash_str_alloc_tmp 2,5 %, _dash_str_set_copy 2 %), el código del
+  programa 22 %. Por función de Tachyon: _val 242 000 llamadas (4,9 % propio), _calcular_lento 5,6 %.
+- Probado: en dl_dict_slot, la clave con el mismo puntero que la guardada da igual sin comparar. Sin efecto medible
+  (estilo2 1143-1157 frente a 1136-1185 ms; maqueta2 1478-1496 frente a 1467-1491): descartado. Las claves de
+  Tachyon salen del CSS, no de literales.
+- Lo que queda con peso: textos con cuenta de referencias en vez de copia al asignar (cambio grande del runtime) y,
+  en Tachyon, menos búsquedas (_val).
