@@ -1,0 +1,366 @@
+# Una pantalla de matamarcianos de recreativa en un A1200 sin tarjeta gráfica (vale también en un A500): una nave
+# que vuela sobre una cueva de neón con un cielo de tres capas que pasan a distinta velocidad, una lluvia de balas
+# hechas con sprites de hardware, un rayo láser que cruza la pantalla con un destello, y temblor al explotar.
+# Juega sola; el botón izquierdo del ratón o Esc, salir. Con ENV:RECREATIVA_IMAGENES, cuántas imágenes dura.
+#
+# Cómo va:
+# - Dos campos de juego (scroll_back): delante, la cueva, un mapa de tiles que pasa con scroll de hardware
+#   (scroll_camera); detrás, el cielo, otro bitmap con su propia ventana. El cielo va en tres franjas
+#   (scroll_strip): las estrellas despacio, las montañas a media velocidad y la ciudad más deprisa (parallax).
+# - El color del fondo cambia cada 8 líneas con el copper (scroll_raster): un degradado de puesta de sol.
+# - Las balas son sprites de hardware: los siete libres se reusan de arriba abajo (sprite_mux, sprite_put), así que
+#   caben decenas sin dibujar nada en el bitmap.
+# - El láser es un rectángulo y una diagonal gruesa que pinta el blitter (blit_beam), con un destello de toda la
+#   pantalla (scroll_flash); la explosión tiembla (scroll_shake) y suena sin cortar los disparos (sound_fx).
+# - El marcador de abajo no se mueve (scroll_bar).
+
+const ANCHO = 320
+const ALTO = 256
+const TOTAL = 672          # el bitmap de la cueva: lo que se ve + 22 tiles
+const TILE = 16
+const COLUMNAS = 600
+const FILAS = 14
+const MARCADOR = 224       # la línea donde empieza el marcador (32 líneas)
+
+# los tiles de la cueva (fotogramas del BOB 1)
+const ROCA = 1
+const BORDE_ARRIBA = 2
+const BORDE_ABAJO = 3
+
+# la paleta del campo de delante (0-7) y del de detrás (8-15); los sprites, 17-19
+const CIAN = 1             # 1 y 2: la nave y el láser (vivo y centro)
+const ROSA = 3             # 3 y 4: la roca de la cueva
+const BLANCO = 5
+const NARANJA = 6          # 6 y 7: el láser, por fuera
+const ESTRELLA = 9
+const MONTE = 10           # 10 y 11
+const CIUDAD = 12          # 12, 13 y 14
+const LUZ = 15
+
+func paleta()
+    gfx_rgb8(0, 0, 0, 20)
+    gfx_rgb8(CIAN, 0, 200, 255)
+    gfx_rgb8(CIAN + 1, 220, 250, 255)
+    gfx_rgb8(ROSA, 120, 0, 90)
+    gfx_rgb8(ROSA + 1, 255, 60, 200)
+    gfx_rgb8(BLANCO, 255, 255, 255)
+    gfx_rgb8(NARANJA, 255, 120, 0)
+    gfx_rgb8(NARANJA + 1, 255, 230, 120)
+    gfx_rgb8(ESTRELLA, 200, 200, 255)
+    gfx_rgb8(MONTE, 40, 20, 90)
+    gfx_rgb8(MONTE + 1, 90, 50, 150)
+    gfx_rgb8(CIUDAD, 10, 10, 40)
+    gfx_rgb8(CIUDAD + 1, 30, 30, 80)
+    gfx_rgb8(CIUDAD + 2, 255, 200, 60)
+    gfx_rgb8(LUZ, 255, 80, 80)
+    gfx_rgb8(17, 255, 255, 0)      # las balas: amarillo, rojo y blanco
+    gfx_rgb8(18, 255, 40, 0)
+    gfx_rgb8(19, 255, 255, 255)
+end
+
+# el cielo: 640 de ancho, lo mismo dos veces (las franjas dan la vuelta cada 320)
+func cielo()
+    bitmap_create(1, ANCHO * 2, ALTO, 3)
+    bitmap_draw_to(1)
+    random_seed(7)
+    for i in (1..90)                                      # las estrellas: arriba
+        gfx_pen(ESTRELLA - 8)
+        gfx_pixel(random_range(0, ANCHO - 1), random_range(0, 79))
+    end
+    for x in (0..ANCHO - 1)                               # las montañas: en medio, picos de 64 en 64
+        p = x % 64
+        if p > 32
+            p = 64 - p
+        end
+        alto = 8 + p + (x / 64 % 3) * 6
+        gfx_pen(MONTE - 8)
+        gfx_line(x, 139 - alto, x, 139)
+        gfx_pen(MONTE + 1 - 8)
+        gfx_pixel(x, 139 - alto)
+    end
+    x = 0                                                 # la ciudad: abajo
+    while x < ANCHO
+        ancho = 14 + (x * 13 % 17)
+        alto = 20 + (x * 11 % 37)
+        gfx_pen(CIUDAD - 8)
+        gfx_rect(x, 207 - alto, x + ancho - 2, 207)
+        gfx_pen(CIUDAD + 2 - 8)
+        for y in (207 - alto + 3..204 step 5)
+            for v in (x + 2..x + ancho - 4 step 4)
+                if (v + y) % 3 != 0
+                    gfx_pixel(v, y)
+                end
+            end
+        end
+        gfx_pen(LUZ - 8)
+        gfx_pixel(x + ancho / 2, 207 - alto - 1)
+        x = x + ancho
+    end
+    bitmap_draw_screen()
+    bitmap_draw_to(1)
+    bitmap_blit(1, 0, 0, ANCHO, ALTO, ANCHO, 0)           # la segunda vuelta
+    bitmap_draw_screen()
+end
+
+# los tiles: roca rosa con un borde de neón arriba o abajo
+func tiles()
+    bob_create(4, TILE * 3, TILE, 3)
+    bitmap_draw_to(4)
+    for f in (0..2)
+        gfx_pen(ROSA)
+        gfx_rect(f * TILE, 0, f * TILE + 15, 15)
+        gfx_pen(0)
+        for y in (2..14 step 4)
+            for x in (2..14 step 4)
+                gfx_pixel(f * TILE + x + (y / 4 % 2) * 2, y)
+            end
+        end
+    end
+    gfx_pen(ROSA + 1)
+    gfx_rect(TILE, 0, TILE + 15, 1)                       # el borde de arriba del suelo
+    gfx_rect(TILE * 2, 14, TILE * 2 + 15, 15)             # el de abajo del techo
+    bitmap_draw_screen()
+end
+
+func cueva()
+    tilemap_create(0, COLUMNAS, FILAS, TILE, 1)
+    for c in (0..COLUMNAS - 1)
+        techo = 1 + (c / 9) % 2
+        suelo = 13 - (c / 13) % 2
+        for r in (0..techo - 1)
+            tilemap_set(0, 0, c, r, ROCA)
+        end
+        tilemap_set(0, 0, c, techo, BORDE_ABAJO)
+        tilemap_set(0, 0, c, suelo, BORDE_ARRIBA)
+        for r in (suelo + 1..FILAS - 1)
+            tilemap_set(0, 0, c, r, ROCA)
+        end
+    end
+end
+
+# la nave: 32 x 16, de neón cian
+func nave()
+    bob_create(2, 32, 16, 3)
+    bitmap_draw_to(2)
+    gfx_pen(CIAN)
+    gfx_line(1, 3, 30, 8)
+    gfx_line(1, 13, 30, 8)
+    gfx_line(1, 3, 6, 8)
+    gfx_line(1, 13, 6, 8)
+    gfx_pen(CIAN + 1)
+    gfx_line(8, 8, 26, 8)
+    gfx_rect(14, 6, 18, 10)
+    bitmap_draw_screen()
+end
+
+# la bala: un sprite de 8 x 8 (BOB 3, colores 1 a 3)
+func bala()
+    bob_create(3, 16, 8, 2)
+    bitmap_draw_to(3)
+    gfx_pen(2)
+    gfx_circle_fill(4, 4, 3)
+    gfx_pen(1)
+    gfx_circle_fill(4, 4, 2)
+    gfx_pen(3)
+    gfx_pixel(3, 3)
+    bitmap_draw_screen()
+    sprite_shape(0, 3, 0)
+end
+
+func marcador_crea()
+    bitmap_create(5, ANCHO, ALTO - MARCADOR, 3)
+    bitmap_draw_to(5)
+    gfx_pen(ROSA + 1)
+    gfx_line(0, 1, ANCHO - 1, 1)
+    gfx_pen(BLANCO)
+    gfx_text_at(8, 14, "1UP")
+    gfx_text_at(8, 26, "BALAS")
+    gfx_pen(NARANJA)
+    gfx_text_at(220, 14, "RECREATIVA")
+    gfx_pen(CIAN)
+    gfx_text_at(220, 26, "DASH AGA")
+    bitmap_draw_screen()
+end
+
+func marcador(puntos, balas)
+    bitmap_draw_to(5)
+    gfx_pen(0)
+    gfx_rect(64, 5, 200, 28)
+    gfx_pen(CIAN + 1)
+    gfx_text_at(64, 14, "#{puntos}")
+    gfx_pen(NARANJA + 1)
+    gfx_text_at(64, 26, "#{balas}")
+    bitmap_draw_screen()
+end
+
+# el degradado del cielo: el color 0 cada 8 líneas, de azul noche a naranja
+func degradado()
+    for i in (0..27)
+        r = i * 9
+        g = i * i / 6
+        b = 60 + i * 3 - i * i / 8
+        if b < 0
+            b = 0
+        end
+        scroll_raster(i * 8, 0, (r << 16) | (g << 8) | b)
+    end
+end
+
+func sonidos()
+    sound_create(0, 600, 16000)                           # el disparo: un pitido que baja
+    for i in (0..599)
+        periodo = 8 + i / 40
+        v = 50
+        if i % periodo < periodo / 2
+            v = -50
+        end
+        sound_sample(0, i, v * (600 - i) / 600)
+    end
+    sound_create(1, 8000, 11000)                          # la explosión: ruido que se apaga
+    random_seed(3)
+    for i in (0..7999)
+        sound_sample(1, i, random_range(-100, 100) * (8000 - i) / 8000)
+    end
+end
+
+func jugar(total)
+    paleta()
+    cielo()
+    tiles()
+    cueva()
+    nave()
+    bala()
+    sonidos()
+    marcador_crea()
+    screen_double_buffer()
+    scroll_map(0, 0, 4)
+    Print "dos campos: #{scroll_back(1)}"
+    Print "sprites: #{sprite_mux(16)}"
+    Print "marcador: #{scroll_bar(5, ALTO - MARCADOR)}"
+    degradado()
+    cam = 0
+    puntos = 0
+    trabajo = 0
+    imagenes = 0
+    fallidos = 0
+    destello = 0
+    temblor = 0
+    laser = [0, 0, 0, 0, 0, 0]                            # por búfer: x, y, ancho del rayo recto y la diagonal
+    balas_x = [0]
+    balas_y = [0]
+    balas_v = [0]
+    balas_x.clear()
+    balas_y.clear()
+    balas_v.clear()
+    for i in (0..35)
+        fila = i / 12
+        balas_x.push(320 - (i % 12) * 28 - fila * 9)
+        balas_y.push(30 + fila * 60)
+        balas_v.push(2 + fila)
+    end
+    onda = [0]                                            # una onda de 32 pasos, de -14 a 14
+    onda.clear()
+    for i in (0..31)
+        p = i % 16
+        if p > 8
+            p = 16 - p
+        end
+        if i < 16
+            onda.push(p * 14 / 8)
+        else
+            onda.push(-p * 14 / 8)
+        end
+    end
+    v0 = vblank_count()
+    marcador(0, 0)
+    while imagenes < total and not check_lmb() and not key_down(0x45)
+        t = time_ms()
+        cam = cam + 2
+        b = imagenes % 2                                  # el búfer que se pinta
+        bob_erase(2)
+        if laser[b * 3 + 2] > 0                           # el láser de hace dos imágenes, fuera
+            blit_rect(laser[b * 3], laser[b * 3 + 1] - 3, laser[b * 3 + 2], 7, 0)
+            blit_beam(laser[b * 3], laser[b * 3 + 1], laser[b * 3] + 150, laser[b * 3 + 1] - 24, 7, 0)
+            laser[b * 3 + 2] = 0
+        end
+        scroll_camera(cam, 0)
+        # el cielo: tres franjas a 1/4, 1/2 y 3/4 de la velocidad de la cueva
+        scroll_strip(0, cam / 4 % ANCHO)
+        scroll_strip(80, cam / 2 % ANCHO)
+        scroll_strip(140, cam * 3 / 4 % ANCHO)
+        # la nave sube y baja
+        fase = imagenes % 200
+        ny = 70 + fase * (200 - fase) / 100
+        nx = scroll_x() + 40
+        # el láser: 24 imágenes de cada 100
+        if imagenes % 100 < 24
+            if imagenes % 100 == 0
+                destello = 220
+                sound_fx(0, 1)
+            end
+            largo = ANCHO - 72
+            blit_rect(nx + 32, ny + 5, largo, 7, NARANJA)
+            blit_rect(nx + 32, ny + 7, largo, 3, NARANJA + 1)
+            blit_beam(nx + 32, ny + 8, nx + 182, ny - 16, 7, CIAN)
+            laser[b * 3] = nx + 32
+            laser[b * 3 + 1] = ny + 8
+            laser[b * 3 + 2] = largo
+        end
+        bob_pos(2, nx, ny)
+        bob_draw(2)
+        # las balas: tres oleadas en onda, cada una a su altura y su velocidad (sin divisiones: en un 68000 son
+        # lentas)
+        for i in (0..35)
+            x = balas_x[i] - balas_v[i]
+            if x < -16
+                x = x + 340
+            end
+            balas_x[i] = x
+            if not sprite_put(0, x, balas_y[i] + onda[(x + i * 8) & 31])
+                fallidos = fallidos + 1
+            end
+        end
+        # una explosión cada 150 imágenes: tiembla y suena
+        if imagenes % 150 == 75
+            temblor = 16
+            sound_fx(1, 5)
+            puntos = puntos + 100
+            marcador(puntos, 36)
+        elif imagenes % 12 == 0
+            sound_fx(0, 1)
+        end
+        if temblor > 0
+            temblor = temblor - 1
+            scroll_shake(random_range(-temblor / 4, temblor / 4), random_range(-temblor / 2, temblor / 2))
+        end
+        if destello > 0
+            scroll_flash(0xFFFFFF, destello)
+            destello = destello - 40
+            if destello <= 0
+                destello = 0
+                scroll_flash(0, 0)
+            end
+        end
+        trabajo = trabajo + time_ms() - t
+        imagenes = imagenes + 1
+        screen_flip()
+    end
+    perdidas = vblank_count() - v0 - imagenes
+    if imagenes > 0
+        Print "#{imagenes} imágenes; trabajo por imagen: #{trabajo * 10 / imagenes / 10}.#{trabajo * 10 / imagenes % 10} ms; perdidas: #{perdidas}; balas sin sprite: #{fallidos}"
+    end
+end
+
+Main
+    total = 3000
+    n = env_get("RECREATIVA_IMAGENES")
+    if n != ""
+        total = Int(n)
+    end
+    if scroll_screen_open(ANCHO, ALTO, TOTAL, ALTO, 3)
+        jugar(total)
+        screen_close()
+    else
+        Print "Hace falta un Amiga con su chipset (no una tarjeta gráfica)"
+    end
+end

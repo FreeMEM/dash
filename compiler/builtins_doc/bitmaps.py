@@ -257,6 +257,107 @@ The map's tile columns (`scroll_map`) that fall there are painted again the next
 (on each buffer, in its turn). To clear what was painted over them without saving the background (particles, a
 picture put with `bob_paste`), or after changing cells with `tilemap_set` all at once.
 """, ["scroll_camera", "tilemap_set"]),
+    "scroll_back": _f("""\
+- `bitmap`: el bitmap de detrás (`bitmap_create`), al menos tan grande como la pantalla, con tantos planos como la
+  pantalla o uno menos; -1 lo quita.
+
+La pantalla de scroll pasa a tener dos campos de juego (dual playfield): delante, el suyo, el que mueven
+`scroll_set` y `scroll_camera`; detrás, este bitmap, con su propia ventana (`scroll_back_set`) y en franjas
+(`scroll_strip`). El color 0 de los dos es el fondo. La pantalla de delante, de 3 planos como mucho (`scroll_screen_open`
+con 2 o 3): sus colores son el 0 a 7; los del de detrás, el 8 a 15 (el 8, transparente). Se dibuja en él con
+`bitmap_draw_to`. Va con `scroll_bar`, `screen_double_buffer` y los sprites. Devuelve `false` sin pantalla de scroll,
+con un bitmap pequeño o con más planos, si la pantalla tiene más de 3 planos o una lista de `copper_install`.
+""", """\
+- `bitmap`: the back bitmap (`bitmap_create`), at least as big as the screen, with as many planes as the screen or
+  one less; -1 takes it away.
+
+The scroll screen gets two playfields (dual playfield): in front, its own, the one `scroll_set` and `scroll_camera`
+move; behind, this bitmap, with its own window (`scroll_back_set`) and in strips (`scroll_strip`). Colour 0 of both is
+the background. The front screen, 3 planes at most (`scroll_screen_open` with 2 or 3): its colours are 0 to 7; the
+back one's, 8 to 15 (8 is transparent). Draw on it with `bitmap_draw_to`. It works with `scroll_bar`,
+`screen_double_buffer` and the sprites. Returns `false` without a scroll screen, with a small bitmap or one with more
+planes, if the screen has more than 3 planes or a `copper_install` list.
+""", ["scroll_back_set", "scroll_strip", "scroll_screen_open"]),
+    "scroll_back_set": _f("""\
+- `x`, `y`: la esquina de la ventana del campo de detrás en su bitmap (se queda dentro).
+
+Donde mira el campo de detrás, arriba de la pantalla (y en las franjas sin `scroll_strip`). Con
+`screen_double_buffer` se ve con el siguiente `screen_flip`.
+""", """\
+- `x`, `y`: the corner of the back playfield's window in its bitmap (kept inside).
+
+Where the back playfield looks, at the top of the screen (and in the strips with no `scroll_strip`). With
+`screen_double_buffer` it shows with the next `screen_flip`.
+""", ["scroll_back", "scroll_strip"]),
+    "scroll_strip": _f("""\
+- `line`: la línea de la pantalla donde empieza la franja (0 arriba).
+- `x`: la columna del bitmap de detrás que se ve desde ahí; menor que 0 quita la franja.
+
+Desde esa línea hasta la siguiente franja, el campo de detrás enseña su bitmap desde la columna `x`: cada franja va
+a su velocidad (parallax). Lo hace el copper, cambiando los punteros de los planos y el desplazamiento fino en esa
+línea, así que no se copia nada. Se llama en cada imagen con la `x` nueva: estrellas a 1/4 de la cámara, montañas a
+1/2... Para que dé la vuelta, dibuja el bitmap dos veces seguido y usa `x % ancho`. Hasta 16 franjas.
+""", """\
+- `line`: the screen line where the strip starts (0 at the top).
+- `x`: the column of the back bitmap shown from there; less than 0 takes the strip away.
+
+From that line down to the next strip, the back playfield shows its bitmap from column `x`: each strip at its own
+speed (parallax). The copper does it, changing the plane pointers and the fine scroll on that line, so nothing is
+copied. Call it every frame with the new `x`: stars at 1/4 of the camera, mountains at 1/2... To wrap around, draw the
+bitmap twice side by side and use `x % width`. Up to 16 strips.
+""", ["scroll_back", "scroll_back_set", "scroll_raster"]),
+    "scroll_raster": _f("""\
+- `line`: la línea de la pantalla de scroll desde la que cambia.
+- `index`: el color, de 0 a 31 (hasta 255 en AGA).
+- `rgb`: el color nuevo, `0xRRGGBB` (exacto en AGA; en OCS y ECS, 4 bits por componente); menor que 0 quita el
+  cambio.
+
+El copper cambia ese color desde esa línea hacia abajo, en cada imagen: un degradado de cielo (el color 0 cada pocas
+líneas), agua de otro tono, más colores que los de la paleta. Se queda hasta que se quita; llamarla otra vez con la
+misma línea y color cambia el valor. En el marcador de `scroll_bar` vuelven los colores de la paleta. Hasta 64.
+""", """\
+- `line`: the line of the scroll screen it changes from.
+- `index`: the colour, 0 to 31 (up to 255 on AGA).
+- `rgb`: the new colour, `0xRRGGBB` (exact on AGA; on OCS and ECS, 4 bits a component); less than 0 takes the change
+  away.
+
+The copper changes that colour from that line down, every frame: a sky gradient (colour 0 every few lines), water of
+another hue, more colours than the palette has. It stays until taken away; calling it again with the same line and
+colour changes the value. On the panel of `scroll_bar` the palette's colours come back. Up to 64.
+""", ["scroll_raster_clear", "scroll_flash", "copper_color"]),
+    "scroll_raster_clear": _f("Quita todos los cambios de color de `scroll_raster`.\n",
+                              "Takes away all the colour changes of `scroll_raster`.\n", ["scroll_raster"]),
+    "scroll_flash": _f("""\
+- `rgb`: el color del destello, `0xRRGGBB` (blanco: `0xFFFFFF`).
+- `level`: cuánto, de 0 (nada) a 255 (todo de ese color).
+
+Todos los colores de la pantalla de scroll (también los de `scroll_raster` y los de los sprites) van ese tanto hacia
+`rgb`, con el copper, hasta que se cambie: para un destello que se apaga, bájalo en cada imagen (220, 180, 140...) y
+acaba con 0.
+""", """\
+- `rgb`: the flash's colour, `0xRRGGBB` (white: `0xFFFFFF`).
+- `level`: how much, 0 (nothing) to 255 (all of that colour).
+
+All the colours of the scroll screen (also those of `scroll_raster` and the sprites') go that far towards `rgb`, with
+the copper, until changed: for a flash that fades, lower it every frame (220, 180, 140...) and end with 0.
+""", ["scroll_raster", "scroll_shake"]),
+    "scroll_shake": _f("""\
+- `dx`: píxeles a los lados, de -8 a 8.
+- `dy`: líneas arriba o abajo, de -16 a 16.
+
+Mueve lo que se ve de la pantalla de scroll (los dos campos y los sprites de `sprite_put`) sin volver a dibujar nada:
+para que tiemble con una explosión, otros valores pequeños en cada imagen y 0, 0 al acabar. Lo que entra por arriba o
+por abajo es del color 0; el marcador de `scroll_bar` no se mueve. `scroll_camera` pinta también las columnas que
+enseña el temblor.
+""", """\
+- `dx`: pixels sideways, -8 to 8.
+- `dy`: lines up or down, -16 to 16.
+
+Moves what shows of the scroll screen (both playfields and the sprites of `sprite_put`) without drawing anything
+again: to shake it with an explosion, other small values every frame and 0, 0 at the end. What comes in at the top
+or the bottom is colour 0; the panel of `scroll_bar` does not move. `scroll_camera` also paints the columns the shake
+shows.
+""", ["scroll_flash", "scroll_camera"]),
     # ------------------------------------------------------------ bitmaps
     "bitmap_create": _f(_B_ES + """\
 - `width`, `height`: el tamaño en píxeles.
@@ -338,6 +439,52 @@ BOB hace su máscara solo: para imágenes con color 0 transparente es más cómo
 Copies only where the mask says; elsewhere what was there shows. If the widths do not match, it does nothing. A BOB
 makes its own mask: for pictures with colour 0 transparent, `bob_paste` is easier.
 """, ["bitmap_blit", "bob_paste"]),
+    "blit_line": _f("""\
+- `x1`, `y1`, `x2`, `y2`: los dos extremos.
+- `color`: el color (de la paleta).
+
+Una línea de un píxel con el blitter que programa Dash, una pasada por plano, sin pasar por el sistema: rápida en la
+pantalla de scroll, en una pantalla sin ventana o en un bitmap (`bitmap_draw_to`). Lo que se sale se corta. En una
+ventana, la del sistema.
+""", """\
+- `x1`, `y1`, `x2`, `y2`: the two ends.
+- `color`: the colour (of the palette).
+
+A one-pixel line with the blitter Dash programs, one pass a plane, not through the system: fast on the scroll screen,
+on a screen with no window or on a bitmap (`bitmap_draw_to`). What goes out is cut. On a window, the system's.
+""", ["blit_rect", "blit_beam", "gfx_line"]),
+    "blit_rect": _f("""\
+- `x`, `y`: la esquina de arriba a la izquierda.
+- `w`, `h`: el ancho y el alto.
+- `color`: el color; 0 borra.
+
+Un rectángulo relleno con el blitter que programa Dash: una pasada por plano, sin leer ninguna imagen. Para un láser
+recto, una barra o borrar lo que se pintó en la imagen de antes. Lo que se sale se corta.
+""", """\
+- `x`, `y`: the top left corner.
+- `w`, `h`: the width and height.
+- `color`: the colour; 0 clears.
+
+A filled rectangle with the blitter Dash programs: one pass a plane, reading no picture. For a straight laser, a bar,
+or clearing what was painted the frame before. What goes out is cut.
+""", ["blit_beam", "gfx_rect"]),
+    "blit_beam": _f("""\
+- `x1`, `y1`, `x2`, `y2`: de dónde a dónde va el rayo (su línea de en medio).
+- `width`: el grueso, en píxeles; 1, una línea.
+- `color`: el color; 0 borra.
+
+Una línea gruesa: un rayo láser de recreativa. Recto (a lo ancho o a lo alto) es un rectángulo; inclinado, un
+paralelogramo que rellena el blitter con su relleno de áreas, a trozos para no rellenar más de lo que ocupa. Lo que
+se sale se corta. Para borrarlo, el mismo con color 0.
+""", """\
+- `x1`, `y1`, `x2`, `y2`: where the beam goes from and to (its middle line).
+- `width`: the thickness, in pixels; 1, a line.
+- `color`: the colour; 0 clears.
+
+A thick line: an arcade laser beam. Straight (across or down) it is a rectangle; slanted, a parallelogram the blitter
+fills with its area fill, in pieces so as not to fill more than it takes. What goes out is cut. To clear it, the same
+with colour 0.
+""", ["blit_rect", "blit_line"]),
     "bitmap_draw_to": _f(_B_ES + """\
 Desde ahora los `gfx_*` dibujan en ese bitmap (o BOB) en vez de en la pantalla, hasta `bitmap_draw_screen`. Las
 coordenadas cuentan desde su esquina. Lo que se sale del bitmap se recorta, como en una ventana.

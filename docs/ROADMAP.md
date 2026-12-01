@@ -1226,6 +1226,16 @@ Lorraine (suite ofimática en Dash, `~/Projects/lorraine`) encarga lo que le fal
       forma (antes 1024 por lado), objetos del mapa con x e y de 32 bits (el fichero, con un trozo OBJX) y
       `screen_save_png` de una pantalla de scroll guarda lo que se ve, con el marcador. `test_tilemap_grande*`,
       `test_scroll_png*`
+- [x] Para el matamarcianos de Fragua (2026-12-01, lo pidió el usuario), en los dos caminos: dos campos de juego en
+      la pantalla de scroll (`scroll_back`, `scroll_back_set`) con franjas a distinta velocidad (`scroll_strip`),
+      colores por línea (`scroll_raster`, `scroll_raster_clear`), destello (`scroll_flash`) y temblor
+      (`scroll_shake`): la lista de graphics salta a una lista del copper de Dash (dos, una se escribe mientras corre
+      la otra) que también lleva el marcador de `scroll_bar`. Sprites de hardware repartidos (`sprite_mux`,
+      `sprite_shape`, `sprite_put`: los siete libres, 16 de ancho o 32 y 64 en AGA, cada uno muchas veces por imagen;
+      en la pantalla de scroll los pone la misma lista del copper). Líneas y rellenos del blitter programado por Dash
+      (`blit_line`, `blit_rect`, `blit_beam`: un láser grueso, inclinado con el relleno de áreas). Efectos de sonido
+      con prioridad (`sound_fx`, también sobre `music_play`). 1138 funciones. `tests/test_recreativa*`,
+      `test_doc_recreativa`, `examples/recreativa.dash`
 
 ## Notas y Decisiones
 

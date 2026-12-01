@@ -57,7 +57,7 @@ Dash is a high-level programming language designed for writing applications and 
 - Clear, modern syntax inspired by Ruby and Python
 - Native integration with AmigaOS (Intuition, Graphics, DOS, Exec, Commodities, Locale...)
 - Simplified window and graphics system
-- 1124 built-in functions (each one explained in [BUILTINS.en.md](BUILTINS.en.md)) for graphics, audio, files, networking (TCP, UDP,
+- 1138 built-in functions (each one explained in [BUILTINS.en.md](BUILTINS.en.md)) for graphics, audio, files, networking (TCP, UDP,
   TLS), GUI (GadTools, ReAction, MUI), commodities, catalogs, date and time, disks and WiFi, and more
 - Structs with methods (lightweight object-oriented programming)
 - Automatic memory management with Reference Counting
@@ -1892,6 +1892,47 @@ bitmap_draw_screen()
 scroll_bar(5, 24)                           # the 24 lines at the bottom show it
 scroll_touch(camera + 100, 16)              # those columns are painted again
 ```
+
+#### Arcade effects
+
+For a side-scrolling shoot'em up (the user asked for it, for Fragua). A copper list of Dash's, written at every
+`screen_flip`, does it all: nothing is copied from the bitmaps.
+
+- **Two playfields**: `scroll_back(bitmap)` puts another bitmap behind (dual playfield), with its own window
+  (`scroll_back_set(x, y)`). The screen, 3 planes at most (colours 0 to 7); the back bitmap, 3 or 2 (colours 8 to
+  15).
+- **Parallax**: `scroll_strip(line, x)` makes the back playfield show from its column `x` from that line down: a
+  strip of stars going slowly, another of mountains faster...
+- **Colours by line**: `scroll_raster(line, colour, 0xRRGGBB)` changes a colour from a line down (a sky gradient);
+  `scroll_raster_clear()` takes them away.
+- **Flash and shake**: `scroll_flash(0xRRGGBB, level)` takes all the colours towards one (level 0 to 255, lower
+  every frame so that it fades); `scroll_shake(dx, dy)` moves what shows without drawing it again.
+- **Shared-out sprites**: `sprite_mux(16)` takes the seven free sprites (32 or 64 wide on AGA);
+  `sprite_shape(n, bob, frame)` makes a picture from a BOB (colours 1 to 3, which are 17 to 19), and
+  `sprite_put(n, x, y)` shows it in this frame. Each sprite shows many times, one under another with a line's gap;
+  if none is free at that height it returns `false` (draw it as a BOB).
+- **Beams with the blitter**: `blit_line`, `blit_rect` and `blit_beam(x1, y1, x2, y2, thickness, colour)` (a laser:
+  slanted, the blitter fills it); with colour 0 they clear.
+- **Sound**: `sound_fx(sound, priority)` plays it on a free channel or on the one with the lowest priority (a shot
+  does not cut an explosion), also over the music.
+
+```
+scroll_screen_open(320, 256, 672, 256, 3)
+bitmap_create(1, 640, 256, 3)               # the sky, drawn twice side by side to wrap around
+scroll_back(1)
+scroll_strip(0, camera / 4 % 320)           # every frame: the stars at 1/4 of the camera
+scroll_strip(80, camera / 2 % 320)          # the mountains at 1/2
+scroll_raster(100, 0, 0x402060)             # the background, purple from line 100
+sprite_mux(16)
+sprite_shape(0, 3, 0)                       # the bullet: frame 0 of BOB 3
+sprite_put(0, x, y)                         # every frame, each bullet
+blit_beam(nx, ny, nx + 250, ny, 6, 5)       # a laser
+scroll_flash(0xFFFFFF, 200)                 # and a flash that fades
+sound_fx(1, 5)                              # an explosion, that the shots (priority 1) do not cut
+```
+
+Whole example: `examples/recreativa.dash`. On an A1200 with no Fast memory, the list costs about 1.4 ms a frame, plus
+about 0.07 ms for each sprite part and each colour change.
 
 ### Copper
 

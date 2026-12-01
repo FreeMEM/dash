@@ -1,0 +1,60 @@
+# Efectos de recreativa en la pantalla de scroll (lo pidió el usuario, para Fragua): un cielo detrás en dos franjas
+# que van a distinta velocidad, un degradado con el copper, balas que son sprites de hardware repartidos, un láser
+# del blitter, un destello y un temblor. El ejemplo entero: examples/recreativa.dash.
+# expect-out: cielo: true
+# expect-out: sprites: 7
+# expect-out: balas sin sprite: 0
+# expect-out: rayo: 3
+# expect-out: fin
+
+Main
+    scroll_screen_open(320, 200, 672, 200, 3)      # delante, 3 planos (colores 0 a 7)
+    screen_double_buffer()
+    bitmap_create(1, 640, 200, 3)                  # detrás: el cielo (colores 8 a 15)
+    bitmap_draw_to(1)
+    gfx_pen(1)                                     # (el color 9)
+    for i in (0..63)
+        gfx_pixel(i * 37 % 640, i * 13 % 100)      # estrellas arriba
+    end
+    gfx_pen(2)
+    gfx_rect(0, 140, 639, 199)                     # tierra abajo
+    bitmap_draw_screen()
+    Print "cielo: #{scroll_back(1)}"
+    for i in (0..19)
+        scroll_raster(i * 7, 0, i * 0x0A0408)      # el fondo, más claro hacia abajo
+    end
+    bob_create(2, 16, 6, 2)                        # la bala
+    bitmap_draw_to(2)
+    gfx_pen(3)
+    gfx_circle_fill(3, 3, 2)
+    bitmap_draw_screen()
+    gfx_rgb8(17, 255, 200, 0)                      # los colores de los sprites, antes de sprite_mux
+    gfx_rgb8(18, 255, 80, 0)
+    gfx_rgb8(19, 255, 255, 255)
+    Print "sprites: #{sprite_mux(16)}"
+    sprite_shape(0, 2, 0)
+    fallos = 0
+    for imagen in (0..59)
+        scroll_strip(0, imagen % 320)              # las estrellas, despacio
+        scroll_strip(140, imagen * 3 % 320)        # la tierra, deprisa
+        for b in (0..23)                           # 24 balas en diagonal: cada sprite sale muchas veces
+            if not sprite_put(0, (b * 40 + imagen * 2) % 320, 10 + b * 7)
+                fallos = fallos + 1
+            end
+        end
+        if imagen == 30
+            blit_beam(20, 100, 300, 100, 5, 3)     # un láser a lo ancho
+            scroll_flash(0xFFFFFF, 200)            # y un destello
+        elif imagen > 30 and imagen < 36
+            scroll_flash(0xFFFFFF, 200 - (imagen - 30) * 40)
+            scroll_shake(imagen % 3 - 1, 2)        # que tiemble
+        elif imagen == 36
+            scroll_shake(0, 0)
+        end
+        screen_flip()
+    end
+    Print "balas sin sprite: #{fallos}"
+    Print "rayo: #{gfx_pixel_read(150, 100)}"
+    screen_close()
+    Print "fin"
+end
