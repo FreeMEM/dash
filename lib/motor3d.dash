@@ -34,6 +34,19 @@
 # pero cada triangulo lo rellena MiniGL en vez del programa: el mismo dibujo, con la textura filtrada y la trama
 # hecha mezcla de colores. Para acabar el fotograma, m3d_mostrar(m) (screen_flip o gl_swap); m3d_texto escribe
 # encima (los fps) en los dos casos; m3d_cerrar(m) cierra la pantalla o MiniGL.
+#
+# Acabados de m3d_acabado(m, nombre), antes de poner los colores:
+# - "AZUL": el tramado con una trama de ruido azul de 64 x 64 en vez de la de Bayer (sin rejilla a la vista).
+# - "ANIME": tres bandas de luz por color, con la sombra hacia el violeta, y la tinta: m3d_tinta(m) pinta del lapiz
+#   m.tinta (m3d_lapiz_tinta) cada pixel cuyo grupo de lapices no es el de su vecino (m3d_grupo).
+# - "MANGA": papel y tinta; la luz, con una trama de puntos de 8 x 8 entre el papel y la tinta de cada color.
+# m.metal antes de m3d_cargar: el modelo es de metal (la luz sale de lo que refleja: el cielo, la linea oscura del
+# horizonte y la calle, con un brillo; como una esfera de material o matcap). m3d_impacto(m, true) pone la paleta en
+# blanco y negro invertido (el fotograma de impacto) y m3d_impacto(m, false) la devuelve. m3d_pixel(m, n) cambia el
+# tamano de los pixeles entre fotogramas (la resolucion dinamica). Los bucles de pixel de esto van en C:
+# lib/motor3d_c.c, ya compilado en lib/motor3d_c.o. m3d_cielo_pintado: un cielo con nubes que gira con la camara (sin
+# trama). m.oklab antes de los colores: los tonos de cada color se calculan en OKLab (la claridad que ve el ojo), sin
+# que la sombra se vuelva gris.
 
 const M3D_CUBETAS = 256
 const M3D_CERCA = 0.5
@@ -45,6 +58,23 @@ const M3D_GL_CUADROS = 7
 const M3D_GL_PROYECCION = 0x1701
 const M3D_GL_MODELO = 0x1700
 const M3D_GL_PROFUNDIDAD = 0x0B71
+# los acabados (m.acabado)
+const M3D_LISO = 0
+const M3D_TRAMA = 1
+const M3D_ANIME = 2
+const M3D_MANGA = 3
+
+@link "motor3d_c.o"
+@extern("motor3d_c") func m3dc_tabla(cual: Int) -> Int
+@extern("motor3d_c") func m3dc_tramo(buf: Int, fila: Int, xa: Int, xb: Int, y: Int, a: Int, b: Int, nivel: Int, tabla: Int, lado: Int)
+@extern("motor3d_c") func m3dc_velo(buf: Int, an: Int, y: Int, lapiz: Int, nivel: Int, tabla: Int, lado: Int)
+@extern("motor3d_c") func m3dc_tinta(buf: Int, an: Int, al: Int, grupos: Int, tinta: Int)
+@extern("motor3d_c") func m3dc_cambiar(buf: Int, n: Int, tabla: Int)
+@extern("motor3d_c") func m3dc_lluvia(buf: Int, an: Int, al: Int, semilla: Int, n: Int, largo: Int, lapiz: Int)
+@extern("motor3d_c") func m3dc_reflejo(buf: Int, an: Int, al: Int, y0: Int, mojado: Int, refl: Int)
+@extern("motor3d_c") func m3dc_nubes(buf: Int, w: Int, h: Int, semilla: Int, cielo0: Int, ncielo: Int, nube: Int)
+@extern("motor3d_c") func m3dc_cielo(pant: Int, an: Int, al: Int, hz: Int, cielo: Int, w: Int, h: Int, x0: Int)
+@extern("motor3d_c") func m3dc_rayas(buf: Int, an: Int, al: Int, cx: Int, cy: Int, n: Int, semilla: Int, r0: Int, lapiz: Int)
 
 # Un modelo: esquinas (con su hueso, -1 si ya estan en el mundo) y triangulos (lapiz base, textura y u, v)
 struct M3dMalla
@@ -77,6 +107,8 @@ struct M3dMalla
     sy: [Int]
     # con MiniGL, cada textura del modelo en MiniGL
     gl_tex: [Int]
+    # de metal (m3d_cargar con m.metal): la luz sale de lo que refleja
+    metal: Bool
 end
 
 struct M3d
@@ -125,6 +157,22 @@ struct M3d
     # MiniGL: m3d_con_gl; la textura de cada triangulo de la lista (su numero en MiniGL)
     gl: Bool
     gltex: [Int]
+    # el acabado (M3D_LISO...), la tabla de umbrales de la trama (0: Bayer) y su lado (2^umbral_lado), el lapiz de la
+    # tinta (-1 sin tinta), los grupos de lapices (256 bytes) y la luminancia de cada color (256 bytes, de 0 a 255)
+    acabado: Int
+    umbral: Int
+    umbral_lado: Int
+    tinta: Int
+    grupos: Int
+    lum: Int
+    # lo que se carga ahora es de metal; la paleta esta en blanco y negro (m3d_impacto)
+    metal: Bool
+    impacto: Bool
+    # el cielo pintado (m3d_cielo_pintado; 0 sin el), de cielo_an x cielo_al; colores con OKLab (m3d_tonos...)
+    cielo: Int
+    cielo_an: Int
+    cielo_al: Int
+    oklab: Bool
 end
 
 # ---------------- matrices ----------------
@@ -209,13 +257,22 @@ func m3d_nuevo(ancho: Int, alto: Int, prof: Int, pixel: Int, trama: Bool) -> M3d
     var vg: [Int] = []
     m = M3d(ancho / pixel, alto / pixel, pixel, prof, 0, 0, 0, trama, 110.0, 260.0, 200.0, vf, 1.0,
             0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, -0.42, 0.8, 0.43, 0.0, 0.0, 0.0,
-            [], [], [], [], [], [], [], [], [], [], [], 0, [], vi, false, vg)
+            [], [], [], [], [], [], [], [], [], [], [], 0, [], vi, false, vg, M3D_LISO, 0, 0, -1, 0, 0, false, false, 0, 0, 0, false)
+    if trama
+        m.acabado = M3D_TRAMA
+    end
     m.vista = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]
     m.pant = buffer_alloc(m.an * m.al)
     m.pal = buffer_alloc(768)
     buffer_fill(m.pal, 0, 768, 0)
     m.lut = buffer_alloc(1024)
     buffer_fill(m.lut, 0, 1024, 0)
+    m.grupos = buffer_alloc(256)
+    m.lum = buffer_alloc(256)
+    for i in (0..255)
+        buffer_set_byte(m.grupos, i, i)
+    end
+    buffer_fill(m.lum, 0, 256, 128)
     for i in (0..M3D_CUBETAS - 1)
         m.cabeza.push(-1)
     end
@@ -227,6 +284,11 @@ func m3d_liberar(m: M3d)
     buffer_free(m.pant)
     buffer_free(m.pal)
     buffer_free(m.lut)
+    buffer_free(m.grupos)
+    buffer_free(m.lum)
+    if m.cielo != 0
+        buffer_free(m.cielo)
+    end
 end
 
 # ---------------- la paleta ----------------
@@ -241,8 +303,317 @@ func m3d_color(m: M3d, i: Int, r: Int, g: Int, b: Int)
     buffer_set_long(m.lut, i * 4, r * 65536 + g * 256 + b)
 end
 
+# La luminancia de un color (0 a 255)
+func _m3d_luma(r: Int, g: Int, b: Int) -> Int
+    return (r * 77 + g * 150 + b * 29) / 256
+end
+
+# n tonos de un color (n = 4 u 8) segun el acabado, desde el lapiz base: anime (tres bandas), manga (el primero de
+# tinta, los demas de papel; m.lum guarda lo claro que es el color) o metal (de casi negro a casi blanco). False si el
+# acabado no tiene tonos suyos (liso o tramado sin metal).
+func _m3d_tonos_acabado(m: M3d, base: Int, n: Int, r: Int, g: Int, b: Int) -> Bool
+    buffer_set_byte(m.lum, base, _m3d_luma(r, g, b))
+    if m.acabado == M3D_MANGA
+        for k in (0..n - 1)
+            buffer_set_byte(m.grupos, base + k, base)
+            if k == 0
+                m3d_color(m, base + k, 24, 20, 30)
+            else
+                m3d_color(m, base + k, 246, 242, 232)
+            end
+        end
+        return true
+    end
+    if m.metal
+        for k in (0..n - 1)
+            t = Float(k) / Float(n - 1)
+            f = 0.10 + 1.15 * t
+            w = 0.0
+            if t > 0.55
+                w = (t - 0.55) / 0.45 * 0.65
+            end
+            m3d_color(m, base + k, _m3d_c8(Float(r) * f * (1.0 - w) + 255.0 * w), _m3d_c8(Float(g) * f * (1.0 - w) + 250.0 * w),
+                      _m3d_c8(Float(b) * f * (1.0 - w) + 240.0 * w))
+            if m.acabado == M3D_ANIME
+                # (en anime, el metal tambien con tinta: un grupo por color)
+                buffer_set_byte(m.grupos, base + k, base)
+            end
+        end
+        return true
+    end
+    if m.oklab and m.acabado != M3D_ANIME
+        _m3d_tonos_oklab(m, base, n, r, g, b)
+        return true
+    end
+    if m.acabado == M3D_ANIME
+        # bandas: con 8 tonos, 0-2 sombra, 3-5 luz y 6-7 brillo; con 4, 0, 1-2 y 3
+        for k in (0..n - 1)
+            banda = 1
+            if (n == 8 and k <= 2) or (n == 4 and k == 0)
+                banda = 0
+            elif (n == 8 and k >= 6) or (n == 4 and k == 3)
+                banda = 2
+            end
+            if banda == 0
+                m3d_color(m, base + k, _m3d_mezcla8(r, 0.55, 70, 0.22), _m3d_mezcla8(g, 0.50, 48, 0.22), _m3d_mezcla8(b, 0.62, 120, 0.22))
+                buffer_set_byte(m.grupos, base + k, base)
+            elif banda == 1
+                m3d_color(m, base + k, r, g, b)
+                buffer_set_byte(m.grupos, base + k, base + n / 2)
+            else
+                m3d_color(m, base + k, _m3d_mezcla8(r, 0.78, 255, 0.24), _m3d_mezcla8(g, 0.78, 236, 0.24), _m3d_mezcla8(b, 0.78, 210, 0.24))
+                buffer_set_byte(m.grupos, base + k, base + n - 1)
+            end
+        end
+        return true
+    end
+    return false
+end
+
+# 4 tonos de un color (para las casas, de la sombra a la luz) segun el acabado: con trama, m3d_rampa
+func m3d_colores4(m: M3d, base: Int, r: Int, g: Int, b: Int)
+    if _m3d_tonos_acabado(m, base, 4, r, g, b)
+        return
+    end
+    if m.trama
+        m3d_rampa(m, base, r, g, b)
+        return
+    end
+    for k in (0..3)
+        f4 = 0.55 + 0.45 * Float(k) / 3.0
+        m3d_color(m, base + k, Int(Float(r) * f4), Int(Float(g) * f4), Int(Float(b) * f4))
+    end
+end
+
+# Un lapiz suelto (el suelo, la calle...) en manga: papel o tinta segun lo claro que sea; en los demas, nada
+func m3d_lapiz_manga(m: M3d, i: Int, tinta: Bool)
+    if m.acabado == M3D_MANGA
+        if tinta
+            m3d_color(m, i, 24, 20, 30)
+        else
+            m3d_color(m, i, 246, 242, 232)
+        end
+    end
+end
+
+# Los lapices de desde a hasta, del grupo g (para la tinta: no hay linea entre dos lapices del mismo grupo; 255: ni
+# hace linea ni la provoca)
+func m3d_grupo(m: M3d, desde: Int, hasta: Int, g: Int)
+    for i in (desde..hasta)
+        buffer_set_byte(m.grupos, i, g)
+    end
+end
+
+# El lapiz de la tinta (-1: sin tinta); su grupo pasa a 255
+func m3d_lapiz_tinta(m: M3d, lapiz: Int)
+    m.tinta = lapiz
+    if lapiz >= 0
+        buffer_set_byte(m.grupos, lapiz, 255)
+    end
+end
+
+# El acabado por su nombre: LISO, TRAMA, AZUL (tramado con ruido azul), ANIME o MANGA. Despues de m3d_nuevo y antes de
+# poner los colores. Con ANIME y MANGA no hay tramado de atardecer ni niebla (m.trama = false).
+func m3d_acabado(m: M3d, nombre: String)
+    n = str_upper(nombre)
+    m.umbral = 0
+    if n == "AZUL"
+        m.trama = true
+        m.acabado = M3D_TRAMA
+        m.umbral = m3dc_tabla(1)
+        m.umbral_lado = 6
+    elif n == "TRAMA"
+        m.trama = true
+        m.acabado = M3D_TRAMA
+    elif n == "ANIME"
+        m.trama = false
+        m.acabado = M3D_ANIME
+    elif n == "MANGA"
+        m.trama = false
+        m.acabado = M3D_MANGA
+        m.umbral = m3dc_tabla(2)
+        m.umbral_lado = 3
+    else
+        m.trama = false
+        m.acabado = M3D_LISO
+    end
+end
+
+# La tinta sobre lo pintado (con m.tinta >= 0 y por software): despues de m3d_pintar y antes de m3d_volcar
+func m3d_tinta(m: M3d)
+    if m.tinta >= 0 and not m.gl
+        m3dc_tinta(m.pant, m.an, m.al, m.grupos, m.tinta)
+    end
+end
+
+# El fotograma de impacto: con si, la paleta en blanco y negro invertido (lo claro, negro; lo oscuro, blanco); con
+# no, la de siempre (la de m.pal). No toca un pixel.
+func m3d_impacto(m: M3d, si: Bool)
+    if si == m.impacto
+        return
+    end
+    m.impacto = si
+    for i in (0..255)
+        r = buffer_get_byte(m.pal, i * 3)
+        g = buffer_get_byte(m.pal, i * 3 + 1)
+        b = buffer_get_byte(m.pal, i * 3 + 2)
+        if si
+            if _m3d_luma(r, g, b) > 96
+                r = 16
+                g = 14
+                b = 20
+            else
+                r = 250
+                g = 248
+                b = 240
+            end
+        end
+        gfx_rgb8(i, r, g, b)
+        buffer_set_long(m.lut, i * 4, r * 65536 + g * 256 + b)
+    end
+end
+
+# Oscurece los colores de desde a hasta (cada componente por su factor, de los de m.pal): la noche
+func m3d_oscurecer(m: M3d, desde: Int, hasta: Int, fr: Float, fg: Float, fb: Float)
+    for i in (desde..hasta)
+        m3d_color(m, i, _m3d_c8(Float(buffer_get_byte(m.pal, i * 3)) * fr), _m3d_c8(Float(buffer_get_byte(m.pal, i * 3 + 1)) * fg),
+                  _m3d_c8(Float(buffer_get_byte(m.pal, i * 3 + 2)) * fb))
+    end
+end
+
+# La lluvia sobre lo pintado: n gotas de largo pixeles del lapiz dado; con otra semilla en cada fotograma, caen
+func m3d_lluvia(m: M3d, semilla: Int, n: Int, largo: Int, lapiz: Int)
+    if not m.gl
+        m3dc_lluvia(m.pant, m.an, m.al, semilla, n, largo, lapiz)
+    end
+end
+
+# El suelo mojado: bajo el horizonte, los lapices mojados (mojado: 256 bytes, 1 si lo esta) reflejan lo que tienen
+# encima, cada lapiz por refl (256 bytes: el lapiz de su reflejo, 0 nada), en filas alternas. Despues de m3d_pintar.
+func m3d_reflejo(m: M3d, mojado: Int, refl: Int)
+    if not m.gl
+        y0 = m3d_horizonte(m)
+        if y0 < 1
+            y0 = 1
+        end
+        if y0 < m.al
+            m3dc_reflejo(m.pant, m.an, m.al, y0, mojado, refl)
+        end
+    end
+end
+
+# El cielo pintado (sin trama): un cielo de 360 grados, hecho una vez, con degradado de los lapices de cielo0 (arriba)
+# a cielo0 + ncielo - 1 (el horizonte) y nubes de los lapices nube (luz), nube + 1 y nube + 2 (sombras). fov: el campo
+# de vision de la camara (para que el cielo gire con ella; con otro, gira un poco distinto)
+func m3d_cielo_pintado(m: M3d, fov: Float, semilla: Int, cielo0: Int, ncielo: Int, nube: Int)
+    if m.gl
+        return
+    end
+    foco = Float(m.an / 2) / Float(tan(fov * 0.0087266))
+    w = (Int(6.2832 * foco) + 63) / 64 * 64
+    h = m.al * 3 / 4
+    if m.cielo != 0
+        buffer_free(m.cielo)
+    end
+    m.cielo = buffer_alloc(w * h)
+    m.cielo_an = w
+    m.cielo_al = h
+    m3dc_nubes(m.cielo, w, h, semilla, cielo0, ncielo, nube)
+end
+
+# Raiz cubica (Newton; para OKLab, sin pow)
+func _m3d_cbrt(x: Float) -> Float
+    if x <= 0.0
+        return 0.0
+    end
+    y = x
+    if y < 0.3
+        y = 0.5
+    end
+    for i in (0..7)
+        y = y - (y * y * y - x) / (3.0 * y * y)
+    end
+    return y
+end
+
+# Un color (0-255) por OKLab: f veces su claridad y la sombra hacia el violeta (s de 0 a 1: cuanta sombra); devuelve
+# 0xRRGGBB. (El paso a lineal, con gamma 2: aproximado, sin pow.)
+func _m3d_oklab_tono(r: Int, g: Int, b: Int, f: Float, s: Float) -> Int
+    lr = Float(r) / 255.0
+    lg = Float(g) / 255.0
+    lb = Float(b) / 255.0
+    lr = lr * lr
+    lg = lg * lg
+    lb = lb * lb
+    l1 = _m3d_cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb)
+    m1 = _m3d_cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb)
+    s1 = _m3d_cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb)
+    ll = 0.2104542553 * l1 + 0.7936177850 * m1 - 0.0040720468 * s1
+    aa = 1.9779984951 * l1 - 2.4285922050 * m1 + 0.4505937099 * s1
+    bb = 0.0259040371 * l1 + 0.7827717662 * m1 - 0.8086757660 * s1
+    ll = ll * f
+    if ll > 0.99
+        ll = 0.99
+    end
+    aa = aa * (0.85 + 0.25 * f) + 0.012 * s
+    bb = bb * (0.85 + 0.25 * f) - 0.045 * s
+    l2 = ll + 0.3963377774 * aa + 0.2158037573 * bb
+    m2 = ll - 0.1055613458 * aa - 0.0638541728 * bb
+    s2 = ll - 0.0894841775 * aa - 1.2914855480 * bb
+    l2 = l2 * l2 * l2
+    m2 = m2 * m2 * m2
+    s2 = s2 * s2 * s2
+    ro = 4.0767416621 * l2 - 3.3077115913 * m2 + 0.2309699292 * s2
+    go = -1.2684380046 * l2 + 2.6097574011 * m2 - 0.3413193965 * s2
+    bo = -0.0041960771 * l2 - 0.7034186147 * m2 + 1.7076147010 * s2
+    if ro < 0.0
+        ro = 0.0
+    end
+    if go < 0.0
+        go = 0.0
+    end
+    if bo < 0.0
+        bo = 0.0
+    end
+    return _m3d_c8(255.0 * Float(sqrt(ro))) * 65536 + _m3d_c8(255.0 * Float(sqrt(go))) * 256 + _m3d_c8(255.0 * Float(sqrt(bo)))
+end
+
+# n tonos por OKLab (de la sombra, 0,55 de claridad y violeta, a 1,25)
+func _m3d_tonos_oklab(m: M3d, base: Int, n: Int, r: Int, g: Int, b: Int)
+    for k in (0..n - 1)
+        t = Float(k) / Float(n - 1)
+        c = _m3d_oklab_tono(r, g, b, 0.62 + 0.6 * t, 1.0 - t)
+        m3d_color(m, base + k, (c >> 16) & 255, (c >> 8) & 255, c & 255)
+    end
+end
+
+# Lineas de velocidad: n rayas del lapiz dado desde el centro de la pantalla hacia los bordes, empezando a r0
+# pixeles del centro o mas lejos; con otra semilla en cada fotograma parpadean
+func m3d_rayas(m: M3d, semilla: Int, n: Int, r0: Int, lapiz: Int)
+    if not m.gl
+        m3dc_rayas(m.pant, m.an, m.al, m.an / 2, m.al / 2, n, semilla, r0, lapiz)
+    end
+end
+
+# Cambia el tamano de los pixeles (1 o 2, solo en 256 colores) para el fotograma siguiente: la resolucion dinamica
+func m3d_pixel(m: M3d, pixel: Int)
+    if pixel == m.pixel or m.prof > 8 or m.gl or pixel < 1
+        return
+    end
+    ancho = m.an * m.pixel
+    alto = m.al * m.pixel
+    buffer_free(m.pant)
+    m.pixel = pixel
+    m.an = ancho / pixel
+    m.al = alto / pixel
+    m.pant = buffer_alloc(m.an * m.al)
+end
+
 # 8 tonos de un color (de la sombra a la luz) desde el lapiz base
 func m3d_tonos(m: M3d, base: Int, r: Int, g: Int, b: Int)
+    if _m3d_tonos_acabado(m, base, 8, r, g, b)
+        return
+    end
     for k in (0..7)
         f = 0.55 + 0.75 * Float(k) / 7.0
         m3d_color(m, base + k, _m3d_c8(Float(r) * f), _m3d_c8(Float(g) * f), _m3d_c8(Float(b) * f))
@@ -265,6 +636,9 @@ end
 
 # 4 tonos de un color con el matiz cambiado: la sombra tira al morado y la luz al naranja del atardecer
 func m3d_rampa(m: M3d, base: Int, r: Int, g: Int, b: Int)
+    if _m3d_tonos_acabado(m, base, 4, r, g, b)
+        return
+    end
     m3d_color(m, base, _m3d_mezcla8(r, 0.40, 48, 0.45), _m3d_mezcla8(g, 0.40, 32, 0.45), _m3d_mezcla8(b, 0.40, 92, 0.45))
     m3d_color(m, base + 1, _m3d_mezcla8(r, 0.70, 48, 0.20), _m3d_mezcla8(g, 0.70, 32, 0.20), _m3d_mezcla8(b, 0.70, 92, 0.20))
     m3d_color(m, base + 2, r, g, b)
@@ -492,7 +866,9 @@ func m3d_tri(m: M3d, x0: Int, y0: Int, x1: Int, y1: Int, x2: Int, y2: Int, lapiz
             b = an
         end
         if b > a
-            if tr
+            if tr and m.umbral != 0
+                m3dc_tramo(buf, y * an, a, b, y, lapiz & 255, (lapiz >> 8) & 255, lapiz >> 16, m.umbral, m.umbral_lado)
+            elif tr
                 r = y & 3
                 vr = v0
                 if r == 1
@@ -694,7 +1070,7 @@ end
 # ---------------- modelos ----------------
 
 func m3d_malla() -> M3dMalla
-    return M3dMalla([], [], [], [], [], [], [], [], [], [], [], 8, -1, 0.0, [], [], [], [], 0, 0, 0, 0, [], [], [], [], [], [])
+    return M3dMalla([], [], [], [], [], [], [], [], [], [], [], 8, -1, 0.0, [], [], [], [], 0, 0, 0, 0, [], [], [], [], [], [], false)
 end
 
 # Una esquina (en el sistema de su hueso; -1: en el mundo); devuelve su numero
@@ -803,6 +1179,7 @@ func m3d_cargar(m: M3d, ml: M3dMalla, nombre: String, lapiz0: Int) -> Int
         return -1
     end
     con_tex = magia == 0x54465258
+    ml.metal = m.metal and not con_tex
     nc = buffer_get_word(buf, 4)
     pos = 6
     for i in (0..nc - 1)
@@ -814,6 +1191,8 @@ func m3d_cargar(m: M3d, ml: M3dMalla, nombre: String, lapiz0: Int) -> Int
         else
             m3d_tonos(m, lapiz0 + i * 8, r, g, b)
         end
+        # (para la tinta, un color de un modelo es un grupo: las lineas, entre colores y en el contorno)
+        m3d_grupo(m, lapiz0 + i * 8, lapiz0 + i * 8 + 7, lapiz0 + i * 8)
         pos = pos + 4
     end
     if con_tex
@@ -995,6 +1374,9 @@ func m3d_poner(m: M3d, ml: M3dMalla, t_ini: Int, t_fin: Int, doble: Bool, interi
                         dc = 0.0
                     end
                     luz = 0.3 + 0.55 * dl + 0.25 * dc
+                    if ml.metal
+                        luz = _m3d_metal(m, nx / ln, ny / ln, nz / ln, ml.qx[a0], ml.qy[a0], z0)
+                    end
                     if luz > 1.0
                         luz = 1.0
                     end
@@ -1005,6 +1387,21 @@ func m3d_poner(m: M3d, ml: M3dMalla, t_ini: Int, t_fin: Int, doble: Bool, interi
                 end
                 if tt >= 0
                     lap = nivel
+                elif m.acabado == M3D_MANGA
+                    # papel y tinta: lo oscuro que es (la luz por lo claro del color) en 4 pasos de la trama de puntos
+                    lm = Float(buffer_get_byte(m.lum, ml.tcol[k])) / 255.0
+                    os = 1.0 - luz * (0.6 + 0.9 * lm)
+                    if os < 0.0
+                        os = 0.0
+                    end
+                    np = Int(os * 4.0 + 0.3) * 4
+                    if np > 16
+                        np = 16
+                    end
+                    if np < 0
+                        np = 0
+                    end
+                    lap = m3d_trama(ml.tcol[k] + 1, ml.tcol[k], np)
                 else
                     if m.trama
                         # 4 tonos; entre dos, la trama en 4 pasos; de lejos, la niebla
@@ -1049,6 +1446,33 @@ func m3d_poner(m: M3d, ml: M3dMalla, t_ini: Int, t_fin: Int, doble: Bool, interi
             end
         end
     end
+end
+
+# La luz de una cara de metal (normal n y una esquina p, vistas desde la camara): de lo que refleja. Arriba el cielo
+# (claro), justo bajo el horizonte una franja oscura, abajo la calle; y un brillo donde refleja la luz. Es una esfera de
+# material (matcap) hecha con cuentas.
+func _m3d_metal(m: M3d, nx: Float, ny: Float, nz: Float, px: Float, py: Float, pz: Float) -> Float
+    lp = Float(sqrt(px * px + py * py + pz * pz))
+    if lp <= 0.0
+        return 0.5
+    end
+    vx = px / lp
+    vy = py / lp
+    vz = pz / lp
+    d = vx * nx + vy * ny + vz * nz
+    rx = vx - 2.0 * d * nx
+    ry = vy - 2.0 * d * ny
+    rz = vz - 2.0 * d * nz
+    if rx * m.lcx + ry * m.lcy + rz * m.lcz > 0.93
+        return 1.0
+    end
+    if ry > 0.0
+        return 0.62 + 0.36 * ry
+    end
+    if ry > -0.2
+        return 0.12
+    end
+    return 0.3 + 0.25 * (0.0 - ry)
 end
 
 func _m3d_anadir(m: M3d, x0: Int, y0: Int, x1: Int, y1: Int, x2: Int, y2: Int, lapiz: Int, ml: M3dMalla, tt: Int,
@@ -1121,7 +1545,20 @@ func m3d_fondo(m: M3d)
     pant = m.pant
     an = m.an
     horizonte = m3d_horizonte(m)
-    for y in (0..m.al - 1)
+    y_desde = 0
+    if m.cielo != 0 and not m.trama
+        # el cielo pintado: la columna sale de adonde mira la camara
+        rumbo = Float(atan2(m.fx, m.fz))
+        x0 = Int(rumbo / 6.2832 * Float(m.cielo_an)) - an / 2
+        if horizonte > 0
+            m3dc_cielo(pant, an, m.al, horizonte, m.cielo, m.cielo_an, m.cielo_al, x0)
+        end
+        y_desde = horizonte
+        if y_desde < 0
+            y_desde = 0
+        end
+    end
+    for y in (y_desde..m.al - 1)
         if y < horizonte
             if m.trama
                 sc = Float(horizonte - y) / (Float(m.al) * 0.55) * 3.0
@@ -1132,6 +1569,8 @@ func m3d_fondo(m: M3d)
                     nv = Int((sc - Float(tc)) * 16.0)
                     if nv <= 0
                         buffer_fill(pant, y * an, an, 1 + tc)
+                    elif m.umbral != 0
+                        m3dc_tramo(pant, y * an, 0, an, y, 1 + tc, 2 + tc, nv, m.umbral, m.umbral_lado)
                     else
                         _m3d_tramo(pant, y * an, 0, an, _m3d_fila(1 + tc, 2 + tc, nv, y & 3))
                     end
@@ -1220,7 +1659,9 @@ func m3d_niebla_suelo(m: M3d)
         dw = m.uy * yc + m.fy
         if dw < 0.0
             nf = m3d_niebla(m, (0.0 - m.ey) / dw)
-            if nf > 0
+            if nf > 0 and m.umbral != 0
+                m3dc_velo(m.pant, m.an, y, M3D_NIEBLA, nf, m.umbral, m.umbral_lado)
+            elif nf > 0
                 _m3d_velo(m.pant, m.an, y, M3D_NIEBLA, nf)
             end
         else
