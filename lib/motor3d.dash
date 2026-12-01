@@ -312,6 +312,9 @@ end
 # Un color de la paleta (8 bits por componente); tambien en m.pal (3 bytes por lapiz) y m.lut (0xRRGGBB, para las
 # pantallas de 16 a 32 bits)
 func m3d_color(m: M3d, i: Int, r: Int, g: Int, b: Int)
+    if i < 0 or i > 255
+        return                                   # (fuera de la paleta: escribiria en memoria que no es suya)
+    end
     gfx_rgb8(i, r, g, b)
     buffer_set_byte(m.pal, i * 3, r)
     buffer_set_byte(m.pal, i * 3 + 1, g)
@@ -416,7 +419,9 @@ end
 # hace linea ni la provoca)
 func m3d_grupo(m: M3d, desde: Int, hasta: Int, g: Int)
     for i in (desde..hasta)
-        buffer_set_byte(m.grupos, i, g)
+        if i >= 0 and i <= 255
+            buffer_set_byte(m.grupos, i, g)
+        end
     end
 end
 
@@ -1213,6 +1218,11 @@ func m3d_cargar(m: M3d, ml: M3dMalla, nombre: String, lapiz0: Int) -> Int
     con_tex = magia == 0x54465258
     ml.metal = m.metal and not con_tex
     nc = buffer_get_word(buf, 4)
+    if lapiz0 < 0 or lapiz0 + nc * 8 > 256
+        Print "m3d_cargar: #{nombre} tiene #{nc} colores y desde el lapiz #{lapiz0} no caben en la paleta"
+        buffer_free(buf)
+        return -1
+    end
     pos = 6
     for i in (0..nc - 1)
         r = buffer_get_byte(buf, pos)
