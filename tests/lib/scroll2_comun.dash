@@ -1,0 +1,131 @@
+# What test_scroll_bar, test_scroll_touch and test_bitmap_blit_hw check, with ./dash --gcc and with ./dash (their
+# _directo twins): scroll_bar (a panel that does not move under a scroll screen), scroll_touch (map columns painted
+# again) and bitmap_blit with the blitter programmed by Dash (cut to both bitmaps).
+
+import "scroll_comun.dash"
+
+# ------------------------------------------------------------------ scroll_bar
+# the panel: bitmap 5, 320 x 24 in 4 planes, a stripe of each colour
+func barra_hace(n, depth)
+    bitmap_create(n, 320, 24, depth)
+    bitmap_draw_to(n)
+    for i in (0..15)
+        gfx_pen(i)
+        gfx_rect(i * 20, 0, i * 20 + 19, 23)
+    end
+    bitmap_draw_screen()
+end
+
+# ------------------------------------------------------------------ scroll_touch
+# a column painted over is not painted again by scroll_camera until scroll_touch; then it is (each check a word)
+func touch_prueba(dobles) -> String
+    r = ""
+    scroll_hace_mapa()
+    scroll_map(0, 0, 1)
+    scroll_camera(100, 0)
+    if dobles
+        screen_flip()
+        scroll_camera(100, 0)
+    end
+    # over the level's x 160 .. 175 (cells of column 10), rows 0 .. 50
+    bx = scroll_x() + 60
+    gfx_pen(9)
+    gfx_rect(bx, 0, bx + 15, 50)
+    scroll_camera(100, 0)
+    if gfx_pixel_read(bx + 5, 20) == 9
+        r = r + " tapado"
+    end
+    scroll_touch(160, 16)
+    scroll_camera(100, 0)
+    if gfx_pixel_read(bx + 5, 20) == scroll_celda(10, 1) and gfx_pixel_read(bx, 50) == scroll_celda(10, 3)
+        r = r + " pintado"
+    end
+    if dobles
+        screen_flip()
+        scroll_camera(100, 0)
+        if gfx_pixel_read(scroll_x() + 65, 20) == scroll_celda(10, 1)
+            r = r + " otro"
+        end
+    end
+    # before the map's start and past its end, and a width of 0: nothing to do
+    scroll_touch(-50, 10)
+    scroll_touch(100000, 50)
+    scroll_touch(160, 0)
+    scroll_camera(100, 0)
+    if scroll_mira(100, 0)
+        r = r + " mapa"
+    end
+    return r
+end
+
+# ------------------------------------------------------------------ bitmap_blit
+# the source: bitmap 3, 40 x 20 in 4 planes; pixel (x, y) in pen (x * 3 + y * 5) mod 16
+func blit_fuente()
+    bitmap_create(3, 40, 20, 4)
+    bitmap_draw_to(3)
+    for y in (0..19)
+        for x in (0..39)
+            gfx_pen((x * 3 + y * 5) % 16)
+            gfx_pixel(x, y)
+        end
+    end
+    bitmap_draw_screen()
+end
+
+func blit_min(a, b) -> Int
+    if a < b
+        return a
+    end
+    return b
+end
+
+func blit_max(a, b) -> Int
+    if a > b
+        return a
+    end
+    return b
+end
+
+# a copy into a destination W x H over a background of pen 2: what lands inside both is the source, the rest of the
+# background still 2
+func blit_mira(sx, sy, w, h, dx, dy, ww, hh) -> Bool
+    x0 = blit_max(0, dx - 20)
+    y0 = blit_max(0, dy - 3)
+    x1 = blit_min(ww - 1, dx + w + 19)
+    y1 = blit_min(hh - 1, dy + h + 2)
+    gfx_pen(2)
+    gfx_rect(x0, y0, x1, y1)
+    bitmap_blit(3, sx, sy, w, h, dx, dy)
+    for y in (y0..y1)
+        for x in (x0..x1)
+            e = 2
+            fx = x - dx + sx
+            fy = y - dy + sy
+            if x >= dx and x < dx + w and y >= dy and y < dy + h and fx >= 0 and fx < 40 and fy >= 0 and fy < 20
+                e = (fx * 3 + fy * 5) % 16
+            end
+            if gfx_pixel_read(x, y) != e
+                return false
+            end
+        end
+    end
+    return true
+end
+
+# the cases on a destination W x H: "." each one right, "X<n>" a wrong one
+func blit_prueba(ww, hh) -> String
+    r = ""
+    casos = [[0, 0, 40, 20, 37, 30], [5, 0, 30, 20, 64, 60], [7, 2, 30, 15, 50, 90], [3, 0, 37, 20, 99, 120],
+             [0, 0, 40, 20, ww - 10, 10], [0, 0, 40, 20, -7, 40], [0, 0, 40, 20, 140, hh - 5], [10, 0, 1, 20, 200, 30],
+             [0, 4, 40, 10, 210, 60], [-4, -2, 40, 20, 230, 100], [12, 3, 17, 9, 255, 140], [0, 0, 16, 20, 288, 10]]
+    n = 0
+    for c in casos
+        if blit_mira(c[0], c[1], c[2], c[3], c[4], c[5], ww, hh)
+            r = r + "."
+        else
+            r = r + "X#{n}"
+        end
+        n = n + 1
+    end
+    return r
+end

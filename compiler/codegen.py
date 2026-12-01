@@ -10830,11 +10830,64 @@ static BOOL _dash_png_chunk(BPTR f, CONST_STRPTR type, UBYTE *data, LONG n) {
     return Write(f, head, 8) == 8 && (!n || Write(f, data, n) == n) && Write(f, tail, 4) == 4;
 }
 
+/* A screen split with the copper (scroll_bar): in the list that shows, plane pointers out of bm (what the screen
+   shows) after bm's own, after a wait. *row0: the first row from there (from the screen's top), pt: those pointers,
+   stride: the bytes from one row to the next of each plane (what a line fetches, the screen's row less its BPL1MOD,
+   and the panel's modulo), *bit: where pixel 0 is from the pointer (E, where the screen's window starts from its first
+   fetched pixel, less the panel's delay). FALSE if there is none */
+#include <graphics/gfxbase.h>
+#include <graphics/copper.h>
+static BOOL _dash_shot_split(struct Screen *sc, struct BitMap *bm, LONG x0, LONG y0, LONG depth, LONG *row0,
+                             ULONG *pt, LONG *stride, LONG *bit) {
+    struct View *view = GfxBase->ActiView;
+    struct cprlist *cl = view ? view->LOFCprList : NULL;
+    ULONG lo = (ULONG)bm->Planes[0] - 64, hi = (ULONG)bm->Planes[0] + (ULONG)bm->BytesPerRow * bm->Rows, spt = 0;
+    LONG i, p, last = -1, base = 0, wl = 0, at = -1, smod = 0, sdelay = 0, delay = 0, m1 = 0, m2 = 0, got = 0, e;
+    UWORD *c;
+    if (!cl || view->SHFCprList || depth > 8) return FALSE;
+    c = cl->start;
+    for (i = 0; i < cl->MaxCount - 1; i++) {
+        UWORD r = c[i * 2], v = c[i * 2 + 1];
+        if (r == 0xFFFF && v == 0xFFFE) break;
+        if (r & 1) {
+            if (got) break;
+            if ((r >> 8) < last) base += 256;
+            last = r >> 8;
+            wl = base + last + ((r & 0xFE) >= 0x80 ? 1 : 0);   /* (a wait at the end of a line: the next one) */
+            continue;
+        }
+        if (at < 0) {
+            if (r == 0x108) smod = (WORD)v;
+            if (r == 0x102) sdelay = v & 15;
+            if (r == 0x0E0 && c[i * 2 + 2] == 0x0E2) {
+                ULONG a = ((ULONG)v << 16) | c[i * 2 + 3];
+                if (!spt && a >= lo && a < hi) spt = a;
+                else if (spt && (a < lo || a >= hi)) at = wl;
+            }
+            if (at < 0) continue;
+        }
+        if (r >= 0x0E0 && r < 0x0E0 + 4 * depth && !(r & 2) && c[i * 2 + 2] == r + 2) {
+            pt[(r - 0x0E0) >> 2] = ((ULONG)v << 16) | c[i * 2 + 3];
+            got |= 1 << ((r - 0x0E0) >> 2);
+        }
+        if (r == 0x102) delay = v & 15;
+        if (r == 0x108) m1 = (WORD)v;
+        if (r == 0x10A) m2 = (WORD)v;
+    }
+    if (at < 0 || got != (1 << depth) - 1) return FALSE;
+    e = x0 + sdelay - 8 * (LONG)(spt - ((ULONG)bm->Planes[0] + (ULONG)y0 * bm->BytesPerRow));
+    for (p = 0; p < depth; p++) stride[p] = (LONG)bm->BytesPerRow - smod + (p & 1 ? m2 : m1);
+    *row0 = at - (view->DyOffset + sc->ViewPort.DyOffset);
+    *bit = e - delay;
+    return *bit >= 0;
+}
+
 /* The screen's pixels as the PNG's rows: a 0 (no filter) and w RGB24 pixels each. High/true colour in one read
    (Picasso96 or CyberGraphX); a standard (planar) bitmap plane by plane, each row copied to Fast RAM first
    (reading Chip RAM byte by byte is slow), with its palette; an RTG one of 8 bits or less, pixel by pixel. */
 static BOOL _dash_shot_read(struct Screen *sc, UBYTE *raw, LONG w, LONG h) {
     struct BitMap *bm = sc->RastPort.BitMap;
+    struct RasInfo *ri = sc->ViewPort.RasInfo;
     LONG row = 1 + w * 3, x, y, p, depth = GetBitMapAttr(bm, BMA_DEPTH), n;
     ULONG pal[256 * 3];
     UBYTE *line, *d;
@@ -10858,11 +10911,37 @@ static BOOL _dash_shot_read(struct Screen *sc, UBYTE *raw, LONG w, LONG h) {
         return TRUE;
     }
     {
-        LONG bpr = (w + 7) >> 3;
-        UBYTE idx[8];
-        if (!(line = (UBYTE *)AllocVec(bpr * depth, MEMF_ANY))) return FALSE;
+        /* what shows: the ViewPort's bitmap from its offsets (a scroll screen's window over a bigger bitmap, the buffer
+           a double-buffered one shows) and, under a split (scroll_bar), the other bitmap's rows */
+        LONG bpr = (w + 7) >> 3, x0 = 0, y0 = 0, row0 = 0x7FFF, bit = 0, stride[8];
+        ULONG pt[8];
+        UBYTE idx[8], *tmp;
+        if (ri && ri->BitMap && (GetBitMapAttr(ri->BitMap, BMA_FLAGS) & BMF_STANDARD) && ri->BitMap->Depth == depth) {
+            bm = ri->BitMap;
+            x0 = ri->RxOffset;
+            y0 = ri->RyOffset;
+        }
+        if (!_dash_shot_split(sc, bm, x0, y0, depth, &row0, pt, stride, &bit)) row0 = 0x7FFF;
+        if (!(line = (UBYTE *)AllocVec(bpr * depth + bpr + 1, MEMF_ANY))) return FALSE;
+        tmp = line + bpr * depth;
         for (y = 0; y < h; y++) {
-            for (p = 0; p < depth; p++) CopyMem(bm->Planes[p] + y * bm->BytesPerRow, line + p * bpr, bpr);
+            for (p = 0; p < depth; p++) {
+                UBYTE *src, *o = line + p * bpr;
+                LONG sh, i;
+                if (y >= row0) {
+                    src = (UBYTE *)pt[p] + (y - row0) * stride[p] + (bit >> 3);
+                    sh = bit & 7;
+                } else {
+                    src = bm->Planes[p] + (y + y0) * bm->BytesPerRow + (x0 >> 3);
+                    sh = x0 & 7;
+                }
+                if (!sh) {
+                    CopyMem(src, o, bpr);
+                } else {
+                    CopyMem(src, tmp, bpr + 1);
+                    for (i = 0; i < bpr; i++) o[i] = (UBYTE)((tmp[i] << sh) | (tmp[i + 1] >> (8 - sh)));
+                }
+            }
             d = raw + y * row;
             *d++ = 0;
             for (x = 0; x < w; x += 8) {
@@ -16251,10 +16330,27 @@ static void _dash_bitmap_draw_screen(void) {
     }
 }
 
+/* bitmap_blit's interleaved copy of a bitmap (_dash_blit_il): one blit for all the planes */
+static struct BitMap *_dash_bm_il[_DASH_MAX_BITMAPS];
+static ULONG _dash_bm_il_version[_DASH_MAX_BITMAPS], _dash_bm_il_seen[_DASH_MAX_BITMAPS];
+static ULONG _dash_bm_il_bad[_DASH_MAX_BITMAPS];      /* version + 1 that could not be made (no chip memory) */
+
 static void _dash_bitmap_free(LONG id) {
     _DashBitmap *b = _dash_bitmap_get(id);
+#ifdef _DASH_HAS_SCROLL
+    if (id >= 0 && id < _DASH_MAX_BITMAPS && _dash_bm_il[id]) {
+        _dash_il_free(_dash_bm_il[id]);
+        _dash_bm_il[id] = NULL;
+    }
+#endif
     if (!b) return;
     if (_dash_rp == &b->rp) _dash_bitmap_draw_screen();
+#ifdef _DASH_HAS_CLIP
+    _dash_clip_forget(b->bm);
+#endif
+#ifdef _DASH_HAS_SCROLL
+    if (b->bm == _dash_bar_bm) _dash_scroll_bar_set(NULL, 0);   /* (the copper would show freed memory) */
+#endif
     WaitBlit();
     FreeBitMap(b->bm);
     b->bm = NULL;
@@ -16301,15 +16397,14 @@ static void _dash_bitmap_draw_to(LONG id) {
     _dash_bitmap_version[id]++;
 }
 
-static void _dash_bitmap_blit(LONG id, LONG sx, LONG sy, LONG w, LONG h, LONG dx, LONG dy) {
-    _DashBitmap *b = _dash_bitmap_get(id);
-    if (b && _dash_rp) BltBitMapRastPort(b->bm, sx, sy, _dash_rp, dx, dy, w, h, 0xC0);
-}
+static void _dash_bitmap_blit(LONG id, LONG sx, LONG sy, LONG w, LONG h, LONG dx, LONG dy);
+static BOOL _dash_blit_cut(_DashBitmap *b, LONG *sx, LONG *sy, LONG *w, LONG *h, LONG *dx, LONG *dy);
 
 /* Draw only where the mask bitmap's first plane has 1s (same width as the source) */
 static void _dash_bitmap_blit_mask(LONG id, LONG mask_id, LONG sx, LONG sy, LONG w, LONG h, LONG dx, LONG dy) {
     _DashBitmap *b = _dash_bitmap_get(id), *m = _dash_bitmap_get(mask_id);
     if (!b || !m || !_dash_rp || m->bm->BytesPerRow != b->bm->BytesPerRow) return;
+    if (!_dash_blit_cut(b, &sx, &sy, &w, &h, &dx, &dy)) return;
     BltMaskBitMapRastPort(b->bm, sx, sy, _dash_rp, dx, dy, w, h, (ABC | ABNC | ANBC), m->bm->Planes[0]);
 }
 
@@ -16813,6 +16908,133 @@ static void _dash_bob_put(LONG id, LONG frame, LONG x, LONG y, struct RastPort *
     }
 }
 
+/* bitmap_blit and bitmap_blit_mask: the rectangle cut to the source bitmap and, with no layer (a screen, a bitmap,
+   that graphics does not clip), to the destination's: before, a copy half out wrote in other memory. FALSE if
+   nothing is left */
+static BOOL _dash_blit_cut(_DashBitmap *b, LONG *sx, LONG *sy, LONG *w, LONG *h, LONG *dx, LONG *dy) {
+    LONG bw, bh;
+    if (*sx < 0) { *dx -= *sx; *w += *sx; *sx = 0; }
+    if (*sy < 0) { *dy -= *sy; *h += *sy; *sy = 0; }
+    if (*sx + *w > b->w) *w = b->w - *sx;
+    if (*sy + *h > b->h) *h = b->h - *sy;
+    if (!_dash_rp->Layer && _dash_rp->BitMap) {
+        _dash_bm_size(_dash_rp->BitMap, &bw, &bh);
+        if (*dx < 0) { *sx -= *dx; *w += *dx; *dx = 0; }
+        if (*dy < 0) { *sy -= *dy; *h += *dy; *dy = 0; }
+        if (*dx + *w > bw) *w = bw - *dx;
+        if (*dy + *h > bh) *h = bh - *dy;
+    }
+    return *w > 0 && *h > 0;
+}
+
+/* A copy of w x h (already cut to both) from src at sx, sy to dst at dx, dy with the blitter programmed here (Fragua:
+   bitmap_blit on a scroll screen, 2 ms for 56 x 56 in 4 planes on an A1200 with the system's). B is the source,
+   shifted to the destination's pixel; A a constant (BLTADAT) that the first and last word masks cut to the
+   destination's columns; C and D the destination: D = A ? B : C. One blit for all the planes when both are
+   interleaved and as deep; else one a plane. A source whose pixel inside its word is past the destination's needs
+   one word more before: done only when the destination starts a word (that word then is not touched). FALSE (the
+   system's blit) when it cannot */
+static BOOL _dash_bm_copy_hw(struct BitMap *src, LONG sx, LONG sy, struct BitMap *dst, LONG dx, LONG dy, LONG w, LONG h) {
+    volatile struct Custom *c = _DASH_CUSTOM;
+    LONG d, sd, srb, d0, n, sh, p;
+    BOOL sil, one;
+    UWORD fwm, lwm, size;
+    UBYTE *sp, *dp;
+    WORD smod, dmod;
+    if (src == dst || !_dash_bm_chip(src)) return FALSE;   /* (the same one: they may overlap) */
+    sil = _dash_chip_il;
+    srb = _dash_chip_rb;
+    sd = src->Depth;
+    if (!_dash_bm_chip(dst)) return FALSE;
+    d = dst->Depth;
+    if (sd < d) return FALSE;                               /* (planes the source lacks: the system's) */
+    sh = ((dx & 15) - (sx & 15)) & 15;
+    d0 = dx >> 4;
+    n = ((dx + w - 1) >> 4) - d0 + 1;
+    fwm = (UWORD)(0xFFFF >> (dx & 15));
+    lwm = (UWORD)(0xFFFF << (15 - ((dx + w - 1) & 15)));
+    if ((dx & 15) < (sx & 15)) {                            /* one source word more before */
+        if ((dx & 15) || !d0) return FALSE;
+        d0--;
+        n++;
+        fwm = 0;
+    }
+    if (n > 64) return FALSE;
+    sp = src->Planes[0] + _DASH_MULUW(sy, src->BytesPerRow) + ((sx >> 4) << 1);
+    dp = dst->Planes[0] + _DASH_MULUW(dy, dst->BytesPerRow) + (d0 << 1);
+    one = sil && _dash_chip_il && sd == d && _DASH_MULUW(h, d) <= 1024;
+    if (!one && h > 1024) return FALSE;
+    OwnBlitter();
+    c->dmacon = DMAF_SETCLR | DMAF_BLITHOG;
+    if (one) {
+        smod = (WORD)(srb - (n << 1));
+        dmod = (WORD)(_dash_chip_rb - (n << 1));
+        size = (UWORD)(((_DASH_MULUW(h, d) & 1023) << 6) | (n & 63));
+    } else {
+        smod = (WORD)(src->BytesPerRow - (n << 1));
+        dmod = (WORD)(dst->BytesPerRow - (n << 1));
+        size = (UWORD)(((h & 1023) << 6) | (n & 63));
+    }
+    for (p = 0; p < (one ? 1 : d); p++) {
+        _dash_blit_wait(c);
+        c->bltcon0 = 0x07CA;
+        c->bltcon1 = (UWORD)(sh << 12);
+        c->bltafwm = fwm;
+        c->bltalwm = lwm;
+        c->bltadat = 0xFFFF;
+        c->bltbpt = p ? src->Planes[p] + (sp - src->Planes[0]) : sp;
+        c->bltbmod = smod;
+        c->bltcpt = p ? dst->Planes[p] + (dp - dst->Planes[0]) : dp;
+        c->bltdpt = p ? dst->Planes[p] + (dp - dst->Planes[0]) : dp;
+        c->bltcmod = dmod;
+        c->bltdmod = dmod;
+        c->bltsize = size;
+    }
+    c->dmacon = DMAF_BLITHOG;
+    DisownBlitter();
+    return TRUE;
+}
+
+/* An interleaved copy of bitmap id (made as the scroll screen's, _dash_il_alloc), for bitmap_blit to an interleaved
+   destination (a scroll screen): one blit for all the planes instead of one a plane, that returns at once. Made the
+   second time the same image is copied (one drawn again before each copy would cost a copy more); bitmap_draw_to
+   changes the version */
+static struct BitMap *_dash_blit_il(LONG id, struct BitMap *dst) {
+#ifdef _DASH_HAS_SCROLL
+    _DashBitmap *b = &_dash_bitmaps[id];
+    ULONG v = _dash_bitmap_version[id];
+    if (b->depth != dst->Depth || b->depth < 2 || _dash_bm_interleaved(b->bm) || !_dash_bm_interleaved(dst))
+        return NULL;
+    if (_dash_bm_il[id] && _dash_bm_il_version[id] == v) return _dash_bm_il[id];
+    if (_dash_bm_il_seen[id] != v || _dash_bm_il_bad[id] == v + 1) {
+        _dash_bm_il_seen[id] = v;
+        return NULL;
+    }
+    if (_dash_bm_il[id]) _dash_il_free(_dash_bm_il[id]);
+    if (!(_dash_bm_il[id] = _dash_il_alloc(b->w, b->h, b->depth))) {
+        _dash_bm_il_bad[id] = v + 1;
+        return NULL;
+    }
+    BltBitMap(b->bm, 0, 0, _dash_bm_il[id], 0, 0, b->w, b->h, 0xC0, 0xFF, NULL);
+    _dash_bm_il_version[id] = v;
+    return _dash_bm_il[id];
+#else
+    return NULL;
+#endif
+}
+
+static void _dash_bitmap_blit(LONG id, LONG sx, LONG sy, LONG w, LONG h, LONG dx, LONG dy) {
+    _DashBitmap *b = _dash_bitmap_get(id);
+    struct BitMap *src;
+    if (!b || !_dash_rp || !_dash_blit_cut(b, &sx, &sy, &w, &h, &dx, &dy)) return;
+    if (!_dash_rp->Layer && _dash_rp->BitMap) {
+        src = _dash_blit_il(id, _dash_rp->BitMap);
+        if (src && _dash_bm_copy_hw(src, sx, sy, _dash_rp->BitMap, dx, dy, w, h)) return;
+        if (_dash_bm_copy_hw(b->bm, sx, sy, _dash_rp->BitMap, dx, dy, w, h)) return;
+    }
+    BltBitMapRastPort(b->bm, sx, sy, _dash_rp, dx, dy, w, h, 0xC0);
+}
+
 /* Puts back what a BOB covered there (unless that screen was closed since) */
 /* bob_draw's save with the blitter programmed here: the whole words under the BOB as they are (A to D, one blit on
    an interleaved bitmap); _dash_restore_hw puts back only the BOB's pixels */
@@ -17078,7 +17300,9 @@ static void _dash_bob_free(LONG id) {
    the name, the name, a zero byte if that is odd, then the cells). Other chunks are skipped.
    The map also has objects (up to 256): points in pixels with a kind ("player", "coin"...), a name and a sprite
    file, for the game to turn into what it needs. OBJS: the count (a word), then each one: x and y (two words) and
-   the kind, the name and the sprite (each a length byte and its characters), and a zero byte if that is odd. */
+   the kind, the name and the sprite (each a length byte and its characters), and a zero byte if that is odd. OBJX,
+   only when some x or y does not fit in a word (a level of more than 2047 columns of 16, Forja's maps): the count
+   and the high words of each one's x and y (the low ones are OBJS's). */
 #define _DASH_MAX_TILEMAPS 8
 #define _DASH_TILEMAP_LAYERS 8
 typedef struct {
@@ -17092,7 +17316,7 @@ typedef struct {
 } _DashTilemap;
 #define _DASH_MAP_OBJECTS 256
 struct _DashMapObject {
-    WORD x, y;
+    LONG x, y;
     char kind[32], name[32], sprite[128];
 };
 static _DashTilemap *_dash_tilemaps[_DASH_MAX_TILEMAPS];
@@ -17121,11 +17345,18 @@ static BOOL _dash_tilemap_new_layer(_DashTilemap *m, LONG l) {
     return m->cells[l] != NULL;
 }
 
-/* A new map in id (the old one goes): 1 to 1024 cells a side, tiles of 8, 16 or 32, 1 to 8 layers */
+/* The cells a layer can have (as 1024 x 1024: 2 MB), in any shape: a long level of thousands of columns and few rows
+   (Forja's maps); up to 65535 a side (the file keeps them in words) */
+#define _DASH_TILEMAP_CELLS 1048576L
+static BOOL _dash_tilemap_size_ok(LONG w, LONG h) {
+    return w >= 1 && h >= 1 && w <= 0xFFFF && h <= 0xFFFF && w * h <= _DASH_TILEMAP_CELLS;
+}
+
+/* A new map in id (the old one goes): up to _DASH_TILEMAP_CELLS cells, tiles of 8, 16 or 32, 1 to 8 layers */
 static _DashTilemap *_dash_tilemap_make(LONG id, LONG w, LONG h, LONG tile, LONG layers) {
     _DashTilemap *m;
     LONG l;
-    if (id < 0 || id >= _DASH_MAX_TILEMAPS || w < 1 || h < 1 || w > 1024 || h > 1024) return NULL;
+    if (id < 0 || id >= _DASH_MAX_TILEMAPS || !_dash_tilemap_size_ok(w, h)) return NULL;
     if ((tile != 8 && tile != 16 && tile != 32) || layers < 1 || layers > _DASH_TILEMAP_LAYERS) return NULL;
     _dash_tilemap_free(id);
     m = (_DashTilemap *)AllocVec(sizeof(_DashTilemap), MEMF_ANY | MEMF_CLEAR);
@@ -17244,7 +17475,7 @@ static BOOL _dash_tilemap_resize(LONG id, LONG w, LONG h) {
     _DashTilemap *m = _dash_tilemap_get(id);
     UWORD *nc[_DASH_TILEMAP_LAYERS];
     LONG l, y, cw, ch;
-    if (!m || w < 1 || h < 1 || w > 1024 || h > 1024) return FALSE;
+    if (!m || !_dash_tilemap_size_ok(w, h)) return FALSE;
     for (l = 0; l < m->layers; l++) {
         nc[l] = (UWORD *)AllocVec(w * h * 2, MEMF_ANY | MEMF_CLEAR);
         if (!nc[l]) { while (--l >= 0) FreeVec(nc[l]); return FALSE; }
@@ -17282,7 +17513,7 @@ static LONG _dash_tilemap_object_add(LONG id, LONG x, LONG y, STRPTR kind) {
     if (m->nobjects >= _DASH_MAP_OBJECTS) return -1;
     o = &m->objects[m->nobjects];
     memset(o, 0, sizeof(*o));
-    o->x = (WORD)x; o->y = (WORD)y;
+    o->x = x; o->y = y;
     _dash_map_copy(o->kind, kind, sizeof(o->kind));
     return m->nobjects++;
 }
@@ -17309,7 +17540,7 @@ static LONG _dash_tilemap_object_pos(LONG id, LONG i, LONG what) {
 
 static void _dash_tilemap_object_move(LONG id, LONG i, LONG x, LONG y) {
     struct _DashMapObject *o = _dash_tilemap_object(id, i);
-    if (o) { o->x = (WORD)x; o->y = (WORD)y; }
+    if (o) { o->x = x; o->y = y; }
 }
 
 /* what: 0 the kind, 1 the name, 2 the sprite */
@@ -17357,7 +17588,7 @@ static BOOL _dash_tilemap_save(LONG id, STRPTR filename) {
     BPTR f;
     ULONG form, tlen, l, hdr[2];
     UWORD mhdr[5];
-    BOOL ok = TRUE;
+    BOOL ok = TRUE, big = FALSE;
     static const UBYTE zero[2] = {0, 0};
     if (!m || !filename) return FALSE;
     tlen = strlen(m->tileset);
@@ -17367,6 +17598,9 @@ static BOOL _dash_tilemap_save(LONG id, STRPTR filename) {
         form += 8 + ((3 + n + 1) & ~1UL) + m->w * m->h * 2;
     }
     if (m->nobjects) form += 8 + _dash_tilemap_objs_len(m);
+    for (l = 0; l < (ULONG)m->nobjects; l++)
+        if (m->objects[l].x != (WORD)m->objects[l].x || m->objects[l].y != (WORD)m->objects[l].y) big = TRUE;
+    if (big) form += 8 + 2 + 4 * m->nobjects;
     if (!(f = Open((CONST_STRPTR)filename, MODE_NEWFILE))) return FALSE;
     hdr[0] = 0x464F524DUL; hdr[1] = form;                                  /* FORM */
     ok = ok && _dash_tilemap_write(f, hdr, 8) && _dash_tilemap_write(f, "FMAP", 4);
@@ -17397,7 +17631,7 @@ static BOOL _dash_tilemap_save(LONG id, STRPTR filename) {
             WORD xy[2];
             LONG k, e = 4 + 3;
             t[0] = o->kind; t[1] = o->name; t[2] = o->sprite;
-            xy[0] = o->x; xy[1] = o->y;
+            xy[0] = (WORD)o->x; xy[1] = (WORD)o->y;          /* (the high words: OBJX) */
             ok = _dash_tilemap_write(f, xy, 4);
             for (k = 0; ok && k < 3; k++) {
                 UBYTE n = (UBYTE)strlen(t[k]);
@@ -17405,6 +17639,16 @@ static BOOL _dash_tilemap_save(LONG id, STRPTR filename) {
                 ok = _dash_tilemap_write(f, &n, 1) && _dash_tilemap_write(f, t[k], n);
             }
             if (ok && (e & 1)) ok = _dash_tilemap_write(f, zero, 1);
+        }
+        if (ok && big) {
+            hdr[0] = 0x4F424A58UL; hdr[1] = 2 + 4 * m->nobjects;              /* OBJX */
+            ok = _dash_tilemap_write(f, hdr, 8) && _dash_tilemap_write(f, &cnt, 2);
+            for (i = 0; ok && i < m->nobjects; i++) {
+                UWORD hi[2];
+                hi[0] = (UWORD)((ULONG)m->objects[i].x >> 16);
+                hi[1] = (UWORD)((ULONG)m->objects[i].y >> 16);
+                ok = _dash_tilemap_write(f, hi, 4);
+            }
         }
     }
     if (!Close(f)) ok = FALSE;
@@ -17473,6 +17717,18 @@ static BOOL _dash_tilemap_load(LONG id, STRPTR filename) {
                 if (e & 1) p++;
                 o = _dash_tilemap_object_add(id, x, y, (STRPTR)t[0]);
                 if (o >= 0) _dash_tilemap_object_set(id, o, (STRPTR)t[0], (STRPTR)t[1], (STRPTR)t[2]);
+            }
+            FreeVec(b);
+        } else if (ch[0] == 0x4F424A58UL && m && len >= 2) {              /* OBJX */
+            UBYTE *b = (UBYTE *)AllocVec(len + pad, MEMF_ANY);
+            LONG cnt, i;
+            if (!b || Read(f, b, len + pad) != (LONG)(len + pad)) { if (b) FreeVec(b); ok = FALSE; break; }
+            cnt = (b[0] << 8) | b[1];
+            for (i = 0; i < cnt && i < m->nobjects && 2 + 4 * i + 4 <= (LONG)len; i++) {
+                struct _DashMapObject *o = &m->objects[i];
+                UBYTE *q = b + 2 + 4 * i;
+                o->x = (LONG)(((ULONG)((q[0] << 8) | q[1]) << 16) | (UWORD)o->x);
+                o->y = (LONG)(((ULONG)((q[2] << 8) | q[3]) << 16) | (UWORD)o->y);
             }
             FreeVec(b);
         } else {
@@ -17797,6 +18053,28 @@ static void _dash_scroll_camera(LONG x, LONG y) {
         }
         if (++s == _dash_smap_cols) s = 0;
     }
+}
+
+/* scroll_bar: the last lines of the scroll screen show bitmap id, fixed (lines 0: none) */
+static BOOL _dash_scroll_bar(LONG id, LONG lines) {
+    _DashBitmap *b = _dash_bitmap_get(id);
+    if (lines <= 0) return _dash_scroll_bar_set(NULL, 0);
+    if (!b || b->w < _dash_scr_w || !_dash_bm_chip(b->bm)) return FALSE;
+    return _dash_scroll_bar_set(b->bm, lines);
+}
+
+/* scroll_touch: the columns of the scroll map under x .. x + w - 1 (pixels of the level) are painted again when
+   scroll_camera shows them (something was drawn over them, or their cells changed) */
+static void _dash_scroll_touch(LONG x, LONG w) {
+    LONG ts, c, c0, c1, r;
+    if (_dash_smap < 0 || _dash_smap_cols < 1 || !_dash_bob_get(_dash_smap_bob) || w <= 0) return;
+    ts = _dash_bobs[_dash_smap_bob].fw;
+    if (x < 0) { w += x; x = 0; }
+    if (w <= 0) return;
+    c0 = _dash_smap_div(x, ts, &r);
+    c1 = _dash_smap_div(x + w - 1, ts, &r);
+    if (c1 - c0 >= _dash_smap_cols) c1 = c0 + _dash_smap_cols - 1;      /* (all the places once) */
+    for (c = c0; c <= c1; c++) _dash_scroll_map_touch(_dash_smap, _dash_smap_layer, c);
 }
 
 static void _dash_tilemaps_cleanup(void) {
@@ -20187,6 +20465,235 @@ static void _dash_before_close(struct Window *win) {
     for (i = 0; i < 3; i++) if (_dash_close_hooks[i]) _dash_close_hooks[i](win);
 }
 #endif
+
+/* gfx_* on a RastPort without a layer (a bitmap's after bitmap_draw_to, a screen's own, the hidden buffer of
+   screen_double_buffer): graphics.library does not clip there, and what went out of the bitmap wrote in other memory
+   (Fragua: a line under a 16 x 16 BOB hung the Amiga). A drawing whose box fits in the bitmap goes as before; one
+   that may go out, through a RastPort of ours like _dash_rp but with a layer (layers.library) over the same bitmap,
+   that cuts it at the edges. Two layers are kept (the two buffers of a double-buffered screen). Rectangles are cut
+   here, with no layer */
+#include <proto/layers.h>
+#include <graphics/layers.h>
+#ifndef LAYERS_NOBACKFILL
+#define LAYERS_BACKFILL ((struct Hook *)0)
+#define LAYERS_NOBACKFILL ((struct Hook *)1)
+#endif
+#define _DASH_HAS_CLIP 1
+static struct { struct BitMap *bm; PLANEPTR p0; UWORD bpr, rows; UBYTE depth; LONG w, h; } _dash_clip_sz;
+static struct { struct Layer_Info *li; struct Layer *ly; struct BitMap *bm; LONG w, h; } _dash_clip_ly[2];
+static LONG _dash_clip_last = 0;
+static struct RastPort _dash_clip_rp;
+
+/* What bm measures where it can be drawn (a planar one, its whole rows of one plane; kept while it is the same) */
+static void _dash_clip_size(struct BitMap *bm) {
+    if (bm == _dash_clip_sz.bm && bm->Planes[0] == _dash_clip_sz.p0 && bm->BytesPerRow == _dash_clip_sz.bpr &&
+        bm->Rows == _dash_clip_sz.rows && bm->Depth == _dash_clip_sz.depth) return;
+    if (GetBitMapAttr(bm, BMA_FLAGS) & BMF_STANDARD) {
+        BOOL il = bm->Depth > 1 && bm->Planes[1] > bm->Planes[0] &&
+                  (ULONG)(bm->Planes[1] - bm->Planes[0]) < bm->BytesPerRow;      /* interleaved */
+        _dash_clip_sz.w = (il ? bm->BytesPerRow / bm->Depth : bm->BytesPerRow) * 8;
+        _dash_clip_sz.h = bm->Rows;
+    } else {
+        _dash_clip_sz.w = GetBitMapAttr(bm, BMA_WIDTH);
+        _dash_clip_sz.h = GetBitMapAttr(bm, BMA_HEIGHT);
+    }
+    _dash_clip_sz.bm = bm;
+    _dash_clip_sz.p0 = bm->Planes[0];
+    _dash_clip_sz.bpr = bm->BytesPerRow;
+    _dash_clip_sz.rows = bm->Rows;
+    _dash_clip_sz.depth = bm->Depth;
+}
+
+/* TRUE if a drawing inside x0..x1, y0..y1 can go straight to _dash_rp: it has a layer, or the box is in its bitmap */
+static BOOL _dash_clip_fits(LONG x0, LONG y0, LONG x1, LONG y1) {
+    struct RastPort *rp = _dash_rp;
+    LONG t;
+    if (!rp || rp->Layer || !rp->BitMap) return TRUE;
+    _dash_clip_size(rp->BitMap);
+    if (x0 > x1) { t = x0; x0 = x1; x1 = t; }
+    if (y0 > y1) { t = y0; y0 = y1; y1 = t; }
+    return x0 >= 0 && y0 >= 0 && x1 < _dash_clip_sz.w && y1 < _dash_clip_sz.h;
+}
+
+static void _dash_clip_drop(LONG i) {
+    if (_dash_clip_ly[i].ly) DeleteLayer(0, _dash_clip_ly[i].ly);
+    if (_dash_clip_ly[i].li) DisposeLayerInfo(_dash_clip_ly[i].li);
+    _dash_clip_ly[i].ly = NULL;
+    _dash_clip_ly[i].li = NULL;
+    _dash_clip_ly[i].bm = NULL;
+}
+
+/* A bitmap goes (NULL: all of them, a screen closed): its layer first */
+static void _dash_clip_forget(struct BitMap *bm) {
+    LONG i;
+    for (i = 0; i < 2; i++)
+        if (_dash_clip_ly[i].ly && (!bm || _dash_clip_ly[i].bm == bm)) _dash_clip_drop(i);
+    if (!bm || _dash_clip_sz.bm == bm) _dash_clip_sz.bm = NULL;
+}
+
+static void _dash_clip_cleanup(void) {
+    _dash_clip_forget(NULL);
+}
+
+/* The RastPort with a layer for _dash_rp as it is now (pens, modes, font, position; after _dash_clip_fits, that
+   measured its bitmap); NULL without memory for the layer: then nothing is drawn */
+static struct RastPort *_dash_clip_on(void) {
+    static BOOL atexit_done = FALSE;
+    struct RastPort *rp = _dash_rp;
+    struct BitMap *bm = rp->BitMap;
+    LONG i, w = _dash_clip_sz.w, h = _dash_clip_sz.h;
+    for (i = 0; i < 2; i++)
+        if (_dash_clip_ly[i].ly && _dash_clip_ly[i].bm == bm && _dash_clip_ly[i].w == w && _dash_clip_ly[i].h == h)
+            break;
+    if (i == 2) {
+        struct Layer_Info *li;
+        struct Layer *ly = NULL;
+        i = _dash_clip_last ^ 1;                       /* the one not used last */
+        _dash_clip_drop(i);
+        if (w < 1 || h < 1 || w > 0x7FFF || h > 0x7FFF || !(li = NewLayerInfo())) return NULL;
+        InstallLayerInfoHook(li, LAYERS_NOBACKFILL);  /* (deleting the layer leaves the bitmap as it is) */
+        ly = CreateUpfrontHookLayer(li, bm, 0, 0, w - 1, h - 1, LAYERSIMPLE, LAYERS_NOBACKFILL, NULL);
+        if (!ly) {
+            DisposeLayerInfo(li);
+            return NULL;
+        }
+        _dash_clip_ly[i].li = li;
+        _dash_clip_ly[i].ly = ly;
+        _dash_clip_ly[i].bm = bm;
+        _dash_clip_ly[i].w = w;
+        _dash_clip_ly[i].h = h;
+        if (!atexit_done) {
+            atexit_done = TRUE;
+            _dash_atexit(_dash_clip_cleanup);
+        }
+    }
+    _dash_clip_last = i;
+    _dash_clip_rp = *rp;
+    _dash_clip_rp.Layer = _dash_clip_ly[i].ly;
+    return &_dash_clip_rp;
+}
+
+/* Back to _dash_rp what drawing changed: the pen position and the step of the line pattern */
+static void _dash_clip_off(void) {
+    _dash_rp->cp_x = _dash_clip_rp.cp_x;
+    _dash_rp->cp_y = _dash_clip_rp.cp_y;
+    _dash_rp->linpatcnt = _dash_clip_rp.linpatcnt;
+    _dash_rp->Flags = _dash_clip_rp.Flags;
+}
+
+/* rp: where to draw something inside x0..x1, y0..y1 (FALSE: nowhere); after it, _DASH_CLIP_END(rp) */
+#define _DASH_CLIP_RP(rp, x0, y0, x1, y1) \\
+    (((rp) = _dash_rp) != NULL && (_dash_clip_fits(x0, y0, x1, y1) || ((rp) = _dash_clip_on()) != NULL))
+#define _DASH_CLIP_END(rp) do { if ((rp) != _dash_rp) _dash_clip_off(); } while (0)
+
+/* A rectangle cut to the bitmap of a RastPort without a layer: FALSE if nothing of it is left */
+static BOOL _dash_clip_rect(LONG *x1, LONG *y1, LONG *x2, LONG *y2) {
+    if (!_dash_rp) return FALSE;
+    if (_dash_rp->Layer || !_dash_rp->BitMap) return TRUE;
+    _dash_clip_size(_dash_rp->BitMap);
+    if (*x1 < 0) *x1 = 0;
+    if (*y1 < 0) *y1 = 0;
+    if (*x2 >= _dash_clip_sz.w) *x2 = _dash_clip_sz.w - 1;
+    if (*y2 >= _dash_clip_sz.h) *y2 = _dash_clip_sz.h - 1;
+    return *x1 <= *x2 && *y1 <= *y2;
+}
+
+static void _dash_gfx_draw(LONG x, LONG y) {
+    struct RastPort *rp;
+    if (!_dash_rp) return;
+    if (!_DASH_CLIP_RP(rp, _dash_rp->cp_x, _dash_rp->cp_y, x, y)) {
+        Move(_dash_rp, x, y);                          /* (the pen moves all the same) */
+        return;
+    }
+    Draw(rp, x, y);
+    _DASH_CLIP_END(rp);
+}
+
+static void _dash_gfx_line(LONG x1, LONG y1, LONG x2, LONG y2) {
+    struct RastPort *rp;
+    if (!_DASH_CLIP_RP(rp, x1, y1, x2, y2)) {
+        if (_dash_rp) Move(_dash_rp, x2, y2);
+        return;
+    }
+    Move(rp, x1, y1);
+    Draw(rp, x2, y2);
+    _DASH_CLIP_END(rp);
+}
+
+static void _dash_gfx_box(LONG x1, LONG y1, LONG x2, LONG y2) {
+    struct RastPort *rp;
+    if (!_DASH_CLIP_RP(rp, x1, y1, x2, y2)) return;
+    Move(rp, x1, y1);
+    Draw(rp, x2, y1);
+    Draw(rp, x2, y2);
+    Draw(rp, x1, y2);
+    Draw(rp, x1, y1);
+    _DASH_CLIP_END(rp);
+}
+
+static void _dash_gfx_pixel(LONG x, LONG y) {
+    if (_dash_rp && _dash_clip_fits(x, y, x, y)) WritePixel(_dash_rp, x, y);
+}
+
+static LONG _dash_gfx_pixel_read(LONG x, LONG y) {
+    return (_dash_rp && _dash_clip_fits(x, y, x, y)) ? ReadPixel(_dash_rp, x, y) : -1;
+}
+
+static void _dash_gfx_rect(LONG x1, LONG y1, LONG x2, LONG y2) {
+    if (_dash_rp && (_dash_clip_fits(x1, y1, x2, y2) || (x1 <= x2 && y1 <= y2 && _dash_clip_rect(&x1, &y1, &x2, &y2))))
+        RectFill(_dash_rp, x1, y1, x2, y2);
+}
+
+static void _dash_gfx_ellipse(LONG cx, LONG cy, LONG rx, LONG ry) {
+    struct RastPort *rp;
+    if (!_DASH_CLIP_RP(rp, cx - rx, cy - ry, cx + rx, cy + ry)) return;
+    DrawEllipse(rp, cx, cy, rx, ry);
+    _DASH_CLIP_END(rp);
+}
+
+/* Text at the pen position: its box from the font (a bold or italic style draws a little further) */
+static void _dash_gfx_text(STRPTR s) {
+    struct RastPort *rp = _dash_rp;
+    LONG n = s ? strlen((const char *)s) : 0, x, y;
+    if (!rp || !n) return;
+    if (!rp->Layer && rp->Font) {
+        x = rp->cp_x;
+        y = rp->cp_y - rp->Font->tf_Baseline;
+        if (!_DASH_CLIP_RP(rp, x, y - 1, x + TextLength(rp, s, n) + rp->Font->tf_XSize,
+                           y + rp->Font->tf_YSize)) return;
+    }
+    Text(rp, s, n);
+    _DASH_CLIP_END(rp);
+}
+
+static void _dash_gfx_text_at(LONG x, LONG y, STRPTR s) {
+    if (!_dash_rp) return;
+    Move(_dash_rp, x, y);
+    _dash_gfx_text(s);
+}
+
+/* gfx_scroll: the part of the rectangle in the bitmap (with a layer, the parts left uncovered would not be cleared) */
+static void _dash_gfx_scroll(LONG dx, LONG dy, LONG x1, LONG y1, LONG x2, LONG y2) {
+    if (_dash_rp && (_dash_clip_fits(x1, y1, x2, y2) || (x1 <= x2 && y1 <= y2 && _dash_clip_rect(&x1, &y1, &x2, &y2))))
+        ScrollRaster(_dash_rp, dx, dy, x1, y1, x2, y2);
+}
+
+/* gfx_copy: the part of w x h that both the source and the destination have in the bitmap */
+static void _dash_gfx_copy(LONG sx, LONG sy, LONG dx, LONG dy, LONG w, LONG h) {
+    if (!_dash_rp || w <= 0 || h <= 0) return;
+    if (!_dash_clip_fits(sx, sy, sx + w - 1, sy + h - 1) || !_dash_clip_fits(dx, dy, dx + w - 1, dy + h - 1)) {
+        LONG d;
+        if (sx < 0) { dx -= sx; w += sx; sx = 0; }
+        if (sy < 0) { dy -= sy; h += sy; sy = 0; }
+        if (dx < 0) { sx -= dx; w += dx; dx = 0; }
+        if (dy < 0) { sy -= dy; h += dy; dy = 0; }
+        if ((d = (sx > dx ? sx : dx) + w - _dash_clip_sz.w) > 0) w -= d;
+        if ((d = (sy > dy ? sy : dy) + h - _dash_clip_sz.h) > 0) h -= d;
+        if (w <= 0 || h <= 0) return;
+    }
+    ClipBlit(_dash_rp, sx, sy, _dash_rp, dx, dy, w, h, 0xC0);
+}
+
 static BOOL _dash_own_screen = FALSE;
 static BOOL _dash_screen_public = FALSE;   /* screen_clone_wb: a public screen others may open windows on */
 static char _dash_screen_pubname[64];
@@ -20416,12 +20923,16 @@ static struct BitMap *_dash_il_alloc(LONG w, LONG h, LONG depth) {
 
 static void _dash_il_free(struct BitMap *bm) {
     if (!bm) return;
+    _dash_clip_forget(bm);
     WaitBlit();
     FreeMem(bm->Planes[0], (ULONG)bm->BytesPerRow * bm->Rows);
     FreeMem(bm, sizeof(struct BitMap));
 }
 
 static BOOL _dash_scr_db = FALSE;                        /* double-buffered (_dash_scr_bm[1]) */
+static struct UCopList *_dash_bar_ucl = NULL;   /* scroll_bar's copper list: CloseScreen frees it (FreeVPortCopLists) */
+static LONG _dash_bar_lines = 0;
+static struct BitMap *_dash_bar_bm = NULL;      /* the bitmap it shows */
 
 /* ScrollVPort takes 5 ms on an A500 (1.3 on an A1200): too late for the frame that starts, and a frame lost every
    time. Once it has built the copper list with a fetch one word early (the scroll's, when x is not a multiple of
@@ -20434,7 +20945,7 @@ static BOOL _dash_scr_db = FALSE;                        /* double-buffered (_da
 static struct {
     LONG mode;                   /* -1 not looked at yet, 0 ScrollVPort, 1 written here */
     UWORD *start;                /* the list (LOFCprList) where the instructions were found */
-    LONG pth[8], ptl[8], con1, ddf;
+    LONG pth[8], ptl[8], con1, ddf, mod1;
     UWORD ddfval;
     LONG wait;                   /* the line the copper waits for before loading them (-1: none) */
 } _dash_scop = { -1 };
@@ -20510,40 +21021,48 @@ static UWORD _dash_scop_con1(LONG x) {
     return (UWORD)(d | (d << 4));
 }
 
-/* After a ScrollVPort with x not a multiple of 16: the moves of the list that load bm's plane pointers, BPLCON1 and
-   DDFSTRT (the nearest to them), and whether their values are what _dash_scop_off and _dash_scop_con1 say */
+/* After a ScrollVPort with x not a multiple of 16: the moves of the list that load bm's plane pointers, BPLCON1,
+   DDFSTRT and BPL1MOD (the nearest to them), and whether their values are what _dash_scop_off and _dash_scop_con1
+   say. What comes after a wait past the pointers is not the screen's own (scroll_bar's, a user copper list) */
 static BOOL _dash_scop_find(struct BitMap *bm, LONG x, LONG y) {
     struct View *v = GfxBase->ActiView;
     struct cprlist *cl = v ? v->LOFCprList : NULL;
     UWORD *c;
     ULONG lo = (ULONG)bm->Planes[0] - 2, hi = (ULONG)bm->Planes[0] + (ULONG)bm->BytesPerRow * bm->Rows, ph[8];
-    LONG i, n, p, d = bm->Depth, found = 0, k, nc = 0, nd = 0, cs[16], ds[16];
+    LONG i, n, p, d = bm->Depth, found = 0, k, nc = 0, nd = 0, nm = 0, cs[16], ds[16], ms[16], hk[8];
     if (!cl || v->SHFCprList || d > 8) return FALSE;      /* (interlaced: two lists; not here) */
     c = cl->start;
     n = cl->MaxCount;
-    for (p = 0; p < 8; p++) _dash_scop.pth[p] = _dash_scop.ptl[p] = -1;
-    _dash_scop.con1 = _dash_scop.ddf = -1;
+    for (p = 0; p < 8; p++) _dash_scop.pth[p] = _dash_scop.ptl[p] = hk[p] = -1;
+    _dash_scop.con1 = _dash_scop.ddf = _dash_scop.mod1 = -1;
     _dash_scop.wait = -1;
     for (i = 0; i < n; i++) {
         UWORD r = c[i * 2], val = c[i * 2 + 1];
         if (r == 0xFFFF && val == 0xFFFE) break;
         if (r & 1) {                                       /* a WAIT (or a SKIP): the line before our pointers */
-            if (!(val & 1) && found == 0 && _dash_scop.pth[0] < 0) _dash_scop.wait = r >> 8;
+            if (!(val & 1) && found == 0 && hk[0] < 0) _dash_scop.wait = r >> 8;
+            if (found == (1 << d) - 1) break;
             continue;
         }
         if (r >= 0x0E0 && r < 0x0E0 + 4 * d) {
             p = (r - 0x0E0) >> 2;
             if (r & 2) {
                 ULONG a = (ph[p] << 16) | val;
-                if (_dash_scop.pth[p] == i - 1 && a >= lo && a < hi) { _dash_scop.ptl[p] = i; found |= 1 << p; }
+                if (hk[p] == i - 1 && a >= lo && a < hi && !(found & (1 << p))) {
+                    _dash_scop.pth[p] = i - 1;
+                    _dash_scop.ptl[p] = i;
+                    found |= 1 << p;
+                }
             } else {
                 ph[p] = val;
-                _dash_scop.pth[p] = i;
+                hk[p] = i;
             }
         } else if (r == 0x102 && nc < 16) {
             cs[nc++] = i;
         } else if (r == 0x092 && nd < 16) {
             ds[nd++] = i;
+        } else if (r == 0x108 && nm < 16) {
+            ms[nm++] = i;
         }
     }
     if (found != (1 << d) - 1) return FALSE;
@@ -20557,6 +21076,11 @@ static BOOL _dash_scop_find(struct BitMap *bm, LONG x, LONG y) {
                                   (_dash_scop.ddf > _dash_scop.pth[0] ? _dash_scop.ddf - _dash_scop.pth[0]
                                                                       : _dash_scop.pth[0] - _dash_scop.ddf))
             _dash_scop.ddf = ds[k];
+    for (k = 0; k < nm; k++)
+        if (_dash_scop.mod1 < 0 || (ms[k] > _dash_scop.pth[0] ? ms[k] - _dash_scop.pth[0] : _dash_scop.pth[0] - ms[k]) <
+                                   (_dash_scop.mod1 > _dash_scop.pth[0] ? _dash_scop.mod1 - _dash_scop.pth[0]
+                                                                        : _dash_scop.pth[0] - _dash_scop.mod1))
+            _dash_scop.mod1 = ms[k];
     if (_dash_scop.con1 < 0 || _dash_scop.ddf < 0) return FALSE;
     for (p = 0; p < d; p++) {
         ULONG a = ((ULONG)c[_dash_scop.pth[p] * 2 + 1] << 16) | c[_dash_scop.ptl[p] * 2 + 1];
@@ -20578,9 +21102,12 @@ static BOOL _dash_scop_valid(void) {
 }
 
 /* The scroll screen shows bm (one of its two) with the window at the scroll offset */
+static void _dash_bar_fix(void);
+
 static void _dash_scroll_show(struct BitMap *bm) {
     struct ViewPort *vp = &_dash_screen->ViewPort;
     LONG x = _dash_scr_x, y = _dash_scr_y;
+    BOOL sv = FALSE;                           /* ScrollVPort made the list: scroll_bar's panel, again */
     vp->RasInfo->BitMap = bm;
     vp->RasInfo->RyOffset = y;
     if (_dash_scop.mode != 0 && !(_dash_scop.mode == 1 && _dash_scop_valid())) {
@@ -20588,6 +21115,7 @@ static void _dash_scroll_show(struct BitMap *bm) {
         LONG x1 = (x & 15) ? x : x >= 16 ? x - 15 : 1;
         vp->RasInfo->RxOffset = x1;
         ScrollVPort(vp);
+        sv = TRUE;
         _dash_scop.mode = _dash_scop_find(bm, x1, y) ? 1 : 0;
     }
     vp->RasInfo->RxOffset = x;
@@ -20603,7 +21131,9 @@ static void _dash_scroll_show(struct BitMap *bm) {
         c[_dash_scop.con1 * 2 + 1] = (UWORD)((c[_dash_scop.con1 * 2 + 1] & 0xFF00) | _dash_scop_con1(x));
     } else {
         ScrollVPort(vp);
+        sv = TRUE;
     }
+    if (sv && _dash_bar_ucl) _dash_bar_fix();
 }
 
 /* After a WaitTOF and a ScrollVPort: TRUE if the beam is already past the lines where the copper loads the screen's
@@ -20666,6 +21196,9 @@ static void _dash_scroll_closed(void) {
     _dash_il_free(_dash_scr_bm[0]);
     _dash_scr_bm[0] = _dash_scr_bm[1] = NULL;
     _dash_scr_db = FALSE;
+    _dash_bar_ucl = NULL;
+    _dash_bar_lines = 0;
+    _dash_bar_bm = NULL;
     _dash_scr_x = _dash_scr_y = 0;
     _dash_scop_int_off();
     _dash_scop.mode = -1;
@@ -20694,6 +21227,7 @@ static void _dash_dbuf_wait(struct MsgPort *port, BOOL *ok) {
 /* Back to the screen's own bitmap and frees the other (screen_close, or a new screen) */
 static void _dash_dbuf_free(void) {
     if (!_dash_screen) return;
+    _dash_clip_forget(NULL);
     if (_dash_scr_db) {
         WaitBlit();
         if (_dash_screen->ViewPort.RasInfo->BitMap != _dash_scr_bm[0]) {
@@ -20844,6 +21378,7 @@ static void _dash_close_screen(void) {
         if (_dash_screen_closing) _dash_screen_closing(_dash_screen);
         if (_dash_rp == &_dash_screen->RastPort) _dash_rp = NULL;
         _dash_scroll_win_close();
+        _dash_clip_forget(NULL);
         CloseScreen(_dash_screen);
         _dash_screen = NULL;
         _dash_own_screen = FALSE;
@@ -20920,6 +21455,163 @@ static void _dash_scroll_set(LONG x, LONG y) {
 
 static LONG _dash_scroll_get(LONG what) {
     return what == 0 ? _dash_scr_x : what == 1 ? _dash_scr_y : what == 2 ? _dash_scr_tw : _dash_scr_th;
+}
+
+/* scroll_bar (Fragua): the last lines of a scroll screen show another bitmap, that does not move (a game's panel),
+   as the games of the time did. A user copper list of the screen's ViewPort (UCopIns, merged by graphics in its
+   list) waits for that line and loads the other bitmap's plane pointers, BPLCON1 and its modulos. Their values
+   follow the list graphics made for the screen (_dash_bar_fix): the fetch starts E pixels before what shows (16 with
+   the fetch one word early of Kickstart 3.1; Kickstart 3.2 moves it with x), so the panel's pointers go E / 16 words
+   before its planes and the rest of E is its delay; a line fetches the screen's row less its BPL1MOD. Nothing to do
+   each frame when Dash writes the window in the list (_dash_scop mode 1); with ScrollVPort, a look at the list after
+   it. Before, Fragua copied its panel to where the window was, 4 ms a frame on an A1200 */
+#include <graphics/gfxmacros.h>
+
+/* The panel's moves in the list (the first ones to a plane pointer near _dash_bar_bm after the screen's own), written
+   for the list as it is: FALSE if they are not there or the list is not understood */
+static BOOL _dash_bar_fix_list(void) {
+    struct View *v = GfxBase->ActiView;
+    struct cprlist *cl = v ? v->LOFCprList : NULL;
+    struct BitMap *bm = _dash_screen->ViewPort.RasInfo->BitMap, *bar = _dash_bar_bm;
+    ULONG lo, hi, pt, b0;
+    UWORD *c;
+    LONG i, n, p, sp = -1, con1 = -1, mod = -1, stop = -1, at = -1, e, q, db, fetch;
+    if (!cl || !bm || !bar || v->SHFCprList) return FALSE;
+    c = cl->start;
+    n = cl->MaxCount;
+    lo = (ULONG)bm->Planes[0] - 64;
+    hi = (ULONG)bm->Planes[0] + (ULONG)bm->BytesPerRow * bm->Rows;
+    b0 = (ULONG)bar->Planes[0];
+    for (i = 0; i < n - 1; i++) {
+        UWORD r = c[i * 2], val = c[i * 2 + 1];
+        if (r == 0xFFFF && val == 0xFFFE) break;
+        if (r == 0x102) con1 = i;
+        if (r == 0x108) mod = i;
+        if (r == 0x094) stop = i;
+        if (r == 0x0E0 && c[i * 2 + 2] == 0x0E2) {
+            ULONG a = ((ULONG)val << 16) | c[i * 2 + 3];
+            if (sp < 0 && a >= lo && a < hi) sp = i;
+            else if (sp >= 0 && a + 256 >= b0 && a <= b0) { at = i; break; }
+        }
+    }
+    if (sp < 0 || at < 0 || con1 < 0 || mod < 0 || con1 > at || mod > at) return FALSE;
+    /* E: where the window starts from the first pixel fetched (x and y: the screen's) */
+    pt = ((ULONG)c[sp * 2 + 1] << 16) | c[sp * 2 + 3];
+    e = _dash_scr_x + (c[con1 * 2 + 1] & 15) -
+        8 * (LONG)(pt - ((ULONG)bm->Planes[0] + _DASH_MULUW(_dash_scr_y, bm->BytesPerRow)));
+    fetch = (LONG)bm->BytesPerRow - (WORD)c[mod * 2 + 1];
+    if (e < 0 || e > 255 || fetch < 4) return FALSE;
+    q = (e >> 4) << 1;
+    db = e & 15;
+    /* the wait: at the end of the line before, once its last fetch is done (DDFSTOP and 8 more), so that the moves are
+       all there before the panel's first fetch (on Kickstart 3.2 the fetch starts at 0x18: a wait at the line's
+       start was late for the last planes) */
+    if (at > 0 && stop >= 0 && stop < at && (c[(at - 1) * 2] & 1) && (c[(at - 1) * 2 + 1] & 1) == 0 &&
+        (c[(at - 1) * 2] & 0xFF00) && !(c[(at - 1) * 2] & 0xFE)) {
+        UWORD h = (UWORD)((c[stop * 2 + 1] & 0xFE) + 10);
+        if (h > 0xE2) h = 0xE2;
+        c[(at - 1) * 2] = (UWORD)((c[(at - 1) * 2] - 0x100) & 0xFF00) | (h & 0xFE) | 1;
+    }
+    for (i = at; i < n && !(c[i * 2] & 1); i++) {
+        UWORD r = c[i * 2];
+        if (r >= 0x0E0 && r < 0x0E0 + 4 * bar->Depth && r < 0x100) {
+            ULONG a = (ULONG)bar->Planes[(r - 0x0E0) >> 2] - q;
+            c[i * 2 + 1] = (UWORD)((r & 2) ? a : a >> 16);
+        } else if (r == 0x102) {
+            c[i * 2 + 1] = (UWORD)((c[i * 2 + 1] & 0xFF00) | db | (db << 4));
+        } else if (r == 0x108 || r == 0x10A) {
+            c[i * 2 + 1] = (UWORD)(bar->BytesPerRow - fetch);
+        }
+    }
+    return TRUE;
+}
+
+static BOOL _dash_bar_ok = FALSE;                  /* the last look found the panel */
+static void _dash_bar_fix(void) {
+    _dash_bar_ok = _dash_bar_fix_list();
+}
+
+/* graphics makes the screen's copper list again (with the panel or without it); then the window and the panel are
+   written in it */
+static void _dash_bar_rethink(void) {
+    struct ViewPort *vp = &_dash_screen->ViewPort;
+    LONG x = _dash_scr_x;
+    vp->RasInfo->RxOffset = (x & 15) ? x : x >= 16 ? x - 15 : 1;
+    MakeScreen(_dash_screen);
+    RethinkDisplay();
+    if (_dash_scop.mode == 1) _dash_scop.mode = -1;
+    _dash_scroll_show(vp->RasInfo->BitMap);
+    if (_dash_bar_ucl) _dash_bar_fix();
+}
+
+static void _dash_bar_remove(void) {
+    struct UCopList *u = _dash_bar_ucl;
+    _dash_bar_ucl = NULL;
+    _dash_bar_lines = 0;
+    _dash_bar_bm = NULL;
+    if (!u || !_dash_screen) return;
+    if (_dash_screen->ViewPort.UCopIns == u) {
+        Forbid();
+        _dash_screen->ViewPort.UCopIns = NULL;
+        Permit();
+        _dash_bar_rethink();
+    }
+    FreeCopList(u->FirstCopList);
+    FreeMem(u, sizeof(struct UCopList));
+}
+
+/* The last lines of the scroll screen show bar (a planar bitmap in chip memory, as deep as the screen at least and
+   as wide); lines 0: none. FALSE if it cannot */
+static BOOL _dash_scroll_bar_set(struct BitMap *bar, LONG lines) {
+    struct ViewPort *vp;
+    struct UCopList *u;
+    LONG p, d;
+    if (!_dash_screen || !_dash_scr_bm[0]) return FALSE;
+    _dash_bar_remove();
+    if (lines <= 0) return TRUE;
+    vp = &_dash_screen->ViewPort;
+    d = _dash_scr_bm[0]->Depth;
+    if (!bar || lines >= _dash_scr_h || bar->Depth < d || bar->Rows < lines) return FALSE;
+    if (vp->UCopIns) return FALSE;                  /* (one of copper_install: there is only one) */
+    /* (a line fetches a little more than what shows: the end of the panel's row, out of the display window) */
+    if (8 * (bar->Depth > 1 && bar->Planes[1] > bar->Planes[0] &&
+             (ULONG)(bar->Planes[1] - bar->Planes[0]) < bar->BytesPerRow   /* interleaved */
+             ? bar->BytesPerRow / bar->Depth : bar->BytesPerRow) < _dash_scr_w)
+        return FALSE;
+    if (!(u = (struct UCopList *)AllocMem(sizeof(struct UCopList), MEMF_PUBLIC | MEMF_CLEAR))) return FALSE;
+    if (!UCopperListInit(u, 2 * d + 5)) {
+        FreeMem(u, sizeof(struct UCopList));
+        return FALSE;
+    }
+    CWait(u, _dash_scr_h - lines, 0);     /* (from the ViewPort's top) */
+    CBump(u);
+    for (p = 0; p < d; p++) {             /* the pointers first: before the line's fetch starts */
+        ULONG a = (ULONG)bar->Planes[p] - 2;
+        CMove(u, (APTR)(0xDFF0E0 + 4 * p), (LONG)(a >> 16));
+        CBump(u);
+        CMove(u, (APTR)(0xDFF0E2 + 4 * p), (LONG)(a & 0xFFFF));
+        CBump(u);
+    }
+    CMove(u, (APTR)0xDFF102, 0);          /* (these three, as _dash_bar_fix finds the list) */
+    CBump(u);
+    CMove(u, (APTR)0xDFF108, 0);
+    CBump(u);
+    CMove(u, (APTR)0xDFF10A, 0);
+    CBump(u);
+    CWait(u, 10000, 255);                 /* CEND */
+    CBump(u);
+    Forbid();
+    vp->UCopIns = u;
+    Permit();
+    _dash_bar_ucl = u;
+    _dash_bar_lines = lines;
+    _dash_bar_bm = bar;
+    _dash_bar_rethink();
+    if (!_dash_bar_ok) {
+        _dash_bar_remove();
+        return FALSE;
+    }
+    return TRUE;
 }
 
 /* The size of the program's screen, or of the current window's; with neither, of the public screen where its first
@@ -21084,31 +21776,102 @@ static void _dash_area_off(void) {
 /* Can an area fill be drawn on _dash_rp now? (without a TmpRas AreaEnd would hang) */
 #define _DASH_AREA_OK() (_dash_rp && _dash_rp->AreaInfo && _dash_rp->TmpRas)
 
+/* AreaEnd fills the shape's whole box in the TmpRas first, also what falls out of the bitmap or the window: a shape
+   bigger than the TmpRas (a circle half out of a 16 x 16 BOB) wrote past it, in other memory. rp's TmpRas, or ours
+   (_dash_own_tr, made bigger) while the fill lasts; FALSE (nothing drawn) if the box needs more than 1024 x 1024 or
+   there is no memory. *old: what to put back with _dash_area_room_end */
+static BOOL _dash_area_room(struct RastPort *rp, LONG x0, LONG y0, LONG x1, LONG y1, struct TmpRas **old) {
+    LONG w = x1 - x0 + 1 + 32, h = y1 - y0 + 1;           /* (32: the box's words, wherever it starts) */
+    *old = rp->TmpRas;
+    if (w < 1 || h < 1) return FALSE;
+    if (rp->TmpRas && (LONG)rp->TmpRas->Size >= (LONG)RASSIZE(w, h)) return TRUE;
+    if (w > 1024 + 32 || h > 1024) return FALSE;
+    if (!_dash_own_trbuf || (LONG)RASSIZE(_dash_own_tr_w, _dash_own_tr_h) < (LONG)RASSIZE(w, h)) {
+        UWORD nw = w > _dash_own_tr_w ? w : _dash_own_tr_w, nh = h > _dash_own_tr_h ? h : _dash_own_tr_h;
+        if (_dash_own_trbuf) {
+            WaitBlit();
+            FreeRaster(_dash_own_trbuf, _dash_own_tr_w, _dash_own_tr_h);
+        }
+        _dash_own_trbuf = AllocRaster(nw, nh);
+        _dash_own_tr_w = _dash_own_trbuf ? nw : 0;
+        _dash_own_tr_h = _dash_own_trbuf ? nh : 0;
+        if (!_dash_own_trbuf) return FALSE;
+        InitTmpRas(&_dash_own_tr, _dash_own_trbuf, RASSIZE(nw, nh));
+    }
+    rp->TmpRas = &_dash_own_tr;
+    return TRUE;
+}
+static void _dash_area_room_end(struct RastPort *rp, struct TmpRas *old) {
+    WaitBlit();                                            /* (the TmpRas may be made again for the next one) */
+    rp->TmpRas = old;
+}
+
+/* (AreaEnd on a RastPort without a layer does not clip either: a fill that may go out of the bitmap, through the
+   RastPort with a layer, _dash_clip_on, that shares the AreaInfo and the TmpRas) */
 static void _dash_fill_ellipse(LONG cx, LONG cy, LONG rx, LONG ry) {
+    struct RastPort *rp;
+    struct TmpRas *old;
+    if (rx < 0) rx = -rx;
+    if (ry < 0) ry = -ry;
     _dash_area_on();
-    if (_DASH_AREA_OK()) { AreaEllipse(_dash_rp, cx, cy, rx, ry); AreaEnd(_dash_rp); }
+    if (_DASH_AREA_OK() && _DASH_CLIP_RP(rp, cx - rx, cy - ry, cx + rx, cy + ry)) {
+        if (_dash_area_room(rp, cx - rx, cy - ry, cx + rx, cy + ry, &old)) {
+            AreaEllipse(rp, cx, cy, rx, ry);
+            AreaEnd(rp);
+            _dash_area_room_end(rp, old);
+        }
+        _DASH_CLIP_END(rp);
+    }
     _dash_area_off();
 }
 
+static LONG _dash_poly_x0, _dash_poly_y0, _dash_poly_x1, _dash_poly_y1;   /* the box of the polygon's points */
+
 static void _dash_poly_begin(LONG x, LONG y) {
     _dash_area_on();
+    _dash_poly_x0 = _dash_poly_x1 = x;
+    _dash_poly_y0 = _dash_poly_y1 = y;
     if (_DASH_AREA_OK()) AreaMove(_dash_rp, x, y);
 }
 
 static void _dash_poly_add(LONG x, LONG y) {
+    if (x < _dash_poly_x0) _dash_poly_x0 = x;
+    if (x > _dash_poly_x1) _dash_poly_x1 = x;
+    if (y < _dash_poly_y0) _dash_poly_y0 = y;
+    if (y > _dash_poly_y1) _dash_poly_y1 = y;
     if (_DASH_AREA_OK()) AreaDraw(_dash_rp, x, y);
 }
 
 static void _dash_poly_end(void) {
-    if (_DASH_AREA_OK()) AreaEnd(_dash_rp);
+    struct RastPort *rp;
+    if (_DASH_AREA_OK()) {
+        struct TmpRas *old;
+        if (_DASH_CLIP_RP(rp, _dash_poly_x0, _dash_poly_y0, _dash_poly_x1, _dash_poly_y1) &&
+            _dash_area_room(rp, _dash_poly_x0, _dash_poly_y0, _dash_poly_x1, _dash_poly_y1, &old)) {
+            AreaEnd(rp);
+            _dash_area_room_end(rp, old);
+            _DASH_CLIP_END(rp);
+        } else {
+            InitArea(_dash_rp->AreaInfo, _dash_rp->AreaInfo->VctrTbl, _dash_rp->AreaInfo->MaxCount);  /* forgotten */
+        }
+    }
     _dash_area_off();
 }
 
 /* gfx_flood: Flood needs a TmpRas the size of the raster; without one it fills nothing. A window of Dash's has one
-   when the program fills; any other RastPort (a MUI area, the screen) borrows ours while the fill lasts */
+   when the program fills; any other RastPort (a MUI area, the screen) borrows ours while the fill lasts. Without a
+   layer it would stop only at the end of the bitmap's memory (an interleaved one is wider): through the RastPort
+   with a layer */
 static void _dash_flood(LONG x, LONG y, LONG mode) {
+    struct RastPort *rp;
     _dash_area_on();
-    if (_dash_rp && _dash_rp->TmpRas) Flood(_dash_rp, mode, x, y);
+    if (_dash_rp && _dash_rp->TmpRas && _dash_clip_fits(x, y, x, y)) {
+        rp = _dash_rp->Layer ? _dash_rp : _dash_clip_on();
+        if (rp) {
+            Flood(rp, mode, x, y);
+            _DASH_CLIP_END(rp);
+        }
+    }
     _dash_area_off();
 }
 
@@ -27756,6 +28519,9 @@ static BOOL _dash_rtg_open_screen(LONG width, LONG height, LONG depth, STRPTR ti
         if (_dash_rp == &_dash_screen->RastPort) _dash_rp = NULL;
 #ifdef _DASH_HAS_SCROLL
         _dash_scroll_win_close();
+#endif
+#ifdef _DASH_HAS_CLIP
+        _dash_clip_forget(NULL);
 #endif
         CloseScreen(_dash_screen);
 #ifdef _DASH_HAS_SCROLL

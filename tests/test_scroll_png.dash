@@ -1,0 +1,86 @@
+# Test: screen_save_png on a scroll screen saves what shows (lo vio Mapas de Forja): the window at scroll_x, scroll_y
+# of the bitmap and, with scroll_bar, the panel in the last lines; without it, the level down to the bottom.
+# image_decode reads the PNG back; each pixel is compared with the screen's colour of the pixel that should show.
+# The same by ./dash: test_scroll_png_directo.dash.
+#
+# expect-out: guardada: true
+# expect-out: ventana: true
+# expect-out: marcador: true
+# expect-out: sin marcador: true
+# expect-out: fin
+
+func png_pixel(d: Int, x: Int, y: Int) -> Int
+    p = image_decoded_pixels(d)
+    i = (y * image_decoded_width(d) + x) * 3
+    return buffer_get_byte(p, i) * 65536 + buffer_get_byte(p, i + 1) * 256 + buffer_get_byte(p, i + 2)
+end
+
+# pen k's colour (gfx_rgb below: 4 bits a gun, 8 in the PNG)
+func png_pen(k) -> Int
+    return k * 17 * 65536 + (15 - k) * 17 * 256 + ((k * 5) % 16) * 17
+end
+
+# the pen of the bitmap's pixel x, y: squares of 8
+func png_fondo(x, y) -> Int
+    return (x / 8 + y / 8 * 3) % 16
+end
+
+# the window of the PNG d (rows y0 .. y1) against the bitmap from x, y
+func png_ventana(d, sx, sy, y0, y1) -> Bool
+    for y in (y0..y1 step 7)
+        for x in (0..319 step 5)
+            if png_pixel(d, x, y) != png_pen(png_fondo(x + sx, y + sy))
+                return false
+            end
+        end
+    end
+    return true
+end
+
+Main
+    scroll_screen_open(320, 200, 672, 216, 4)
+    for k in (0..15)
+        gfx_rgb(k, k, 15 - k, (k * 5) % 16)
+    end
+    for y in (0..199 step 8)
+        for x in (0..671 step 8)
+            gfx_pen(png_fondo(x, y))
+            gfx_rect(x, y, x + 7, y + 7)
+        end
+    end
+    bitmap_create(5, 320, 24, 4)
+    bitmap_draw_to(5)
+    for i in (0..15)
+        gfx_pen(i)
+        gfx_rect(i * 20, 0, i * 20 + 19, 23)
+    end
+    bitmap_draw_screen()
+    scroll_set(37, 5)
+    scroll_bar(5, 24)
+    Print "guardada: #{screen_save_png("RAM:scroll.png")}"
+    d = image_decode("RAM:scroll.png", 0, 0)
+    Print "ventana: #{d != 0 and png_ventana(d, 37, 5, 0, 175)}"
+    bien = d != 0
+    for x in (0..319 step 3)
+        for y in [176, 190, 199]
+            if bien and png_pixel(d, x, y) != png_pen(x / 20)
+                bien = false
+            end
+        end
+    end
+    Print "marcador: #{bien}"
+    if d != 0
+        image_decoded_free(d)
+    end
+    scroll_bar(5, 0)
+    scroll_set(51, 3)
+    screen_save_png("RAM:scroll.png")
+    d = image_decode("RAM:scroll.png", 0, 0)
+    Print "sin marcador: #{d != 0 and png_ventana(d, 51, 3, 0, 199)}"
+    if d != 0
+        image_decoded_free(d)
+    end
+    file_delete("RAM:scroll.png")
+    screen_close()
+    Print "fin"
+end

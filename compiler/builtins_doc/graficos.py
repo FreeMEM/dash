@@ -310,14 +310,16 @@ The outline of a circle with the pen. It is `gfx_ellipse(cx, cy, r, r)`.
 - `rx`, `ry`: los radios.
 
 Una elipse rellena con el lápiz. Va en cualquier destino: si no tiene los búferes de relleno del sistema (una zona
-de MUI), Dash le presta los suyos mientras dura.
+de MUI), Dash le presta los suyos mientras dura. Lo que se sale se recorta; una elipse de más de 1024 x 1024
+píxeles no se dibuja (el sistema la rellena entera en un búfer de memoria de chip antes de recortarla).
 """,
         "en": """\
 - `cx`, `cy`: the centre.
 - `rx`, `ry`: the radii.
 
 An ellipse filled with the pen. It works on any target: if it lacks the system's fill buffers (a MUI area), Dash
-lends it its own while it lasts.
+lends it its own while it lasts. What falls out is cut; an ellipse bigger than 1024 x 1024 pixels is not drawn (the
+system fills it whole in a chip memory buffer before cutting it).
 """,
         "see": ["gfx_ellipse", "gfx_circle_fill", "gfx_poly_begin"],
     },
@@ -475,10 +477,12 @@ Adds a vertex to the polygon started by `gfx_poly_begin`. Without a `gfx_poly_be
     },
     "gfx_poly_end": {
         "es": """\
-Cierra el polígono uniendo el último vértice con el primero y lo rellena con el lápiz.
+Cierra el polígono uniendo el último vértice con el primero y lo rellena con el lápiz. Lo que se sale se recorta;
+uno de más de 1024 x 1024 píxeles no se dibuja, como en `gfx_ellipse_fill`.
 """,
         "en": """\
-Closes the polygon joining the last vertex to the first and fills it with the pen.
+Closes the polygon joining the last vertex to the first and fills it with the pen. What falls out is cut; one bigger
+than 1024 x 1024 pixels is not drawn, as with `gfx_ellipse_fill`.
 """,
         "see": ["gfx_poly_begin", "gfx_poly_add"],
     },

@@ -1,0 +1,26 @@
+# Test: the gfx_* functions cut at the edges of a bitmap with no layer, where graphics.library does not (Fragua):
+# a BOB after bitmap_draw_to, a scroll screen (interleaved: past the end of a row comes the next plane's), its hidden
+# buffer with screen_double_buffer and a plain screen. Drawings whole out of it leave what is inside as it was;
+# those across an edge draw their part inside; and the program ends (a line at y = 20 of a 16 x 16 BOB hung the
+# Amiga). The same by ./dash: test_gfx_clip_directo.dash (tests/lib/gfx_clip_comun.dash).
+#
+# expect-out: bob: bien linea rect relleno caja draw elipse poligono copia leer
+# expect-out: scroll: bien linea rect relleno caja draw elipse poligono copia leer
+# expect-out: doble: bien linea rect relleno caja draw elipse poligono copia leer
+# expect-out: pantalla: bien linea rect relleno caja draw elipse poligono copia leer
+# expect-out: fin
+
+import "lib/gfx_clip_comun.dash"
+
+Main
+    Print "bob: #{clip_bob()}"
+    scroll_screen_open(320, 200, 384, 216, 4)
+    Print "scroll: #{clip_prueba(384, 216)}"
+    screen_double_buffer()
+    Print "doble: #{clip_prueba(384, 216)}"
+    screen_close()
+    screen_open_custom(320, 200, 3, "clip")
+    Print "pantalla: #{clip_prueba(320, 200)}"
+    screen_close()
+    Print "fin"
+end

@@ -1,0 +1,35 @@
+# Test: the same as test_tilemap_grande.dash, built by ./dash straight to hunk: long tile maps and objects past
+# 32767 pixels (lo vio Mapas de Forja).
+# dash-direct:
+# expect-out: largo: true 6000 x 13
+# expect-out: celda: 7 9
+# expect-out: demasiado: false false false
+# expect-out: crece: true 9000 x 20 7
+# expect-out: no crece: false
+# expect-out: objetos: 95000 12 -40 70000 3
+# expect-out: guardado: true
+# expect-out: leído: true 9000 x 20 7 9
+# expect-out: objetos leídos: 3 95000 12 -40 70000 3 moto
+# expect-out: fin
+
+Main
+    Print "largo: #{tilemap_create(0, 6000, 13, 16, 1)} #{tilemap_width(0)} x #{tilemap_height(0)}"
+    tilemap_set(0, 0, 5999, 12, 7)
+    tilemap_set(0, 0, 4000, 0, 9)
+    Print "celda: #{tilemap_get(0, 0, 5999, 12)} #{tilemap_get(0, 0, 4000, 0)}"
+    Print "demasiado: #{tilemap_create(1, 70000, 2, 16, 1)} #{tilemap_create(1, 2000, 600, 16, 1)} #{tilemap_create(1, 1, 65536, 16, 1)}"
+    Print "crece: #{tilemap_resize(0, 9000, 20)} #{tilemap_width(0)} x #{tilemap_height(0)} #{tilemap_get(0, 0, 5999, 12)}"
+    Print "no crece: #{tilemap_resize(0, 9000, 200)}"
+    a = tilemap_object_add(0, 95000, 12, "moto")
+    b = tilemap_object_add(0, -40, 70000, "meta")
+    c = tilemap_object_add(0, 0, 0, "x")
+    tilemap_object_move(0, c, 3, 3)
+    Print "objetos: #{tilemap_object_x(0, a)} #{tilemap_object_y(0, a)} #{tilemap_object_x(0, b)} #{tilemap_object_y(0, b)} #{tilemap_object_x(0, c)}"
+    Print "guardado: #{tilemap_save(0, "RAM:largo.map")}"
+    tilemap_free(0)
+    ok = tilemap_load(0, "RAM:largo.map")
+    Print "leído: #{ok} #{tilemap_width(0)} x #{tilemap_height(0)} #{tilemap_get(0, 0, 5999, 12)} #{tilemap_get(0, 0, 4000, 0)}"
+    Print "objetos leídos: #{tilemap_objects(0)} #{tilemap_object_x(0, 0)} #{tilemap_object_y(0, 0)} #{tilemap_object_x(0, 1)} #{tilemap_object_y(0, 1)} #{tilemap_object_x(0, 2)} #{tilemap_object_kind(0, 0)}"
+    file_delete("RAM:largo.map")
+    Print "fin"
+end

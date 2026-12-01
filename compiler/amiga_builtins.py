@@ -106,7 +106,7 @@ GRAPHICS_BASIC = {
         name="gfx_draw",
         params=["x", "y"],
         return_type="void",
-        c_template="Draw(_dash_rp, ${x}, ${y})",
+        c_template="_dash_gfx_draw(${x}, ${y})",
         needs_gfx=True,
         description="Draw line from cursor to point"
     ),
@@ -114,7 +114,7 @@ GRAPHICS_BASIC = {
         name="gfx_line",
         params=["x1", "y1", "x2", "y2"],
         return_type="void",
-        c_template="Move(_dash_rp, ${x1}, ${y1}); Draw(_dash_rp, ${x2}, ${y2})",
+        c_template="_dash_gfx_line(${x1}, ${y1}, ${x2}, ${y2})",
         needs_gfx=True,
         description="Draw line between two points"
     ),
@@ -122,7 +122,7 @@ GRAPHICS_BASIC = {
         name="gfx_pixel",
         params=["x", "y"],
         return_type="void",
-        c_template="WritePixel(_dash_rp, ${x}, ${y})",
+        c_template="_dash_gfx_pixel(${x}, ${y})",
         needs_gfx=True,
         description="Draw single pixel"
     ),
@@ -130,7 +130,7 @@ GRAPHICS_BASIC = {
         name="gfx_pixel_read",
         params=["x", "y"],
         return_type="LONG",
-        c_template="ReadPixel(_dash_rp, ${x}, ${y})",
+        c_template="_dash_gfx_pixel_read(${x}, ${y})",
         needs_gfx=True,
         description="Read pixel color"
     ),
@@ -138,7 +138,7 @@ GRAPHICS_BASIC = {
         name="gfx_rect",
         params=["x1", "y1", "x2", "y2"],
         return_type="void",
-        c_template="RectFill(_dash_rp, ${x1}, ${y1}, ${x2}, ${y2})",
+        c_template="_dash_gfx_rect(${x1}, ${y1}, ${x2}, ${y2})",
         needs_gfx=True,
         description="Draw filled rectangle"
     ),
@@ -146,7 +146,7 @@ GRAPHICS_BASIC = {
         name="gfx_box",
         params=["x1", "y1", "x2", "y2"],
         return_type="void",
-        c_template="Move(_dash_rp, ${x1}, ${y1}); Draw(_dash_rp, ${x2}, ${y1}); Draw(_dash_rp, ${x2}, ${y2}); Draw(_dash_rp, ${x1}, ${y2}); Draw(_dash_rp, ${x1}, ${y1})",
+        c_template="_dash_gfx_box(${x1}, ${y1}, ${x2}, ${y2})",
         needs_gfx=True,
         description="Draw rectangle outline"
     ),
@@ -154,7 +154,7 @@ GRAPHICS_BASIC = {
         name="gfx_ellipse",
         params=["cx", "cy", "rx", "ry"],
         return_type="void",
-        c_template="DrawEllipse(_dash_rp, ${cx}, ${cy}, ${rx}, ${ry})",
+        c_template="_dash_gfx_ellipse(${cx}, ${cy}, ${rx}, ${ry})",
         needs_gfx=True,
         description="Draw ellipse outline"
     ),
@@ -162,7 +162,7 @@ GRAPHICS_BASIC = {
         name="gfx_circle",
         params=["cx", "cy", "r"],
         return_type="void",
-        c_template="DrawEllipse(_dash_rp, ${cx}, ${cy}, ${r}, ${r})",
+        c_template="_dash_gfx_ellipse(${cx}, ${cy}, ${r}, ${r})",
         needs_gfx=True,
         description="Draw circle outline"
     ),
@@ -199,7 +199,7 @@ GRAPHICS_BASIC = {
         name="gfx_text",
         params=["str"],
         return_type="void",
-        c_template="Text(_dash_rp, ${str}, strlen(${str}))",
+        c_template="_dash_gfx_text(${str})",
         needs_gfx=True,
         description="Draw text at cursor"
     ),
@@ -207,7 +207,7 @@ GRAPHICS_BASIC = {
         name="gfx_text_at",
         params=["x", "y", "str"],
         return_type="void",
-        c_template="Move(_dash_rp, ${x}, ${y}); Text(_dash_rp, ${str}, strlen(${str}))",
+        c_template="_dash_gfx_text_at(${x}, ${y}, ${str})",
         needs_gfx=True,
         description="Draw text at position"
     ),
@@ -241,7 +241,7 @@ GRAPHICS_BASIC = {
         name="gfx_scroll",
         params=["dx", "dy", "x1", "y1", "x2", "y2"],
         return_type="void",
-        c_template="ScrollRaster(_dash_rp, ${dx}, ${dy}, ${x1}, ${y1}, ${x2}, ${y2})",
+        c_template="_dash_gfx_scroll(${dx}, ${dy}, ${x1}, ${y1}, ${x2}, ${y2})",
         needs_gfx=True,
         description="Scroll region"
     ),
@@ -288,7 +288,7 @@ GRAPHICS_BASIC = {
         name="gfx_copy",
         params=["sx", "sy", "w", "h", "dx", "dy"],
         return_type="void",
-        c_template="ClipBlit(_dash_rp, ${sx}, ${sy}, _dash_rp, ${dx}, ${dy}, ${w}, ${h}, 0xC0)",
+        c_template="_dash_gfx_copy(${sx}, ${sy}, ${dx}, ${dy}, ${w}, ${h})",
         needs_gfx=True,
         description="Copy region within window"
     ),
@@ -599,7 +599,7 @@ GRAPHICS_ADVANCED = {
         return_type="BOOL",
         c_template="_dash_tilemap_create(${id}, ${width}, ${height}, ${tile}, ${layers})",
         needs_gfx=True,
-        description="A new tile map in id (the old one goes): width x height cells (1 to 1024 each), square tiles of 8, 16 or 32 pixels, 1 to 8 layers of empty cells"
+        description="A new tile map in id (the old one goes): width x height cells (up to 1,048,576 a layer, 1 to 65535 a side), square tiles of 8, 16 or 32 pixels, 1 to 8 layers of empty cells"
     ),
     "tilemap_load": BuiltinFunc(
         name="tilemap_load",
@@ -1023,6 +1023,25 @@ GRAPHICS_ADVANCED = {
         needs_gfx=True,
         description="Shows the map of scroll_map from x, y (pixels of the level): paints the tiles that come in and "
                     "moves the window (scroll_set)"
+    ),
+    "scroll_bar": BuiltinFunc(
+        name="scroll_bar",
+        params=["bitmap", "lines"],
+        return_type="BOOL",
+        c_template="_dash_scroll_bar(${bitmap}, ${lines})",
+        needs_gfx=True,
+        description="The last lines of the scroll screen show a bitmap that does not move (a panel or score), split "
+                    "with the copper: nothing to copy each frame; lines 0 takes it away. The bitmap, in chip memory, "
+                    "as wide as the screen and as deep; false if it cannot"
+    ),
+    "scroll_touch": BuiltinFunc(
+        name="scroll_touch",
+        params=["x", "w"],
+        return_type="void",
+        c_template="_dash_scroll_touch(${x}, ${w})",
+        needs_gfx=True,
+        description="scroll_camera paints again the map's columns under x .. x + w - 1 (pixels of the level) when they "
+                    "show: after drawing over them, or changing their cells"
     ),
 
     # Bitmap Operations

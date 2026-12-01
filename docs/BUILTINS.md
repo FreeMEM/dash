@@ -7,14 +7,14 @@
 Las marcadas **sin implementar** están declaradas pero no tienen código C:
 usarlas da el error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1122 funciones, 1122 implementadas, 0 sin implementar.
+Total: 1124 funciones, 1124 implementadas, 0 sin implementar.
 
 <a id="indice"></a>
 
 **Índice** de los grupos. En cada función explicada, su nombre lleva a la tabla de su grupo y el enlace "índice", aquí.
 
 - [Gráficos básicos](#graphics_basic) (30 funciones)
-- [Gráficos avanzados](#graphics_advanced) (97 funciones)
+- [Gráficos avanzados](#graphics_advanced) (99 funciones)
 - [Entrada (teclado, ratón, joystick)](#input_functions) (37 funciones)
 - [GadTools](#gadtools_functions) (19 funciones)
 - [Menús](#menu_functions) (10 funciones)
@@ -353,7 +353,8 @@ Ver también: [`gfx_circle_fill`](#gfx_circle_fill), [`gfx_ellipse`](#gfx_ellips
 - `rx`, `ry`: los radios.
 
 Una elipse rellena con el lápiz. Va en cualquier destino: si no tiene los búferes de relleno del sistema (una zona
-de MUI), Dash le presta los suyos mientras dura.
+de MUI), Dash le presta los suyos mientras dura. Lo que se sale se recorta; una elipse de más de 1024 x 1024
+píxeles no se dibuja (el sistema la rellena entera en un búfer de memoria de chip antes de recortarla).
 
 Ver también: [`gfx_ellipse`](#gfx_ellipse), [`gfx_circle_fill`](#gfx_circle_fill), [`gfx_poly_begin`](#gfx_poly_begin).
 
@@ -472,7 +473,8 @@ Ver también: [`gfx_poly_begin`](#gfx_poly_begin), [`gfx_poly_end`](#gfx_poly_en
 
 ### [`gfx_poly_end()`](#graphics_basic_table) · [índice](#indice)
 
-Cierra el polígono uniendo el último vértice con el primero y lo rellena con el lápiz.
+Cierra el polígono uniendo el último vértice con el primero y lo rellena con el lápiz. Lo que se sale se recorta;
+uno de más de 1024 x 1024 píxeles no se dibuja, como en `gfx_ellipse_fill`.
 
 Ver también: [`gfx_poly_begin`](#gfx_poly_begin), [`gfx_poly_add`](#gfx_poly_add).
 
@@ -742,7 +744,7 @@ end
 | [`bob_frames(id)`](#bob_frames) | Int | Cuántos fotogramas tiene un BOB |  |
 | [`bob_paste(id, frame, x, y)`](#bob_paste) | — | Pinta un fotograma de un BOB en x, y con su máscara (el color 0, transparente), sin guardar lo que hay debajo: para juegos que pintan el fotograma entero cada vez (doble búfer) |  |
 | [`bob_free(id)`](#bob_free) | — | Libera la memoria de un BOB |  |
-| [`tilemap_create(id, width, height, tile, layers)`](#tilemap_create) | Bool | Un mapa de tiles nuevo en id (el que hubiera se va): ancho x alto celdas (de 1 a 1024 cada lado), tiles cuadrados de 8, 16 o 32 píxeles y de 1 a 8 capas de celdas vacías |  |
+| [`tilemap_create(id, width, height, tile, layers)`](#tilemap_create) | Bool | Un mapa de tiles nuevo en id (el que hubiera se va): ancho x alto celdas (hasta 1.048.576 por capa, de 1 a 65535 cada lado), tiles cuadrados de 8, 16 o 32 píxeles y de 1 a 8 capas de celdas vacías |  |
 | [`tilemap_load(id, filename)`](#tilemap_load) | Bool | Carga en id un mapa de tiles (IFF FORM FMAP, el que guarda el editor de mapas de Forja); falso si no lo es |  |
 | [`tilemap_save(id, filename)`](#tilemap_save) | Bool | Guarda un mapa de tiles en IFF FORM FMAP; falso si no se puede |  |
 | [`tilemap_free(id)`](#tilemap_free) | — | Libera un mapa de tiles |  |
@@ -795,6 +797,8 @@ end
 | [`scroll_y()`](#scroll_y) | Int | La y de la ventana en el bitmap de la pantalla de scroll |  |
 | [`scroll_map(map, layer, bob)`](#scroll_map) | Bool | La pantalla de scroll enseña una capa de un mapa de tiles, pintada con los fotogramas de un BOB: scroll_camera la recorre entera pintando las columnas que entran |  |
 | [`scroll_camera(x, y)`](#scroll_camera) | — | Enseña el mapa de scroll_map desde x, y (píxeles del nivel): pinta los tiles que entran y mueve la ventana (scroll_set) |  |
+| [`scroll_bar(bitmap, lines)`](#scroll_bar) | Bool | Las últimas líneas de la pantalla de scroll enseñan un bitmap que no se mueve (un marcador), partida con el copper: nada que copiar en cada imagen; lines 0 lo quita. El bitmap, en memoria de chip, tan ancho como la pantalla y con sus planos; false si no se puede |  |
+| [`scroll_touch(x, w)`](#scroll_touch) | — | scroll_camera vuelve a pintar las columnas del mapa bajo x .. x + w - 1 (píxeles del nivel) cuando se ven: tras dibujar encima o cambiar sus celdas |  |
 | [`bitmap_create(id, width, height, depth)`](#bitmap_create) | Bool | Crea un bitmap |  |
 | [`bitmap_load(id, filename)`](#bitmap_load) | Bool | Carga un bitmap IFF |  |
 | [`bitmap_save(id, filename)`](#bitmap_save) | Bool | Guarda un bitmap IFF |  |
@@ -1220,7 +1224,8 @@ Ver también: [`bob_erase`](#bob_erase).
 ### [`tilemap_create(id, width, height, tile, layers)`](#graphics_advanced_table) → `Bool` · [índice](#indice)
 
 - `id`: el número del mapa, de 0 a 7.
-- `width`, `height`: cuántas celdas de ancho y de alto, de 1 a 1024.
+- `width`, `height`: cuántas celdas de ancho y de alto: hasta 1.048.576 por capa (como 1024 x 1024) con
+  cualquier forma, de 1 a 65535 cada lado (un nivel largo: 16000 columnas de 64 filas).
 - `tile`: el lado de cada tile en píxeles: 8, 16 o 32.
 - `layers`: cuántas capas, de 1 a 8.
 
@@ -1426,7 +1431,7 @@ Ver también: [`tilemap_layer_add`](#tilemap_layer_add).
 ### [`tilemap_resize(id, width, height)`](#graphics_advanced_table) → `Bool` · [índice](#indice)
 
 - `id`: el número del mapa, de 0 a 7.
-- `width`, `height`: el tamaño nuevo en celdas.
+- `width`, `height`: el tamaño nuevo en celdas, con los topes de `tilemap_create`.
 
 Lo que cabe se queda, contando desde la esquina de arriba a la izquierda; las celdas nuevas van vacías. Devuelve
 `false` sin memoria o con medidas fuera de rango.
@@ -1809,6 +1814,36 @@ cada imagen: `bob_erase` de lo que se mueve, `scroll_camera`, `bob_draw` y `scre
 
 Ver también: [`scroll_map`](#scroll_map), [`scroll_x`](#scroll_x), [`bob_draw`](#bob_draw).
 
+<a id="scroll_bar"></a>
+
+### [`scroll_bar(bitmap, lines)`](#graphics_advanced_table) → `Bool` · [índice](#indice)
+
+- `bitmap`: el bitmap que se ve abajo (`bitmap_create`), tan ancho como la pantalla y con sus planos.
+- `lines`: las líneas de abajo que lo enseñan; 0 lo quita.
+
+Parte la pantalla de scroll con el copper, como los juegos de 8 y 16 bits: arriba el nivel, que se mueve, y en las
+últimas `lines` líneas las primeras del bitmap, quietas (el marcador, las vidas). No hay que copiar nada en cada
+imagen: se dibuja en el bitmap (`bitmap_draw_to` y los `gfx_*`) solo cuando cambia, y se ve enseguida. Vale con
+`screen_double_buffer`: el marcador es el mismo para los dos búferes. El bitmap no puede liberarse mientras se ve
+(`bitmap_free` quita el marcador). Devuelve `false` sin pantalla de scroll, con un bitmap que no está en memoria de
+chip, más estrecho o con menos planos que la pantalla, si hay una lista de `copper_install` en la pantalla o si la
+lista del copper no es la que Dash conoce.
+
+Ver también: [`scroll_screen_open`](#scroll_screen_open), [`bitmap_create`](#bitmap_create), [`bitmap_draw_to`](#bitmap_draw_to).
+
+<a id="scroll_touch"></a>
+
+### [`scroll_touch(x, w)`](#graphics_advanced_table) · [índice](#indice)
+
+- `x`: la primera columna de píxeles del nivel.
+- `w`: cuántas.
+
+Las columnas de tiles del mapa de `scroll_map` que caen ahí se vuelven a pintar la próxima vez que `scroll_camera`
+las enseñe (en cada búfer, en su turno). Para borrar lo que se pintó encima sin guardar el fondo (partículas, una
+imagen pegada con `bob_paste`) o tras cambiar celdas con `tilemap_set` de una vez.
+
+Ver también: [`scroll_camera`](#scroll_camera), [`tilemap_set`](#tilemap_set).
+
 <a id="bitmap_create"></a>
 
 ### [`bitmap_create(id, width, height, depth)`](#graphics_advanced_table) → `Bool` · [índice](#indice)
@@ -1869,7 +1904,9 @@ Ver también: [`bitmap_create`](#bitmap_create).
 - `dx`, `dy`: dónde va en el destino de los `gfx_*`.
 
 Copia esa parte del bitmap tal cual, color 0 incluido. Es la forma rápida de poner un fondo o una pantalla
-preparada.
+preparada. Lo que se sale del bitmap o del destino no se copia. En una pantalla sin ventana (también la de scroll) o
+en otro bitmap, Dash programa el blitter él mismo: una sola pasada para todos los planos si los dos bitmaps son
+entrelazados.
 
 Ver también: [`bitmap_blit_mask`](#bitmap_blit_mask), [`bob_paste`](#bob_paste).
 
@@ -1892,7 +1929,7 @@ Ver también: [`bitmap_blit`](#bitmap_blit), [`bob_paste`](#bob_paste).
 
 - `id`: el número del bitmap, de 0 a 31 (los mismos que los BOBs).
 Desde ahora los `gfx_*` dibujan en ese bitmap (o BOB) en vez de en la pantalla, hasta `bitmap_draw_screen`. Las
-coordenadas cuentan desde su esquina.
+coordenadas cuentan desde su esquina. Lo que se sale del bitmap se recorta, como en una ventana.
 
 Ver también: [`bitmap_draw_screen`](#bitmap_draw_screen), [`bob_create`](#bob_create).
 
