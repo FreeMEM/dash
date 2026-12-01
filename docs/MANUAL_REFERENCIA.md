@@ -57,7 +57,7 @@ Dash es un lenguaje de programacion de alto nivel disenado para crear aplicacion
 - Sintaxis clara y moderna inspirada en Ruby y Python
 - Integracion nativa con AmigaOS (Intuition, Graphics, DOS, Exec, Commodities, Locale...)
 - Sistema de ventanas y graficos simplificado
-- 1122 funciones built-in (cada una explicada en [BUILTINS.md](BUILTINS.md)) para graficos, audio, archivos, red (TCP, UDP,
+- 1124 funciones built-in (cada una explicada en [BUILTINS.md](BUILTINS.md)) para graficos, audio, archivos, red (TCP, UDP,
   TLS), GUI (GadTools, ReAction, MUI), commodities, catalogos, fecha y hora, discos y WiFi, y mas
 - Structs con metodos (programacion orientada a objetos ligera)
 - Gestion automatica de memoria con Reference Counting
@@ -1878,6 +1878,20 @@ el doble del visible más un tile. Moverse 2 píxeles por imagen pinta una colum
 hardware no se mueven con el scroll (para un marcador o algo fijo). Lo que se ve se mueve escribiendo los punteros
 de los planos y `BPLCON1` en la lista del copper durante el retrazado vertical; `ScrollVPort` tardaba 5 ms en un
 A500 y llegaba tarde a la imagen.
+
+Un marcador fijo abajo, como en los juegos de 8 y 16 bits: `scroll_bar(bitmap, lineas)` parte la pantalla con el
+copper, y sus últimas líneas enseñan otro bitmap que no se mueve. Se dibuja en él solo cuando cambia; no se copia
+nada en cada imagen. `scroll_touch(x, ancho)` hace que `scroll_camera` vuelva a pintar las columnas del mapa de esa
+parte del nivel: para borrar lo pintado encima sin guardar el fondo.
+
+```
+bitmap_create(5, 320, 24, 4)                # el marcador: tan ancho como la pantalla y con sus planos
+bitmap_draw_to(5)
+gfx_text_at(8, 16, "PUNTOS 0")
+bitmap_draw_screen()
+scroll_bar(5, 24)                           # las 24 líneas de abajo lo enseñan
+scroll_touch(camara + 100, 16)              # esas columnas se vuelven a pintar
+```
 
 ### Copper
 

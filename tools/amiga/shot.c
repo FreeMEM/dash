@@ -11,6 +11,8 @@
 #include <exec/types.h>
 #include <intuition/intuitionbase.h>
 #include <graphics/gfx.h>
+#include <graphics/gfxbase.h>
+#include <graphics/copper.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/graphics.h>
@@ -70,6 +72,68 @@ static int save_planes(struct Screen *s, const char *name) {
     return ok;
 }
 
+/* A screen split with the copper (Dash's scroll_bar): in the list that shows, plane pointers out of the screen's
+   bitmap after its own, after a wait. The rows from that line on are taken from there, as the chipset does: each row
+   the bytes a line fetches (the screen's row less its BPL1MOD) plus the panel's modulo; pixel x of a row is bit
+   E - delay + x from the pointer, E being where the screen's window starts from its first fetched pixel (its x, its
+   delay and its pointer say it). raw: the rows of the planes, pixel x at bit x + x0 */
+static void split_rows(struct Screen *s, struct BitMap *bm, UBYTE *raw, LONG rbytes, LONG d8, LONG x0, LONG y0,
+                       LONG w, LONG h) {
+    struct View *view = GfxBase->ActiView;
+    struct cprlist *cl = view ? view->LOFCprList : NULL;
+    ULONG lo = (ULONG)bm->Planes[0] - 64, hi = (ULONG)bm->Planes[0] + (ULONG)bm->BytesPerRow * bm->Rows, pt[8];
+    ULONG spt = 0;
+    LONG i, p, last = -1, base = 0, wl = 0, at = -1, smod = 0, sdelay = 0, delay = 0, m1 = 0, m2 = 0;
+    LONG got = 0, fetch, y, x, e, top;
+    UWORD *c;
+    if (!cl || s->ViewPort.RasInfo->BitMap != bm) return;
+    top = view->DyOffset + s->ViewPort.DyOffset;
+    c = cl->start;
+    for (i = 0; i < cl->MaxCount - 1; i++) {
+        UWORD r = c[i * 2], v = c[i * 2 + 1];
+        if (r == 0xFFFF && v == 0xFFFE) break;
+        if (r & 1) {
+            if (got) break;
+            if ((r >> 8) < last) base += 256;
+            last = r >> 8;
+            wl = base + last + ((r & 0xFE) >= 0x80 ? 1 : 0);   /* (a wait at the end of a line: the next one) */
+            continue;
+        }
+        if (at < 0) {
+            if (r == 0x108) smod = (WORD)v;
+            if (r == 0x102) sdelay = v & 15;
+            if (r == 0x0E0 && c[i * 2 + 2] == 0x0E2) {
+                ULONG a = ((ULONG)v << 16) | c[i * 2 + 3];
+                if (!spt && a >= lo && a < hi) spt = a;
+                else if (spt && (a < lo || a >= hi)) at = wl;
+            }
+            if (at < 0) continue;
+        }
+        if (r >= 0x0E0 && r < 0x0E0 + 4 * d8 && !(r & 2) && c[i * 2 + 2] == r + 2) {
+            pt[(r - 0x0E0) >> 2] = ((ULONG)v << 16) | c[i * 2 + 3];
+            got |= 1 << ((r - 0x0E0) >> 2);
+        }
+        if (r == 0x102) delay = v & 15;
+        if (r == 0x108) m1 = (WORD)v;
+        if (r == 0x10A) m2 = (WORD)v;
+    }
+    if (at < 0 || got != (1 << d8) - 1) return;
+    fetch = (LONG)bm->BytesPerRow - smod;
+    e = x0 + sdelay - 8 * (LONG)(spt - ((ULONG)bm->Planes[0] + y0 * bm->BytesPerRow));
+    for (y = at - top; y < h; y++) {
+        if (y < 0) continue;
+        for (p = 0; p < d8; p++) {
+            UBYTE *src = (UBYTE *)pt[p] + (y - (at - top)) * (fetch + (p & 1 ? m2 : m1));
+            UBYTE *dst = raw + (y * d8 + p) * rbytes;
+            memset(dst, 0, rbytes);
+            for (x = 0; x < w; x++) {
+                LONG sb = e - delay + x, db = x + x0;
+                if (sb >= 0 && (src[sb >> 3] & (0x80 >> (sb & 7)))) dst[db >> 3] |= 0x80 >> (db & 7);
+            }
+        }
+    }
+}
+
 static int save(struct Screen *s, const char *name) {
     struct BitMap *bm = s->RastPort.BitMap;
     LONG w = s->Width, h = s->Height, x, y, n, head_len, ok = 0, depth = bm->Depth, x0 = 0, y0 = 0;
@@ -114,6 +178,7 @@ static int save(struct Screen *s, const char *name) {
             for (y = 0; y < h; y++)
                 for (plane = 0; plane < d8; plane++)
                     CopyMem(bm->Planes[plane] + (y + y0) * bm->BytesPerRow, raw + (y * d8 + plane) * rbytes, rbytes);
+        if (raw && use_ri) split_rows(s, bm, raw, rbytes, d8, x0, y0, w, h);
         Permit();
         if (!raw) {
             FreeVec(image);

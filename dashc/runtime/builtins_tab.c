@@ -1799,6 +1799,8 @@ const BuiltinInfo builtin_info[] = {
     {"screen_visitors", 0, 1, 1, 0, 0, 0u, 0u},
     {"screen_width", 0, 1, 1, 0, 0, 0u, 0u},
     {"screen_width", 0, 1, 1, 0, 0, 0u, 0u},
+    {"scroll_bar", 2, 2, 1, 0, 0, 0u, 0u},
+    {"scroll_bar", 2, 2, 1, 0, 0, 0u, 0u},
     {"scroll_camera", 2, 0, 1, 0, 0, 0u, 0u},
     {"scroll_camera", 2, 0, 1, 0, 0, 0u, 0u},
     {"scroll_map", 3, 2, 1, 0, 0, 0u, 0u},
@@ -1807,6 +1809,8 @@ const BuiltinInfo builtin_info[] = {
     {"scroll_screen_open", 5, 2, 1, 0, 0, 0u, 0u},
     {"scroll_set", 2, 0, 1, 0, 0, 0u, 0u},
     {"scroll_set", 2, 0, 1, 0, 0, 0u, 0u},
+    {"scroll_touch", 2, 0, 1, 0, 0, 0u, 0u},
+    {"scroll_touch", 2, 0, 1, 0, 0, 0u, 0u},
     {"scroll_x", 0, 1, 1, 0, 0, 0u, 0u},
     {"scroll_x", 0, 1, 1, 0, 0, 0u, 0u},
     {"scroll_y", 0, 1, 1, 0, 0, 0u, 0u},
@@ -2246,7 +2250,7 @@ const BuiltinInfo builtin_info[] = {
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u},
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u},
 };
-const int builtin_count = 2244;
+const int builtin_count = 2248;
 /* On Key "NOMBRE": su código de tecla (compiler/ast_nodes.py KEY_NAMES) */
 const KeyName key_names[] = {
     {"BACKSPACE", 65},

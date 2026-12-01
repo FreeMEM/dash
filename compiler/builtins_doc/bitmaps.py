@@ -219,6 +219,44 @@ Paints on the buffer being drawn the tile columns that come in (each buffer of `
 puts the window in its place with `scroll_set`. Moving 2 pixels a frame paints a column every 8 frames. Every
 frame: `bob_erase` of what moves, `scroll_camera`, `bob_draw` and `screen_flip`.
 """, ["scroll_map", "scroll_x", "bob_draw"]),
+    "scroll_bar": _f("""\
+- `bitmap`: el bitmap que se ve abajo (`bitmap_create`), tan ancho como la pantalla y con sus planos.
+- `lines`: las líneas de abajo que lo enseñan; 0 lo quita.
+
+Parte la pantalla de scroll con el copper, como los juegos de 8 y 16 bits: arriba el nivel, que se mueve, y en las
+últimas `lines` líneas las primeras del bitmap, quietas (el marcador, las vidas). No hay que copiar nada en cada
+imagen: se dibuja en el bitmap (`bitmap_draw_to` y los `gfx_*`) solo cuando cambia, y se ve enseguida. Vale con
+`screen_double_buffer`: el marcador es el mismo para los dos búferes. El bitmap no puede liberarse mientras se ve
+(`bitmap_free` quita el marcador). Devuelve `false` sin pantalla de scroll, con un bitmap que no está en memoria de
+chip, más estrecho o con menos planos que la pantalla, si hay una lista de `copper_install` en la pantalla o si la
+lista del copper no es la que Dash conoce.
+""", """\
+- `bitmap`: the bitmap shown at the bottom (`bitmap_create`), as wide as the screen and with its planes.
+- `lines`: the lines at the bottom that show it; 0 takes it away.
+
+Splits the scroll screen with the copper, as 8 and 16-bit games did: the level at the top, moving, and in the last
+`lines` lines the first ones of the bitmap, still (the score, the lives). Nothing has to be copied every frame: draw
+on the bitmap (`bitmap_draw_to` and the `gfx_*` functions) only when it changes, and it shows at once. It works with
+`screen_double_buffer`: the panel is the same for both buffers. The bitmap cannot be freed while it shows
+(`bitmap_free` takes the panel away). Returns `false` without a scroll screen, with a bitmap that is not in chip
+memory, narrower or with fewer planes than the screen, if the screen has a `copper_install` list, or if the copper
+list is not the one Dash knows.
+""", ["scroll_screen_open", "bitmap_create", "bitmap_draw_to"]),
+    "scroll_touch": _f("""\
+- `x`: la primera columna de píxeles del nivel.
+- `w`: cuántas.
+
+Las columnas de tiles del mapa de `scroll_map` que caen ahí se vuelven a pintar la próxima vez que `scroll_camera`
+las enseñe (en cada búfer, en su turno). Para borrar lo que se pintó encima sin guardar el fondo (partículas, una
+imagen pegada con `bob_paste`) o tras cambiar celdas con `tilemap_set` de una vez.
+""", """\
+- `x`: the first column of pixels of the level.
+- `w`: how many.
+
+The map's tile columns (`scroll_map`) that fall there are painted again the next time `scroll_camera` shows them
+(on each buffer, in its turn). To clear what was painted over them without saving the background (particles, a
+picture put with `bob_paste`), or after changing cells with `tilemap_set` all at once.
+""", ["scroll_camera", "tilemap_set"]),
     # ------------------------------------------------------------ bitmaps
     "bitmap_create": _f(_B_ES + """\
 - `width`, `height`: el tamaño en píxeles.
@@ -271,7 +309,9 @@ card).
 - `dx`, `dy`: dónde va en el destino de los `gfx_*`.
 
 Copia esa parte del bitmap tal cual, color 0 incluido. Es la forma rápida de poner un fondo o una pantalla
-preparada.
+preparada. Lo que se sale del bitmap o del destino no se copia. En una pantalla sin ventana (también la de scroll) o
+en otro bitmap, Dash programa el blitter él mismo: una sola pasada para todos los planos si los dos bitmaps son
+entrelazados.
 """, """\
 - `src_id`: the source bitmap.
 - `sx`, `sy`: the corner of the part to copy, inside the bitmap.
@@ -279,7 +319,9 @@ preparada.
 - `dx`, `dy`: where it goes on the `gfx_*` target.
 
 Copies that part of the bitmap as it is, colour 0 included. It is the fast way to put up a background or a prepared
-screen.
+screen. What falls out of the bitmap or the destination is not copied. On a screen with no window (the scroll one
+too) or another bitmap, Dash programs the blitter itself: a single pass for all the planes if both bitmaps are
+interleaved.
 """, ["bitmap_blit_mask", "bob_paste"]),
     "bitmap_blit_mask": _f("""\
 - `src_id`: el bitmap de origen.
@@ -298,10 +340,10 @@ makes its own mask: for pictures with colour 0 transparent, `bob_paste` is easie
 """, ["bitmap_blit", "bob_paste"]),
     "bitmap_draw_to": _f(_B_ES + """\
 Desde ahora los `gfx_*` dibujan en ese bitmap (o BOB) en vez de en la pantalla, hasta `bitmap_draw_screen`. Las
-coordenadas cuentan desde su esquina.
+coordenadas cuentan desde su esquina. Lo que se sale del bitmap se recorta, como en una ventana.
 """, _B_EN + """\
 From now on the `gfx_*` functions draw on that bitmap (or BOB) instead of the screen, until `bitmap_draw_screen`.
-Coordinates count from its corner.
+Coordinates count from its corner. What falls out of the bitmap is cut, as in a window.
 """, ["bitmap_draw_screen", "bob_create"]),
     "bitmap_draw_screen": _f("""\
 Los `gfx_*` vuelven a dibujar donde dibujaban antes del `bitmap_draw_to`: la ventana o la pantalla.

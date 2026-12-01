@@ -128,6 +128,11 @@ DESC_ES = {
     "scroll_y": "La y de la ventana en el bitmap de la pantalla de scroll",
     "scroll_map": "La pantalla de scroll enseña una capa de un mapa de tiles, pintada con los fotogramas de un BOB: "
                   "scroll_camera la recorre entera pintando las columnas que entran",
+    "scroll_bar": "Las últimas líneas de la pantalla de scroll enseñan un bitmap que no se mueve (un marcador), partida "
+                  "con el copper: nada que copiar en cada imagen; lines 0 lo quita. El bitmap, en memoria de chip, tan "
+                  "ancho como la pantalla y con sus planos; false si no se puede",
+    "scroll_touch": "scroll_camera vuelve a pintar las columnas del mapa bajo x .. x + w - 1 (píxeles del nivel) cuando se "
+                    "ven: tras dibujar encima o cambiar sus celdas",
     "scroll_camera": "Enseña el mapa de scroll_map desde x, y (píxeles del nivel): pinta los tiles que entran y mueve la "
                      "ventana (scroll_set)",
     "bitmap_create": "Crea un bitmap",

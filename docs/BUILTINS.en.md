@@ -7,14 +7,14 @@
 The ones marked **not implemented** are declared but have no C code:
 using them gives the error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1122 functions, 1122 implemented, 0 not implemented.
+Total: 1124 functions, 1124 implemented, 0 not implemented.
 
 <a id="index"></a>
 
 **Index** of the groups. In each explained function, its name takes you to its group's table and the "index" link, here.
 
 - [Basic graphics](#graphics_basic) (30 functions)
-- [Advanced graphics](#graphics_advanced) (97 functions)
+- [Advanced graphics](#graphics_advanced) (99 functions)
 - [Input (keyboard, mouse, joystick)](#input_functions) (37 functions)
 - [GadTools](#gadtools_functions) (19 functions)
 - [Menus](#menu_functions) (10 functions)
@@ -794,6 +794,8 @@ end
 | [`scroll_y()`](#scroll_y) | Int | The y of the visible window in the scroll screen's bitmap |  |
 | [`scroll_map(map, layer, bob)`](#scroll_map) | Bool | The scroll screen shows a layer of a tile map, painted with the frames of a BOB: scroll_camera moves over it as far as it goes, painting the columns that come in |  |
 | [`scroll_camera(x, y)`](#scroll_camera) | — | Shows the map of scroll_map from x, y (pixels of the level): paints the tiles that come in and moves the window (scroll_set) |  |
+| [`scroll_bar(bitmap, lines)`](#scroll_bar) | Bool | The last lines of the scroll screen show a bitmap that does not move (a panel or score), split with the copper: nothing to copy each frame; lines 0 takes it away. The bitmap, in chip memory, as wide as the screen and as deep; false if it cannot |  |
+| [`scroll_touch(x, w)`](#scroll_touch) | — | scroll_camera paints again the map's columns under x .. x + w - 1 (pixels of the level) when they show: after drawing over them, or changing their cells |  |
 | [`bitmap_create(id, width, height, depth)`](#bitmap_create) | Bool | Create bitmap (depth 0: like the screen being drawn on, a graphics card's too) |  |
 | [`bitmap_load(id, filename)`](#bitmap_load) | Bool | Load IFF bitmap |  |
 | [`bitmap_save(id, filename)`](#bitmap_save) | Bool | Save IFF bitmap |  |
@@ -1804,6 +1806,36 @@ frame: `bob_erase` of what moves, `scroll_camera`, `bob_draw` and `screen_flip`.
 
 See also: [`scroll_map`](#scroll_map), [`scroll_x`](#scroll_x), [`bob_draw`](#bob_draw).
 
+<a id="scroll_bar"></a>
+
+### [`scroll_bar(bitmap, lines)`](#graphics_advanced_table) → `Bool` · [index](#index)
+
+- `bitmap`: the bitmap shown at the bottom (`bitmap_create`), as wide as the screen and with its planes.
+- `lines`: the lines at the bottom that show it; 0 takes it away.
+
+Splits the scroll screen with the copper, as 8 and 16-bit games did: the level at the top, moving, and in the last
+`lines` lines the first ones of the bitmap, still (the score, the lives). Nothing has to be copied every frame: draw
+on the bitmap (`bitmap_draw_to` and the `gfx_*` functions) only when it changes, and it shows at once. It works with
+`screen_double_buffer`: the panel is the same for both buffers. The bitmap cannot be freed while it shows
+(`bitmap_free` takes the panel away). Returns `false` without a scroll screen, with a bitmap that is not in chip
+memory, narrower or with fewer planes than the screen, if the screen has a `copper_install` list, or if the copper
+list is not the one Dash knows.
+
+See also: [`scroll_screen_open`](#scroll_screen_open), [`bitmap_create`](#bitmap_create), [`bitmap_draw_to`](#bitmap_draw_to).
+
+<a id="scroll_touch"></a>
+
+### [`scroll_touch(x, w)`](#graphics_advanced_table) · [index](#index)
+
+- `x`: the first column of pixels of the level.
+- `w`: how many.
+
+The map's tile columns (`scroll_map`) that fall there are painted again the next time `scroll_camera` shows them
+(on each buffer, in its turn). To clear what was painted over them without saving the background (particles, a
+picture put with `bob_paste`), or after changing cells with `tilemap_set` all at once.
+
+See also: [`scroll_camera`](#scroll_camera), [`tilemap_set`](#tilemap_set).
+
 <a id="bitmap_create"></a>
 
 ### [`bitmap_create(id, width, height, depth)`](#graphics_advanced_table) → `Bool` · [index](#index)
@@ -1864,7 +1896,9 @@ See also: [`bitmap_create`](#bitmap_create).
 - `dx`, `dy`: where it goes on the `gfx_*` target.
 
 Copies that part of the bitmap as it is, colour 0 included. It is the fast way to put up a background or a prepared
-screen.
+screen. What falls out of the bitmap or the destination is not copied. On a screen with no window (the scroll one
+too) or another bitmap, Dash programs the blitter itself: a single pass for all the planes if both bitmaps are
+interleaved.
 
 See also: [`bitmap_blit_mask`](#bitmap_blit_mask), [`bob_paste`](#bob_paste).
 
@@ -1887,7 +1921,7 @@ See also: [`bitmap_blit`](#bitmap_blit), [`bob_paste`](#bob_paste).
 
 - `id`: the bitmap's number, 0 to 31 (the same as the BOBs).
 From now on the `gfx_*` functions draw on that bitmap (or BOB) instead of the screen, until `bitmap_draw_screen`.
-Coordinates count from its corner.
+Coordinates count from its corner. What falls out of the bitmap is cut, as in a window.
 
 See also: [`bitmap_draw_screen`](#bitmap_draw_screen), [`bob_create`](#bob_create).
 

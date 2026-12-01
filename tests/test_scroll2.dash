@@ -1,0 +1,39 @@
+# Test: scroll_touch and bitmap_blit with the blitter programmed by Dash (lo pidió el usuario, para Fragua). A map
+# column painted over stays so until scroll_touch; then scroll_camera paints it again (also double-buffered).
+# bitmap_blit on a scroll screen (interleaved), a plain screen and a bitmap, with the source's pixel inside its word
+# before, after or at the destination's, cut at every edge: what lands inside is the source and the rest is not
+# touched. scroll_bar gives true and false where it should (the copper list: test_scroll_bar.dash). The same by
+# ./dash: test_scroll2_directo.dash (tests/lib/scroll2_comun.dash).
+#
+# expect-out: touch: tapado pintado mapa
+# expect-out: blit scroll: ............
+# expect-out: touch doble: tapado pintado otro mapa
+# expect-out: blit doble: ............
+# expect-out: barra: true true false
+# expect-out: blit pantalla: ............
+# expect-out: blit bitmap: ............
+# expect-out: fin
+
+import "lib/scroll2_comun.dash"
+
+Main
+    scroll_screen_open(320, 200, 672, 216, 4)
+    Print "touch:#{touch_prueba(false)}"
+    blit_fuente()
+    Print "blit scroll: #{blit_prueba(672, 216)}"
+    screen_double_buffer()
+    Print "touch doble:#{touch_prueba(true)}"
+    Print "blit doble: #{blit_prueba(672, 216)}"
+    barra_hace(5, 4)
+    barra_hace(6, 2)
+    Print "barra: #{scroll_bar(5, 24)} #{scroll_bar(5, 0)} #{scroll_bar(6, 24)}"
+    screen_close()
+    screen_open_custom(320, 200, 4, "blit")
+    Print "blit pantalla: #{blit_prueba(320, 200)}"
+    screen_close()
+    bitmap_create(4, 300, 180, 4)
+    bitmap_draw_to(4)
+    Print "blit bitmap: #{blit_prueba(300, 180)}"
+    bitmap_draw_screen()
+    Print "fin"
+end

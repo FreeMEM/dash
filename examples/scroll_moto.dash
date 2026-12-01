@@ -8,7 +8,8 @@
 # Cómo va: la pantalla enseña 320 x 256 de un bitmap de 672 de ancho (scroll_screen_open). scroll_camera pinta
 # las columnas de tiles que entran y mueve la ventana por hardware, píxel a píxel; el bitmap da la vuelta, así que
 # el nivel puede ser todo lo largo que se quiera. Con doble búfer, la moto se borra y se pinta en el búfer que no
-# se ve, y el marcador de abajo se copia en cada imagen debajo de la ventana.
+# se ve. El marcador de abajo es otro bitmap que no se mueve: scroll_bar parte la pantalla con el copper, así que
+# no se copia nada en cada imagen.
 
 const ANCHO = 320
 const ALTO = 256
@@ -250,7 +251,7 @@ func luna()
     sprite_show(0)
 end
 
-# el marcador: un bitmap de 320 x 32 con barras lisas, copiado en cada imagen debajo de la ventana
+# el marcador: un bitmap de 320 x 32 con barras lisas, en las 32 líneas de abajo (scroll_bar)
 func barra(y, color, valor, maximo)
     gfx_pen(0)
     gfx_rect(56, y, 215, y + 8)
@@ -298,6 +299,7 @@ func jugar()
     imagenes = 0
     v0 = vblank_count()
     marcador(vel, 0, fin)
+    fijo = scroll_bar(3, ALTO - MARCADOR)       # (si no se puede, se copia en cada imagen debajo de la ventana)
     while cam < fin and not check_lmb() and not key_down(0x45)
         t = time_ms()
         antes = vel
@@ -318,7 +320,9 @@ func jugar()
         if vel != antes or imagenes % 32 == 0
             marcador(vel, cam, fin)
         end
-        bitmap_blit(3, 0, 0, ANCHO, ALTO - MARCADOR, scroll_x(), MARCADOR)
+        if not fijo
+            bitmap_blit(3, 0, 0, ANCHO, ALTO - MARCADOR, scroll_x(), MARCADOR)
+        end
         # la moto, a 80 píxeles del borde, con las ruedas en el suelo (el de su punto de en medio)
         bob_pos(2, 80 + scroll_x(), pisa[cam + 104] - 28)
         bob_draw(2)

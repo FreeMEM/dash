@@ -1,0 +1,35 @@
+# Test: the same as test_scroll2.dash (tests/lib/scroll2_comun.dash), built by ./dash straight to hunk: scroll_touch,
+# bitmap_blit with the blitter programmed by Dash (cut at every edge) and scroll_bar.
+# dash-direct:
+# expect-out: touch: tapado pintado mapa
+# expect-out: blit scroll: ............
+# expect-out: touch doble: tapado pintado otro mapa
+# expect-out: blit doble: ............
+# expect-out: barra: true true false
+# expect-out: blit pantalla: ............
+# expect-out: blit bitmap: ............
+# expect-out: fin
+
+import "lib/scroll2_comun.dash"
+
+Main
+    scroll_screen_open(320, 200, 672, 216, 4)
+    Print "touch:#{touch_prueba(false)}"
+    blit_fuente()
+    Print "blit scroll: #{blit_prueba(672, 216)}"
+    screen_double_buffer()
+    Print "touch doble:#{touch_prueba(true)}"
+    Print "blit doble: #{blit_prueba(672, 216)}"
+    barra_hace(5, 4)
+    barra_hace(6, 2)
+    Print "barra: #{scroll_bar(5, 24)} #{scroll_bar(5, 0)} #{scroll_bar(6, 24)}"
+    screen_close()
+    screen_open_custom(320, 200, 4, "blit")
+    Print "blit pantalla: #{blit_prueba(320, 200)}"
+    screen_close()
+    bitmap_create(4, 300, 180, 4)
+    bitmap_draw_to(4)
+    Print "blit bitmap: #{blit_prueba(300, 180)}"
+    bitmap_draw_screen()
+    Print "fin"
+end

@@ -1217,6 +1217,12 @@ Lorraine (suite ofimática en Dash, `~/Projects/lorraine`) encarga lo que le fal
       del Float leídos como entero. La lista escrita en el sitio da ya su tipo de número (Float, Double o Fixed si
       algún elemento lo es; los enteros sueltos entre decimales, decimales). El camino directo ya iba bien.
       `tests/test_for_each_listas_decimales`
+- [x] Para el juego de motos de Fragua (2026-12-01), en los dos caminos: los `gfx_*` recortan en un bitmap sin capa
+      (un BOB tras `bitmap_draw_to`, la pantalla sin ventana, el búfer escondido; antes escribían en otra memoria y
+      colgaban el Amiga), `scroll_bar` (un marcador fijo bajo la pantalla de scroll, partida con el copper),
+      `scroll_touch` (volver a pintar columnas del mapa) y `bitmap_blit` con el blitter programado por Dash (una
+      pasada en un bitmap entrelazado; recorta). 1124 funciones. `tests/test_gfx_clip*`, `test_scroll_bar`,
+      `test_scroll2*`
 
 ## Notas y Decisiones
 

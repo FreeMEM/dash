@@ -57,7 +57,7 @@ Dash is a high-level programming language designed for writing applications and 
 - Clear, modern syntax inspired by Ruby and Python
 - Native integration with AmigaOS (Intuition, Graphics, DOS, Exec, Commodities, Locale...)
 - Simplified window and graphics system
-- 1122 built-in functions (each one explained in [BUILTINS.en.md](BUILTINS.en.md)) for graphics, audio, files, networking (TCP, UDP,
+- 1124 built-in functions (each one explained in [BUILTINS.en.md](BUILTINS.en.md)) for graphics, audio, files, networking (TCP, UDP,
   TLS), GUI (GadTools, ReAction, MUI), commodities, catalogs, date and time, disks and WiFi, and more
 - Structs with methods (lightweight object-oriented programming)
 - Automatic memory management with Reference Counting
@@ -1878,6 +1878,20 @@ least twice the visible one plus a tile. Moving 2 pixels a frame paints a column
 not move with the scroll (for a score panel or anything fixed). What shows is moved by writing the plane pointers
 and `BPLCON1` in the copper list during the vertical blank; `ScrollVPort` took 5 ms on an A500 and was late for the
 frame.
+
+A fixed panel at the bottom, as in 8 and 16-bit games: `scroll_bar(bitmap, lines)` splits the screen with the copper,
+and its last lines show another bitmap that does not move. Draw on it only when it changes; nothing is copied every
+frame. `scroll_touch(x, width)` makes `scroll_camera` paint again the map's columns of that part of the level: to
+clear what was painted over them without saving the background.
+
+```
+bitmap_create(5, 320, 24, 4)                # the panel: as wide as the screen and with its planes
+bitmap_draw_to(5)
+gfx_text_at(8, 16, "SCORE 0")
+bitmap_draw_screen()
+scroll_bar(5, 24)                           # the 24 lines at the bottom show it
+scroll_touch(camera + 100, 16)              # those columns are painted again
+```
 
 ### Copper
 

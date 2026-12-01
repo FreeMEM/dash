@@ -1024,6 +1024,25 @@ GRAPHICS_ADVANCED = {
         description="Shows the map of scroll_map from x, y (pixels of the level): paints the tiles that come in and "
                     "moves the window (scroll_set)"
     ),
+    "scroll_bar": BuiltinFunc(
+        name="scroll_bar",
+        params=["bitmap", "lines"],
+        return_type="BOOL",
+        c_template="_dash_scroll_bar(${bitmap}, ${lines})",
+        needs_gfx=True,
+        description="The last lines of the scroll screen show a bitmap that does not move (a panel or score), split "
+                    "with the copper: nothing to copy each frame; lines 0 takes it away. The bitmap, in chip memory, "
+                    "as wide as the screen and as deep; false if it cannot"
+    ),
+    "scroll_touch": BuiltinFunc(
+        name="scroll_touch",
+        params=["x", "w"],
+        return_type="void",
+        c_template="_dash_scroll_touch(${x}, ${w})",
+        needs_gfx=True,
+        description="scroll_camera paints again the map's columns under x .. x + w - 1 (pixels of the level) when they "
+                    "show: after drawing over them, or changing their cells"
+    ),
 
     # Bitmap Operations
     "bitmap_create": BuiltinFunc(
