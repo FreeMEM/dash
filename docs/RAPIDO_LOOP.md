@@ -26,8 +26,8 @@ Tachyon, el 20 %). En la carga entera: QuickJS 30 %, expresiones regulares 6 %, 
 ## Tareas
 
 - [x] R1. Medida de base y perfil por rutina del runtime (estilo y maqueta de Wikipedia).
-- [~] R2. Los literales de texto como textos de Dash con su hash, compartidos sin copia.
-- [~] R3. El código de dashc: argumentos y literales sin pasar por d0, lista global indexada sin la pila.
+- [x] R2. Los literales de texto como textos de Dash con su hash, compartidos sin copia.
+- [x] R3. El código de dashc: argumentos y literales sin pasar por d0, lista global indexada sin la pila.
 - [ ] R4. Lo que salga del perfil, por orden de peso (cuenta de referencias, temporales de texto).
 
 ## Bitácora
@@ -49,4 +49,5 @@ Tachyon, el 20 %). En la carga entera: QuickJS 30 %, expresiones regulares 6 %, 
   salida eran falta de memoria del Amiga, porque la copia está en una ruta de 118 caracteres y `--memcheck` guarda
   fichero:línea ~28 000 veces (9 MB por programa en vez de 6); sueltos pasan. Con la misma ruta, la rama da un
   programa un 1,6 % mayor que main (las cabeceras de los literales). `test_http` falla por el puerto 40851, ocupado.
-  Pendiente: la batería con rutas cortas (run.py de la copia sin `resolve()`).
+  Con la copia en una ruta tan larga como ~/Projects/tachyon (30 caracteres; quitar `resolve()` no basta, Dash
+  hace absolutas las rutas): 215/216, como con main (solo `test_http`, por el puerto). Programas de 6,6 MB.
