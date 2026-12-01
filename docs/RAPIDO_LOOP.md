@@ -44,3 +44,9 @@ Tachyon, el 20 %). En la carga entera: QuickJS 30 %, expresiones regulares 6 %, 
 - R3: args_to_stack mete constantes, literales y registros en su sitio de la pila sin pasar por d0 (arg_direct);
   un literal a una función copiada en línea, directo a su registro. Con R2: estilo 1214-1264 (-3 %), maqueta
   1596-1623 ms (-11 %); programa 4 KB menor.
+- Batería de Tachyon con la rama (copia en el scratchpad, 2026-12-01): la primera vez el grupo grande no arrancó ni
+  el primer programa (cuelgue suelto del emulador; la repetición arrancó bien). La segunda, 196/216: los 19 RC=10 sin
+  salida eran falta de memoria del Amiga, porque la copia está en una ruta de 118 caracteres y `--memcheck` guarda
+  fichero:línea ~28 000 veces (9 MB por programa en vez de 6); sueltos pasan. Con la misma ruta, la rama da un
+  programa un 1,6 % mayor que main (las cabeceras de los literales). `test_http` falla por el puerto 40851, ocupado.
+  Pendiente: la batería con rutas cortas (run.py de la copia sin `resolve()`).
