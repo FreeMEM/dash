@@ -51,3 +51,11 @@ Tachyon, el 20 %). En la carga entera: QuickJS 30 %, expresiones regulares 6 %, 
   programa un 1,6 % mayor que main (las cabeceras de los literales). `test_http` falla por el puerto 40851, ocupado.
   Con la copia en una ruta tan larga como ~/Projects/tachyon (30 caracteres; quitar `resolve()` no basta, Dash
   hace absolutas las rutas): 215/216, como con main (solo `test_http`, por el puerto). Programas de 6,6 MB.
+- Fusionado en main (PR #234). Carga entera de Commodore_Amiga en el visor (espejo, RTG, dos pasadas, main de antes
+  frente a main con R2-R3): maqueta 1939/2079 frente a 1922/1800 ms (un 7 % menos de media); estilo, JavaScript e
+  imágenes iguales dentro del ruido (±5 %). Visor de 4,75 a 4,85 MB; memoria de la página, de 13 346 a 13 218 KB.
+
+### 2026-12-01 — image_decode y los JPEG progresivos
+- Un JPEG progresivo de 780x942 (Ko-fi; lo contó Ferrán García) salía roto en Tachyon: stb_image pedía unos 9 MB a
+  la vez y en el A1200 de 8 MB de los tests no cabía. Ahora los píxeles de cada componente se toman al final y los
+  coeficientes se sueltan al usarlos (PR #235); misma salida en el PC con cinco JPEG.
