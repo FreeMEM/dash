@@ -159,29 +159,65 @@ static uint32_t add_string(const char *s, int len)
     return off;
 }
 
-/* Un literal como texto de Dash fijo (escapado: nunca se libera ni se escribe en su sitio), para un campo que
-   empieza con él: el campo lo apunta tal cual, sin pedir memoria ni copiarlo. En los datos, 12 bytes para la
-   cabecera (_DashStrHdr) y el texto; al arrancar, _dl_str_lit pone la cabecera (lit_init_label) */
-static struct { uint32_t off; const char *s; int len; } *dash_lits;
+/* Un literal como texto de Dash fijo (escapado: nunca se libera ni se escribe en su sitio): todos los literales de
+   texto del programa (load_str_lit) y los que empiezan un campo. En los datos, el hash de clave de diccionario
+   (_dash_dict_hash), la cabecera (_DashStrHdr: size, len, self) y el texto; self = su dirección + _DASH_STR_KEY,
+   con una reubicación de los datos: nada que hacer al arrancar. Con KEEP y HASHED, el runtime lo comparte en vez
+   de copiarlo (_DASH_STR_LIT: una variable, lo que se devuelve, una clave) y no le calcula el largo ni el hash.
+   Iguales, una vez (una tabla por hash; undo quita los últimos) */
+#define DASH_STR_KEY 0xDA5C7E57u
+#define DASH_STR_LITSIZE (0x58000000u | 0x80000000u | 0x02000000u)   /* TAG | KEEP | HASHED */
+#define DASH_LIT_BUCKETS 4096
+static struct { uint32_t off, hash; const char *s; int len, next; } *dash_lits;
 static int n_dash_lits, cap_dash_lits;
 static int lit_init_label = -1;
+static int dash_lit_head[DASH_LIT_BUCKETS];
+static int dash_lit_inited;
 
 static uint32_t dash_lit(const char *s, int len)
 {
-    int i;
-    for (i = 0; i < n_dash_lits; i++)
-        if (dash_lits[i].len == len && !memcmp(dash_lits[i].s, s, (size_t)len)) return dash_lits[i].off;
+    uint32_t h = 5381, at;
+    int i, b;
+    SecReloc sr;
+    if (!dash_lit_inited) {
+        for (i = 0; i < DASH_LIT_BUCKETS; i++) dash_lit_head[i] = -1;
+        dash_lit_inited = 1;
+    }
+    for (i = 0; i < len; i++) h = (h << 5) + h + (unsigned char)s[i];
+    b = (int)(h & (DASH_LIT_BUCKETS - 1));
+    for (i = dash_lit_head[b]; i >= 0; i = dash_lits[i].next)
+        if (dash_lits[i].hash == h && dash_lits[i].len == len && !memcmp(dash_lits[i].s, s, (size_t)len))
+            return dash_lits[i].off;
     if (n_dash_lits == cap_dash_lits) {
-        cap_dash_lits = cap_dash_lits ? cap_dash_lits * 2 : 16;
+        cap_dash_lits = cap_dash_lits ? cap_dash_lits * 2 : 64;
         dash_lits = realloc(dash_lits, sizeof(*dash_lits) * (size_t)cap_dash_lits);
     }
-    buf_long(&obj->data, 0);
-    buf_long(&obj->data, 0);
-    buf_long(&obj->data, 0);
+    buf_long(&obj->data, h);                                        /* el hash */
+    at = (uint32_t)obj->data.n;                                     /* la cabecera */
+    buf_long(&obj->data, (uint32_t)(12 + len + 1) | DASH_STR_LITSIZE);
+    buf_long(&obj->data, (uint32_t)len);
+    sr.from = HK_DATA;
+    sr.hunk = HK_DATA;
+    sr.off = (uint32_t)obj->data.n;
+    sr.sym = NULL;
+    VEC_PUSH(obj->srelocs, sr);
+    buf_long(&obj->data, at + DASH_STR_KEY);                        /* self (+ el sitio de los datos) */
     dash_lits[n_dash_lits].off = add_string(s, len);
+    dash_lits[n_dash_lits].hash = h;
     dash_lits[n_dash_lits].s = s;
     dash_lits[n_dash_lits].len = len;
+    dash_lits[n_dash_lits].next = dash_lit_head[b];
+    dash_lit_head[b] = n_dash_lits;
     return dash_lits[n_dash_lits++].off;
+}
+
+/* undo: fuera los literales cuyos datos ya no están (los últimos, primeros de su lista) */
+static void dash_lits_undo(uint32_t data_n)
+{
+    while (n_dash_lits && dash_lits[n_dash_lits - 1].off >= data_n) {
+        n_dash_lits--;
+        dash_lit_head[dash_lits[n_dash_lits].hash & (DASH_LIT_BUCKETS - 1)] = dash_lits[n_dash_lits].next;
+    }
 }
 
 /* move.l #texto (o #n),var: una variable del runtime, al arrancar */
@@ -381,8 +417,17 @@ static void load_str_lit(const char *str, int len)
 {
     w(0x203C);                                         /* move.l #texto,d0 */
     add_reloc((uint32_t)obj->code.n, HK_DATA, NULL);
-    l(add_string(str, len));
+    l(dash_lit(str, len));
     d0_loaded = (uint32_t)obj->code.n;
+}
+
+/* move.l #texto,dN (un literal, sin pasar por d0) */
+static void load_lit_reg(int reg, const char *str, int len)
+{
+    w(0x203C | reg << 9);
+    add_reloc((uint32_t)obj->code.n, HK_DATA, NULL);
+    l(dash_lit(str, len));
+    flags_set(reg, 1);
 }
 
 /* d0 (Bool) al texto "true" o "false" */
@@ -1018,14 +1063,7 @@ static void jmp_sym(const char *sym)
 /* la cabecera de los literales de los campos (dash_lit), al arrancar; d0 y a0 llevan la línea de órdenes */
 static void lit_init_begin(void) { w(0x48E7); w(0x8080); }   /* movem.l d0/a0,-(sp) */
 
-static void lit_init_one(uint32_t off)
-{
-    w(0x4879);                                         /* pea texto */
-    add_reloc((uint32_t)obj->code.n, HK_DATA, NULL);
-    l(off);
-    jsr_sym("_dl_str_lit");
-    w(0x588F);                                         /* addq.l #4,sp */
-}
+static void lit_init_one(uint32_t off) { (void)off; }   /* (la cabecera ya va hecha en los datos: dash_lit) */
 
 static void lit_init_end(void)
 {

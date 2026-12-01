@@ -834,6 +834,11 @@ static __inline__ _DASH_NOASAN BOOL _dash_str_ours(CONST_STRPTR p) {
 }
 #define _DASH_STR_OURS(p) _dash_str_ours((CONST_STRPTR)(p))
 
+/* A literal of the program as a text of Dash (_DASH_KEY; with ./dash, every literal): fixed, never freed nor written
+   in place, so a variable, a return value or a dictionary key can point to it instead of copying it */
+#define _DASH_STR_LITBITS (_DASH_STR_KEEP | _DASH_STR_HASHED)
+#define _DASH_STR_LIT(p) (_DASH_STR_OURS(p) && (_DASH_STR_HDR(p)->size & _DASH_STR_LITBITS) == _DASH_STR_LITBITS)
+
 /* A literal used as a dictionary key (d["color"]): a text of Dash made by the compiler, with its length and,
    before its header, its hash (_dash_dict_hash). Escaped: never freed nor written */
 #define _DASH_KEY(s, hash) ({ static const struct { _DashUP h0; _DashStrHdr h; char t[sizeof(s)]; } \
@@ -1062,7 +1067,7 @@ static void _dash_str_set(STRPTR *var, STRPTR value) {
     STRPTR old = *var;
     if (value == old) return;
     if (!value) *var = NULL;
-    else if (_dash_tmp_take(value)) *var = value;
+    else if (_dash_tmp_take(value) || _DASH_STR_LIT(value)) *var = value;
     else *var = _dash_str_dup(value, FALSE);
     _dash_str_free(old);
 }
@@ -1107,7 +1112,7 @@ static void _dash_str_set_join(STRPTR *var, LONG n, STRPTR *parts, const LONG *h
 static void _dash_str_set_copy(STRPTR *var, STRPTR value) {
     STRPTR old = *var;
     if (value == old) return;
-    *var = value ? _dash_str_dup(value, FALSE) : NULL;
+    *var = !value || _DASH_STR_LIT(value) ? value : _dash_str_dup(value, FALSE);
     _dash_str_free(old);
 }
 
@@ -1115,7 +1120,7 @@ static void _dash_str_set_copy(STRPTR *var, STRPTR value) {
    a temporary becomes permanent; anything else is copied into a permanent
    string, because its owner may free it. Freed only at exit, with the pool. */
 static STRPTR _dash_str_escape(STRPTR p) {
-    if (!p) return p;
+    if (!p || _DASH_STR_LIT(p)) return p;
     if (!_dash_tmp_take(p)) p = _dash_str_dup(p, FALSE);
     if (p) _DASH_STR_HDR(p)->size |= _DASH_STR_KEEP;
 #ifdef DASH_MEMCHECK
@@ -1128,7 +1133,8 @@ static STRPTR _dash_str_escape(STRPTR p) {
 static STRPTR _dash_str_ret(STRPTR p) {
     if (!p) return p;
     if ((_dash_ts_n && _dash_ts[_dash_ts_n - 1].h == _DASH_STR_HDR(p))
-        || (_DASH_STR_OURS(p) && (_DASH_STR_HDR(p)->size & _DASH_STR_TEMP))) return p;
+        || (_DASH_STR_OURS(p) && ((_DASH_STR_HDR(p)->size & _DASH_STR_TEMP)
+                                  || (_DASH_STR_HDR(p)->size & _DASH_STR_LITBITS) == _DASH_STR_LITBITS))) return p;
     return _dash_str_dup(p, TRUE);
 }
 
@@ -1842,7 +1848,7 @@ static LONG _dash_dict_put(DashDict *d, STRPTR key) {
     if ((d->count + 1) * 4 > d->cap * 3 && !_dash_dict_grow(d)) return -1;
     s = _dash_dict_slot(d, key);
     if (!d->keys[s]) {
-        d->keys[s] = _dash_str_dup(key, FALSE);
+        d->keys[s] = _DASH_STR_LIT(key) ? key : _dash_str_dup(key, FALSE);
         d->vals[s] = 0;
         d->count++;
     }

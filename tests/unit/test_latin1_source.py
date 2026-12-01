@@ -2,6 +2,7 @@
 UTF-8 válido se lee como Latin-1, cada byte su carácter, en dashc y en ./dash; los de UTF-8 (con su marca o sin ella)
 siguen como antes. Los textos llegan al programa en Latin-1."""
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -45,8 +46,9 @@ class TestDashc(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             write(tmp, "v.dashui", DASHUI)
             exe = self.build(tmp, write(tmp, "ui.dash", UI_MAIN))
-            self.assertIn(b"\x00Ma\xf1ana\x00", exe)
-            self.assertIn(b"\x00\xa1Hola \xe9\x00", exe)   # (the \u00e9 too, not its UTF-8)
+            # (a literal is a text of Dash: its header, with its length, goes before it)
+            self.assertRegex(exe, re.compile(rb"\x00\x00\x00\x06.{4}Ma\xf1ana\x00", re.S))
+            self.assertRegex(exe, re.compile(rb"\x00\x00\x00\x07.{4}\xa1Hola \xe9\x00", re.S))   # (the \u00e9 too, not its UTF-8)
 
 
 class TestDash1(unittest.TestCase):
