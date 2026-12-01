@@ -413,6 +413,33 @@ GRAPHICS_ADVANCED = {
         needs_gfx=True,
         description="Set sprite data row (2 bitplanes)"
     ),
+    "sprite_mux": BuiltinFunc(
+        name="sprite_mux",
+        params=["width"],
+        return_type="LONG",
+        c_template="_dash_sprite_mux(${width})",
+        needs_gfx=True,
+        description="Takes the free hardware sprites for sprite_put, which shows each one many times a frame, width "
+                    "pixels wide (16; 32 or 64 on AGA): how many it got (0 if none); 0 frees them"
+    ),
+    "sprite_shape": BuiltinFunc(
+        name="sprite_shape",
+        params=["shape", "bob", "frame"],
+        return_type="BOOL",
+        c_template="_dash_sprite_shape(${shape}, ${bob}, ${frame})",
+        needs_gfx=True,
+        description="Makes image shape (0 to 63) for sprite_put from a frame of a BOB: its colours 1 to 3 are sprite "
+                    "colours 17 to 19"
+    ),
+    "sprite_put": BuiltinFunc(
+        name="sprite_put",
+        params=["shape", "x", "y"],
+        return_type="BOOL",
+        c_template="_dash_sprite_put(${shape}, ${x}, ${y})",
+        needs_gfx=True,
+        description="Shows image shape at x, y of the screen in this frame with a hardware sprite of sprite_mux (from the "
+                    "next screen_flip); false if no sprite is free at those lines (draw it as a BOB)"
+    ),
 
     # Software Sprites (RTG Compatible)
     "soft_sprite_create": BuiltinFunc(
@@ -1043,6 +1070,68 @@ GRAPHICS_ADVANCED = {
         description="scroll_camera paints again the map's columns under x .. x + w - 1 (pixels of the level) when they "
                     "show: after drawing over them, or changing their cells"
     ),
+    "scroll_back": BuiltinFunc(
+        name="scroll_back",
+        params=["bitmap"],
+        return_type="BOOL",
+        c_template="_dash_scroll_back(${bitmap})",
+        needs_gfx=True,
+        description="The scroll screen gets a back playfield (dual playfield) that shows that bitmap, with its own window "
+                    "(scroll_back_set) and strips (scroll_strip); -1 takes it away. The bitmap in chip memory, at least "
+                    "as big as the screen, with as many planes as the screen or one less (3 at most); false if it cannot"
+    ),
+    "scroll_back_set": BuiltinFunc(
+        name="scroll_back_set",
+        params=["x", "y"],
+        return_type="void",
+        c_template="_dash_scroll_back_pos(${x}, ${y})",
+        needs_gfx=True,
+        description="Where the window of the back playfield is in its bitmap (shown with the next screen_flip)"
+    ),
+    "scroll_strip": BuiltinFunc(
+        name="scroll_strip",
+        params=["line", "x"],
+        return_type="void",
+        c_template="_dash_scroll_strip(${line}, ${x})",
+        needs_gfx=True,
+        description="From that line of the screen down to the next strip, the back playfield shows from its column x "
+                    "(parallax: each strip at its own speed); x < 0 takes the strip away. Up to 16"
+    ),
+    "scroll_raster": BuiltinFunc(
+        name="scroll_raster",
+        params=["line", "index", "rgb"],
+        return_type="void",
+        c_template="_dash_scroll_raster(${line}, ${index}, ${rgb})",
+        needs_gfx=True,
+        description="From that line of the scroll screen down, colour index is rgb (0xRRGGBB, exact on AGA), changed by "
+                    "the copper; rgb < 0 takes the change away. Up to 64"
+    ),
+    "scroll_raster_clear": BuiltinFunc(
+        name="scroll_raster_clear",
+        params=[],
+        return_type="void",
+        c_template="_dash_scroll_raster_clear()",
+        needs_gfx=True,
+        description="Takes away all the colour changes of scroll_raster"
+    ),
+    "scroll_flash": BuiltinFunc(
+        name="scroll_flash",
+        params=["rgb", "level"],
+        return_type="void",
+        c_template="_dash_scroll_flash(${rgb}, ${level})",
+        needs_gfx=True,
+        description="All the colours of the scroll screen go level/255 of the way to rgb (0xRRGGBB) with the copper, "
+                    "until changed: lower level each frame for a flash that fades; 0 takes it away"
+    ),
+    "scroll_shake": BuiltinFunc(
+        name="scroll_shake",
+        params=["dx", "dy"],
+        return_type="void",
+        c_template="_dash_scroll_shake(${dx}, ${dy})",
+        needs_gfx=True,
+        description="The picture of the scroll screen moves dx, dy pixels (8 and 16 at most) without drawing it again: "
+                    "shake it with other values each frame; 0, 0 puts it back"
+    ),
 
     # Bitmap Operations
     "bitmap_create": BuiltinFunc(
@@ -1092,6 +1181,32 @@ GRAPHICS_ADVANCED = {
         c_template="_dash_bitmap_blit_mask(${src_id}, ${mask_id}, ${sx}, ${sy}, ${w}, ${h}, ${dx}, ${dy})",
         needs_gfx=True,
         description="Masked blit from bitmap"
+    ),
+    "blit_line": BuiltinFunc(
+        name="blit_line",
+        params=["x1", "y1", "x2", "y2", "color"],
+        return_type="void",
+        c_template="_dash_blit_line(${x1}, ${y1}, ${x2}, ${y2}, ${color})",
+        needs_gfx=True,
+        description="A line in colour color drawn by the blitter that Dash programs (one blit a plane): fast on a scroll "
+                    "screen, a screen with no window or a bitmap"
+    ),
+    "blit_rect": BuiltinFunc(
+        name="blit_rect",
+        params=["x", "y", "w", "h", "color"],
+        return_type="void",
+        c_template="_dash_blit_rect(${x}, ${y}, ${w}, ${h}, ${color})",
+        needs_gfx=True,
+        description="A filled rectangle w x h in colour color drawn by the blitter that Dash programs (one blit a plane)"
+    ),
+    "blit_beam": BuiltinFunc(
+        name="blit_beam",
+        params=["x1", "y1", "x2", "y2", "width", "color"],
+        return_type="void",
+        c_template="_dash_blit_beam(${x1}, ${y1}, ${x2}, ${y2}, ${width}, ${color})",
+        needs_gfx=True,
+        description="A thick line (a laser) width pixels across from x1, y1 to x2, y2 in colour color: the blitter fills "
+                    "it (its area fill when slanted)"
     ),
     "bitmap_draw_to": BuiltinFunc(
         name="bitmap_draw_to",
@@ -3118,6 +3233,16 @@ AUDIO_FUNCTIONS = {
         c_template="_dash_sound_loop(${id}, ${channel})",
         needs_audio=True,
         description="Play a sound looped on a channel (until sound_stop)"
+    ),
+    "sound_fx": BuiltinFunc(
+        name="sound_fx",
+        params=["id", "priority"],
+        return_type="LONG",
+        c_template="_dash_sound_fx(${id}, ${priority})",
+        needs_audio=True,
+        description="Plays a sound once on a free channel, or on the one whose effect has the lowest priority if it is "
+                    "not higher (a shot does not cut an explosion); with music_play, on its channels. The channel, or -1 "
+                    "if none"
     ),
     "sound_playing": BuiltinFunc(
         name="sound_playing",

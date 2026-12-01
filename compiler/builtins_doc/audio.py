@@ -97,6 +97,23 @@ playing, it cuts what was there.
     "sound_loop": _f(_ID_ES + _CH_ES + "\nLo toca una y otra vez hasta `sound_stop`. Para un motor, la lluvia o una nota sostenida.\n",
                      _ID_EN + _CH_EN + "\nPlays it over and over until `sound_stop`. For an engine, rain or a held note.\n",
                      ["sound_stop", "sound_play"]),
+    "sound_fx": _f(_ID_ES + """\
+- `priority`: cuánto importa (un disparo 1, una explosión 5...).
+
+Lo toca una vez en un canal libre; si los cuatro suenan, en el de menos prioridad, si no es más que esta (un disparo no
+corta una explosión; entre dos de la misma, el más viejo). Con `music_play`, sus canales cuentan como libres: la
+música deja ese canal mientras suena el efecto y lo vuelve a tomar en su siguiente nota. Lo que suena con
+`sound_play`, `sound_loop` o `tone_play` no se quita. Devuelve el canal (para `sound_volume` o `sound_period`), o -1
+si no hay ninguno.
+""", _ID_EN + """\
+- `priority`: how much it matters (a shot 1, an explosion 5...).
+
+Plays it once on a free channel; if all four are playing, on the one with the lowest priority, if it is not higher
+than this one's (a shot does not cut an explosion; between two of the same, the oldest goes). With `music_play`, its
+channels count as free: the music leaves that channel while the effect plays and takes it back at its next note. What
+plays with `sound_play`, `sound_loop` or `tone_play` is never taken. Returns the channel (for `sound_volume` or
+`sound_period`), or -1 if there is none.
+""", ["sound_play", "music_play"]),
     "sound_stop": _f(_CH_ES + "\nCalla ese canal.\n", _CH_EN + "\nSilences that channel.\n", ["sound_play"]),
     "sound_playing": _f(_CH_ES + "\nDevuelve `true` si el canal sigue sonando.\n",
                         _CH_EN + "\nReturns `true` if the channel is still playing.\n", ["sound_play"]),

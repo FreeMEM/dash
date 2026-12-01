@@ -31,6 +31,13 @@ sin copiar nada (`scroll_screen_open`, `scroll_set`). Con un mapa de tiles, `scr
 solo las columnas que entran, y el nivel puede ser todo lo largo que se quiera: un juego de scroll lateral a 50
 imágenes por segundo en un A500. Ejemplo: `examples/scroll_moto.dash`.
 
+**Efectos de recreativa en la pantalla de scroll**: un segundo campo de juego detrás, con su propia ventana
+(`scroll_back`, `scroll_back_set`) y en franjas que van cada una a su velocidad (`scroll_strip`: parallax); colores
+que cambian desde una línea (`scroll_raster`), un destello de toda la pantalla (`scroll_flash`) y temblor sin volver
+a dibujar (`scroll_shake`). Todo lo hace el copper: nada que copiar en cada imagen. Los sprites de hardware se
+reparten en la pantalla (`sprite_mux`, `sprite_shape`, `sprite_put`): los siete libres valen para decenas de balas.
+Ejemplo: `examples/recreativa.dash`.
+
 **El copper** (`copper_*`): una lista de instrucciones que cambian registros del chip de vídeo en una línea concreta
 de la pantalla, para degradados de fondo y otros efectos. `copper_set` cambia una instrucción de la lista ya
 instalada. Para demos: `beam_line` (la línea que dibuja el haz), `beam_lines` y `vblank_count` (las imágenes
@@ -69,6 +76,13 @@ copying nothing (`scroll_screen_open`, `scroll_set`). With a tile map, `scroll_m
 the columns that come in, and the level can be as long as you like: a side-scrolling game at 50 frames a second on
 an A500. Example: `examples/scroll_moto.dash`.
 
+**Arcade effects on the scroll screen**: a second playfield behind, with its own window (`scroll_back`,
+`scroll_back_set`) and in strips that go each at its own speed (`scroll_strip`: parallax); colours that change from
+a line down (`scroll_raster`), a flash of the whole screen (`scroll_flash`) and shaking without drawing again
+(`scroll_shake`). The copper does it all: nothing to copy every frame. The hardware sprites are shared out down the
+screen (`sprite_mux`, `sprite_shape`, `sprite_put`): the seven free ones are enough for dozens of bullets. Example:
+`examples/recreativa.dash`.
+
 **The copper** (`copper_*`): a list of instructions that change video chip registers at a given line of the
 screen, for background gradients and other effects. `copper_set` changes an instruction of the list already
 installed. For demos: `beam_line` (the line the beam draws), `beam_lines` and `vblank_count` (the frames shown).
@@ -79,7 +93,8 @@ go.
 Pictures come from IFF ILBM files, the ones Deluxe Paint, PPaint and Forja's sprite editor save.
 """,
         "example": ["tests/test_doc_sprites.dash", "tests/test_doc_tiles.dash", "tests/test_doc_bitmaps.dash"],
-        "function_examples": ["tests/test_doc_sprite.dash", "tests/test_doc_bob.dash", "tests/test_doc_scroll.dash"],
+        "function_examples": ["tests/test_doc_sprite.dash", "tests/test_doc_bob.dash", "tests/test_doc_scroll.dash",
+                              "tests/test_doc_recreativa.dash"],
     },
 }
 
@@ -222,6 +237,59 @@ los BOBs y `bob_collision`.
 Returns `true` if their rectangles (16 pixels by their height) overlap. It does not look at transparent pixels: for
 that, BOBs and `bob_collision`.
 """, ["bob_collision"]),
+    "sprite_mux": _f("""\
+- `width`: el ancho de los sprites: 16, o 32 o 64 en AGA (todos iguales); 0 los suelta.
+
+Toma los sprites de hardware libres (siete: el 0 es el del puntero) para `sprite_put`, que enseña cada uno muchas
+veces en una imagen, uno debajo de otro: un sprite lee su siguiente posición en la línea de después de acabar, así que
+vuelve a salir más abajo tras una línea de hueco. Devuelve cuántos tiene (0 si ninguno). Los colores de los sprites
+son el 17, el 18 y el 19 de la pantalla, y Dash los copia a las otras parejas (21-23, 25-27, 29-31): ponlos antes,
+con `gfx_rgb8`. En la pantalla de scroll, la lista del copper de Dash pone cada parte en su línea, y cuesta poco
+en cada imagen; en otra pantalla, Dash rehace la cadena de cada sprite en cada `screen_flip` (más lento).
+""", """\
+- `width`: the sprites' width: 16, or 32 or 64 on AGA (all the same); 0 lets them go.
+
+Takes the free hardware sprites (seven: number 0 is the pointer's) for `sprite_put`, which shows each one many times
+in a frame, one under another: a sprite reads its next position on the line after it ends, so it shows again lower
+down after a line's gap. Returns how many it has (0 if none). The sprites' colours are the screen's 17, 18 and 19,
+and Dash copies them to the other pairs (21-23, 25-27, 29-31): set them first, with `gfx_rgb8`. On the scroll screen,
+Dash's copper list puts each part on its line, and it costs little each frame; on another screen, Dash makes each
+sprite's chain again at every `screen_flip` (slower).
+""", ["sprite_shape", "sprite_put", "scroll_screen_open"]),
+    "sprite_shape": _f("""\
+- `shape`: el número de la imagen, de 0 a 63.
+- `bob`: un BOB (`bob_create`, `bob_load`).
+- `frame`: su fotograma (0 el primero).
+
+Hace la imagen `shape` para `sprite_put` con ese fotograma: sus colores 1 a 3 son los colores 17 a 19 de los
+sprites (el 0, transparente; de más planos solo cuentan los dos primeros). Hasta 64 píxeles de ancho y 256 de alto.
+Devuelve `false` si no hay ese BOB o ese fotograma.
+""", """\
+- `shape`: the picture's number, 0 to 63.
+- `bob`: a BOB (`bob_create`, `bob_load`).
+- `frame`: its frame (0 the first).
+
+Makes picture `shape` for `sprite_put` with that frame: its colours 1 to 3 are the sprites' colours 17 to 19 (0 is
+transparent; of more planes only the first two count). Up to 64 pixels wide and 256 high. Returns `false` if there is
+no such BOB or frame.
+""", ["sprite_mux", "sprite_put"]),
+    "sprite_put": _f("""\
+- `shape`: una imagen de `sprite_shape`.
+- `x`, `y`: dónde, en la pantalla (no en el nivel).
+
+Enseña la imagen en esta imagen del juego, con un sprite de `sprite_mux` libre en esas líneas: se ve desde el
+siguiente `screen_flip`, y en cada imagen hay que volver a ponerlas. Devuelve `false` si los sprites están todos
+ocupados en esas líneas (más de siete partes a la misma altura): entonces dibújala como un BOB. Lo que cae fuera de
+la pantalla devuelve `true` sin gastar ningún sprite. Hasta 128 por imagen.
+""", """\
+- `shape`: a picture of `sprite_shape`.
+- `x`, `y`: where, on the screen (not in the level).
+
+Shows the picture in this frame of the game, with a sprite of `sprite_mux` free at those lines: it shows from the
+next `screen_flip`, and they have to be put again every frame. Returns `false` if the sprites are all busy at those
+lines (more than seven parts at the same height): then draw it as a BOB. What falls out of the screen returns `true`
+without using a sprite. Up to 128 a frame.
+""", ["sprite_mux", "sprite_shape", "screen_flip"]),
     "sprite_set_row": _f(_ID_ES + """\
 - `row`: la fila, desde 0.
 - `plane0`, `plane1`: 16 bits cada uno; el bit de más a la izquierda es el píxel 0. El color de cada píxel es su bit

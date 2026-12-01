@@ -57,7 +57,7 @@ Dash es un lenguaje de programacion de alto nivel disenado para crear aplicacion
 - Sintaxis clara y moderna inspirada en Ruby y Python
 - Integracion nativa con AmigaOS (Intuition, Graphics, DOS, Exec, Commodities, Locale...)
 - Sistema de ventanas y graficos simplificado
-- 1124 funciones built-in (cada una explicada en [BUILTINS.md](BUILTINS.md)) para graficos, audio, archivos, red (TCP, UDP,
+- 1138 funciones built-in (cada una explicada en [BUILTINS.md](BUILTINS.md)) para graficos, audio, archivos, red (TCP, UDP,
   TLS), GUI (GadTools, ReAction, MUI), commodities, catalogos, fecha y hora, discos y WiFi, y mas
 - Structs con metodos (programacion orientada a objetos ligera)
 - Gestion automatica de memoria con Reference Counting
@@ -1892,6 +1892,47 @@ bitmap_draw_screen()
 scroll_bar(5, 24)                           # las 24 líneas de abajo lo enseñan
 scroll_touch(camara + 100, 16)              # esas columnas se vuelven a pintar
 ```
+
+#### Efectos de recreativa
+
+Para un matamarcianos de scroll lateral (lo pidió el usuario, para Fragua). Todo lo hace una lista del copper de Dash
+que se escribe en cada `screen_flip`: no se copia nada de los bitmaps.
+
+- **Dos campos de juego**: `scroll_back(bitmap)` pone otro bitmap detrás (dual playfield), con su propia ventana
+  (`scroll_back_set(x, y)`). La pantalla, de 3 planos como mucho (colores 0 a 7); el bitmap de detrás, de 3 o de 2
+  (colores 8 a 15).
+- **Parallax**: `scroll_strip(linea, x)` hace que desde esa línea el campo de detrás enseñe desde su columna `x`:
+  una franja de estrellas despacio, otra de montañas más deprisa...
+- **Colores por línea**: `scroll_raster(linea, color, 0xRRGGBB)` cambia un color desde una línea (un degradado
+  de cielo); `scroll_raster_clear()` los quita.
+- **Destello y temblor**: `scroll_flash(0xRRGGBB, nivel)` lleva todos los colores hacia uno (nivel de 0 a 255, más
+  bajo en cada imagen para que se apague); `scroll_shake(dx, dy)` mueve lo que se ve sin volver a dibujarlo.
+- **Sprites repartidos**: `sprite_mux(16)` toma los siete sprites libres (32 o 64 de ancho en AGA);
+  `sprite_shape(n, bob, fotograma)` hace una imagen de un BOB (colores 1 a 3, que son el 17 a 19), y
+  `sprite_put(n, x, y)` la enseña en esta imagen. Cada sprite sale muchas veces, uno debajo de otro con una línea
+  de hueco; si no queda ninguno libre a esa altura devuelve `false` (se dibuja como un BOB).
+- **Rayos con el blitter**: `blit_line`, `blit_rect` y `blit_beam(x1, y1, x2, y2, grueso, color)` (un láser:
+  inclinado, lo rellena el blitter); con color 0 borran.
+- **Sonido**: `sound_fx(sonido, prioridad)` lo toca en un canal libre o en el de menos prioridad (un disparo no corta
+  una explosión), también sobre la música.
+
+```
+scroll_screen_open(320, 256, 672, 256, 3)
+bitmap_create(1, 640, 256, 3)               # el cielo, dibujado dos veces seguidas para dar la vuelta
+scroll_back(1)
+scroll_strip(0, camara / 4 % 320)           # en cada imagen: las estrellas a 1/4 de la cámara
+scroll_strip(80, camara / 2 % 320)          # las montañas a 1/2
+scroll_raster(100, 0, 0x402060)             # el fondo, morado desde la línea 100
+sprite_mux(16)
+sprite_shape(0, 3, 0)                       # la bala: el fotograma 0 del BOB 3
+sprite_put(0, x, y)                         # en cada imagen, cada bala
+blit_beam(nx, ny, nx + 250, ny, 6, 5)       # un láser
+scroll_flash(0xFFFFFF, 200)                 # y un destello que se apaga
+sound_fx(1, 5)                              # una explosión, que no cortan los disparos (prioridad 1)
+```
+
+Ejemplo entero: `examples/recreativa.dash`. En un A1200 sin memoria Fast, la lista cuesta unos 1,4 ms por imagen,
+más unos 0,07 ms por cada parte de sprite y por cada cambio de color.
 
 ### Copper
 

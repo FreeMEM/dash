@@ -1,0 +1,138 @@
+# Test: lo del matamarcianos de Fragua (lo pidió el usuario): dos campos de juego en la pantalla de scroll con
+# franjas, colores por línea, destello y temblor; sprites repartidos (sprite_mux, sprite_put); líneas y rellenos del
+# blitter; efectos de sonido con prioridad (tests/lib/recreativa_comun.dash, también por ./dash directo:
+# test_recreativa_directo.dash). Aquí, además, las listas del copper por dentro: la de graphics salta a la de Dash en
+# la línea de encima de la pantalla y Dash vuelve justo detrás; la de Dash pone los planos de delante y de detrás,
+# cada franja en su línea, las partes de los sprites en la línea de antes, los colores pasado el borde derecho, el
+# marcador de scroll_bar y, con temblor, ceros arriba.
+#
+# expect-out: campos: true true false false true true
+# expect-out: salto: bien
+# expect-out: lista: planos franja sprites color marcador vuelta
+# expect-out: temblor: ceros planos
+# expect-out: destello: 32
+# expect-out: sprites: 7 true true false false 1111111001101111111
+# expect-out: blit pantalla: 5005005 330 66601122 2200 444007
+# expect-out: blit bitmap: 5005005 330 66601122 2200 444007
+# expect-out: sonido: 0123 -1 0 1 3013 -1
+# expect-out: fin
+
+import "lib/recreativa_comun.dash"
+
+@header "#include <graphics/gfxbase.h>"
+
+# La lista de graphics: el salto a la de Dash (COP2LC y COPJMP2) y la espera de antes (tras los moves de graphics de
+# esa línea), en la línea de encima
+@native func mira_salto() -> String
+"""
+    struct View *v = GfxBase->ActiView;
+    UWORD *c = v && v->LOFCprList ? v->LOFCprList->start : NULL;
+    LONG i, top;
+    ULONG a = (ULONG)_dash_cfx_cl[_dash_cfx_cur];
+    if (!c) return (STRPTR)"sin lista";
+    top = v->DyOffset + _dash_screen->ViewPort.DyOffset;
+    for (i = 1; i < v->LOFCprList->MaxCount - 2; i++)
+        if (c[i * 2] == 0x084 && c[i * 2 + 1] == (UWORD)(a >> 16) && c[i * 2 + 2] == 0x086 &&
+            c[i * 2 + 3] == (UWORD)a && c[i * 2 + 4] == 0x08A) {
+            LONG k;
+            for (k = i - 1; k > 0 && !(c[k * 2] & 1); k--) ;   /* (past graphics' moves: BPLCON0 on OCS) */
+            return (STRPTR)((c[k * 2] >> 8) == ((top - 1) & 0xFF) && (c[k * 2] & 1) ? "bien" : "espera mal");
+        }
+    return (STRPTR)"sin salto";
+"""
+end
+
+# La de Dash para la imagen que se ve: lo que hay
+@native func mira_lista(franja: Int, xf: Int, sprite: Int, color: Int) -> String
+"""
+    static char out[96];
+    struct View *v = GfxBase->ActiView;
+    UWORD *c = _dash_cfx_cl[_dash_cfx_cur], *g = v->LOFCprList->start;
+    struct BitMap *bk = _dash_back_bm;
+    LONG top = v->DyOffset + _dash_screen->ViewPort.DyOffset - 1, i, line = -1, base = 0;
+    LONG s = xf - _dash_cfx_e, wv = s >= 0 ? (s + 15) >> 4 : -((-s) >> 4);
+    ULONG want = (ULONG)bk->Planes[0] + (ULONG)(_dash_back_y + franja) * bk->BytesPerRow + (wv << 1);
+    BOOL planos = c[0] == 0x0E0 && c[2] == 0x0E2 && c[4] == 0x0E8 && c[8] == 0x0F0 && c[12] == 0x0E4 && c[16] == 0x0EC;
+    BOOL fr = FALSE, sp = FALSE, col = FALSE, bar = FALSE, back = FALSE;
+    for (i = 0; i < 1024; i++) {
+        UWORD r = c[i * 2], val = c[i * 2 + 1];
+        if (r == 0xFFFF && val == 0xFFFE) break;
+        if (r == 0xFFDF) { base = 256; continue; }
+        if (r & 1) { line = base + (r >> 8) - top; continue; }
+        if (r == 0x0E4 && line == franja && c[i * 2 + 2] == 0x0E6 &&
+            (((ULONG)val << 16) | c[i * 2 + 3]) == want) fr = TRUE;
+        if (r >= 0x120 && r < 0x140 && line == sprite) sp = TRUE;
+        if (r == 0x180 && line == color) col = TRUE;
+        if (r == 0x10A && (WORD)val == -_dash_cfx_fetch && line == _dash_scr_h - _dash_bar_lines) bar = TRUE;
+        if (r == 0x084 && c[i * 2 + 2] == 0x086 && c[i * 2 + 4] == 0x08A &&
+            (((ULONG)val << 16) | c[i * 2 + 3]) == (ULONG)(g + (_dash_cfx_jh + 3) * 2)) back = TRUE;
+    }
+    sprintf(out, "%s%s%s%s%s%s", planos ? "planos " : "", fr ? "franja " : "", sp ? "sprites " : "",
+            col ? "color " : "", bar ? "marcador " : "", back ? "vuelta" : "");
+    return (STRPTR)out;
+"""
+end
+
+# Con temblor de dy líneas abajo: arriba, los planos apuntan a ceros; en la línea dy, otra vez al dibujo
+@native func mira_temblor(dy: Int) -> String
+"""
+    static char out[32];
+    UWORD *c = _dash_cfx_cl[_dash_cfx_cur];
+    struct View *v = GfxBase->ActiView;
+    LONG top = v->DyOffset + _dash_screen->ViewPort.DyOffset - 1, i;
+    ULONG a = ((ULONG)c[1] << 16) | c[3], z = (ULONG)_dash_cfx_zero + 16;
+    BOOL again = FALSE;
+    for (i = 1; i < 1024 && !(c[i * 2] == 0xFFFF && c[i * 2 + 1] == 0xFFFE); i++)
+        if ((c[i * 2] & 1) && (c[i * 2] >> 8) == ((top + dy) & 0xFF) && c[i * 2 + 2] == 0x0E0) again = TRUE;
+    sprintf(out, "%s%s", a == z ? "ceros " : "", again ? "planos" : "");
+    return (STRPTR)out;
+"""
+end
+
+# Con destello: cuántos colores pone arriba, antes de la primera espera
+@native func mira_destello() -> Int
+"""
+    UWORD *c = _dash_cfx_cl[_dash_cfx_cur];
+    LONG i, n = 0;
+    for (i = 0; i < 1024 && !(c[i * 2] & 1); i++)
+        if (c[i * 2] >= 0x180 && c[i * 2] < 0x1C0) n++;
+    return n;
+"""
+end
+
+Main
+    scroll_screen_open(320, 200, 672, 200, 3)
+    screen_double_buffer()
+    Print "campos: #{rc_campos()}"
+    bitmap_create(8, 320, 16, 3)
+    scroll_bar(8, 16)
+    Print "salto: #{mira_salto()}"
+    rc_forma(7)
+    sprite_mux(16)
+    sprite_shape(0, 7, 0)
+    scroll_strip(60, 320)
+    scroll_raster(14, 0, 0x102030)
+    sprite_put(0, 30, 50)
+    screen_flip()
+    Print "lista: #{mira_lista(60, 320, 50, 14)}"
+    scroll_shake(0, 5)
+    screen_flip()
+    Print "temblor: #{mira_temblor(5)}"
+    scroll_shake(0, 0)
+    scroll_raster_clear()
+    scroll_flash(0xFF0000, 200)
+    screen_flip()
+    Print "destello: #{mira_destello()}"
+    scroll_flash(0, 0)
+    scroll_bar(8, 0)
+    sprite_mux(0)
+    Print "sprites: #{rc_sprites()}"
+    Print "blit pantalla: #{rc_blit()}"
+    screen_close()
+    bitmap_create(9, 320, 200, 3)
+    bitmap_draw_to(9)
+    Print "blit bitmap: #{rc_blit()}"
+    bitmap_draw_screen()
+    Print "sonido: #{rc_sonido()}"
+    Print "fin"
+end

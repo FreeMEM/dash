@@ -1,0 +1,118 @@
+# Lo común de test_recreativa.dash y test_recreativa_directo.dash (lo pidió el usuario, para el matamarcianos de
+# Fragua): los dos campos de la pantalla de scroll, los efectos del copper, los sprites repartidos, las líneas y
+# rellenos del blitter y los efectos de sonido con prioridad.
+
+# scroll_back: true con 3 o 2 planos detrás de 3; false si es pequeño o tiene más planos que la pantalla
+func rc_campos() -> String
+    bitmap_create(1, 640, 200, 3)
+    bitmap_create(2, 320, 200, 2)
+    bitmap_create(3, 200, 200, 3)
+    bitmap_create(4, 640, 200, 4)
+    r = "#{scroll_back(1)} #{scroll_back(2)} #{scroll_back(3)} #{scroll_back(4)} #{scroll_back(-1)}"
+    r = r + " #{scroll_back(1)}"
+    scroll_back_set(500, 50)                      # (se queda dentro del bitmap: 320, 0)
+    scroll_strip(0, 10)
+    scroll_strip(100, 200)
+    scroll_strip(100, -1)                         # quitada
+    scroll_strip(60, 999)                         # (como mucho 320)
+    for i in (0..27)
+        scroll_raster(i * 7, 0, i * 0x090401)
+    end
+    scroll_raster(7, 0, -1)                       # quitado
+    scroll_flash(0xFFFFFF, 128)
+    scroll_shake(3, -20)                          # (como mucho 8 y 16)
+    screen_flip()
+    scroll_flash(0, 0)
+    scroll_shake(0, 0)
+    screen_flip()
+    return r
+end
+
+func b01(b: Bool) -> String
+    if b
+        return "1"
+    end
+    return "0"
+end
+
+func rc_forma(n)
+    bob_create(n, 32, 8, 2)                       # dos fotogramas de 16 x 8
+    bitmap_draw_to(n)
+    gfx_pen(1)
+    gfx_rect(0, 0, 15, 7)
+    gfx_pen(3)
+    gfx_rect(20, 2, 27, 5)
+    bitmap_draw_screen()
+end
+
+# sprite_mux: los sprites libres; 7 partes a la vez en las mismas líneas, la octava no; debajo, otra vez; fuera de la
+# pantalla, true sin gastar
+func rc_sprites() -> String
+    rc_forma(7)
+    n = sprite_mux(16)
+    r = "#{n} #{sprite_shape(0, 7, 0)} #{sprite_shape(1, 7, 1)} #{sprite_shape(2, 7, 5)} #{sprite_shape(70, 7, 0)}"
+    s = ""
+    for i in (0..7)
+        s = s + b01(sprite_put(i % 2, i * 20, 50))
+    end
+    s = s + b01(sprite_put(0, 100, 58))   # (la línea de después de una parte: ocupada)
+    s = s + b01(sprite_put(0, 100, 59))
+    s = s + b01(sprite_put(0, 500, 10))
+    s = s + b01(sprite_put(5, 10, 10))    # (una forma que no hay)
+    screen_flip()
+    for i in (0..6)
+        s = s + b01(sprite_put(0, i * 20, 50))
+    end
+    screen_flip()
+    return r + " " + s
+end
+
+# blit_rect, blit_line y blit_beam en lo que dibujan los gfx_: los píxeles que tocan y los de al lado
+func rc_blit() -> String
+    r = ""
+    blit_rect(10, 10, 20, 5, 5)
+    r = r + "#{gfx_pixel_read(15, 12)}#{gfx_pixel_read(9, 12)}#{gfx_pixel_read(30, 12)}#{gfx_pixel_read(29, 14)}"
+    r = r + "#{gfx_pixel_read(29, 15)}"
+    blit_rect(12, 11, 4, 2, 0)                    # (el color 0 borra)
+    r = r + "#{gfx_pixel_read(13, 12)}#{gfx_pixel_read(16, 12)}"
+    blit_rect(-5, -5, 10, 10, 3)                  # (cortado)
+    r = r + " #{gfx_pixel_read(0, 0)}#{gfx_pixel_read(4, 4)}#{gfx_pixel_read(5, 5)}"
+    blit_line(0, 20, 40, 30, 6)
+    blit_line(5, 40, 8, 80, 1)
+    blit_line(60, 60, 30, 50, 2)                  # (al revés)
+    r = r + " #{gfx_pixel_read(0, 20)}#{gfx_pixel_read(40, 30)}#{gfx_pixel_read(20, 25)}#{gfx_pixel_read(20, 21)}"
+    r = r + "#{gfx_pixel_read(5, 40)}#{gfx_pixel_read(8, 80)}#{gfx_pixel_read(60, 60)}#{gfx_pixel_read(30, 50)}"
+    blit_beam(10, 100, 100, 100, 6, 2)
+    r = r + " #{gfx_pixel_read(50, 97)}#{gfx_pixel_read(50, 102)}#{gfx_pixel_read(50, 96)}#{gfx_pixel_read(50, 103)}"
+    blit_beam(20, 120, 220, 170, 8, 4)
+    r = r + " #{gfx_pixel_read(40, 125)}#{gfx_pixel_read(120, 145)}#{gfx_pixel_read(200, 165)}"
+    r = r + "#{gfx_pixel_read(120, 135)}#{gfx_pixel_read(120, 155)}"
+    blit_beam(120, 145, 300, 400, 4, 7)           # (sale por abajo)
+    r = r + "#{gfx_pixel_read(130, 159)}"
+    return r
+end
+
+# sound_fx: cuatro efectos largos con prioridad 5 en los cuatro canales; uno de 1 no entra; otro de 5 quita el más
+# viejo; un canal de sound_play no se toca
+func rc_sonido() -> String
+    sound_create(0, 30000, 8000)                  # (casi 4 segundos de silencio)
+    r = ""
+    for i in (0..3)
+        r = r + "#{sound_fx(0, 5)}"
+    end
+    r = r + " #{sound_fx(0, 1)} #{sound_fx(0, 5)} #{sound_fx(0, 5)}"
+    for c in (0..3)
+        sound_stop(c)
+    end
+    sound_play(0, 2)
+    r = r + " "
+    for i in (0..3)
+        r = r + "#{sound_fx(0, 9)}"
+    end
+    r = r + " #{sound_fx(-1, 9)}"
+    for c in (0..3)
+        sound_stop(c)
+    end
+    sound_free(0)
+    return r
+end

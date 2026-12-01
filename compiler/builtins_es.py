@@ -133,6 +133,32 @@ DESC_ES = {
                   "ancho como la pantalla y con sus planos; false si no se puede",
     "scroll_touch": "scroll_camera vuelve a pintar las columnas del mapa bajo x .. x + w - 1 (píxeles del nivel) cuando se "
                     "ven: tras dibujar encima o cambiar sus celdas",
+    "scroll_back": "La pantalla de scroll tiene un campo de juego detrás (dual playfield) que enseña ese bitmap, con su "
+                   "ventana (scroll_back_set) y franjas (scroll_strip); -1 lo quita. El bitmap en memoria de chip, al "
+                   "menos como la pantalla, con sus planos o uno menos (3 como mucho); false si no se puede",
+    "scroll_back_set": "Dónde está la ventana del campo de detrás en su bitmap (se ve con el siguiente screen_flip)",
+    "scroll_strip": "Desde esa línea de la pantalla hasta la siguiente franja, el campo de detrás enseña desde su columna "
+                    "x (parallax: cada franja a su velocidad); x < 0 quita la franja. Hasta 16",
+    "scroll_raster": "Desde esa línea de la pantalla de scroll, el color index es rgb (0xRRGGBB, exacto en AGA), con el "
+                     "copper; rgb < 0 quita el cambio. Hasta 64",
+    "scroll_raster_clear": "Quita todos los cambios de color de scroll_raster",
+    "scroll_flash": "Todos los colores de la pantalla de scroll van level/255 hacia rgb (0xRRGGBB) con el copper, hasta "
+                    "que se cambie: menos cada imagen para un destello que se apaga; 0 lo quita",
+    "scroll_shake": "El dibujo de la pantalla de scroll se mueve dx, dy píxeles (8 y 16 como mucho) sin volver a "
+                    "dibujarlo: otros valores en cada imagen para que tiemble; 0, 0 lo vuelve a su sitio",
+    "sprite_mux": "Toma los sprites de hardware libres para sprite_put, que enseña cada uno muchas veces en una imagen, "
+                  "de width píxeles de ancho (16; 32 o 64 en AGA): cuántos tiene (0 si ninguno); 0 los suelta",
+    "sprite_shape": "Hace la imagen shape (0 a 63) para sprite_put con un fotograma de un BOB: sus colores 1 a 3 son "
+                    "los colores 17 a 19 de los sprites",
+    "sprite_put": "Enseña la imagen shape en x, y de la pantalla en esta imagen con un sprite de sprite_mux (desde el "
+                  "siguiente screen_flip); false si no hay sprite libre en esas líneas (dibújala como un BOB)",
+    "blit_line": "Una línea del color color con el blitter que programa Dash (una pasada por plano): rápida en la "
+                 "pantalla de scroll, en una pantalla sin ventana o en un bitmap",
+    "blit_rect": "Un rectángulo relleno de w x h del color color con el blitter que programa Dash (una pasada por plano)",
+    "blit_beam": "Una línea gruesa (un láser) de width píxeles de x1, y1 a x2, y2 del color color: la rellena el blitter "
+                 "(con su relleno de áreas si va inclinada)",
+    "sound_fx": "Toca un sonido una vez en un canal libre, o en el de menos prioridad si no es más alta (un disparo no "
+                "corta una explosión); con music_play, en sus canales. El canal, o -1 si no hay",
     "scroll_camera": "Enseña el mapa de scroll_map desde x, y (píxeles del nivel): pinta los tiles que entran y mueve la "
                      "ventana (scroll_set)",
     "bitmap_create": "Crea un bitmap",

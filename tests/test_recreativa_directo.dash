@@ -1,0 +1,28 @@
+# Test: lo del matamarcianos de Fragua por ./dash directo a hunk (lo pidió el usuario): dos campos de juego en la
+# pantalla de scroll con franjas, colores por línea, destello y temblor; sprites repartidos (sprite_mux, sprite_put);
+# líneas y rellenos del blitter en la pantalla de scroll y en un bitmap; efectos de sonido con prioridad. Lo mismo por
+# C, con la lista del copper mirada por dentro: test_recreativa.dash (tests/lib/recreativa_comun.dash).
+# dash-direct:
+# expect-out: campos: true true false false true true
+# expect-out: sprites: 7 true true false false 1111111001101111111
+# expect-out: blit pantalla: 5005005 330 66601122 2200 444007
+# expect-out: blit bitmap: 5005005 330 66601122 2200 444007
+# expect-out: sonido: 0123 -1 0 1 3013 -1
+# expect-out: fin
+
+import "lib/recreativa_comun.dash"
+
+Main
+    scroll_screen_open(320, 200, 672, 200, 3)
+    screen_double_buffer()
+    Print "campos: #{rc_campos()}"
+    Print "sprites: #{rc_sprites()}"
+    Print "blit pantalla: #{rc_blit()}"
+    screen_close()
+    bitmap_create(9, 320, 200, 3)
+    bitmap_draw_to(9)
+    Print "blit bitmap: #{rc_blit()}"
+    bitmap_draw_screen()
+    Print "sonido: #{rc_sonido()}"
+    Print "fin"
+end

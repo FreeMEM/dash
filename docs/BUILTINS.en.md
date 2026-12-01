@@ -7,14 +7,14 @@
 The ones marked **not implemented** are declared but have no C code:
 using them gives the error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1124 functions, 1124 implemented, 0 not implemented.
+Total: 1138 functions, 1138 implemented, 0 not implemented.
 
 <a id="index"></a>
 
 **Index** of the groups. In each explained function, its name takes you to its group's table and the "index" link, here.
 
 - [Basic graphics](#graphics_basic) (30 functions)
-- [Advanced graphics](#graphics_advanced) (99 functions)
+- [Advanced graphics](#graphics_advanced) (112 functions)
 - [Input (keyboard, mouse, joystick)](#input_functions) (37 functions)
 - [GadTools](#gadtools_functions) (19 functions)
 - [Menus](#menu_functions) (10 functions)
@@ -50,7 +50,7 @@ Total: 1124 functions, 1124 implemented, 0 not implemented.
 - [Network in a task of its own](#netbg_functions) (13 functions)
 - [Other programs' windows (tests)](#otherwin_functions) (12 functions)
 - [Window manager (every program's windows)](#wm_functions) (39 functions)
-- [Audio](#audio_functions) (26 functions)
+- [Audio](#audio_functions) (27 functions)
 - [Intuition](#intuition_expanded) (60 functions)
 - [RTG (CyberGraphX / Picasso96)](#rtg_functions) (21 functions)
 - [MUI](#mui_functions) (126 functions)
@@ -538,6 +538,13 @@ copying nothing (`scroll_screen_open`, `scroll_set`). With a tile map, `scroll_m
 the columns that come in, and the level can be as long as you like: a side-scrolling game at 50 frames a second on
 an A500. Example: `examples/scroll_moto.dash`.
 
+**Arcade effects on the scroll screen**: a second playfield behind, with its own window (`scroll_back`,
+`scroll_back_set`) and in strips that go each at its own speed (`scroll_strip`: parallax); colours that change from
+a line down (`scroll_raster`), a flash of the whole screen (`scroll_flash`) and shaking without drawing again
+(`scroll_shake`). The copper does it all: nothing to copy every frame. The hardware sprites are shared out down the
+screen (`sprite_mux`, `sprite_shape`, `sprite_put`): the seven free ones are enough for dozens of bullets. Example:
+`examples/recreativa.dash`.
+
 **The copper** (`copper_*`): a list of instructions that change video chip registers at a given line of the
 screen, for background gradients and other effects. `copper_set` changes an instruction of the list already
 installed. For demos: `beam_line` (the line the beam draws), `beam_lines` and `vblank_count` (the frames shown).
@@ -699,7 +706,7 @@ Main
 end
 ```
 
-**More examples**, small ones, of some functions (they are tests too; the Amiga help shows them in the page of each function they use): `tests/test_doc_sprite.dash`, `tests/test_doc_bob.dash`, `tests/test_doc_scroll.dash`.
+**More examples**, small ones, of some functions (they are tests too; the Amiga help shows them in the page of each function they use): `tests/test_doc_sprite.dash`, `tests/test_doc_bob.dash`, `tests/test_doc_scroll.dash`, `tests/test_doc_recreativa.dash`.
 
 **The group's functions.** The ones with a link are explained further down.
 
@@ -721,6 +728,9 @@ end
 | [`sprite_free(id)`](#sprite_free) | — | Free sprite memory |  |
 | [`sprite_collision(id1, id2)`](#sprite_collision) | Bool | Check sprite collision |  |
 | [`sprite_set_row(id, row, plane0, plane1)`](#sprite_set_row) | — | Set sprite data row (2 bitplanes) |  |
+| [`sprite_mux(width)`](#sprite_mux) | Int | Takes the free hardware sprites for sprite_put, which shows each one many times a frame, width pixels wide (16; 32 or 64 on AGA): how many it got (0 if none); 0 frees them |  |
+| [`sprite_shape(shape, bob, frame)`](#sprite_shape) | Bool | Makes image shape (0 to 63) for sprite_put from a frame of a BOB: its colours 1 to 3 are sprite colours 17 to 19 |  |
+| [`sprite_put(shape, x, y)`](#sprite_put) | Bool | Shows image shape at x, y of the screen in this frame with a hardware sprite of sprite_mux (from the next screen_flip); false if no sprite is free at those lines (draw it as a BOB) |  |
 | [`soft_sprite_create(id, width, height, depth)`](#soft_sprite_create) | Bool | Create software sprite (RTG compatible) |  |
 | [`soft_sprite_free(id)`](#soft_sprite_free) | — | Free software sprite |  |
 | [`soft_sprite_pixel(id, x, y, color)`](#soft_sprite_pixel) | — | Set pixel in software sprite |  |
@@ -798,12 +808,22 @@ end
 | [`scroll_camera(x, y)`](#scroll_camera) | — | Shows the map of scroll_map from x, y (pixels of the level): paints the tiles that come in and moves the window (scroll_set) |  |
 | [`scroll_bar(bitmap, lines)`](#scroll_bar) | Bool | The last lines of the scroll screen show a bitmap that does not move (a panel or score), split with the copper: nothing to copy each frame; lines 0 takes it away. The bitmap, in chip memory, as wide as the screen and as deep; false if it cannot |  |
 | [`scroll_touch(x, w)`](#scroll_touch) | — | scroll_camera paints again the map's columns under x .. x + w - 1 (pixels of the level) when they show: after drawing over them, or changing their cells |  |
+| [`scroll_back(bitmap)`](#scroll_back) | Bool | The scroll screen gets a back playfield (dual playfield) that shows that bitmap, with its own window (scroll_back_set) and strips (scroll_strip); -1 takes it away. The bitmap in chip memory, at least as big as the screen, with as many planes as the screen or one less (3 at most); false if it cannot |  |
+| [`scroll_back_set(x, y)`](#scroll_back_set) | — | Where the window of the back playfield is in its bitmap (shown with the next screen_flip) |  |
+| [`scroll_strip(line, x)`](#scroll_strip) | — | From that line of the screen down to the next strip, the back playfield shows from its column x (parallax: each strip at its own speed); x < 0 takes the strip away. Up to 16 |  |
+| [`scroll_raster(line, index, rgb)`](#scroll_raster) | — | From that line of the scroll screen down, colour index is rgb (0xRRGGBB, exact on AGA), changed by the copper; rgb < 0 takes the change away. Up to 64 |  |
+| [`scroll_raster_clear()`](#scroll_raster_clear) | — | Takes away all the colour changes of scroll_raster |  |
+| [`scroll_flash(rgb, level)`](#scroll_flash) | — | All the colours of the scroll screen go level/255 of the way to rgb (0xRRGGBB) with the copper, until changed: lower level each frame for a flash that fades; 0 takes it away |  |
+| [`scroll_shake(dx, dy)`](#scroll_shake) | — | The picture of the scroll screen moves dx, dy pixels (8 and 16 at most) without drawing it again: shake it with other values each frame; 0, 0 puts it back |  |
 | [`bitmap_create(id, width, height, depth)`](#bitmap_create) | Bool | Create bitmap (depth 0: like the screen being drawn on, a graphics card's too) |  |
 | [`bitmap_load(id, filename)`](#bitmap_load) | Bool | Load IFF bitmap |  |
 | [`bitmap_save(id, filename)`](#bitmap_save) | Bool | Save IFF bitmap |  |
 | [`bitmap_free(id)`](#bitmap_free) | — | Free bitmap |  |
 | [`bitmap_blit(src_id, sx, sy, w, h, dx, dy)`](#bitmap_blit) | — | Blit from bitmap to screen |  |
 | [`bitmap_blit_mask(src_id, mask_id, sx, sy, w, h, dx, dy)`](#bitmap_blit_mask) | — | Masked blit from bitmap |  |
+| [`blit_line(x1, y1, x2, y2, color)`](#blit_line) | — | A line in colour color drawn by the blitter that Dash programs (one blit a plane): fast on a scroll screen, a screen with no window or a bitmap |  |
+| [`blit_rect(x, y, w, h, color)`](#blit_rect) | — | A filled rectangle w x h in colour color drawn by the blitter that Dash programs (one blit a plane) |  |
+| [`blit_beam(x1, y1, x2, y2, width, color)`](#blit_beam) | — | A thick line (a laser) width pixels across from x1, y1 to x2, y2 in colour color: the blitter fills it (its area fill when slanted) |  |
 | [`bitmap_draw_to(id)`](#bitmap_draw_to) | — | Set bitmap as drawing target |  |
 | [`bitmap_draw_screen()`](#bitmap_draw_screen) | — | Set screen as drawing target |  |
 
@@ -970,6 +990,49 @@ See also: [`bob_collision`](#bob_collision).
 Changes one row of the sprite's picture: `sprite_set_row(0, 0, 0xFFFF, 0)` paints the first row in colour 1.
 
 See also: [`sprite_create`](#sprite_create).
+
+<a id="sprite_mux"></a>
+
+### [`sprite_mux(width)`](#graphics_advanced_table) → `Int` · [index](#index)
+
+- `width`: the sprites' width: 16, or 32 or 64 on AGA (all the same); 0 lets them go.
+
+Takes the free hardware sprites (seven: number 0 is the pointer's) for `sprite_put`, which shows each one many times
+in a frame, one under another: a sprite reads its next position on the line after it ends, so it shows again lower
+down after a line's gap. Returns how many it has (0 if none). The sprites' colours are the screen's 17, 18 and 19,
+and Dash copies them to the other pairs (21-23, 25-27, 29-31): set them first, with `gfx_rgb8`. On the scroll screen,
+Dash's copper list puts each part on its line, and it costs little each frame; on another screen, Dash makes each
+sprite's chain again at every `screen_flip` (slower).
+
+See also: [`sprite_shape`](#sprite_shape), [`sprite_put`](#sprite_put), [`scroll_screen_open`](#scroll_screen_open).
+
+<a id="sprite_shape"></a>
+
+### [`sprite_shape(shape, bob, frame)`](#graphics_advanced_table) → `Bool` · [index](#index)
+
+- `shape`: the picture's number, 0 to 63.
+- `bob`: a BOB (`bob_create`, `bob_load`).
+- `frame`: its frame (0 the first).
+
+Makes picture `shape` for `sprite_put` with that frame: its colours 1 to 3 are the sprites' colours 17 to 19 (0 is
+transparent; of more planes only the first two count). Up to 64 pixels wide and 256 high. Returns `false` if there is
+no such BOB or frame.
+
+See also: [`sprite_mux`](#sprite_mux), [`sprite_put`](#sprite_put).
+
+<a id="sprite_put"></a>
+
+### [`sprite_put(shape, x, y)`](#graphics_advanced_table) → `Bool` · [index](#index)
+
+- `shape`: a picture of `sprite_shape`.
+- `x`, `y`: where, on the screen (not in the level).
+
+Shows the picture in this frame of the game, with a sprite of `sprite_mux` free at those lines: it shows from the
+next `screen_flip`, and they have to be put again every frame. Returns `false` if the sprites are all busy at those
+lines (more than seven parts at the same height): then draw it as a BOB. What falls out of the screen returns `true`
+without using a sprite. Up to 128 a frame.
+
+See also: [`sprite_mux`](#sprite_mux), [`sprite_shape`](#sprite_shape), [`screen_flip`](#screen_flip).
 
 <a id="soft_sprite_create"></a>
 
@@ -1839,6 +1902,96 @@ picture put with `bob_paste`), or after changing cells with `tilemap_set` all at
 
 See also: [`scroll_camera`](#scroll_camera), [`tilemap_set`](#tilemap_set).
 
+<a id="scroll_back"></a>
+
+### [`scroll_back(bitmap)`](#graphics_advanced_table) → `Bool` · [index](#index)
+
+- `bitmap`: the back bitmap (`bitmap_create`), at least as big as the screen, with as many planes as the screen or
+  one less; -1 takes it away.
+
+The scroll screen gets two playfields (dual playfield): in front, its own, the one `scroll_set` and `scroll_camera`
+move; behind, this bitmap, with its own window (`scroll_back_set`) and in strips (`scroll_strip`). Colour 0 of both is
+the background. The front screen, 3 planes at most (`scroll_screen_open` with 2 or 3): its colours are 0 to 7; the
+back one's, 8 to 15 (8 is transparent). Draw on it with `bitmap_draw_to`. It works with `scroll_bar`,
+`screen_double_buffer` and the sprites. Returns `false` without a scroll screen, with a small bitmap or one with more
+planes, if the screen has more than 3 planes or a `copper_install` list.
+
+See also: [`scroll_back_set`](#scroll_back_set), [`scroll_strip`](#scroll_strip), [`scroll_screen_open`](#scroll_screen_open).
+
+<a id="scroll_back_set"></a>
+
+### [`scroll_back_set(x, y)`](#graphics_advanced_table) · [index](#index)
+
+- `x`, `y`: the corner of the back playfield's window in its bitmap (kept inside).
+
+Where the back playfield looks, at the top of the screen (and in the strips with no `scroll_strip`). With
+`screen_double_buffer` it shows with the next `screen_flip`.
+
+See also: [`scroll_back`](#scroll_back), [`scroll_strip`](#scroll_strip).
+
+<a id="scroll_strip"></a>
+
+### [`scroll_strip(line, x)`](#graphics_advanced_table) · [index](#index)
+
+- `line`: the screen line where the strip starts (0 at the top).
+- `x`: the column of the back bitmap shown from there; less than 0 takes the strip away.
+
+From that line down to the next strip, the back playfield shows its bitmap from column `x`: each strip at its own
+speed (parallax). The copper does it, changing the plane pointers and the fine scroll on that line, so nothing is
+copied. Call it every frame with the new `x`: stars at 1/4 of the camera, mountains at 1/2... To wrap around, draw the
+bitmap twice side by side and use `x % width`. Up to 16 strips.
+
+See also: [`scroll_back`](#scroll_back), [`scroll_back_set`](#scroll_back_set), [`scroll_raster`](#scroll_raster).
+
+<a id="scroll_raster"></a>
+
+### [`scroll_raster(line, index, rgb)`](#graphics_advanced_table) · [index](#index)
+
+- `line`: the line of the scroll screen it changes from.
+- `index`: the colour, 0 to 31 (up to 255 on AGA).
+- `rgb`: the new colour, `0xRRGGBB` (exact on AGA; on OCS and ECS, 4 bits a component); less than 0 takes the change
+  away.
+
+The copper changes that colour from that line down, every frame: a sky gradient (colour 0 every few lines), water of
+another hue, more colours than the palette has. It stays until taken away; calling it again with the same line and
+colour changes the value. On the panel of `scroll_bar` the palette's colours come back. Up to 64.
+
+See also: [`scroll_raster_clear`](#scroll_raster_clear), [`scroll_flash`](#scroll_flash), [`copper_color`](#copper_color).
+
+<a id="scroll_raster_clear"></a>
+
+### [`scroll_raster_clear()`](#graphics_advanced_table) · [index](#index)
+
+Takes away all the colour changes of `scroll_raster`.
+
+See also: [`scroll_raster`](#scroll_raster).
+
+<a id="scroll_flash"></a>
+
+### [`scroll_flash(rgb, level)`](#graphics_advanced_table) · [index](#index)
+
+- `rgb`: the flash's colour, `0xRRGGBB` (white: `0xFFFFFF`).
+- `level`: how much, 0 (nothing) to 255 (all of that colour).
+
+All the colours of the scroll screen (also those of `scroll_raster` and the sprites') go that far towards `rgb`, with
+the copper, until changed: for a flash that fades, lower it every frame (220, 180, 140...) and end with 0.
+
+See also: [`scroll_raster`](#scroll_raster), [`scroll_shake`](#scroll_shake).
+
+<a id="scroll_shake"></a>
+
+### [`scroll_shake(dx, dy)`](#graphics_advanced_table) · [index](#index)
+
+- `dx`: pixels sideways, -8 to 8.
+- `dy`: lines up or down, -16 to 16.
+
+Moves what shows of the scroll screen (both playfields and the sprites of `sprite_put`) without drawing anything
+again: to shake it with an explosion, other small values every frame and 0, 0 at the end. What comes in at the top
+or the bottom is colour 0; the panel of `scroll_bar` does not move. `scroll_camera` also paints the columns the shake
+shows.
+
+See also: [`scroll_flash`](#scroll_flash), [`scroll_camera`](#scroll_camera).
+
 <a id="bitmap_create"></a>
 
 ### [`bitmap_create(id, width, height, depth)`](#graphics_advanced_table) → `Bool` · [index](#index)
@@ -1917,6 +2070,45 @@ Copies only where the mask says; elsewhere what was there shows. If the widths d
 makes its own mask: for pictures with colour 0 transparent, `bob_paste` is easier.
 
 See also: [`bitmap_blit`](#bitmap_blit), [`bob_paste`](#bob_paste).
+
+<a id="blit_line"></a>
+
+### [`blit_line(x1, y1, x2, y2, color)`](#graphics_advanced_table) · [index](#index)
+
+- `x1`, `y1`, `x2`, `y2`: the two ends.
+- `color`: the colour (of the palette).
+
+A one-pixel line with the blitter Dash programs, one pass a plane, not through the system: fast on the scroll screen,
+on a screen with no window or on a bitmap (`bitmap_draw_to`). What goes out is cut. On a window, the system's.
+
+See also: [`blit_rect`](#blit_rect), [`blit_beam`](#blit_beam), [`gfx_line`](#gfx_line).
+
+<a id="blit_rect"></a>
+
+### [`blit_rect(x, y, w, h, color)`](#graphics_advanced_table) · [index](#index)
+
+- `x`, `y`: the top left corner.
+- `w`, `h`: the width and height.
+- `color`: the colour; 0 clears.
+
+A filled rectangle with the blitter Dash programs: one pass a plane, reading no picture. For a straight laser, a bar,
+or clearing what was painted the frame before. What goes out is cut.
+
+See also: [`blit_beam`](#blit_beam), [`gfx_rect`](#gfx_rect).
+
+<a id="blit_beam"></a>
+
+### [`blit_beam(x1, y1, x2, y2, width, color)`](#graphics_advanced_table) · [index](#index)
+
+- `x1`, `y1`, `x2`, `y2`: where the beam goes from and to (its middle line).
+- `width`: the thickness, in pixels; 1, a line.
+- `color`: the colour; 0 clears.
+
+A thick line: an arcade laser beam. Straight (across or down) it is a rectangle; slanted, a parallelogram the blitter
+fills with its area fill, in pieces so as not to fill more than it takes. What goes out is cut. To clear it, the same
+with colour 0.
+
+See also: [`blit_rect`](#blit_rect), [`blit_line`](#blit_line).
 
 <a id="bitmap_draw_to"></a>
 
@@ -10728,6 +10920,7 @@ end
 | [`sound_play(id, channel)`](#sound_play) | — | Play a sound once on a channel (0-3) |  |
 | [`sound_stop(channel)`](#sound_stop) | — | Stop channel |  |
 | [`sound_loop(id, channel)`](#sound_loop) | — | Play a sound looped on a channel (until sound_stop) |  |
+| [`sound_fx(id, priority)`](#sound_fx) | Int | Plays a sound once on a free channel, or on the one whose effect has the lowest priority if it is not higher (a shot does not cut an explosion); with music_play, on its channels. The channel, or -1 if none |  |
 | [`sound_playing(channel)`](#sound_playing) | Bool | Check if channel is playing |  |
 | [`sound_volume(channel, vol)`](#sound_volume) | — | Set channel volume (0-64) |  |
 | [`sound_period(channel, period)`](#sound_period) | — | Set the channel period (pitch: lower = higher) |  |
@@ -10825,6 +11018,21 @@ See also: [`sound_play`](#sound_play).
 Plays it over and over until `sound_stop`. For an engine, rain or a held note.
 
 See also: [`sound_stop`](#sound_stop), [`sound_play`](#sound_play).
+
+<a id="sound_fx"></a>
+
+### [`sound_fx(id, priority)`](#audio_functions_table) → `Int` · [index](#index)
+
+- `id`: the sound's number, 0 to 31.
+- `priority`: how much it matters (a shot 1, an explosion 5...).
+
+Plays it once on a free channel; if all four are playing, on the one with the lowest priority, if it is not higher
+than this one's (a shot does not cut an explosion; between two of the same, the oldest goes). With `music_play`, its
+channels count as free: the music leaves that channel while the effect plays and takes it back at its next note. What
+plays with `sound_play`, `sound_loop` or `tone_play` is never taken. Returns the channel (for `sound_volume` or
+`sound_period`), or -1 if there is none.
+
+See also: [`sound_play`](#sound_play), [`music_play`](#music_play).
 
 <a id="sound_playing"></a>
 
