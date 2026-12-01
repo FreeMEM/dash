@@ -109,6 +109,16 @@ struct M3dMalla
     gl_tex: [Int]
     # de metal (m3d_cargar con m.metal): la luz sale de lo que refleja
     metal: Bool
+    # los racimos (m3d_racimos): sus triangulos [rac_t0, rac_t1], la esquina de su centro (rac_v; la siguiente, la
+    # punta de su eje), su radio, el coseno y el seno del cono de sus normales (coseno <= 0: sin cono); trac: el
+    # racimo de cada triangulo (-1 ninguno)
+    rac_t0: [Int]
+    rac_t1: [Int]
+    rac_v: [Int]
+    rac_r: [Float]
+    rac_cos: [Float]
+    rac_sin: [Float]
+    trac: [Int]
 end
 
 struct M3d
@@ -173,6 +183,12 @@ struct M3d
     cielo_an: Int
     cielo_al: Int
     oklab: Bool
+    # racimos: si se usan; rac_comprobar: no se quitan, se cuentan los triangulos que se habrian quitado mal (de cara);
+    # cuantos triangulos se han quitado de golpe y cuantos errores (desde el principio)
+    racimos: Bool
+    rac_comprobar: Bool
+    rac_quitados: Int
+    rac_errores: Int
 end
 
 # ---------------- matrices ----------------
@@ -257,7 +273,7 @@ func m3d_nuevo(ancho: Int, alto: Int, prof: Int, pixel: Int, trama: Bool) -> M3d
     var vg: [Int] = []
     m = M3d(ancho / pixel, alto / pixel, pixel, prof, 0, 0, 0, trama, 110.0, 260.0, 200.0, vf, 1.0,
             0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, -0.42, 0.8, 0.43, 0.0, 0.0, 0.0,
-            [], [], [], [], [], [], [], [], [], [], [], 0, [], vi, false, vg, M3D_LISO, 0, 0, -1, 0, 0, false, false, 0, 0, 0, false)
+            [], [], [], [], [], [], [], [], [], [], [], 0, [], vi, false, vg, M3D_LISO, 0, 0, -1, 0, 0, false, false, 0, 0, 0, false, false, false, 0, 0)
     if trama
         m.acabado = M3D_TRAMA
     end
@@ -436,6 +452,20 @@ func m3d_acabado(m: M3d, nombre: String)
     else
         m.trama = false
         m.acabado = M3D_LISO
+    end
+end
+
+# La trama por su nombre (BAYER, AZUL o PUNTOS), para el tramado y para el manga; despues de m3d_acabado
+func m3d_tramado(m: M3d, nombre: String)
+    n = str_upper(nombre)
+    if n == "AZUL"
+        m.umbral = m3dc_tabla(1)
+        m.umbral_lado = 6
+    elif n == "PUNTOS"
+        m.umbral = m3dc_tabla(2)
+        m.umbral_lado = 3
+    elif n == "BAYER"
+        m.umbral = 0
     end
 end
 
@@ -639,6 +669,8 @@ func m3d_rampa(m: M3d, base: Int, r: Int, g: Int, b: Int)
     if _m3d_tonos_acabado(m, base, 4, r, g, b)
         return
     end
+    # (para la tinta, los 4 tonos de una rampa son un grupo: la trama entre ellos no hace lineas)
+    m3d_grupo(m, base, base + 3, base)
     m3d_color(m, base, _m3d_mezcla8(r, 0.40, 48, 0.45), _m3d_mezcla8(g, 0.40, 32, 0.45), _m3d_mezcla8(b, 0.40, 92, 0.45))
     m3d_color(m, base + 1, _m3d_mezcla8(r, 0.70, 48, 0.20), _m3d_mezcla8(g, 0.70, 32, 0.20), _m3d_mezcla8(b, 0.70, 92, 0.20))
     m3d_color(m, base + 2, r, g, b)
@@ -1070,7 +1102,7 @@ end
 # ---------------- modelos ----------------
 
 func m3d_malla() -> M3dMalla
-    return M3dMalla([], [], [], [], [], [], [], [], [], [], [], 8, -1, 0.0, [], [], [], [], 0, 0, 0, 0, [], [], [], [], [], [], false)
+    return M3dMalla([], [], [], [], [], [], [], [], [], [], [], 8, -1, 0.0, [], [], [], [], 0, 0, 0, 0, [], [], [], [], [], [], false, [], [], [], [], [], [], [])
 end
 
 # Una esquina (en el sistema de su hueso; -1: en el mundo); devuelve su numero
@@ -1332,7 +1364,32 @@ end
 # quitan (doble: se pintan como si miraran aqui; interior >= 0: se pintan de ese lapiz); luz por cara; con trama, la
 # trama entre tonos y la niebla. oculto >= 0: los de ese hueso no (la cabeza, con la camara dentro).
 func m3d_poner(m: M3d, ml: M3dMalla, t_ini: Int, t_fin: Int, doble: Bool, interior: Int, oculto: Int)
+    rac = m.racimos and ml.rac_t0.length > 0
+    espaldas = not doble and interior < 0
+    salta = -1
+    marca = -1
     for k in (t_ini..t_fin)
+        if rac
+            # un racimo entero fuera de la pantalla o de espaldas: se salta sin mirar sus triangulos
+            if k <= salta
+                continue
+            end
+            c = ml.trac[k]
+            if c >= 0 and ml.rac_t0[c] == k and ml.rac_t1[c] <= t_fin
+                fuera = _m3d_racimo_fuera(m, ml, c, espaldas)
+                if fuera > 0
+                    if m.rac_comprobar
+                        if fuera == 2
+                            marca = ml.rac_t1[c]
+                        end
+                    else
+                        salta = ml.rac_t1[c]
+                        m.rac_quitados = m.rac_quitados + (salta - k + 1)
+                        continue
+                    end
+                end
+            end
+        end
         a0 = ml.ta[k]
         a1 = ml.tb[k]
         a2 = ml.tc[k]
@@ -1351,6 +1408,9 @@ func m3d_poner(m: M3d, ml: M3dMalla, t_ini: Int, t_fin: Int, doble: Bool, interi
             ny = wz * ux - wx * uz
             nz = wx * uy - wy * ux
             cara = nx * ml.qx[a0] + ny * ml.qy[a0] + nz * z0
+            if k <= marca and cara < 0.0
+                m.rac_errores = m.rac_errores + 1
+            end
             lap = -1
             tt = ml.tt[k]
             zm = (z0 + z1 + z2) / 3.0
@@ -1446,6 +1506,286 @@ func m3d_poner(m: M3d, ml: M3dMalla, t_ini: Int, t_fin: Int, doble: Bool, interi
             end
         end
     end
+end
+
+# Si el racimo c esta entero fuera de lo que ve la camara (1) o de espaldas (2; solo con espaldas); 0 si no
+func _m3d_racimo_fuera(m: M3d, ml: M3dMalla, c: Int, espaldas: Bool) -> Int
+    v = ml.rac_v[c]
+    cx = ml.qx[v]
+    cy = ml.qy[v]
+    cz = ml.qz[v]
+    r = ml.rac_r[c]
+    if cz + r < M3D_CERCA
+        return 1
+    end
+    tx = Float(m.an / 2) / m.foco
+    ty = Float(m.al / 2) / m.foco
+    rx = r * Float(sqrt(1.0 + tx * tx))
+    ry = r * Float(sqrt(1.0 + ty * ty))
+    if cx - cz * tx > rx or 0.0 - cx - cz * tx > rx or cy - cz * ty > ry or 0.0 - cy - cz * ty > ry
+        return 1
+    end
+    if espaldas and ml.rac_cos[c] > 0.0
+        lv = Float(sqrt(cx * cx + cy * cy + cz * cz))
+        if lv > r
+            ax = ml.qx[v + 1] - cx
+            ay = ml.qy[v + 1] - cy
+            az = ml.qz[v + 1] - cz
+            la = Float(sqrt(ax * ax + ay * ay + az * az))
+            if la > 0.0
+                cphi = (cx * ax + cy * ay + cz * az) / (lv * la)
+                if cphi > 0.0
+                    sphi = Float(sqrt(1.0 - cphi * cphi))
+                    # (la normal de cara mas cercana a la camara, en el borde del cono: cos(phi + theta))
+                    if lv * (cphi * ml.rac_cos[c] - sphi * ml.rac_sin[c]) >= r
+                        return 2
+                    end
+                end
+            end
+        end
+    end
+    return 0
+end
+
+# Racimos de los triangulos [desde, hasta] de un modelo con huesos, de tam como mucho (64): se ordenan por hueso y por
+# hacia donde miran (26 direcciones) y se trocean. Cada racimo lleva su esfera y el cono de sus normales, en dos
+# esquinas nuevas de su hueso (que m3d_transformar lleva a la camara con las demas). m3d_poner salta un racimo entero
+# si queda fuera de la pantalla o, pintando por una cara, si todos sus triangulos miran hacia atras: como los
+# "meshlets" de las tarjetas de ahora, en el procesador. Devuelve cuantos racimos hay.
+func m3d_racimos(ml: M3dMalla, desde: Int, hasta: Int, tam: Int) -> Int
+    while ml.trac.length < ml.ta.length
+        ml.trac.push(-1)
+    end
+    if hasta < desde
+        return 0
+    end
+    nt = hasta - desde + 1
+    # la clave de cada triangulo: hueso * 32 + direccion (o 9999: sus esquinas en huesos distintos)
+    var clave: [Int] = []
+    maxc = 0
+    for t in (desde..hasta)
+        a = ml.ta[t]
+        b = ml.tb[t]
+        cc = ml.tc[t]
+        h = ml.vh[a]
+        k = 9999
+        if h >= 0 and ml.vh[b] == h and ml.vh[cc] == h
+            ux = ml.vx[b] - ml.vx[a]
+            uy = ml.vy[b] - ml.vy[a]
+            uz = ml.vz[b] - ml.vz[a]
+            wx = ml.vx[cc] - ml.vx[a]
+            wy = ml.vy[cc] - ml.vy[a]
+            wz = ml.vz[cc] - ml.vz[a]
+            nx = wy * uz - wz * uy
+            ny = wz * ux - wx * uz
+            nz = wx * uy - wy * ux
+            ln = Float(sqrt(nx * nx + ny * ny + nz * nz))
+            if ln > 0.0
+                k = h * 32 + _m3d_dir26(nx / ln) * 9 + _m3d_dir26(ny / ln) * 3 + _m3d_dir26(nz / ln)
+            end
+        end
+        clave.push(k)
+        if k != 9999 and k > maxc
+            maxc = k
+        end
+    end
+    # ordenar por clave (por cuentas), los de 9999 al final
+    var cuenta: [Int] = []
+    for i in (0..maxc + 1)
+        cuenta.push(0)
+    end
+    for k in clave
+        if k == 9999
+            cuenta[maxc + 1] = cuenta[maxc + 1] + 1
+        else
+            cuenta[k] = cuenta[k] + 1
+        end
+    end
+    var pos: [Int] = []
+    acum = 0
+    for i in (0..maxc + 1)
+        pos.push(acum)
+        acum = acum + cuenta[i]
+    end
+    var orden: [Int] = []
+    for i in (0..nt - 1)
+        orden.push(0)
+    end
+    for i in (0..nt - 1)
+        k = clave[i]
+        if k == 9999
+            k = maxc + 1
+        end
+        orden[pos[k]] = i
+        pos[k] = pos[k] + 1
+    end
+    var ta: [Int] = []
+    var tb: [Int] = []
+    var tc: [Int] = []
+    var tcol: [Int] = []
+    var tt: [Int] = []
+    var tuv: [Int] = []
+    var ts: [Float] = []
+    var cl: [Int] = []
+    for i in orden
+        t = desde + i
+        ta.push(ml.ta[t])
+        tb.push(ml.tb[t])
+        tc.push(ml.tc[t])
+        tcol.push(ml.tcol[t])
+        tt.push(ml.tt[t])
+        ts.push(ml.tsesgo[t])
+        cl.push(clave[i])
+        for j in (0..5)
+            tuv.push(ml.tuv[t * 6 + j])
+        end
+    end
+    for i in (0..nt - 1)
+        t = desde + i
+        ml.ta[t] = ta[i]
+        ml.tb[t] = tb[i]
+        ml.tc[t] = tc[i]
+        ml.tcol[t] = tcol[i]
+        ml.tt[t] = tt[i]
+        ml.tsesgo[t] = ts[i]
+        for j in (0..5)
+            ml.tuv[t * 6 + j] = tuv[i * 6 + j]
+        end
+    end
+    # trocear
+    n0 = ml.rac_t0.length
+    i = 0
+    while i < nt
+        if cl[i] == 9999
+            i = i + 1
+            continue
+        end
+        j = i
+        while j + 1 < nt and cl[j + 1] == cl[i] and j + 1 - i < tam
+            j = j + 1
+        end
+        _m3d_un_racimo(ml, desde + i, desde + j)
+        i = j + 1
+    end
+    return ml.rac_t0.length - n0
+end
+
+func _m3d_min(a: Float, b: Float) -> Float
+    if a < b
+        return a
+    end
+    return b
+end
+
+func _m3d_max(a: Float, b: Float) -> Float
+    if a > b
+        return a
+    end
+    return b
+end
+
+# 0, 1 o 2: hacia donde va una componente de una normal (hacia atras, de lado o hacia delante; las 26 direcciones)
+func _m3d_dir26(v: Float) -> Int
+    if v > 0.38
+        return 2
+    end
+    if v < -0.38
+        return 0
+    end
+    return 1
+end
+
+# Un racimo de los triangulos [t0, t1] (todos del mismo hueso): esfera, cono y sus dos esquinas
+func _m3d_un_racimo(ml: M3dMalla, t0: Int, t1: Int)
+    h = ml.vh[ml.ta[t0]]
+    x0 = 1.0e9
+    y0 = 1.0e9
+    z0 = 1.0e9
+    x1 = -1.0e9
+    y1 = -1.0e9
+    z1 = -1.0e9
+    sx = 0.0
+    sy = 0.0
+    sz = 0.0
+    for t in (t0..t1)
+        for e in [ml.ta[t], ml.tb[t], ml.tc[t]]
+            x0 = _m3d_min(x0, ml.vx[e])
+            y0 = _m3d_min(y0, ml.vy[e])
+            z0 = _m3d_min(z0, ml.vz[e])
+            x1 = _m3d_max(x1, ml.vx[e])
+            y1 = _m3d_max(y1, ml.vy[e])
+            z1 = _m3d_max(z1, ml.vz[e])
+        end
+        n = _m3d_normal_local(ml, t)
+        sx = sx + n[0]
+        sy = sy + n[1]
+        sz = sz + n[2]
+    end
+    cx = (x0 + x1) / 2.0
+    cy = (y0 + y1) / 2.0
+    cz = (z0 + z1) / 2.0
+    r = 0.0
+    for t in (t0..t1)
+        for e in [ml.ta[t], ml.tb[t], ml.tc[t]]
+            dx = ml.vx[e] - cx
+            dy = ml.vy[e] - cy
+            dz = ml.vz[e] - cz
+            r = _m3d_max(r, Float(sqrt(dx * dx + dy * dy + dz * dz)))
+        end
+    end
+    ls = Float(sqrt(sx * sx + sy * sy + sz * sz))
+    cosm = -1.0
+    if ls > 0.0
+        sx = sx / ls
+        sy = sy / ls
+        sz = sz / ls
+        cosm = 1.0
+        for t in (t0..t1)
+            n = _m3d_normal_local(ml, t)
+            cosm = _m3d_min(cosm, n[0] * sx + n[1] * sy + n[2] * sz)
+        end
+    end
+    if cosm < 0.05
+        cosm = -1.0
+    end
+    v = m3d_esquina(ml, cx, cy, cz, h)
+    m3d_esquina(ml, cx + sx, cy + sy, cz + sz, h)
+    c = ml.rac_t0.length
+    ml.rac_t0.push(t0)
+    ml.rac_t1.push(t1)
+    ml.rac_v.push(v)
+    ml.rac_r.push(r + 0.01)
+    ml.rac_cos.push(cosm)
+    if cosm > 0.0
+        ml.rac_sin.push(Float(sqrt(1.0 - cosm * cosm)))
+    else
+        ml.rac_sin.push(1.0)
+    end
+    for t in (t0..t1)
+        ml.trac[t] = c
+    end
+end
+
+# La normal (unidad) de un triangulo con sus esquinas sin transformar, hacia fuera (la de m3d_poner, ya en la camara)
+func _m3d_normal_local(ml: M3dMalla, t: Int) -> [Float]
+    a = ml.ta[t]
+    b = ml.tb[t]
+    c = ml.tc[t]
+    ux = ml.vx[b] - ml.vx[a]
+    uy = ml.vy[b] - ml.vy[a]
+    uz = ml.vz[b] - ml.vz[a]
+    wx = ml.vx[c] - ml.vx[a]
+    wy = ml.vy[c] - ml.vy[a]
+    wz = ml.vz[c] - ml.vz[a]
+    nx = wy * uz - wz * uy
+    ny = wz * ux - wx * uz
+    nz = wx * uy - wy * ux
+    ln = Float(sqrt(nx * nx + ny * ny + nz * nz))
+    if ln <= 0.0
+        return [0.0, 0.0, 0.0]
+    end
+    # (la camara es zurda y el mundo no: w x u, hacia fuera en la camara, es u x w aqui)
+    return [0.0 - nx / ln, 0.0 - ny / ln, 0.0 - nz / ln]
 end
 
 # La luz de una cara de metal (normal n y una esquina p, vistas desde la camara): de lo que refleja. Arriba el cielo
