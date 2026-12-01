@@ -67,7 +67,7 @@ DESC_ES = {
     "bob_erase": "Borra un BOB (deja el fondo como estaba)",
     "bob_frame": "Pone el fotograma de la animación de un BOB",
     "bob_frame_width": "La imagen del BOB es una tira de fotogramas de ese ancho en píxeles (bob_load lo toma del trozo FRJA de Forja; si no, supone fotogramas cuadrados)",
-    "tilemap_create": "Un mapa de tiles nuevo en id (el que hubiera se va): ancho x alto celdas (de 1 a 1024 cada lado), tiles cuadrados de 8, 16 o 32 píxeles y de 1 a 8 capas de celdas vacías",
+    "tilemap_create": "Un mapa de tiles nuevo en id (el que hubiera se va): ancho x alto celdas (hasta 1.048.576 por capa, de 1 a 65535 cada lado), tiles cuadrados de 8, 16 o 32 píxeles y de 1 a 8 capas de celdas vacías",
     "tilemap_load": "Carga en id un mapa de tiles (IFF FORM FMAP, el que guarda el editor de mapas de Forja); falso si no lo es",
     "tilemap_save": "Guarda un mapa de tiles en IFF FORM FMAP; falso si no se puede",
     "tilemap_free": "Libera un mapa de tiles",

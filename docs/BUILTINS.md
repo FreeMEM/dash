@@ -353,7 +353,8 @@ Ver también: [`gfx_circle_fill`](#gfx_circle_fill), [`gfx_ellipse`](#gfx_ellips
 - `rx`, `ry`: los radios.
 
 Una elipse rellena con el lápiz. Va en cualquier destino: si no tiene los búferes de relleno del sistema (una zona
-de MUI), Dash le presta los suyos mientras dura.
+de MUI), Dash le presta los suyos mientras dura. Lo que se sale se recorta; una elipse de más de 1024 x 1024
+píxeles no se dibuja (el sistema la rellena entera en un búfer de memoria de chip antes de recortarla).
 
 Ver también: [`gfx_ellipse`](#gfx_ellipse), [`gfx_circle_fill`](#gfx_circle_fill), [`gfx_poly_begin`](#gfx_poly_begin).
 
@@ -472,7 +473,8 @@ Ver también: [`gfx_poly_begin`](#gfx_poly_begin), [`gfx_poly_end`](#gfx_poly_en
 
 ### [`gfx_poly_end()`](#graphics_basic_table) · [índice](#indice)
 
-Cierra el polígono uniendo el último vértice con el primero y lo rellena con el lápiz.
+Cierra el polígono uniendo el último vértice con el primero y lo rellena con el lápiz. Lo que se sale se recorta;
+uno de más de 1024 x 1024 píxeles no se dibuja, como en `gfx_ellipse_fill`.
 
 Ver también: [`gfx_poly_begin`](#gfx_poly_begin), [`gfx_poly_add`](#gfx_poly_add).
 
@@ -742,7 +744,7 @@ end
 | [`bob_frames(id)`](#bob_frames) | Int | Cuántos fotogramas tiene un BOB |  |
 | [`bob_paste(id, frame, x, y)`](#bob_paste) | — | Pinta un fotograma de un BOB en x, y con su máscara (el color 0, transparente), sin guardar lo que hay debajo: para juegos que pintan el fotograma entero cada vez (doble búfer) |  |
 | [`bob_free(id)`](#bob_free) | — | Libera la memoria de un BOB |  |
-| [`tilemap_create(id, width, height, tile, layers)`](#tilemap_create) | Bool | Un mapa de tiles nuevo en id (el que hubiera se va): ancho x alto celdas (de 1 a 1024 cada lado), tiles cuadrados de 8, 16 o 32 píxeles y de 1 a 8 capas de celdas vacías |  |
+| [`tilemap_create(id, width, height, tile, layers)`](#tilemap_create) | Bool | Un mapa de tiles nuevo en id (el que hubiera se va): ancho x alto celdas (hasta 1.048.576 por capa, de 1 a 65535 cada lado), tiles cuadrados de 8, 16 o 32 píxeles y de 1 a 8 capas de celdas vacías |  |
 | [`tilemap_load(id, filename)`](#tilemap_load) | Bool | Carga en id un mapa de tiles (IFF FORM FMAP, el que guarda el editor de mapas de Forja); falso si no lo es |  |
 | [`tilemap_save(id, filename)`](#tilemap_save) | Bool | Guarda un mapa de tiles en IFF FORM FMAP; falso si no se puede |  |
 | [`tilemap_free(id)`](#tilemap_free) | — | Libera un mapa de tiles |  |
@@ -1222,7 +1224,8 @@ Ver también: [`bob_erase`](#bob_erase).
 ### [`tilemap_create(id, width, height, tile, layers)`](#graphics_advanced_table) → `Bool` · [índice](#indice)
 
 - `id`: el número del mapa, de 0 a 7.
-- `width`, `height`: cuántas celdas de ancho y de alto, de 1 a 1024.
+- `width`, `height`: cuántas celdas de ancho y de alto: hasta 1.048.576 por capa (como 1024 x 1024) con
+  cualquier forma, de 1 a 65535 cada lado (un nivel largo: 16000 columnas de 64 filas).
 - `tile`: el lado de cada tile en píxeles: 8, 16 o 32.
 - `layers`: cuántas capas, de 1 a 8.
 
@@ -1428,7 +1431,7 @@ Ver también: [`tilemap_layer_add`](#tilemap_layer_add).
 ### [`tilemap_resize(id, width, height)`](#graphics_advanced_table) → `Bool` · [índice](#indice)
 
 - `id`: el número del mapa, de 0 a 7.
-- `width`, `height`: el tamaño nuevo en celdas.
+- `width`, `height`: el tamaño nuevo en celdas, con los topes de `tilemap_create`.
 
 Lo que cabe se queda, contando desde la esquina de arriba a la izquierda; las celdas nuevas van vacías. Devuelve
 `false` sin memoria o con medidas fuera de rango.

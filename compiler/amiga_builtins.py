@@ -599,7 +599,7 @@ GRAPHICS_ADVANCED = {
         return_type="BOOL",
         c_template="_dash_tilemap_create(${id}, ${width}, ${height}, ${tile}, ${layers})",
         needs_gfx=True,
-        description="A new tile map in id (the old one goes): width x height cells (1 to 1024 each), square tiles of 8, 16 or 32 pixels, 1 to 8 layers of empty cells"
+        description="A new tile map in id (the old one goes): width x height cells (up to 1,048,576 a layer, 1 to 65535 a side), square tiles of 8, 16 or 32 pixels, 1 to 8 layers of empty cells"
     ),
     "tilemap_load": BuiltinFunc(
         name="tilemap_load",

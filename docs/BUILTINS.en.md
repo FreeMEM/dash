@@ -353,7 +353,8 @@ See also: [`gfx_circle_fill`](#gfx_circle_fill), [`gfx_ellipse`](#gfx_ellipse).
 - `rx`, `ry`: the radii.
 
 An ellipse filled with the pen. It works on any target: if it lacks the system's fill buffers (a MUI area), Dash
-lends it its own while it lasts.
+lends it its own while it lasts. What falls out is cut; an ellipse bigger than 1024 x 1024 pixels is not drawn (the
+system fills it whole in a chip memory buffer before cutting it).
 
 See also: [`gfx_ellipse`](#gfx_ellipse), [`gfx_circle_fill`](#gfx_circle_fill), [`gfx_poly_begin`](#gfx_poly_begin).
 
@@ -472,7 +473,8 @@ See also: [`gfx_poly_begin`](#gfx_poly_begin), [`gfx_poly_end`](#gfx_poly_end).
 
 ### [`gfx_poly_end()`](#graphics_basic_table) · [index](#index)
 
-Closes the polygon joining the last vertex to the first and fills it with the pen.
+Closes the polygon joining the last vertex to the first and fills it with the pen. What falls out is cut; one bigger
+than 1024 x 1024 pixels is not drawn, as with `gfx_ellipse_fill`.
 
 See also: [`gfx_poly_begin`](#gfx_poly_begin), [`gfx_poly_add`](#gfx_poly_add).
 
@@ -741,7 +743,7 @@ end
 | [`bob_frames(id)`](#bob_frames) | Int | How many frames a BOB has |  |
 | [`bob_paste(id, frame, x, y)`](#bob_paste) | — | Draw a frame of a BOB at x, y with its mask (colour 0 transparent), without saving what is under it: for games that draw the whole frame each time (double buffering) |  |
 | [`bob_free(id)`](#bob_free) | — | Free BOB memory |  |
-| [`tilemap_create(id, width, height, tile, layers)`](#tilemap_create) | Bool | A new tile map in id (the old one goes): width x height cells (1 to 1024 each), square tiles of 8, 16 or 32 pixels, 1 to 8 layers of empty cells |  |
+| [`tilemap_create(id, width, height, tile, layers)`](#tilemap_create) | Bool | A new tile map in id (the old one goes): width x height cells (up to 1,048,576 a layer, 1 to 65535 a side), square tiles of 8, 16 or 32 pixels, 1 to 8 layers of empty cells |  |
 | [`tilemap_load(id, filename)`](#tilemap_load) | Bool | Load a tile map (IFF FORM FMAP, the one Forja's map editor saves) into id; false if it is not one |  |
 | [`tilemap_save(id, filename)`](#tilemap_save) | Bool | Save a tile map as IFF FORM FMAP; false if it cannot |  |
 | [`tilemap_free(id)`](#tilemap_free) | — | Free a tile map |  |
@@ -1220,7 +1222,8 @@ See also: [`bob_erase`](#bob_erase).
 ### [`tilemap_create(id, width, height, tile, layers)`](#graphics_advanced_table) → `Bool` · [index](#index)
 
 - `id`: the map's number, 0 to 7.
-- `width`, `height`: how many cells wide and high, 1 to 1024.
+- `width`, `height`: how many cells wide and high: up to 1,048,576 a layer (as 1024 x 1024) in any shape, 1 to
+  65535 a side (a long level: 16000 columns of 64 rows).
 - `tile`: each tile's side in pixels: 8, 16 or 32.
 - `layers`: how many layers, 1 to 8.
 
@@ -1425,7 +1428,7 @@ See also: [`tilemap_layer_add`](#tilemap_layer_add).
 ### [`tilemap_resize(id, width, height)`](#graphics_advanced_table) → `Bool` · [index](#index)
 
 - `id`: the map's number, 0 to 7.
-- `width`, `height`: the new size in cells.
+- `width`, `height`: the new size in cells, within the limits of `tilemap_create`.
 
 What fits stays, counting from the top left corner; the new cells are empty. Returns `false` without memory or with
 sizes out of range.
