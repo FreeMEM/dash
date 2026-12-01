@@ -119,6 +119,17 @@ struct M3dMalla
     rac_cos: [Float]
     rac_sin: [Float]
     trac: [Int]
+    # las normales de los triangulos en los ejes de su hueso (m3d_normales; de largo 1, hacia fuera) y si sus esquinas
+    # van a huesos distintos (tmixto: esos se calculan en cada fotograma); hluz: por hueso, la luz y la direccion de
+    # la camara en sus ejes (6 numeros; m3d_transformar). Con ellas la luz de una cara son seis productos.
+    tnx: [Float]
+    tny: [Float]
+    tnz: [Float]
+    tmixto: [Bool]
+    hluz: [Float]
+    # (comprobar: tambien por el camino largo, y tn_errores cuenta cuantas caras dan otro tono)
+    tn_comprobar: Bool
+    tn_errores: Int
 end
 
 struct M3d
@@ -1107,7 +1118,7 @@ end
 # ---------------- modelos ----------------
 
 func m3d_malla() -> M3dMalla
-    return M3dMalla([], [], [], [], [], [], [], [], [], [], [], 8, -1, 0.0, [], [], [], [], 0, 0, 0, 0, [], [], [], [], [], [], false, [], [], [], [], [], [], [])
+    return M3dMalla([], [], [], [], [], [], [], [], [], [], [], 8, -1, 0.0, [], [], [], [], 0, 0, 0, 0, [], [], [], [], [], [], false, [], [], [], [], [], [], [], [], [], [], [], [], false, 0)
 end
 
 # Una esquina (en el sistema de su hueso; -1: en el mundo); devuelve su numero
@@ -1348,6 +1359,25 @@ func m3d_transformar(m: M3d, ml: M3dMalla, huesos: [[Float]], v_ini: Int, v_fin:
     for h in (0..huesos.length - 1)
         cam.push(m3d_mul(m.vista, huesos[h]))
     end
+    if ml.tnx.length > 0
+        # la luz y la direccion de la camara en los ejes de cada hueso (la traspuesta del giro, entre lo que escale)
+        while ml.hluz.length < huesos.length * 6
+            ml.hluz.push(0.0)
+        end
+        for h in (0..huesos.length - 1)
+            c = cam[h]
+            sc = Float(sqrt(c[0] * c[0] + c[4] * c[4] + c[8] * c[8]))
+            if sc <= 0.0
+                sc = 1.0
+            end
+            ml.hluz[h * 6] = (c[0] * m.lcx + c[4] * m.lcy + c[8] * m.lcz) / sc
+            ml.hluz[h * 6 + 1] = (c[1] * m.lcx + c[5] * m.lcy + c[9] * m.lcz) / sc
+            ml.hluz[h * 6 + 2] = (c[2] * m.lcx + c[6] * m.lcy + c[10] * m.lcz) / sc
+            ml.hluz[h * 6 + 3] = (c[0] * m.ux + c[4] * m.uy + c[8] * m.uz) / sc
+            ml.hluz[h * 6 + 4] = (c[1] * m.ux + c[5] * m.uy + c[9] * m.uz) / sc
+            ml.hluz[h * 6 + 5] = (c[2] * m.ux + c[6] * m.uy + c[10] * m.uz) / sc
+        end
+    end
     vs = m.vista
     for i in (v_ini..v_fin)
         mm = vs
@@ -1407,6 +1437,51 @@ func m3d_poner(m: M3d, ml: M3dMalla, t_ini: Int, t_fin: Int, doble: Bool, interi
         z1 = ml.qz[a1]
         z2 = ml.qz[a2]
         if z0 > M3D_CERCA and z1 > M3D_CERCA and z2 > M3D_CERCA and not (oculto >= 0 and ml.vh[a0] == oculto)
+            # de cara o de espaldas, en la pantalla con dos productos (en un 030 la normal en 3D, la raiz y las
+            # divisiones de la luz son lo que mas tarda): las de espaldas se quitan ya
+            sx0 = ml.sx[a0]
+            sy0 = ml.sy[a0]
+            de_cara = Float(ml.sx[a1] - sx0) * Float(ml.sy[a2] - sy0) < Float(ml.sy[a1] - sy0) * Float(ml.sx[a2] - sx0)
+            if espaldas and not de_cara
+                continue
+            end
+            # la luz con la normal de su hueso (m3d_normales): sin metal, sin interior y con las tres esquinas en el
+            rapida = interior < 0 and not ml.metal and k < ml.tnx.length and ml.hluz.length > 0
+            if rapida
+                rapida = not ml.tmixto[k]
+            end
+            if rapida and not ml.tn_comprobar
+                h = ml.vh[a0] * 6
+                dl = ml.tnx[k] * ml.hluz[h] + ml.tny[k] * ml.hluz[h + 1] + ml.tnz[k] * ml.hluz[h + 2]
+                dc = ml.tnx[k] * ml.hluz[h + 3] + ml.tny[k] * ml.hluz[h + 4] + ml.tnz[k] * ml.hluz[h + 5]
+                if not de_cara
+                    dl = 0.0 - dl
+                    dc = 0.0 - dc
+                end
+                if dl < 0.0
+                    dl = 0.0
+                end
+                if dc < 0.0
+                    dc = 0.0
+                end
+                luz = 0.3 + 0.55 * dl + 0.25 * dc
+                if luz > 1.0
+                    luz = 1.0
+                end
+                nivel = Int(luz * 7.4)
+                if nivel > 7
+                    nivel = 7
+                end
+                tt = ml.tt[k]
+                zm = (z0 + z1 + z2) / 3.0
+                lap = _m3d_lapiz_luz(m, ml, k, tt, luz, nivel, zm)
+                if ml.sesgo_lapiz >= 0 and ml.tcol[k] == ml.sesgo_lapiz
+                    zm = zm + ml.sesgo
+                end
+                zm = zm + ml.tsesgo[k]
+                _m3d_anadir(m, ml.sx[a0], ml.sy[a0], ml.sx[a1], ml.sy[a1], ml.sx[a2], ml.sy[a2], lap, ml, tt, k, zm)
+                continue
+            end
             ux = ml.qx[a1] - ml.qx[a0]
             uy = ml.qy[a1] - ml.qy[a0]
             uz = z1 - z0
@@ -1455,50 +1530,32 @@ func m3d_poner(m: M3d, ml: M3dMalla, t_ini: Int, t_fin: Int, doble: Bool, interi
                         nivel = 7
                     end
                 end
-                if tt >= 0
-                    lap = nivel
-                elif m.acabado == M3D_MANGA
-                    # papel y tinta: lo oscuro que es (la luz por lo claro del color) en 4 pasos de la trama de puntos
-                    lm = Float(buffer_get_byte(m.lum, ml.tcol[k])) / 255.0
-                    os = 1.0 - luz * (0.6 + 0.9 * lm)
-                    if os < 0.0
-                        os = 0.0
+                lap = _m3d_lapiz_luz(m, ml, k, tt, luz, nivel, zm)
+                if rapida
+                    # (comprobar: el tono por el camino corto tiene que salir igual)
+                    h = ml.vh[a0] * 6
+                    dl2 = ml.tnx[k] * ml.hluz[h] + ml.tny[k] * ml.hluz[h + 1] + ml.tnz[k] * ml.hluz[h + 2]
+                    dc2 = ml.tnx[k] * ml.hluz[h + 3] + ml.tny[k] * ml.hluz[h + 4] + ml.tnz[k] * ml.hluz[h + 5]
+                    if not de_cara
+                        dl2 = 0.0 - dl2
+                        dc2 = 0.0 - dc2
                     end
-                    np = Int(os * 4.0 + 0.3) * 4
-                    if np > 16
-                        np = 16
+                    if dl2 < 0.0
+                        dl2 = 0.0
                     end
-                    if np < 0
-                        np = 0
+                    if dc2 < 0.0
+                        dc2 = 0.0
                     end
-                    lap = m3d_trama(ml.tcol[k] + 1, ml.tcol[k], np)
-                else
-                    if m.trama
-                        # 4 tonos; entre dos, la trama en 4 pasos; de lejos, la niebla
-                        sl = (luz - 0.3) / 0.7 * 3.0
-                        if sl < 0.0
-                            sl = 0.0
-                        end
-                        if sl > 3.0
-                            sl = 3.0
-                        end
-                        nf = m3d_niebla(m, zm)
-                        if nf > 0
-                            lap = m3d_trama(ml.tcol[k] + Int(sl + 0.5), M3D_NIEBLA, nf)
-                        else
-                            tono = Int(sl)
-                            if tono > 2
-                                lap = ml.tcol[k] + 3
-                            else
-                                lap = m3d_trama(ml.tcol[k] + tono, ml.tcol[k] + tono + 1, Int((sl - Float(tono)) * 4.0) * 4)
-                            end
-                        end
-                    else
-                        if ml.tonos == 4
-                            lap = ml.tcol[k] + nivel / 2
-                        else
-                            lap = ml.tcol[k] + nivel
-                        end
+                    l2 = 0.3 + 0.55 * dl2 + 0.25 * dc2
+                    if l2 > 1.0
+                        l2 = 1.0
+                    end
+                    n2 = Int(l2 * 7.4)
+                    if n2 > 7
+                        n2 = 7
+                    end
+                    if n2 - nivel > 1 or nivel - n2 > 1
+                        ml.tn_errores = ml.tn_errores + 1
                     end
                 end
             else
@@ -1516,6 +1573,98 @@ func m3d_poner(m: M3d, ml: M3dMalla, t_ini: Int, t_fin: Int, doble: Bool, interi
             end
         end
     end
+end
+
+# Las normales de los triangulos en los ejes de su hueso (de largo 1, hacia fuera), para la luz rapida de m3d_poner:
+# con las tres esquinas en un hueso, la normal gira con el y la luz son seis productos, sin la raiz ni las divisiones
+# de cada fotograma. Despues de m3d_racimos (que cambia el orden) y otra vez si se mueven las esquinas (abolladuras).
+func m3d_normales(ml: M3dMalla)
+    var nx: [Float] = []
+    var ny: [Float] = []
+    var nz: [Float] = []
+    var mixto: [Bool] = []
+    for k in (0..ml.ta.length - 1)
+        a0 = ml.ta[k]
+        a1 = ml.tb[k]
+        a2 = ml.tc[k]
+        ux = ml.vx[a1] - ml.vx[a0]
+        uy = ml.vy[a1] - ml.vy[a0]
+        uz = ml.vz[a1] - ml.vz[a0]
+        wx = ml.vx[a2] - ml.vx[a0]
+        wy = ml.vy[a2] - ml.vy[a0]
+        wz = ml.vz[a2] - ml.vz[a0]
+        # (en los ejes del modelo, diestros, hacia fuera es u x w; en la camara, zurda, w x u)
+        x = uy * wz - uz * wy
+        y = uz * wx - ux * wz
+        z = ux * wy - uy * wx
+        ln = Float(sqrt(x * x + y * y + z * z))
+        mixto.push(ml.vh[a0] < 0 or ml.vh[a1] != ml.vh[a0] or ml.vh[a2] != ml.vh[a0] or ln <= 0.0)
+        if ln > 0.0
+            x = x / ln
+            y = y / ln
+            z = z / ln
+        end
+        nx.push(x)
+        ny.push(y)
+        nz.push(z)
+    end
+    ml.tnx = nx
+    ml.tny = ny
+    ml.tnz = nz
+    ml.tmixto = mixto
+end
+
+# El lapiz de una cara con su luz (0.3 a 1) y su nivel (0 a 7): con textura, el nivel (la tabla de luz); en manga, la
+# trama de puntos; con trama, 4 tonos y la niebla; si no, el tono del color
+func _m3d_lapiz_luz(m: M3d, ml: M3dMalla, k: Int, tt: Int, luz: Float, nivel: Int, zm: Float) -> Int
+    lap = -1
+    if tt >= 0
+        lap = nivel
+    elif m.acabado == M3D_MANGA
+        # papel y tinta: lo oscuro que es (la luz por lo claro del color) en 4 pasos de la trama de puntos
+        lm = Float(buffer_get_byte(m.lum, ml.tcol[k])) / 255.0
+        os = 1.0 - luz * (0.6 + 0.9 * lm)
+        if os < 0.0
+            os = 0.0
+        end
+        np = Int(os * 4.0 + 0.3) * 4
+        if np > 16
+            np = 16
+        end
+        if np < 0
+            np = 0
+        end
+        lap = m3d_trama(ml.tcol[k] + 1, ml.tcol[k], np)
+    else
+        if m.trama
+            # 4 tonos; entre dos, la trama en 4 pasos; de lejos, la niebla
+            sl = (luz - 0.3) / 0.7 * 3.0
+            if sl < 0.0
+                sl = 0.0
+            end
+            if sl > 3.0
+                sl = 3.0
+            end
+            nf = m3d_niebla(m, zm)
+            if nf > 0
+                lap = m3d_trama(ml.tcol[k] + Int(sl + 0.5), M3D_NIEBLA, nf)
+            else
+                tono = Int(sl)
+                if tono > 2
+                    lap = ml.tcol[k] + 3
+                else
+                    lap = m3d_trama(ml.tcol[k] + tono, ml.tcol[k] + tono + 1, Int((sl - Float(tono)) * 4.0) * 4)
+                end
+            end
+        else
+            if ml.tonos == 4
+                lap = ml.tcol[k] + nivel / 2
+            else
+                lap = ml.tcol[k] + nivel
+            end
+        end
+    end
+    return lap
 end
 
 # Si el racimo c esta entero fuera de lo que ve la camara (1) o de espaldas (2; solo con espaldas); 0 si no
