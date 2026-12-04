@@ -164,4 +164,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   a 64 bits; `-> Pointer` vuelve entero. Por C, cada `@extern` lleva nombre propio atado al símbolo, para no chocar
   con las cabeceras de la libc. Test: `tests/dashos/test_anfitrion_extern.dash` (libc y zlib).
   Pendiente: por C, una `@extern` con el nombre de un builtin (`abs`, `adler32`) llama al builtin (el directo, a la
-  de C); Float y Double en `@extern`; funciones de Dash como callbacks de C; structs por valor.
+  de C); funciones de Dash como callbacks de C con `Int` (un negativo llega sin signo: un `Pointer` es `Int` en el
+  directo y no se puede extender); structs por valor.
+- 2026-12-04, E3 (2): `Float` y `Double` en `@extern` en el escritorio, por los dos caminos (x86-64 y ARM64: van
+  en xmm/d; `al` con cuántos, para las variádicas). Test con la libm: `test_anfitrion_extern_fp.dash`.

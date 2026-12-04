@@ -3681,8 +3681,35 @@ static int gen_call(Node *n)
         /* @extern: la función de C de lo de @link, como una del runtime (los argumentos en la pila, de
            derecha a izquierda; lo devuelto en d0); un texto que devuelve se copia a un temporal de Dash */
         char *sym = c_symbol(f->name);
+#ifdef DASH_A64
+        /* (64 bits: un Float o un Double va en los registros de coma flotante; un Double, con sus bits) */
+        unsigned fmask = 0;
+        for (i = n->args.n - 1; i >= 0; i--) {
+            int pt = f->params.v[i].type;
+            if (pt == TY_FLOAT) {
+                float_value(n->args.v[i]);
+                push_d0();
+                fmask |= 1u << i;
+            } else if (pt == TY_DOUBLE) {
+                dbl_value(n->args.v[i]);
+                push_d0();
+                rt_call("_dl_dbits", 1, 0);
+                push_d0();
+                fmask |= 1u << i;
+            } else push_value(n->args.v[i]);
+        }
+        call_ffi(sym, n->args.n, fmask);
+        pop_args(n->args.n);
+        if (f->ret == TY_FLOAT) ffi_ret_float();
+        else if (f->ret == TY_DOUBLE) {
+            ffi_ret_double();
+            push_d0();
+            rt_call("_dl_dfrombits", 1, 1);
+        }
+#else
         for (i = n->args.n - 1; i >= 0; i--) push_value(n->args.v[i]);
         rt_call(sym, n->args.n, 0);
+#endif
         if (f->ret == TY_STR) {
             push_d0();
             rt_call("_dl_str_tmpcopy_c", 1, 1);

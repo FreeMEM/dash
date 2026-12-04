@@ -243,6 +243,26 @@ static void call_sym(const char *sym, int nargs)
 }
 static void call_label(int label, int nargs) { load_args(nargs); jsr_label(label); }
 
+/* una función de C de @extern: los argumentos de fmask (Float, o los bits de un Double) van en d0-d7 y los demás
+   en x0-x7 */
+static void call_ffi(const char *sym, int nargs, unsigned fmask)
+{
+    int i, ri = 0, fi = 0;
+    for (i = 0; i < nargs; i++) {
+        if (fmask >> i & 1) {
+            if (fi >= 8) a64_todo("una llamada con más de 8 argumentos de coma flotante");
+            ins(0xFD400000 | (uint32_t)(i * 16 / 8) << 10 | 31 << 5 | (uint32_t)fi++);   /* ldr dN, [sp, #16i] */
+        } else {
+            if (ri >= 8) a64_todo("una llamada con más de 8 argumentos");
+            ins(0xF9400000 | (uint32_t)(i * 16 / 8) << 10 | 31 << 5 | (uint32_t)ri++);   /* ldr xN, [sp, #16i] */
+        }
+    }
+    jsr_sym(sym);
+}
+
+static void ffi_ret_float(void) { ins(0x1E260000); ins(0x93407C00); x0_dirty = 1; }   /* fmov w0, s0; sxtw */
+static void ffi_ret_double(void) { ins(0x9E660000); x0_dirty = 1; }                   /* fmov x0, d0 */
+
 static void resolve_fixups(void)
 {
     int i;

@@ -337,6 +337,25 @@ static void call_sym(const char *sym, int nargs)
 }
 static void call_label(int label, int nargs) { load_args(nargs); jsr_label(label); }
 
+/* una función de C de @extern: los argumentos de fmask (Float, o los bits de un Double) van en xmm0-xmm7 y los
+   demás en rdi...; los que no caben, a la pila en su orden. al = cuántos van en xmm (lo pide una variádica) */
+static void call_ffi(const char *sym, int nargs, unsigned fmask)
+{
+    int i, ri = 0, fi = 0, k = 0;
+    for (i = 0; i < nargs; i++) {
+        if (fmask >> i & 1) {
+            if (fi < 8) { op_m(0xF3, 0, 0x0F7E, fi++, XSP, 16 * i); continue; }   /* movq xmm, [rsp + 16i] */
+        } else if (ri < 6) { op_m(0, 1, 0x8B, arg_reg[ri++], XSP, 16 * i); continue; }
+        op_m(0, 1, 0x8B, XT, XSP, 16 * i);             /* (a la pila, de 8 en 8 desde rsp) */
+        op_m(0, 1, 0x89, XT, XSP, 8 * k++);
+    }
+    cb(0xB8); c32((uint32_t)fi);                       /* mov eax, fi */
+    jsr_sym(sym);
+}
+
+static void ffi_ret_float(void) { op_r(0x66, 0, 0x0F7E, 0, 0); op_r(0, 1, 0x63, 0, 0); x0_dirty = 1; }   /* movd eax, xmm0; movsxd */
+static void ffi_ret_double(void) { op_r(0x66, 1, 0x0F7E, 0, 0); x0_dirty = 1; }                         /* movq rax, xmm0 */
+
 static void resolve_fixups(void)
 {
     int i;
