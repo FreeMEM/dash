@@ -292,5 +292,6 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   controles y el dibujo a esa escala (`DASH_GUI_ESCALA` la cambia); las etiquetas se miden y se centran con su
   control. Con `DASH_GUI_MOTOR=amiga`, o sin pantalla (offscreen), sigue el motor "amiga". Prueba en el escritorio:
   `tools/windows/raton.c` (clics y teclas con SendInput) y `# windows-raton:`/`# windows-out:` en los tests;
-  `test_anfitrion_gt` pasa así en Windows 11 por los dos caminos. Linux: 220 y 198, igual. Pendiente: GTK 4, Qt y
+  `test_anfitrion_gt` pasa así en Windows 11 por los dos caminos. Las ejecuciones de escritorio van de una en una
+  (si no, se quitan el foco). Windows 11 por C: 220. Linux: 220 y 198, igual. Pendiente: GTK 4, Qt y
   Cocoa; ReAction y MUI encima; el pulgar del deslizador sale pequeño.

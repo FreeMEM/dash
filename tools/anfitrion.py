@@ -398,12 +398,16 @@ def run_windows_ssh(exe, timeout, cwd, env, args):
                    if k not in ("LC_ALL", "LANG", "LANGUAGE"))
     quoted = " ".join('"' + a.replace('"', '\\"') + '"' if (" " in a or not a) else a for a in args)
     if os.environ.get("DASH_WINDOWS_DESKTOP") and env.get("SDL_VIDEO_DRIVER") == "windows":   # (ventanas de verdad)
-        return _run_windows_desktop(ssh, d, where, name, sets, quoted, timeout, raton)
+        with _escritorio:     # (de una en una: las ventanas a la vez se quitan el foco, y los clics van a otra)
+            return _run_windows_desktop(ssh, d, where, name, sets, quoted, timeout, raton)
     cmd = (f'cmd /v:on /c "cd /d %USERPROFILE%\\{where} & {sets}%USERPROFILE%\\{d}\\{name} {quoted} & '
            f'set RC=!errorlevel! & cd /d %USERPROFILE% & rmdir /s /q {d} & exit !RC!"')
     r = subprocess.run(["ssh", *opts, host, cmd], capture_output=True, timeout=timeout + 30)
     fix = lambda b: b.decode("utf-8", "replace").replace("\r\n", "\n")
     return r.returncode, fix(r.stdout), fix(r.stderr)
+
+
+_escritorio = threading.Lock()
 
 
 def raton_exe():
