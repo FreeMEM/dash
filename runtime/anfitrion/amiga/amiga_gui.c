@@ -51,6 +51,7 @@ struct Ventana {
     struct BitMap *capa_bm;        /* lo que el motor de GadTools pinta encima (el menú abierto), o NULL */
     struct Rectangle capa_z[4];
     int capa_n;
+    int nativa;                    /* con controles del sistema (dash_gui_hwnd) */
     struct Ventana *sig;
 };
 
@@ -1683,6 +1684,28 @@ void dash_gui_mensaje(struct Window *w, ULONG clase, UWORD code, APTR iaddr);
 
 const struct DashGtMotor *dash_gt_motor = NULL;
 
+/* ¿ventanas de verdad, del sistema? (para los motores nativos de GadTools: no con "offscreen" ni "dummy") */
+int dash_gui_nativa(void)
+{
+    const char *d;
+    if (!con_sdl || !(d = SDL_GetCurrentVideoDriver())) return 0;
+    return strcmp(d, "offscreen") && strcmp(d, "dummy");
+}
+
+/* el color del fondo (el lápiz 0 de la pantalla), 0xRRGGBB: el de los controles nativos */
+unsigned long dash_gui_color_fondo(void) { return (unsigned long)(wb_pal.rgb[0] & 0xFFFFFF); }
+
+#ifdef _WIN32
+/* el HWND de una ventana, para los controles de Windows (amiga_motor_win32.c). Su dibujo va por el renderer
+   "software" de SDL, que copia por GDI y respeta los controles hijos (WS_CLIPCHILDREN): lo elige OpenWindowTagList */
+void *dash_gui_hwnd(struct Window *win)
+{
+    struct Ventana *v = (struct Ventana *)win;
+    if (!v || !v->sdl) return NULL;
+    return SDL_GetPointerProperty(SDL_GetWindowProperties(v->sdl), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+}
+#endif
+
 static void presentar(struct Ventana *v)
 {
     LONG iw = v->w.GZZWidth, ih = v->w.GZZHeight, x, y;
@@ -2022,6 +2045,14 @@ static void evento(SDL_Event *e)
         if ((v = de_sdl(e->window.windowID))) v->gen_vista = v->bm.gen - 1;
         break;
     case SDL_EVENT_WINDOW_RESIZED:
+        if ((v = de_sdl(e->window.windowID)) && !(v->w.Flags & WFLG_SIZEGADGET) &&
+            (e->window.data1 != v->w.GZZWidth || e->window.data2 != v->w.GZZHeight)) {
+            /* una ventana sin gadget de tamaño no la cambia el usuario: fue el sistema (en Windows, la barra de
+               menús nativa le quita su alto); vuelve a su tamaño */
+            SDL_SetWindowSize(v->sdl, v->w.GZZWidth, v->w.GZZHeight);
+            v->gen_vista = v->bm.gen - 1;
+            break;
+        }
         if ((v = de_sdl(e->window.windowID)) &&
             (e->window.data1 != v->w.GZZWidth || e->window.data2 != v->w.GZZHeight)) {
             redimensionar(v, e->window.data1 + v->w.BorderLeft + v->w.BorderRight,
@@ -2476,7 +2507,17 @@ struct Window *OpenWindowTagList(const void *nw, const struct TagItem *tags)
         if (flags & WFLG_BORDERLESS) f |= SDL_WINDOW_BORDERLESS;
         v->sdl = SDL_CreateWindow(titulo ? (const char *)titulo : "", w->GZZWidth, w->GZZHeight, f);
         if (v->sdl) {
-            v->ren = SDL_CreateRenderer(v->sdl, NULL);
+            v->ren = NULL;
+#ifdef _WIN32
+            /* con los controles de Windows (el motor nativo de GadTools, si no se pide "amiga"), el dibujo va por
+               GDI desde el principio: lo que presentó Direct3D en una ventana tapa lo que se copie después por GDI */
+            {
+                const char *m = getenv("DASH_GUI_MOTOR");
+                if ((!m || strcmp(m, "amiga")) && dash_gui_nativa() && (v->ren = SDL_CreateRenderer(v->sdl, "software")))
+                    v->nativa = 1;
+            }
+#endif
+            if (!v->ren) v->ren = SDL_CreateRenderer(v->sdl, NULL);
             if (!v->ren) { SDL_DestroyWindow(v->sdl); v->sdl = NULL; }
         }
         if (v->sdl) {

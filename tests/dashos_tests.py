@@ -49,6 +49,7 @@ PIE = False
 BE = False
 HOST = False
 SISTEMA = "linux"
+NATIVO = False
 
 
 # Con --anfitrion, lo que es de una fase posterior de Dash 3.0 (docs/DASH3_LOOP.md): gráficos, ventanas, sonido,
@@ -134,6 +135,7 @@ def _one(f, tmp):
             (cwd / "Locale" / "Catalogs" / language).mkdir(parents=True, exist_ok=True)
             (cwd / "Locale" / "Catalogs" / language / name).write_bytes(data)
         env = {**vols, "DASH_LANGUAGE": "", "DASH_LOCALE_DIR": str(cwd / "Locale")}
+    nativo = False
     try:
         if HOST:      # ("# emu-args:", los argumentos del programa, como en el Shell; en inglés, como el Amiga emulado)
             import shlex
@@ -147,6 +149,13 @@ def _one(f, tmp):
             for m in marks(text, "# anfitrion-env:"):
                 k, _, v = m.partition("=")
                 env[k.strip()] = v.strip().replace("{dir}", str(cwd))
+            # ("# windows-raton: <órdenes>": en el escritorio de Windows, con los controles nativos (el motor win32 de
+            # GadTools) y tools/windows/raton.c en vez de DASH_EVENTS; "# windows-out:", la salida de ahí si cambia)
+            if NATIVO and marks(text, "# windows-raton:"):
+                env["SDL_VIDEO_DRIVER"] = "windows"
+                env.pop("DASH_EVENTS", None)
+                env["DASH_RATON"] = marks(text, "# windows-raton:")[0]
+                nativo = True
             rc, out, err = anfitrion.run(exe, timeout=30, cwd=cwd, env=env,
                                          args=shlex.split((marks(text, "# emu-args:") or [""])[0]))
         else:
@@ -158,6 +167,8 @@ def _one(f, tmp):
     for m in marks(text, "# dashos-line") + (marks(text, "# anfitrion-line") if HOST else []):
         n, line = m.split(":", 1)
         want[int(n) - 1] = line.strip()
+    if nativo and marks(text, "# windows-out:"):
+        want = marks(text, "# windows-out:")
     ignore = marks(text, "# ignore-out:")
     got = [l.rstrip() for l in out.splitlines() if not any(l.startswith(i) for i in ignore)]
     want = [l for l in want if not any(l.startswith(i) for i in ignore)]
@@ -181,9 +192,10 @@ def main():
     ap.add_argument("--windows", action="store_true",
                     help="con --anfitrion: .exe de Windows (llvm-mingw), con wine o en $DASH_WINE_HOST")
     a = ap.parse_args()
-    global DIRECT, PIE, BE, HOST, SISTEMA
+    global DIRECT, PIE, BE, HOST, SISTEMA, NATIVO
     HOST = a.anfitrion or a.windows
     SISTEMA = "windows" if a.windows else "linux"
+    NATIVO = SISTEMA == "windows" and bool(os.environ.get("DASH_WINDOWS_DESKTOP")) and bool(os.environ.get("DASH_WINDOWS_SSH"))
     DIRECT = a.directo
     PIE = a.pie
     BE = a.be

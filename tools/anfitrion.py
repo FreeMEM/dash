@@ -54,7 +54,7 @@ def sdl3_windows_link(exe):
         raise FileNotFoundError("falta SDL3 para mingw (SDL3-devel-X-mingw de libsdl.org en ~/.local/opt/sdl3-mingw, "
                                 "o DASH_SDL3_MINGW)")
     shutil.copy(sdl / "bin" / "SDL3.dll", Path(exe).parent / "SDL3.dll")
-    return [f"-L{sdl / 'lib'}", "-lSDL3"]
+    return [f"-L{sdl / 'lib'}", "-lSDL3", "-lcomctl32", "-lgdi32"]   # (los controles de GadTools, win32_gt.c)
 
 
 def mingw():
@@ -185,7 +185,14 @@ def link_inputs(files, tmp, sistema="linux", cpu="x64"):
 
 
 # intuition y graphics imitadas sobre SDL3 (E4), y GadTools con su motor "amiga" (E8: amiga_motor.h)
-GUI_SOURCES = ("amiga_gui.c", "amiga_gadtools.c", "amiga_motor_amiga.c")
+GUI_SOURCES = ("amiga_gui.c", "amiga_gadtools.c", "amiga_motor_amiga.c", "amiga_motor_win32.c")
+
+
+def gui_sources(sistema="linux"):
+    """El C de las ventanas: el de GUI_SOURCES y, en Windows, los controles nativos de GadTools (win32_gt.c, aparte
+    por windows.h)"""
+    return [REPO / "runtime" / "anfitrion" / "amiga" / f for f in GUI_SOURCES] + \
+        ([REPO / "runtime" / "anfitrion" / "win32_gt.c"] if sistema == "windows" else [])
 
 
 def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
@@ -215,7 +222,7 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             return False, f"{e}\n"
         extra += link_inc
         sources = [*((p, []) for p in plat_sources(sistema)),
-                   *((REPO / "runtime" / "anfitrion" / "amiga" / f, []) for f in GUI_SOURCES if gui),
+                   *((f, []) for f in (gui_sources(sistema) if gui else [])),
                    *([(REPO / "runtime" / "anfitrion" / "amiga" / "amiga_gl.c", [])] if gl else [])]
         for f, defs in ((c, ["-DDASH_MEMCHECK"] if memcheck else []), *sources):
             o = Path(tmp) / (f.stem + ".o")
@@ -286,7 +293,7 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
                 return False, f"{e}\n"
         plats = []
         amiga = REPO / "runtime" / "anfitrion" / "amiga"
-        for p in plat_sources(sistema) + ([amiga / f for f in GUI_SOURCES] + [amiga / "amiga_gl.c", amiga / "amiga_faltan.c"] if gui else []):
+        for p in plat_sources(sistema) + (gui_sources(sistema) + [amiga / "amiga_gl.c", amiga / "amiga_faltan.c"] if gui else []):
             po = Path(tmp) / (p.stem + ".o")
             r = subprocess.run([compiler, *cflags(sistema, cpu), "-I" + str(REPO / "runtime" / "anfitrion"), "-c",
                                 str(p), "-o", str(po)], capture_output=True, text=True)
@@ -383,12 +390,15 @@ def run_windows_ssh(exe, timeout, cwd, env, args):
     if cwd:
         where = f"{d}\\{Path(cwd).name}"
         subprocess.run(["scp", "-q", "-r", *opts, str(cwd), f"{host}:{d}/"], check=True, timeout=60)
+    raton = env.pop("DASH_RATON", None)       # (órdenes de tools/windows/raton.c: clics y teclas en el escritorio)
+    if raton:
+        subprocess.run(["scp", "-q", *opts, str(raton_exe()), f"{host}:{d}/"], check=True, timeout=60)
     home = "%USERPROFILE%\\" + where
     sets = "".join(f'set "{k}={v.replace(str(cwd), home) if cwd else v}" & ' for k, v in env.items()
                    if k not in ("LC_ALL", "LANG", "LANGUAGE"))
     quoted = " ".join('"' + a.replace('"', '\\"') + '"' if (" " in a or not a) else a for a in args)
     if os.environ.get("DASH_WINDOWS_DESKTOP") and env.get("SDL_VIDEO_DRIVER") == "windows":   # (ventanas de verdad)
-        return _run_windows_desktop(ssh, d, where, name, sets, quoted, timeout)
+        return _run_windows_desktop(ssh, d, where, name, sets, quoted, timeout, raton)
     cmd = (f'cmd /v:on /c "cd /d %USERPROFILE%\\{where} & {sets}%USERPROFILE%\\{d}\\{name} {quoted} & '
            f'set RC=!errorlevel! & cd /d %USERPROFILE% & rmdir /s /q {d} & exit !RC!"')
     r = subprocess.run(["ssh", *opts, host, cmd], capture_output=True, timeout=timeout + 30)
@@ -396,7 +406,17 @@ def run_windows_ssh(exe, timeout, cwd, env, args):
     return r.returncode, fix(r.stdout), fix(r.stderr)
 
 
-def _run_windows_desktop(ssh, d, where, name, sets, quoted, timeout):
+def raton_exe():
+    """tools/windows/raton.c compilado (en ~/.cache/dash-emu), para los tests de ventanas nativas de Windows"""
+    src = REPO / "tools" / "windows" / "raton.c"
+    exe = Path.home() / ".cache" / "dash-emu" / "raton.exe"
+    if not exe.exists() or exe.stat().st_mtime < src.stat().st_mtime:
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run([cc("windows"), "-O2", "-o", str(exe), str(src), "-luser32"], check=True)
+    return exe
+
+
+def _run_windows_desktop(ssh, d, where, name, sets, quoted, timeout, raton=None):
     """Lo de run_windows_ssh, en la sesión de escritorio del usuario, para lo que pide ventanas de verdad
     (SDL_VIDEO_DRIVER=windows) con DASH_WINDOWS_DESKTOP=1 (el equipo entra solo, con AutoAdminLogon): por ssh no hay
     escritorio, y OpenGL sin él no deja leer sus píxeles. Una tarea programada
@@ -405,6 +425,7 @@ def _run_windows_desktop(ssh, d, where, name, sets, quoted, timeout):
     opts, host = ssh[:-1], ssh[-1]
     task = f"dash-{d}"
     bat = (f'@echo off\r\nchcp 65001 >nul\r\ncd /d %USERPROFILE%\\{where}\r\n{sets.replace(" & ", "\r\n")}'
+           + (f'start "" %USERPROFILE%\\{d}\\raton.exe {raton}\r\n' if raton else '') +
            f'%USERPROFILE%\\{d}\\{name} {quoted} > %USERPROFILE%\\{d}\\out.txt 2> %USERPROFILE%\\{d}\\err.txt\r\n'
            f'echo !errorlevel! > %USERPROFILE%\\{d}\\rc.tmp\r\nmove /y %USERPROFILE%\\{d}\\rc.tmp %USERPROFILE%\\{d}\\rc.txt >nul\r\n')
     bat = bat.replace("@echo off\r\n", "@echo off\r\nsetlocal enabledelayedexpansion\r\n", 1)
@@ -429,8 +450,9 @@ def _run_windows_desktop(ssh, d, where, name, sets, quoted, timeout):
             break
     out = subprocess.run(["ssh", *opts, host, f"type {d}\\out.txt"], capture_output=True, timeout=30).stdout
     err = subprocess.run(["ssh", *opts, host, f"type {d}\\err.txt"], capture_output=True, timeout=30).stdout
-    subprocess.run(["ssh", *opts, host, f'cmd /c "schtasks /end /tn {task} & schtasks /delete /f /tn {task} & '
-                    f'rmdir /s /q {d}"'], capture_output=True, timeout=60)
+    # (schtasks /end acaba el .bat, no el programa: si sigue vivo, se mata)
+    subprocess.run(["ssh", *opts, host, f'cmd /c "schtasks /end /tn {task} & taskkill /f /im {name} & taskkill /f /im raton.exe & '
+                    f'schtasks /delete /f /tn {task} & rmdir /s /q {d}"'], capture_output=True, timeout=60)
     if rc is None:
         raise subprocess.TimeoutExpired(name, timeout)
     return rc, fix(out), fix(err)
