@@ -238,7 +238,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   Pendiente: `gl_texture` pide `image_decode`, que aún no está en el escritorio (tareas y `runtime/imgdec`): por eso
   no compilan `test_gl` (4) ni `test_gl_sin` (2); `test_doc_gl` lee el rojo del píxel central (126 en OpenGL, más de
   128 en MiniGL: el centro de píxel cae medio píxel por debajo). El directo.
-- 2026-12-04, E5 (2): `gl_*` también por el directo. Los parámetros Float llegan como bits y el envoltorio de 64
+- 2026-12-04, E5 (2, 6a43611): `gl_*` también por el directo. Los parámetros Float llegan como bits y el envoltorio de 64
   bits los convierte (`dl_fget`, como el del 68000); los `gl_*` van en el runtime gráfico (`portables_gui.txt`) y
   enlazan `amiga_gl.c`. En Windows 11, OpenGL sin escritorio no deja leer sus píxeles: la máquina entra sola y los
   tests de `gl_*` corren en su escritorio (`DASH_WINDOWS_DESKTOP=1`). Linux y Windows 11: por C 198 bien, directo 179
