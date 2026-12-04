@@ -152,7 +152,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
 - 2026-12-04, E2: `dashc-x64`, el directo para x86-64 (`dashc/src/tx64_*.c`, calcado de ARM64: d0 = rax, d1 = rcx,
   variables en rbx y r12-r14, llamadas de System V, Float con SSE). El objeto ELF se enlaza con clang y la libc;
   el runtime directo de escritorio sale de `dashc/runtime/dashos/build.py --anfitrion linux-x64`. `./dash --linux`
-  en x86-64 ya va directo (`--gcc`, por C). Tests de consola: 147 bien, los mismos que por C salvo los huecos del
+  en x86-64 ya va directo (`--gcc`, por C). Tests de consola: 149 bien y ningún fallo (por C, 163; la diferencia son huecos del
   directo, que también tiene ARM64). Velocidad: entre 1,4 y 2 veces más lento que clang -O2.
 - 2026-12-04, E2, arreglos de paso (sirven también a ARM64 y al Amiga): una variable local pisaba el hueco del
   primer parámetro en funciones con muchas variables (`test_inflate_auto` de ARM64 ya pasa); `[1, 0.5]` da una
