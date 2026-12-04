@@ -184,6 +184,10 @@ def link_inputs(files, tmp, sistema="linux", cpu="x64"):
     return True, out
 
 
+# intuition y graphics imitadas sobre SDL3 (E4), y GadTools con su motor "amiga" (E8: amiga_motor.h)
+GUI_SOURCES = ("amiga_gui.c", "amiga_gadtools.c", "amiga_motor_amiga.c")
+
+
 def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
     """Transpila y enlaza; devuelve (ok, mensajes)"""
     with tempfile.TemporaryDirectory() as tmp:
@@ -211,7 +215,7 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             return False, f"{e}\n"
         extra += link_inc
         sources = [*((p, []) for p in plat_sources(sistema)),
-                   *([(REPO / "runtime" / "anfitrion" / "amiga" / "amiga_gui.c", [])] if gui else []),
+                   *((REPO / "runtime" / "anfitrion" / "amiga" / f, []) for f in GUI_SOURCES if gui),
                    *([(REPO / "runtime" / "anfitrion" / "amiga" / "amiga_gl.c", [])] if gl else [])]
         for f, defs in ((c, ["-DDASH_MEMCHECK"] if memcheck else []), *sources):
             o = Path(tmp) / (f.stem + ".o")
@@ -282,7 +286,7 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
                 return False, f"{e}\n"
         plats = []
         amiga = REPO / "runtime" / "anfitrion" / "amiga"
-        for p in plat_sources(sistema) + ([amiga / "amiga_gui.c", amiga / "amiga_gl.c", amiga / "amiga_faltan.c"] if gui else []):
+        for p in plat_sources(sistema) + ([amiga / f for f in GUI_SOURCES] + [amiga / "amiga_gl.c", amiga / "amiga_faltan.c"] if gui else []):
             po = Path(tmp) / (p.stem + ".o")
             r = subprocess.run([compiler, *cflags(sistema, cpu), "-I" + str(REPO / "runtime" / "anfitrion"), "-c",
                                 str(p), "-o", str(po)], capture_output=True, text=True)

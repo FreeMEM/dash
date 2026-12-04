@@ -1,0 +1,70 @@
+# Los gadgets de button_create, checkbox_create... y los menús en un EventLoop, en el escritorio
+# (Dash 3.0, E8): GadTools imitada con el motor "amiga", sin pantalla. DASH_EVENTS pulsa el botón y
+# la casilla, elige una línea de la lista, arrastra el deslizador, escribe en el campo, elige un botón
+# de radio y una opción del ciclo, y una opción del menú con el botón derecho.
+# anfitrion-only: ventanas de SDL3, solo en el escritorio
+# anfitrion-env: DASH_EVENTS=click@300:50,17,click@450:15,35,click@600:170,23,down@750:41,55,move@800:80,55,up@850:80,55,click@950:60,72,text@1000:hola,raw@1150:0x44,click@1300:155,92,click@1450:50,117,rdown@1600:20,5,move@1650:20,15,rup@1700:20,15,close@1900
+# expect-out: botón
+# expect-out: casilla true
+# expect-out: lista 1
+# expect-out: deslizador 3
+# expect-out: deslizador 7
+# expect-out: deslizador 7
+# expect-out: campo hola
+# expect-out: radio 1
+# expect-out: ciclo 1
+# expect-out: menú 1
+# expect-out: fin
+
+Window W
+    title "Gadgets"
+    width 300
+    height 150
+end
+
+Main
+    W.open
+    gt_init()                  # (los menús de menu_* van con GadTools)
+    menu_title("Proyecto")
+    menu_item("Abrir", "O", 1)
+    menu_item("Salir", "Q", 2)
+    menu_attach()
+    b = button_create(0, 10, 10, 80, 14, "OK")
+    c = checkbox_create(0, 10, 30, "Activo")
+    s = slider_create(0, 10, 50, 100, 10, 0, 10, 3)
+    t = textfield_create(0, 10, 66, 120, 14, 20)
+    l = listview_create(0, 150, 10, 120, 60)
+    listview_add(l, "uno")
+    listview_add(l, "dos")
+    listview_add(l, "tres")
+    r = radio_create(0, 150, 80, "A|B|C")
+    y = cycle_create(0, 10, 110, 100, 14, "X|Y|Z")
+
+    EventLoop
+        On Gadget
+            g = gadget_id()
+            if g == b
+                Print "botón"
+            elif g == c
+                Print "casilla #{checkbox_get(c)}"
+            elif g == l
+                Print "lista #{listview_selected(l)}"
+            elif g == s
+                Print "deslizador #{slider_get(s)}"
+            elif g == t
+                Print "campo #{textfield_get(t)}"
+            elif g == r
+                Print "radio #{radio_get(r)}"
+            elif g == y
+                Print "ciclo #{cycle_get(y)}"
+            end
+        end
+        On Menu
+            Print "menú #{menu_id()}"
+        end
+        On Close
+            Stop
+        end
+    end
+    Print "fin"
+end

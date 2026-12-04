@@ -1124,4 +1124,7 @@ struct Custom {
 };
 extern volatile struct Custom custom;
 
+/* gadtools.library y los gadgets y menús de intuition (fase E8) */
+#include "amiga_gadtools.h"
+
 #endif
