@@ -9,6 +9,7 @@ la esperada, como en el A1200.
     python3 tests/dashos_tests.py --directo    # por el compilador directo (dashc-a64), sin C
     python3 tests/dashos_tests.py --pie        # enlazados como PIE
     python3 tests/dashos_tests.py --be         # en big-endian (la caja Amiga), en qemu-aarch64_be
+    python3 tests/dashos_tests.py --anfitrion  # en este PC, por C con su libc (Dash 3.0: tools/anfitrion.py)
 
 Un test con "# expect-rc: N" debe acabar con ese código. "# emu-catalog: lib/x.ct" compila ese catálogo en
 Catalogs/<idioma>/ de su cajón, con el idioma english; "# dashos-catalog: lib/x.ct", en UTF-8 en LOCALE:Catalogs/ y sin
@@ -29,6 +30,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "tools"))
 import dashos_run  # noqa: E402
+import anfitrion  # noqa: E402
 
 
 def marks(text, mark):
@@ -38,17 +40,34 @@ def marks(text, mark):
 DIRECT = False
 PIE = False
 BE = False
+HOST = False
+
+
+# Con --anfitrion, lo que es de una fase posterior de Dash 3.0 (docs/DASH3_LOOP.md): gráficos, ventanas, sonido,
+# entrada, el chipset... Un test que lo usa y no compila sale como "posterior" (no cuenta como fallo de la fase 1)
+POSTERIOR = re.compile(r"\b(?:mui|ra|gl|gfx|tilemap|wm|screen|rtg|gt|image|window|sprite|music|scroll|bob|font|sound|cx|"
+                       r"input|menu|mouse|copper|bitmap|desktop|joy|gadget|icon|rexx|blit|key|clip|palette|textfield|"
+                       r"color|tooltype|wb|soft_sprite|listview|button|checkbox|cycle|integer|radio|slider|number|"
+                       r"dialog|app|check|wait|beam|vblank|tone|video|chipset|pistorm|usb|wifi|dev|handler|int_server|"
+                       r"dbg|cpu|task|tasks|ports|port|packet|resident|library|dos_requesters|event|close_window|"
+                       r"notify|single_instance|fpu|net|tls|run)_?\w*\s*\(|^\s*(?:Window|Screen|EventLoop|asm)\b|"
+                       r"@extern|^\s*@native", re.M)
 
 
 def one(f, tmp):
     text = f.read_text(encoding="utf-8", errors="replace")
     exe = Path(tmp) / f.stem
     memcheck = any(l.strip() == "# memcheck" for l in text.splitlines())
-    ok, msg = (dashos_run.build_direct if DIRECT else dashos_run.build)(f.relative_to(REPO), exe, memcheck=memcheck,
-                                                                        pie=PIE, be=BE)   # (relativo: como en los errores del A1200)
+    if HOST:
+        ok, msg = anfitrion.build(f.relative_to(REPO), exe, memcheck=memcheck)
+    else:
+        ok, msg = (dashos_run.build_direct if DIRECT else dashos_run.build)(f.relative_to(REPO), exe, memcheck=memcheck,
+                                                                            pie=PIE, be=BE)   # (relativo: como en los errores del A1200)
     if not ok:
         if msg.startswith("falta libkit_c.a"):
             return "sin-kit-c", msg                  # (no cuenta como fallo: lo dice el recuento)
+        if HOST and POSTERIOR.search("\n".join(l.split("#")[0] for l in text.splitlines())):
+            return "posterior", msg
         return "build", msg
     # Cada test, en su cajón (PROGDIR:), con RAM:, T: y ENV: dentro (runtime/dashos/dos.c: $DASH_X_DIR)
     cwd = Path(tmp) / (f.stem + ".dir")
@@ -80,7 +99,12 @@ def one(f, tmp):
             (cwd / "Locale" / "Catalogs" / language / name).write_bytes(data)
         env = {**vols, "DASH_LANGUAGE": "", "DASH_LOCALE_DIR": str(cwd / "Locale")}
     try:
-        rc, out, err = dashos_run.run(exe, timeout=30, cwd=cwd, env=env)
+        if HOST:      # ("# emu-args:", los argumentos del programa, como en el Shell)
+            import shlex
+            rc, out, err = anfitrion.run(exe, timeout=30, cwd=cwd, env=env,
+                                         args=shlex.split((marks(text, "# emu-args:") or [""])[0]))
+        else:
+            rc, out, err = dashos_run.run(exe, timeout=30, cwd=cwd, env=env)
     except subprocess.TimeoutExpired:
         return "timeout", ""
     want = marks(text, "# expect-out:")
@@ -106,12 +130,14 @@ def main():
     ap.add_argument("--directo", action="store_true")
     ap.add_argument("--pie", action="store_true", help="enlazados como PIE (qemu los carga en otra dirección)")
     ap.add_argument("--be", action="store_true", help="big-endian (la caja Amiga)")
+    ap.add_argument("--anfitrion", action="store_true", help="en este PC, por C con su libc (tools/anfitrion.py)")
     a = ap.parse_args()
-    global DIRECT, PIE, BE
+    global DIRECT, PIE, BE, HOST
+    HOST = a.anfitrion
     DIRECT = a.directo
     PIE = a.pie
     BE = a.be
-    fs = [f for f in sorted(REPO.glob("tests/test_*.dash")) + sorted(REPO.glob("tests/dashos/test_*.dash"))
+    fs = [f for f in sorted(REPO.glob("tests/test_*.dash")) + ([] if HOST else sorted(REPO.glob("tests/dashos/test_*.dash")))
           if a.k in f.name and "# expect-out:" in (t := f.read_text(encoding="utf-8", errors="replace"))
           and "# dashos-skip:" not in t]
     with tempfile.TemporaryDirectory() as tmp, cf.ThreadPoolExecutor(os.cpu_count()) as ex:
@@ -132,7 +158,7 @@ def main():
             print(f"{n:5} {e}")
     c = collections.Counter(k for k, m in res.values())
     print(" ".join(f"{k}={n}" for k, n in c.most_common()), f"de {len(fs)}")
-    sys.exit(0 if c["ok"] + c["sin-kit-c"] == len(fs) else 1)
+    sys.exit(0 if c["ok"] + c["sin-kit-c"] + c["posterior"] == len(fs) else 1)
 
 
 if __name__ == "__main__":

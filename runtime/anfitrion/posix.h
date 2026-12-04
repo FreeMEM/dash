@@ -1,0 +1,101 @@
+/* Dash en un sistema de escritorio con POSIX (Linux y macOS; Dash 3.0, docs/DASH3_LOOP.md): las funciones de
+   plataforma de runtime/dashos/plat.c sobre la libc del sistema. Lo incluye plat.c con -DDASH_PLAT_POSIX; con eso
+   plat.c deja a la libc el arranque, exit, malloc y lo de string.h, y pone encima lo de siempre: la memoria con los
+   nombres de exec, la salida (Printf) y los ficheros (dos.c, con su parte de POSIX).
+
+   Un búfer de Dash (buffer_alloc, file_open...) se guarda en un Int de 32 bits: va por debajo de 2 GB, como en
+   DashOS. Linux y macOS de Intel dejan poner memoria ahí; macOS en ARM64 no (su __PAGEZERO ocupa los 4 GB de
+   abajo): pendiente para la fase E7. */
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include <sys/mman.h>
+
+long dash_plat_write(const void *buf, long len)
+{
+    const char *p = buf;
+    long n = len;
+    while (n > 0) {
+        ssize_t w = write(1, p, (size_t)n);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) return -1;
+        p += w;
+        n -= w;
+    }
+    return len;
+}
+
+void dash_plat_exit(int code) { exit(code); }
+
+void dash_plat_sleep(unsigned long us)
+{
+    struct timespec ts = { (time_t)(us / 1000000), (long)(us % 1000000) * 1000 }, rest;
+    while (nanosleep(&ts, &rest) < 0 && errno == EINTR) ts = rest;
+}
+
+/* páginas nuevas a cero; se piden cerca de 4 GB (DASH_HEAP_BASE) para que un puntero cortado a 32 bits no valga */
+static unsigned long posix_heap_next;
+void *dash_plat_pages(unsigned long bytes)
+{
+    void *p = mmap((void *)(posix_heap_next ? posix_heap_next : 0x100000000UL), bytes, PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (p == MAP_FAILED) return NULL;
+    posix_heap_next = (unsigned long)p + bytes;
+    return p;
+}
+
+/* memoria en una dirección fija (los búferes por debajo de 2 GB, la caja por debajo de 4 GB); 0 si está ocupada */
+static int dash_posix_map(unsigned long at, unsigned long bytes)
+{
+#ifdef MAP_FIXED_NOREPLACE
+    int fl = MAP_PRIVATE | MAP_ANON | MAP_FIXED_NOREPLACE;
+#else
+    int fl = MAP_PRIVATE | MAP_ANON;
+#endif
+    void *p = mmap((void *)at, bytes, PROT_READ | PROT_WRITE, fl, -1, 0);
+    if (p == MAP_FAILED) return 0;
+    if ((unsigned long)p != at) { munmap(p, bytes); return 0; }
+    return 1;
+}
+
+/* las llamadas propias de DashOS (canales, llaves, procesos...): no hay en un escritorio */
+long dash_os_call(long n, long a, long b, long c, long d, long e, long out[2])
+{
+    (void)n; (void)a; (void)b; (void)c; (void)d; (void)e;
+    if (out) out[0] = out[1] = 0;
+    return -6;                                    /* E_TIPO */
+}
+
+long dash_plat_windows_key(void) { return 1; }
+
+long dash_plat_program_path(char *out, long cap)
+{
+#ifdef __linux__
+    ssize_t n = readlink("/proc/self/exe", out, (size_t)cap - 1);
+    if (n <= 0) return 0;
+    out[n] = 0;
+    return (long)n;
+#else
+    (void)out; (void)cap;
+    return 0;                                     /* (macOS: _NSGetExecutablePath, en E7) */
+#endif
+}
+
+unsigned long dash_plat_now_us(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (unsigned long)ts.tv_sec * 1000000UL + (unsigned long)ts.tv_nsec / 1000UL;
+}
+
+/* Al salir (por exit o al volver de main): lo que el programa pidió con atexit y la salida que quede en el búfer */
+void _dash_atexit_run(void);
+LONG Flush(BPTR fh);
+static void dash_posix_fin(void)
+{
+    _dash_atexit_run();
+    Flush(1);
+}
+__attribute__((constructor)) static void dash_posix_inicio(void) { atexit(dash_posix_fin); }

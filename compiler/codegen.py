@@ -30738,6 +30738,9 @@ class CodeGenerator(ASTVisitor):
         # ./dash --dashos (DASH_TARGET=dashos, docs/AARCH64_LOOP.md): C for DashOS (AArch64 big-endian), on
         # runtime/dashos instead of AmigaOS
         self.target = os.environ.get("DASH_TARGET") or "amiga"
+        # Dash 3.0 (docs/DASH3_LOOP.md): with DASH_TARGET=dashos, DASH_HOST says the C is for a desktop (linux, windows,
+        # macos), over its libc (runtime/anfitrion), not for DashOS
+        self.host = os.environ.get("DASH_HOST", "") if self.target == "dashos" else ""
         self.auto_break = False      # Ctrl-C in loops (BREAK_RUNTIME): decided in generate()
         self.cur_where = 0       # file << 16 | line of the statement being generated (for _DASH_NN)
         self.src_files: List[str] = []   # the files of cur_where (_dash_srcfiles)
@@ -31602,6 +31605,12 @@ static LONG _dash_event_window_handle(void) {{
         # Catalogs (tr, @catalog): the file through the platform (runtime/dashos/plat.c) and the user's languages
         if CTemplates.CATALOG_RUNTIME in program:
             program = program.replace(CTemplates.CATALOG_RUNTIME, self._dashos_catalog(), 1)
+        # The system runtime on a desktop (Dash 3.0): time_unix, run_command, env_get... over its libc
+        if self.host and CTemplates.SYSINFO_RUNTIME in program:
+            program = program.replace(CTemplates.SYSINFO_RUNTIME, self.HOST_SYSINFO_RUNTIME, 1)
+        # The program's arguments on a desktop (Dash 3.0): argc and argv of main, no Workbench
+        if self.host and CTemplates.ARGS_RUNTIME in program:
+            program = program.replace(CTemplates.ARGS_RUNTIME, self.HOST_ARGS_RUNTIME, 1)
         # The clock (time_ms, A7): the system counter of the CPU instead of timer.device
         if CTemplates.TIME_RUNTIME in program:
             program = program.replace(CTemplates.TIME_RUNTIME, self.DASHOS_TIME_RUNTIME, 1)
@@ -31738,14 +31747,185 @@ static LONG _dash_dashos_languages(char langs[10][32]) {
 
     # time_ms on DashOS (docs/AARCH64_LOOP.md, A7): milliseconds since the program started, from the generic timer
     # of the CPU (CNTVCT_EL0, readable from EL0 in DashOS and in Linux under qemu-aarch64)
+    # arg and arg_count on a desktop (Dash 3.0): main's argc and argv
+    HOST_ARGS_RUNTIME = """\
+/* Dash Args Runtime (desktop) */
+static int _dash_argc = 0;
+static char **_dash_argv = NULL;
+
+static LONG _dash_arg_count(void) { return _dash_argc > 1 ? _dash_argc - 1 : 0; }
+
+/* Argument i (from 0, the program name not counted); "" if there is no such one */
+static STRPTR _dash_arg(LONG i) {
+    if (i < 0 || i + 1 >= _dash_argc) return (STRPTR)"";
+    return _dash_str_dup((STRPTR)_dash_argv[i + 1], TRUE);
+}
+
+"""
+
+    # SYSINFO_RUNTIME on a desktop (Dash 3.0): the same functions over the system's libc. What only an Amiga has
+    # (cpu_model, chipset_model, library_version...) answers "not here": 0, "" or -1
+    HOST_SYSINFO_RUNTIME = """\
+/* Dash system runtime (desktop) */
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include <unistd.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+static LONG _dash_time_unix(void) { return (LONG)time(NULL); }
+static LONG _dash_clock_days(void) { return (LONG)((time(NULL) - 252460800L) / 86400L); }   /* days since 1978 */
+static STRPTR _dash_build_date(void) {
+    static const char months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    static char d[11];
+    const char *s = __DATE__;          /* "Oct 28 2026" */
+    int i, m = 1;
+    for (i = 0; i < 12; i++)
+        if (!strncmp(months + 3 * i, s, 3)) m = i + 1;
+    snprintf(d, sizeof d, "%.4s-%02d-%c%c", s + 7, m, s[4] == ' ' ? '0' : s[4], s[5]);
+    return (STRPTR)d;
+}
+static void _dash_console_flush(void) { Flush(Output()); }
+/* A command line of the system's shell, waiting for it: its return code, -1 if it could not start */
+static LONG _dash_run_command(STRPTR command) {
+    int rc;
+    if (!command || !*command) return -1;
+    _dash_console_flush();
+    rc = system((const char *)command);
+    if (rc == -1) return -1;
+    return WIFEXITED(rc) ? WEXITSTATUS(rc) : -1;
+}
+static void _dash_program_exit(LONG rc) { _dash_exit((int)rc); }
+/* Opens a file or folder with the program the desktop has for it */
+static BOOL _dash_wb_open(STRPTR path) {
+    char cmd[1100];
+    if (!path || !*path || strlen((char *)path) > 1000 || strchr((char *)path, '\\'')) return FALSE;
+#ifdef __APPLE__
+    snprintf(cmd, sizeof cmd, "open '%s' >/dev/null 2>&1", (char *)path);
+#else
+    snprintf(cmd, sizeof cmd, "xdg-open '%s' >/dev/null 2>&1 &", (char *)path);
+#endif
+    return system(cmd) == 0;
+}
+static STRPTR _dash_program_path(void) {
+    char p[4096];
+    long n = dash_plat_program_path(p, sizeof p);
+    return _dash_str_dup((STRPTR)(n > 0 ? p : ""), TRUE);
+}
+/* The user's language as the Amiga names it ("español", "english"...), from $LANG; "" if it does not say */
+static STRPTR _dash_locale_language(void) {
+    static const char *names[][2] = { {"es", "español"}, {"en", "english"}, {"de", "deutsch"}, {"fr", "français"},
+        {"it", "italiano"}, {"pt", "português"}, {"nl", "nederlands"}, {"sv", "svenska"}, {"da", "dansk"},
+        {"no", "norsk"}, {"nb", "norsk"}, {"fi", "suomi"}, {"pl", "polski"}, {"cs", "czech"}, {"el", "greek"},
+        {"ru", "russian"}, {"ca", "català"}, {"eu", "euskara"}, {"gl", "galego"}, {NULL, NULL} };
+    const char *l = getenv("LC_ALL");
+    int i;
+    if (!l || !*l) l = getenv("LC_MESSAGES");
+    if (!l || !*l) l = getenv("LANG");
+    if (l && *l)
+        for (i = 0; names[i][0]; i++)
+            if (!strncmp(l, names[i][0], 2) && (l[2] == '_' || l[2] == '.' || !l[2]))
+                return _dash_str_dup((STRPTR)names[i][1], TRUE);
+    return _dash_str_dup((STRPTR)"", TRUE);
+}
+static LONG _dash_cpu_model(void) { return 0; }
+static LONG _dash_fpu_model(void) { return 0; }
+static STRPTR _dash_chipset_model(void) { return _dash_str_dup((STRPTR)"", TRUE); }
+static LONG _dash_library_version(STRPTR name) { (void)name; return -1; }
+static LONG _dash_library_revision(STRPTR name) { (void)name; return -1; }
+static LONG _dash_resident_version(STRPTR name) { (void)name; return -1; }
+/* The program's priority, as on the Amiga (-128..127, higher goes first) over nice (-20..19); gives the old one */
+static LONG _dash_task_priority(LONG n) {
+    int old = getpriority(PRIO_PROCESS, 0);
+    LONG nice = -n / 6;
+    if (nice < -20) nice = -20;
+    if (nice > 19) nice = 19;
+    setpriority(PRIO_PROCESS, 0, (int)nice);
+    return (LONG)(-old * 6);
+}
+/* env_get(name): a variable of the program's environment, else of ENV: (up to its first line end); "" without it */
+static STRPTR _dash_env_read(STRPTR name, BOOL whole) {
+    char path[600];
+    const char *e;
+    BPTR f;
+    LONG n = 0, size;
+    STRPTR buf, r;
+    if (!name || !*name) return _dash_str_dup((STRPTR)"", TRUE);
+    if ((e = getenv((const char *)name))) {
+        if (whole) return _dash_str_dup((STRPTR)e, TRUE);
+        n = 0;
+        while (e[n] && e[n] != '\\n') n++;
+        r = _dash_str_alloc(n, TRUE);
+        if (!r) return _dash_str_dup((STRPTR)"", TRUE);
+        memcpy(r, e, n);
+        r[n] = 0;
+        return r;
+    }
+    if (strlen((char *)name) > 500) return _dash_str_dup((STRPTR)"", TRUE);
+    snprintf(path, sizeof path, "ENV:%s", (char *)name);
+    if (!(f = Open((CONST_STRPTR)path, MODE_OLDFILE))) return _dash_str_dup((STRPTR)"", TRUE);
+    Seek(f, 0, OFFSET_END);
+    size = Seek(f, 0, OFFSET_BEGINNING);
+    if (size < 0 || size > 4194304 || !(buf = (STRPTR)AllocVec(size + 1, MEMF_ANY))) {
+        Close(f);
+        return _dash_str_dup((STRPTR)"", TRUE);
+    }
+    n = Read(f, buf, size);
+    Close(f);
+    if (n < 0) n = 0;
+    if (whole) { if (n > 0 && buf[n - 1] == '\\n') n--; }
+    else { LONG i; for (i = 0; i < n && buf[i] != '\\n'; i++) ; n = i; }
+    buf[n] = 0;
+    r = _dash_str_dup(buf, TRUE);
+    FreeVec(buf);
+    return r;
+}
+static STRPTR _dash_env_get(STRPTR name) { return _dash_env_read(name, FALSE); }
+/* The whole variable, all its lines, without the line end of the last one */
+static STRPTR _dash_env_get_text(STRPTR name) { return _dash_env_read(name, TRUE); }
+/* The file of a variable (its drawers made if missing: "Prog/var") */
+static BOOL _dash_env_file(const char *vol, STRPTR name, STRPTR value, LONG len) {
+    char path[600];
+    BPTR f;
+    BOOL ok;
+    LONG i;
+    if (strlen((char *)name) > 500) return FALSE;
+    snprintf(path, sizeof path, "%s%s", vol, (char *)name);
+    for (i = (LONG)strlen(vol); path[i]; i++)
+        if (path[i] == '/') {
+            BPTR l;
+            path[i] = 0;
+            if ((l = CreateDir((CONST_STRPTR)path))) UnLock(l);
+            path[i] = '/';
+        }
+    if (!(f = Open((CONST_STRPTR)path, MODE_NEWFILE))) return FALSE;
+    ok = Write(f, value, len) == len;
+    Close(f);
+    return ok;
+}
+/* env_set(name, value, save): in ENV:, and with save also in ENVARC: (so it stays); the program's environment too */
+static BOOL _dash_env_set(STRPTR name, STRPTR value, BOOL save) {
+    LONG len;
+    if (!name || !*name) return FALSE;
+    if (!value) value = (STRPTR)"";
+    len = strlen((char *)value);
+    if (getenv((const char *)name)) setenv((const char *)name, (const char *)value, 1);
+    return _dash_env_file("ENV:", name, value, len) && (!save || _dash_env_file("ENVARC:", name, value, len));
+}
+"""
+
     DASHOS_TIME_RUNTIME = """\
 /* Dash Time Runtime (DashOS: the system counter) */
 static unsigned long _dash_time_c0 = 0;
 
 static unsigned long _dash_time_count(void) {
+#ifdef DASH_PLAT_POSIX
+    return dash_plat_now_us();
+#else
     unsigned long c;
     __asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(c));
     return c;
+#endif
 }
 
 static void _dash_time_init(void) {
@@ -31756,7 +31936,11 @@ static void _dash_time_init(void) {
 static LONG _dash_time_ms(void) {
     unsigned long f;
     _dash_time_init();
+#ifdef DASH_PLAT_POSIX
+    f = 1000000;
+#else
     __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
+#endif
     return f ? (LONG)((_dash_time_count() - _dash_time_c0) * 1000UL / f) : 0;
 }
 

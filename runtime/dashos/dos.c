@@ -60,7 +60,200 @@ static const char *dos_ultimo(const char *path)
     return u;
 }
 
-#ifdef DASH_PLAT_LINUX
+#if defined(DASH_PLAT_POSIX)
+/* ======== un escritorio (Linux, macOS): la libc del sistema ========
+   Un nombre con volumen del Amiga usa $DASH_X_DIR (como en Linux con qemu); sin ella, LOCALE: es Locale y SYS: y
+   PROGDIR: el cajón actual. Un camino de Unix ("/home/x/y") vale tal cual. */
+#include <dirent.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <sys/stat.h>
+#ifdef __linux__
+#include <sys/xattr.h>
+#endif
+
+const char *dash_plat_getenv(const char *name) { return getenv(name); }
+
+/* Un cajón (y los de encima) si no está */
+static void p_crear(char *path)
+{
+    char *p;
+    for (p = path + 1; *p; p++)
+        if (*p == '/') { *p = 0; mkdir(path, 0700); *p = '/'; }
+    mkdir(path, 0700);
+}
+
+/* Dónde está un volumen del Amiga en el escritorio, sin $DASH_X_DIR: RAM:, T: y ENV:, carpetas del usuario en
+   $TMPDIR (se pierden al apagar, como en el Amiga); ENVARC:, ~/.config/dash/ENVARC; PROGDIR:, la carpeta del
+   ejecutable; LOCALE:, PROGDIR:Locale; SYS:, la raíz. Se crean al usarlas. NULL si no es de esos. */
+static const char *p_volumen(const char *vol)
+{
+    static char sitios[6][DOS_CAMINO];
+    static const char *nombres[6] = { "RAM", "T", "ENV", "ENVARC", "PROGDIR", "LOCALE" };
+    int i;
+    if (!strcmp(vol, "SYS")) return "/";
+    for (i = 0; i < 6 && strcmp(vol, nombres[i]); i++) ;
+    if (i == 6) return NULL;
+    if (!sitios[i][0]) {
+        const char *t = getenv("TMPDIR"), *h = getenv("HOME");
+        char exe[DOS_CAMINO];
+        long n;
+        if (!t || !*t) t = "/tmp";
+        if (i < 3) snprintf(sitios[i], DOS_CAMINO, "%s/dash-%ld/%s", t, (long)getuid(), nombres[i]);
+        else if (i == 3) snprintf(sitios[i], DOS_CAMINO, "%s/.config/dash/ENVARC", h && *h ? h : t);
+        else {
+            n = dash_plat_program_path(exe, sizeof exe);
+            while (n > 0 && exe[n - 1] != '/') n--;
+            exe[n > 1 ? n - 1 : n] = 0;
+            snprintf(sitios[i], DOS_CAMINO, "%s%s", n ? exe : ".", i == 5 ? "/Locale" : "");
+        }
+        if (i < 4) p_crear(sitios[i]);
+    }
+    return sitios[i];
+}
+
+static int dos_volumen(const char *vol, const char *resto, DSitio *s)
+{
+    char var[48];
+    const char *base;
+    if (strlen(vol) > 30) return 0;
+    strcpy(var, "DASH_");
+    strcat(var, vol);
+    strcat(var, "_DIR");
+    if (!(base = getenv(var)) && !(base = p_volumen(vol))) return 0;
+    s->root = 0;
+    return dos_juntar(base, resto, s->path);
+}
+
+static const char *p_camino(const DSitio *s) { return s->path[0] ? s->path : "."; }
+
+static void p_info(const struct stat *st, DInfo *d)
+{
+    d->size = (long)st->st_size;
+    d->date = (long)st->st_mtime;
+    d->type = S_ISDIR(st->st_mode) ? 2 : S_ISLNK(st->st_mode) ? 3 : 1;
+    d->prot = dos_prot((long)st->st_mode, 0);
+    d->comment[0] = 0;
+}
+
+/* El comentario, en Linux, en el atributo extendido user.amiga.comment (si el sistema de archivos los tiene) */
+static void p_comentario(const char *path, DInfo *d)
+{
+#ifdef __linux__
+    ssize_t n = getxattr(path, "user.amiga.comment", d->comment, sizeof d->comment - 1);
+    d->comment[n > 0 ? n : 0] = 0;
+#else
+    (void)path;
+    d->comment[0] = 0;
+#endif
+}
+
+static long ds_stat(const DSitio *s, DInfo *d)
+{
+    struct stat st;
+    if (stat(p_camino(s), &st) < 0) return -2;
+    p_info(&st, d);
+    p_comentario(p_camino(s), d);
+    return 0;
+}
+/* modo: 0 leer, 1 nuevo (vacío), 2 leer y escribir (lo crea si no está) */
+static long ds_open(const DSitio *s, int modo, long *h)
+{
+    struct stat st;
+    int fl = modo == 0 ? O_RDONLY : modo == 1 ? O_RDWR | O_CREAT | O_TRUNC : O_RDWR | O_CREAT;
+    int fd = open(p_camino(s), fl | O_CLOEXEC, 0666);
+    if (fd < 0) return -errno;
+    if (fstat(fd, &st) < 0 || S_ISDIR(st.st_mode)) {   /* un cajón no se abre */
+        close(fd);
+        return -4;
+    }
+    *h = fd;
+    return 0;
+}
+static long ds_pread(long h, long off, void *buf, long n) { return (long)pread((int)h, buf, (size_t)n, (off_t)off); }
+static long ds_pwrite(long h, long off, const void *buf, long n) { return (long)pwrite((int)h, buf, (size_t)n, (off_t)off); }
+static long ds_size(long h)
+{
+    struct stat st;
+    return fstat((int)h, &st) < 0 ? -1 : (long)st.st_size;
+}
+static void ds_close(long h) { close((int)h); }
+static long ds_mkdir(const DSitio *s) { return mkdir(p_camino(s), 0777) < 0 ? -errno : 0; }
+static long ds_delete(const DSitio *s)
+{
+    if (unlink(p_camino(s)) == 0) return 0;
+    if (errno == EISDIR || errno == EPERM) return rmdir(p_camino(s)) < 0 ? -errno : 0;
+    return -errno;
+}
+static long ds_rename(const DSitio *a, const DSitio *b)
+{
+    struct stat st;
+    if (lstat(p_camino(b), &st) == 0) return -17;             /* (como en el Amiga: no sobrescribe) */
+    return rename(p_camino(a), p_camino(b)) < 0 ? -errno : 0;
+}
+static long ds_protect(const DSitio *s, long prot)
+{
+    struct stat st;
+    if (stat(p_camino(s), &st) < 0) return -2;
+    return chmod(p_camino(s), (mode_t)dos_modo(prot, (long)st.st_mode)) < 0 ? -errno : 0;
+}
+static long ds_comment(const DSitio *s, const char *t)
+{
+#ifdef __linux__
+    if (*t) return setxattr(p_camino(s), "user.amiga.comment", t, strlen(t), 0) < 0 ? -errno : 0;
+    if (removexattr(p_camino(s), "user.amiga.comment") < 0 && errno != ENODATA) return -errno;
+    return 0;
+#else
+    (void)s; (void)t;
+    return 0;
+#endif
+}
+static long ds_setdate(const DSitio *s, long t)
+{
+    struct timespec ts[2] = { { 0, UTIME_OMIT }, { (time_t)t, 0 } };   /* el acceso igual, la modificación t */
+    return utimensat(AT_FDCWD, p_camino(s), ts, 0) < 0 ? -errno : 0;
+}
+
+/* Lo que tiene un cajón, entrada a entrada */
+typedef struct { DIR *h; char camino[DOS_CAMINO]; } DList;
+static long ds_list_open(const DSitio *s, DList *l)
+{
+    strcpy(l->camino, p_camino(s));
+    l->h = opendir(l->camino);
+    return l->h ? 0 : -errno;
+}
+static int ds_list_next(DList *l, char *name, DInfo *d)
+{
+    struct dirent *e;
+    while (l->h && (e = readdir(l->h))) {
+        char p[DOS_CAMINO];
+        struct stat st;
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || strlen(e->d_name) > 107) continue;
+        if (strlen(l->camino) + strlen(e->d_name) + 2 >= DOS_CAMINO) continue;
+        strcpy(p, l->camino);
+        strcat(p, "/");
+        strcat(p, e->d_name);
+        if (lstat(p, &st) < 0) continue;
+        strcpy(name, e->d_name);
+        p_info(&st, d);
+        p_comentario(p, d);
+        return 1;
+    }
+    return 0;
+}
+static void ds_list_close(DList *l) { if (l->h) closedir(l->h); l->h = NULL; }
+
+static int ds_nombre(const DSitio *s, char *out, long cap)
+{
+    if (!s->path[0] || !strcmp(s->path, ".")) return getcwd(out, (size_t)cap) != NULL;
+    if ((long)strlen(s->path) >= cap) return 0;
+    strcpy(out, s->path);
+    return 1;
+}
+
+long dash_plat_choose(int save) { (void)save; return -1; }   /* (aún sin selector en el escritorio) */
+
+#elif defined(DASH_PLAT_LINUX)
 /* ======== Linux ======== */
 #define L_AT_FDCWD (-100)
 
@@ -605,6 +798,14 @@ static int dos_sitio(const char *name, DSitio *s)
         vol[i] = 0;
         return dos_volumen(vol, c + 1, s);
     }
+#ifdef DASH_PLAT_POSIX
+    if (*name == '/') {                           /* un camino de Unix entero */
+        if (strlen(name) >= DOS_CAMINO) return 0;
+        s->root = 0;
+        strcpy(s->path, name);
+        return 1;
+    }
+#endif
     if (dos_actual) { s->root = dos_actual->s.root; return dos_juntar(dos_actual->s.path, name, s->path); }
 #ifdef DASH_PLAT_LINUX
     s->root = L_AT_FDCWD;
@@ -825,7 +1026,7 @@ LONG Examine(BPTR lock, struct FileInfoBlock *fib)
     DLock *l = (DLock *)lock;
     DInfo d;
     if (!l || !fib || ds_stat(&l->s, &d) != 0) return 0;
-#ifndef DASH_PLAT_LINUX
+#if !defined(DASH_PLAT_LINUX) && !defined(DASH_PLAT_POSIX)
     a_comentario(&l->s, &d);
 #endif
     if (l->listando) { ds_list_close(&l->l); l->listando = 0; }
