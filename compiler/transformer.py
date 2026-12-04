@@ -52,6 +52,10 @@ class _NativeBorrow:
     """Marker of @native(borrow)."""
 
 
+class _ExternByval:
+    """Marker of @extern("lib", byval)."""
+
+
 class DashASTBuilder(Transformer):
     """
     Transforms Lark parse tree into Dash AST nodes.
@@ -400,8 +404,13 @@ class DashASTBuilder(Transformer):
 
     # === FFI - External Functions ===
 
+    def extern_byval(self, items):
+        return _ExternByval()
+
     def extern_func(self, items) -> str:
         """Build an extern function declaration node."""
+        byval = any(isinstance(i, _ExternByval) for i in items)
+        items = [i for i in items if not isinstance(i, _ExternByval)]
         library = items[0].value[1:-1] if isinstance(items[0], Token) else str(items[0])
         name = items[1].value if isinstance(items[1], Token) else str(items[1])
         params = []
@@ -418,7 +427,8 @@ class DashASTBuilder(Transformer):
             name=name,
             params=params,
             return_type=return_type,
-            location=self._get_location(items[0])
+            location=self._get_location(items[0]),
+            byval=byval
         )
         self._extern_funcs.append(extern)
         return ""

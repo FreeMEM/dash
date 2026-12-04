@@ -32826,7 +32826,12 @@ static LONG _dash_mui_wait_event(void) { return dash_ui_wait_event ? dash_ui_wai
             else:
                 params.append(f"_DashP {p}")
         params_str = ", ".join(params) if params else "void"
+        if self.uses_double:
+            self.uses_strings = True   # (DOUBLE_RUNTIME makes texts: str_from_double; a builtin call says it too)
 
+        if extern.byval and self._byval_structs(extern):
+            self._generate_extern_byval(extern, ret_type, params)
+            return
         proto = f"extern {ret_type} {extern.name}({params_str});"
         if self.host:
             # a desktop: the system's headers may declare it with other types (atoi, getenv...): its own name in
@@ -32842,6 +32847,61 @@ static LONG _dash_mui_wait_event(void) { return dash_ui_wait_event ? dash_ui_wai
             # a desktop (Dash 3.0, E3): the system library, for the linker (lld: .deplibs, as -l<lib>)
             self.extern_protos.append(f'#pragma comment(lib, "{lib}")')
         self.extern_protos.append(proto)
+
+    def _byval_structs(self, extern: ExternFunc) -> dict:
+        """@extern("lib", byval): the structs among its parameter and return types, by name"""
+        structs = {s.name: s for s in self.analysis.program.structs}
+        types = [p.param_type for p in extern.params if isinstance(p, FunctionParam)] + [extern.return_type]
+        return {t: structs[t] for t in types if t in structs}
+
+    def _generate_extern_byval(self, extern: ExternFunc, ret_type: str, params: list):
+        """@extern("lib", byval) (Dash 3.0, E3): its structs go and come back by value, as C's structs of int (the
+        analyzer allows 1 to 4 Int fields). The C function gets its own name bound to the symbol; the Dash name is a
+        wrapper that copies the fields of each struct in and makes a new (temporary) struct of what comes back."""
+        structs = self._byval_structs(extern)
+        if not any(x.startswith("#define _DASH_EXT_STR2") for x in self.extern_protos):
+            self.extern_protos.append("#define _DASH_EXT_STR2(x) #x\n#define _DASH_EXT_STR(x) _DASH_EXT_STR2(x)\n"
+                                      "#define _DASH_EXT_NAME(n) __asm__(_DASH_EXT_STR(__USER_LABEL_PREFIX__) n)")
+        for name, st in structs.items():
+            typedef = (f"typedef struct {{ " + " ".join(f"LONG {f.name};" for f in st.fields) +
+                       f" }} _dash_bv_{name};")
+            if typedef not in self.extern_protos:
+                self.extern_protos.append(typedef)
+        c_params, wrap_params, copies, args = [], [], [], []
+        for i, p in enumerate(extern.params):
+            pname = p.name if isinstance(p, FunctionParam) else str(p)
+            ptype = p.param_type if isinstance(p, FunctionParam) else None
+            if ptype in structs:
+                c_params.append(f"_dash_bv_{ptype} {pname}")
+                copies.append(f"    _dash_bv_{ptype} _a{i};\n"
+                              f"    if (!{pname}) _dash_fail(\"struct nil por valor a @extern\", NULL);\n" +
+                              "".join(f"    _a{i}.{f.name} = {pname}->{f.name};\n" for f in structs[ptype].fields))
+                args.append(f"_a{i}")
+            else:
+                c_params.append(params[i])
+                args.append(pname)
+            wrap_params.append(params[i])
+        ret = extern.return_type
+        c_ret = f"_dash_bv_{ret}" if ret in structs else ret_type
+        name = extern.name
+        self.extern_protos.append(
+            f'extern {c_ret} _dash_ext_{name}({", ".join(c_params) or "void"}) _DASH_EXT_NAME("{name}");\n'
+            f'static {ret_type} _dash_bv_{name}({", ".join(wrap_params) or "void"}) __attribute__((unused));\n'
+            f"#define {name} _dash_bv_{name}")
+        call = f"_dash_ext_{name}({', '.join(args)})"
+        if ret in structs:
+            fields = ", ".join(f"_r.{f.name}" for f in structs[ret].fields)
+            tail = f"    {{ _dash_bv_{ret} _r = {call};\n    return _dash_struct_create_{ret}({fields}); }}\n"
+        elif ret_type == "void":
+            tail = f"    {call};\n"
+        else:
+            tail = f"    return {call};\n"
+        self.native_funcs.append(f"\nstatic {ret_type} _dash_bv_{name}({', '.join(wrap_params) or 'void'}) {{\n"
+                                 + "".join(copies) + tail + "}\n")
+        lib = extern.library or ""
+        if self.host and lib and not lib.endswith(".library") and \
+                f'#pragma comment(lib, "{lib}")' not in self.extern_protos:
+            self.extern_protos.append(f'#pragma comment(lib, "{lib}")')
 
     def _generate_native_func(self, native: NativeFunc):
         """Generate native function with inline C code."""

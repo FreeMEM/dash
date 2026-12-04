@@ -360,7 +360,7 @@
           "name": "storage.type.dash"
         },
         {
-          "match": "\\b(?:borrow|const|weak|var)\\b",
+          "match": "\\b(?:borrow|byval|const|weak|var)\\b",
           "name": "storage.modifier.dash"
         }
       ]

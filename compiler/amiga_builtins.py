@@ -6996,13 +6996,28 @@ ALL_BUILTINS = {
 }
 
 
+# the @extern functions of the program being compiled that have a builtin's name (abs, adler32...): a call goes to
+# the C function, not to the builtin, as in the direct compiler (Dash 3.0, E3); set by the analyzer
+_shadowed: set = set()
+
+
+def shadow_builtins(names) -> None:
+    """The names of the program's @extern functions: they hide the builtins of the same name"""
+    _shadowed.clear()
+    _shadowed.update(n for n in names if n in ALL_BUILTINS)
+
+
 def get_builtin(name: str) -> Optional[BuiltinFunc]:
     """Get a built-in function by name."""
+    if _shadowed and name in _shadowed:
+        return None
     return ALL_BUILTINS.get(name)
 
 
 def is_builtin(name: str) -> bool:
     """Check if a function name is a built-in."""
+    if _shadowed and name in _shadowed:
+        return False
     return name in ALL_BUILTINS
 
 

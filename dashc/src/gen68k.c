@@ -3656,6 +3656,68 @@ static int gen_asm(Node *n)
 #endif
 }
 
+#ifdef DASH_A64
+#ifdef DASH_X64
+#define FFI_WIN x64_win
+#define FFI_NREGS (x64_win ? 4 : 6)
+#else
+#define FFI_WIN 0
+#define FFI_NREGS 8
+#endif
+/* @extern(..., byval) (E3): los campos del struct t, que han de ser de 1 a 4 Int (hasta 16 bytes de int de C) */
+static int byval_fields(Func *f, int t, Node *n)
+{
+    Struct *st = &prog->structs.v[t - TY_STRUCT];
+    int j;
+    if (st->fields.n < 1 || st->fields.n > 4)
+        fatal_node(n, "@extern %s: un struct por valor tiene de 1 a 4 campos Int (%s tiene %d)", f->name, st->name,
+                   st->fields.n);
+    for (j = 0; j < st->fields.n; j++)
+        if (st->fields.v[j].type != TY_INT)
+            fatal_node(n, "@extern %s: un struct por valor solo lleva campos Int (%s.%s no lo es)", f->name, st->name,
+                       st->fields.v[j].name);
+    return st->fields.n;
+}
+
+/* el struct de a, por valor: sus words palabras (la primera, arriba), o en Windows con más de 8 bytes, la
+   dirección de una copia temporal */
+static void byval_push(Node *a, int nf, int words)
+{
+    int w;
+    value(a);
+    push_d0();                                         /* el objeto */
+    if (FFI_WIN && nf > 2) {
+        push_word(nf);
+        push_sp_off(SLOT);
+        rt_call("_dl_byval_copy", 2, 1);
+        store_d0_arg(0);
+        return;
+    }
+    if (words == 2) push_d0();                         /* (otro hueco: el objeto, debajo de la primera palabra) */
+    for (w = words - 1; w >= 0; w--) {
+        push_word(w);
+        push_word(nf);
+        push_sp_off(SLOT * 2);
+        rt_call("_dl_byval_word", 3, 0);
+        store_d0_arg(w);
+    }
+}
+
+/* lo que devuelve por valor: un struct nuevo (temporal) con sus campos; d0 y la segunda palabra (rdx, x1) o, con
+   big, la dirección de la copia */
+static void byval_ret(int si, int nf, int big)
+{
+    if (big) push_d0();
+    else ffi_ret_pair();
+    push_word(nf);
+    push_label(desc_label[si]);
+    push_word(struct_bytes(nf));
+    rt_call("_dl_rc_alloc_obj", 2, 1);
+    push_d0();
+    rt_call(big ? "_dl_byval_from_mem" : "_dl_byval_from", big ? 3 : 4, 0);
+}
+#endif
+
 static int gen_call(Node *n)
 {
     int i, idx;
@@ -3682,31 +3744,61 @@ static int gen_call(Node *n)
            derecha a izquierda; lo devuelto en d0); un texto que devuelve se copia a un temporal de Dash */
         char *sym = c_symbol(f->name);
 #ifdef DASH_A64
-        /* (64 bits: un Float o un Double va en los registros de coma flotante; un Double, con sus bits) */
+        /* (64 bits: un Float o un Double va en los registros de coma flotante; un Double, con sus bits. Con byval,
+           un struct va por valor: sus campos Int como los int de C seguidos, en una o dos palabras de 8 bytes
+           (Windows: hasta 8 bytes en una; más, una copia por su dirección)) */
         unsigned fmask = 0;
+        int cslot[33], cn[33], nc, ri = 0, big_ret = 0;
+        if (n->args.n > 32) fatal_node(n, "@extern %s: más de 32 argumentos", f->name);
+        if (f->byval && IS_STRUCT(f->ret))
+            big_ret = FFI_WIN && byval_fields(f, f->ret, n) > 2;   /* (Windows: la dirección del resultado, delante) */
+        nc = big_ret;
+        for (i = 0; i < n->args.n; i++) {
+            int pt = f->params.v[i].type, k = 1;
+            if (f->byval && IS_STRUCT(pt) && !FFI_WIN) {
+                k = (byval_fields(f, pt, n) + 1) / 2;
+                if (k == 2 && ri == FFI_NREGS - 1)
+                    fatal_node(n, "@extern %s: un struct de más de 8 bytes que no cabe en los registros (aún no)", f->name);
+            }
+            cslot[i] = nc;
+            cn[i] = k;
+            nc += k;
+            if (pt != TY_FLOAT && pt != TY_DOUBLE) ri += k;
+        }
         for (i = n->args.n - 1; i >= 0; i--) {
             int pt = f->params.v[i].type;
             if (pt == TY_FLOAT) {
                 float_value(n->args.v[i]);
                 push_d0();
-                fmask |= 1u << i;
+                fmask |= 1u << cslot[i];
             } else if (pt == TY_DOUBLE) {
                 dbl_value(n->args.v[i]);
                 push_d0();
                 rt_call("_dl_dbits", 1, 0);
                 push_d0();
-                fmask |= 1u << i;
+                fmask |= 1u << cslot[i];
+            } else if (f->byval && IS_STRUCT(pt)) {
+                byval_push(n->args.v[i], byval_fields(f, pt, n), cn[i]);
             } else push_value(n->args.v[i]);
         }
-        call_ffi(sym, n->args.n, fmask);
-        pop_args(n->args.n);
+        if (big_ret) {
+            rt_call("_dl_byval_buf", 0, 1);            /* (16 bytes para el resultado, temporales) */
+            push_d0();
+        }
+        call_ffi(sym, nc, fmask);
+        pop_args(nc);
         if (f->ret == TY_FLOAT) ffi_ret_float();
         else if (f->ret == TY_DOUBLE) {
             ffi_ret_double();
             push_d0();
             rt_call("_dl_dfrombits", 1, 1);
+        } else if (f->byval && IS_STRUCT(f->ret)) {
+            byval_ret(f->ret - TY_STRUCT, byval_fields(f, f->ret, n), big_ret);
+            forget_d0();
+            return f->ret;
         }
 #else
+        if (f->byval) fatal_node(n, "@extern %s: los structs por valor (byval) son del escritorio (en el Amiga, con --gcc)", f->name);
         for (i = n->args.n - 1; i >= 0; i--) push_value(n->args.v[i]);
         rt_call(sym, n->args.n, 0);
 #endif
@@ -6573,6 +6665,11 @@ static void gen_function_pass(int label, Func *f, NodeList *body)
             Local lc;
             lc.name = f->params.v[i].name;
             lc.slot = new_slot(param_off(i));
+#ifdef DASH_A64
+            /* una función que va como valor la puede llamar C (un callback, E3): un int de C llega con los 32 bits
+               de arriba sin definir; un Int o un Bool escrito, extendido (un Pointer o uno sin tipo, no) */
+            if (f->as_value && f->params.v[i].sext) param_sext(i);
+#endif
             lc.type = f->params.v[i].type;
             lc.depth = 0;
             lc.frame = 0;
@@ -6975,8 +7072,10 @@ static void subst_consts(Node **pe)
     if (!e) return;
     if (e->kind == E_VAR) {
         if (first_global(e->name, 0) >= 0) return;
-        if (find_func(e->name, NULL) && !is_local_name(e->name)) {
+        Func *fv;
+        if ((fv = find_func(e->name, NULL)) && !is_local_name(e->name)) {
             e->kind = E_FUNCREF;                       /* una función como valor */
+            fv->as_value = 1;
             return;
         }
         if ((i = first_const(e->name)) >= 0) {

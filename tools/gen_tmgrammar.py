@@ -30,7 +30,7 @@ KEYWORDS = {
     "keyword.other.event": ["Close", "Key", "Gadget", "Menu", "Click", "RightClick", "Inactive", "Timer"],
     "keyword.operator.logical": ["and", "or", "not"],
     "storage.type": ["func", "fn", "struct", "interface", "enum", "Window", "Ptr"],
-    "storage.modifier": ["const", "var", "weak", "borrow"],
+    "storage.modifier": ["const", "var", "weak", "borrow", "byval"],
     "constant.language": ["true", "false", "nil"],
     "variable.language.self": ["self"],
     "keyword.other.directive": ["@native", "@extern", "@export", "@header", "@link", "@c", "@stack", "@workbench_output", "@catalog", "@version", "@handler", "@amiga"],

@@ -28,6 +28,49 @@ void _dash_wait(_DashP s) { if ((LONG)s > 0) dash_plat_sleep((unsigned long)(LON
 _DashP dl_dbits(STRPTR d) { double x = dl_dget(d); _DashP b; memcpy(&b, &x, 8); return b; }
 STRPTR dl_dfrombits(_DashP b) { double x; memcpy(&x, &b, 8); return dl_dbox(x); }
 
+/* structs por valor de @extern(..., byval) (Dash 3.0, E3): los campos Int de un struct de dashc (8 bytes cada uno)
+   como los int de C seguidos (4 bytes); de 1 a 4 campos */
+static void dl_byval_nil(void) { _dash_fail("struct nil por valor a @extern", NULL); }
+/* la palabra half (8 bytes: los campos 2 * half y 2 * half + 1) */
+_DashP dl_byval_word(_DashP *o, _DashP nf, _DashP half)
+{
+    uint32_t lo, hi;
+    if (!o) dl_byval_nil();
+    lo = (uint32_t)o[2 * half];
+    hi = 2 * half + 1 < nf ? (uint32_t)o[2 * half + 1] : 0;
+    return (_DashP)((uint64_t)hi << 32 | lo);
+}
+/* una copia temporal (Windows: más de 8 bytes va por su dirección) */
+void *dl_byval_copy(_DashP *o, _DashP nf)
+{
+    int32_t *c = (int32_t *)_dash_str_alloc(16, TRUE);
+    _DashP i;
+    if (!o) dl_byval_nil();
+    if (c)
+        for (i = 0; i < nf; i++) c[i] = (int32_t)o[i];
+    return c;
+}
+/* 16 bytes temporales para lo que devuelve (Windows: más de 8 bytes, por una dirección que se le da) */
+void *dl_byval_buf(void) { return _dash_str_alloc(16, TRUE); }
+/* los campos del struct nuevo o, desde lo devuelto en dos palabras o en memoria */
+_DashP *dl_byval_from(_DashP *o, _DashP nf, _DashP lo, _DashP hi)
+{
+    uint32_t w[4];
+    _DashP i;
+    w[0] = (uint32_t)lo; w[1] = (uint32_t)((uint64_t)lo >> 32);
+    w[2] = (uint32_t)hi; w[3] = (uint32_t)((uint64_t)hi >> 32);
+    if (o)
+        for (i = 0; i < nf; i++) o[i] = (_DashP)(int32_t)w[i];
+    return o;
+}
+_DashP *dl_byval_from_mem(_DashP *o, _DashP nf, const int32_t *p)
+{
+    _DashP i;
+    if (o && p)
+        for (i = 0; i < nf; i++) o[i] = (_DashP)p[i];
+    return o;
+}
+
 void _dash_print_str(STRPTR s) { Printf((CONST_STRPTR)"%s\n", s); }
 void _dash_print_int(_DashP v) { Printf((CONST_STRPTR)"%ld\n", (LONG)v); }
 void _dash_print_char(_DashP c) { Printf((CONST_STRPTR)"%lc\n", (LONG)(UBYTE)c); }

@@ -165,6 +165,25 @@ def library(name, sistema="linux", cpu="x64"):
         return lib
 
 
+def link_inputs(files, tmp, sistema="linux", cpu="x64"):
+    """Lo de @link en el escritorio (E3): un .c se compila con el clang del sistema (en Windows, el de llvm-mingw),
+    con su cajón en -I; un .o o un .a va tal cual. Devuelve (ok, ficheros para el enlace o el error)"""
+    out = []
+    for i, f in enumerate(files):
+        if not Path(f).is_file():
+            return False, f"@link: no existe {f}\n"
+        if not f.endswith(".c"):
+            out.append(f)
+            continue
+        o = Path(tmp) / f"link{i}_{Path(f).stem}.o"
+        r = subprocess.run([cc(sistema, cpu), "-O2", f"-I{Path(f).parent}", "-c", f, "-o", str(o)],
+                           capture_output=True, text=True)
+        if r.returncode:
+            return False, r.stderr
+        out.append(str(o))
+    return True, out
+
+
 def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
     """Transpila y enlaza; devuelve (ok, mensajes)"""
     with tempfile.TemporaryDirectory() as tmp:
@@ -184,6 +203,13 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
         gui = '#include "amiga/amiga_gui.h"' in text
         gl = '#include "amiga/amiga_gl.h"' in text      # (gl_*: el OpenGL del sistema, fase E5)
         extra = ["-I" + str(REPO / "runtime" / "anfitrion")] if gui or gl else []
+        # (@link: el C, el objeto o la biblioteca de fuera, y su cajón para las cabeceras de @header)
+        from compiler.cflags import link_flags as dash_links
+        try:
+            link_inc, link_files = dash_links([text])
+        except FileNotFoundError as e:
+            return False, f"{e}\n"
+        extra += link_inc
         sources = [*((p, []) for p in plat_sources(sistema)),
                    *([(REPO / "runtime" / "anfitrion" / "amiga" / "amiga_gui.c", [])] if gui else []),
                    *([(REPO / "runtime" / "anfitrion" / "amiga" / "amiga_gl.c", [])] if gl else [])]
@@ -199,6 +225,10 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             objs += [str(library(n, sistema, cpu)) for n in LIBRARIES if uses_library(n, text)]
         except subprocess.CalledProcessError as e:      # (una librería de C que aún pide cabeceras del Amiga)
             return False, e.stderr or f"{e}\n"
+        ok, linked = link_inputs(link_files, tmp, sistema, cpu)
+        if not ok:
+            return False, linked
+        objs = objs + linked
         libs = []
         if sistema == "windows":
             objs.append(str(win_resource(cpu)))
@@ -232,10 +262,16 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
         return False, f"{e}\n"
     with tempfile.TemporaryDirectory() as tmp:
         o = Path(tmp) / "prog.o"
-        r = subprocess.run([str(dashc), str(src), "-o", str(o), *(["--memcheck"] if memcheck else []),
+        links = Path(tmp) / "enlaces.txt"     # (lo de @link, que dashc escribe ahí)
+        r = subprocess.run([str(dashc), str(src), "-o", str(o), "--enlaces", str(links),
+                            *(["--memcheck"] if memcheck else []),
                             *(["--windows"] if sistema == "windows" else [])], cwd=REPO, capture_output=True, text=True)
         if r.returncode:
             return False, r.stdout + r.stderr
+        ok, linked = link_inputs([str(REPO / f) for f in links.read_text().split("\n")[:-1]] if links.exists() else [],
+                                 tmp, sistema, cpu)
+        if not ok:
+            return False, linked
         # con ventanas o gráficos (lo que pide el objeto: api.c de ventanas o builtins de portables_gui.txt), el
         # runtime con intuition y graphics imitadas sobre SDL3 (fase E4)
         gui = _direct_gui(o, sistema, cpu)
@@ -261,7 +297,7 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             except FileNotFoundError as e:
                 return False, f"{e}\n"
         # (--gc-sections: sin lo del runtime que el programa no usa: dashc/runtime/dashos/build.py)
-        r = subprocess.run([compiler, *link_flags(sistema), "-Wl,--gc-sections", str(o), str(rt), *plats, *libs, str(rt),
+        r = subprocess.run([compiler, *link_flags(sistema), "-Wl,--gc-sections", str(o), *linked, str(rt), *plats, *libs, str(rt),
                             *extra, "-lm",
                             "-o", str(exe)], capture_output=True, text=True)
         if r.returncode:

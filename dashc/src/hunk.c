@@ -53,6 +53,15 @@ static struct { Common *v; int n, cap; } commons;
 /* lo de @link: objetos Hunk y bibliotecas (.a) de gcc */
 static struct { const char **v; int n, cap; } link_files;
 void link_add(const char *path) { VEC_PUSH(link_files, path); }
+/* el escritorio (Dash 3.0, E3): las rutas de @link, una por línea, para quien enlaza el objeto */
+void links_write(const char *path)
+{
+    FILE *f = fopen(path, "w");
+    int i;
+    if (!f) fatal("no se puede escribir %s", path);
+    for (i = 0; i < link_files.n; i++) fprintf(f, "%s\n", link_files.v[i]);
+    fclose(f);
+}
 static struct { const char **v; int n, cap; } missing;   /* lo que nadie define (bind) */
 
 static uint32_t rd(void)

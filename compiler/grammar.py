@@ -61,7 +61,9 @@ dash_grammar_minimal = r"""
                 | "fn" "(" param_list? ")" instruction* "end"
 
     // FFI - External function declaration
-    extern_func: "@extern" "(" ESCAPED_STRING ")" "func" ID "(" param_list? ")" return_type?
+    extern_func: "@extern" "(" ESCAPED_STRING extern_byval? ")" "func" ID "(" param_list? ")" return_type?
+    // @extern("lib", byval): its structs go and come back by value, as C's (Dash 3.0, E3)
+    extern_byval: "," "byval"
     // Dash 2.0: a Dash function the C of @link calls by its name
     export_func: "@export" function_def
 

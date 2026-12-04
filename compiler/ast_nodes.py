@@ -684,6 +684,7 @@ class ExternFunc(ASTNode):
     params: List['FunctionParam'] = field(default_factory=list)
     return_type: Optional[str] = None
     location: Optional[SourceLocation] = None
+    byval: bool = False   # @extern("lib", byval): structs by value, as in C (Dash 3.0, E3)
 
 
 @dataclass
