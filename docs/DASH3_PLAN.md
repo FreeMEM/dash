@@ -10,7 +10,7 @@ facilidad a otras plataformas.
 - **Los dos caminos:** `./dash` directo (sin C) desde el principio y `./dash --gcc` por C. Como siempre, todo
   cambio del lenguaje va en los dos.
 - **API de Amiga en el escritorio:** se imita. Un programa de Amiga escrito en Dash debe funcionar en el
-  escritorio sin cambios (ventanas, gráficos, sonido, entrada, GadTools, MUI, 3D).
+  escritorio sin cambios (ventanas, gráficos, sonido, entrada, GadTools, ReAction, MUI, 3D).
 - **Y además lo del sistema anfitrión:** el programa puede usar GTK, Qt, Cocoa, Win32/WinUI y cualquier otra
   biblioteca del sistema (FFI).
 
@@ -75,8 +75,9 @@ Cada fase deja algo usable y probado. El camino de 68k sigue idéntico byte a by
   clang con mingw-w64. Pruebas con wine; al final, en un Windows de verdad.
 - **E7. macOS.** Mach-O con dyld (chained fixups), libSystem y firma ad hoc; ARM64 y x86-64. Por C, clang con el
   SDK de macOS. Pruebas solo en un Mac.
-- **E8. API de Amiga, nivel 2.** GadTools y MUI sobre controles nativos (GTK, Cocoa, Win32): el diseño de MUI
-  (grupos que se reparten el espacio) encaja con los tres. Los `.dashui` del editor visual valen tal cual.
+- **E8. API de Amiga, nivel 2.** GadTools, ReAction y MUI sobre controles nativos (GTK, Cocoa, Win32): el diseño
+  de ReAction y MUI (grupos que se reparten el espacio) encaja con los tres. ReAction lo pidió el usuario
+  (2026-12-04). Los `.dashui` del editor visual valen tal cual.
 - **E9. Chipset.** Copper, blitter, sprites y pantallas de Amiga dentro de una ventana (un framebuffer con su
   paleta), para juegos y demos. Mirar si sirve `caja/chips` de DashOS.
 - **E10. Toolkits del anfitrión.** Enlaces de GTK 4 generados desde `.gir`, Cocoa por `objc_msgSend`, Win32;
