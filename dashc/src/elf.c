@@ -24,8 +24,10 @@ static void e64(Buf *b, uint64_t v)
     if (elf_be) { e32(b, (uint32_t)(v >> 32)); e32(b, (uint32_t)v); } else { e32(b, (uint32_t)v); e32(b, (uint32_t)(v >> 32)); }
 }
 
-/* las secciones: 0 nula, 1 .text, 2 .data, 3 .rela.text, 4 .rela.data, 5 .symtab, 6 .strtab, 7 .shstrtab */
-enum { ES_TEXT = 1, ES_DATA, ES_RELT, ES_RELD, ES_SYM, ES_STR, ES_SHSTR, ES_N };
+/* las secciones: 0 nula, 1 .text, 2 .data, 3 .rela.text, 4 .rela.data, 5 .symtab, 6 .strtab, 7 .shstrtab y, si
+   el programa llama a librerías del sistema (el escritorio, @extern), 8 .deplibs: sus nombres, que el enlazador
+   (lld) toma como -lnombre */
+enum { ES_TEXT = 1, ES_DATA, ES_RELT, ES_RELD, ES_SYM, ES_STR, ES_SHSTR, ES_DEPLIBS, ES_N };
 
 typedef struct { uint32_t name; uint8_t info, other; uint16_t shndx; uint64_t value, size; } Sym;
 
@@ -39,7 +41,8 @@ static uint32_t str_add(Buf *b, const char *s)
 
 void write_elf_obj(Obj *obj, const char *out)
 {
-    Buf strtab, shstr, symtab, relt, reld, file;
+    Buf strtab, shstr, symtab, relt, reld, file, deplibs;
+    int nsec;
     struct { Sym *v; int n, cap; } syms = {0};
     struct { const char *name; int idx; } *ext = NULL;
     int next = 0, i, nlocal;
@@ -50,6 +53,9 @@ void write_elf_obj(Obj *obj, const char *out)
 
     memset(&strtab, 0, sizeof strtab); memset(&shstr, 0, sizeof shstr); memset(&symtab, 0, sizeof symtab);
     memset(&relt, 0, sizeof relt); memset(&reld, 0, sizeof reld); memset(&file, 0, sizeof file);
+    memset(&deplibs, 0, sizeof deplibs);
+    for (i = 0; i < obj->deplibs.n; i++) str_add(&deplibs, obj->deplibs.v[i]);
+    nsec = obj->deplibs.n ? ES_N : ES_DEPLIBS;
     buf_byte(&strtab, 0);
     buf_byte(&shstr, 0);
     /* símbolos: nulo, las secciones .text y .data (locales), y luego los globales */
@@ -122,6 +128,7 @@ void write_elf_obj(Obj *obj, const char *out)
     sh_name[ES_SYM] = str_add(&shstr, ".symtab");
     sh_name[ES_STR] = str_add(&shstr, ".strtab");
     sh_name[ES_SHSTR] = str_add(&shstr, ".shstrtab");
+    sh_name[ES_DEPLIBS] = str_add(&shstr, ".deplibs");
 
     /* el fichero: cabecera (64 bytes), las secciones (alineadas a 16) y la tabla de secciones */
     {
@@ -135,8 +142,9 @@ void write_elf_obj(Obj *obj, const char *out)
         body[ES_SYM] = &symtab;
         body[ES_STR] = &strtab;
         body[ES_SHSTR] = &shstr;
+        body[ES_DEPLIBS] = &deplibs;
         off[0] = size[0] = 0;
-        for (i = 1; i < ES_N; i++) {
+        for (i = 1; i < nsec; i++) {
             pos = (pos + 15) & ~(uint64_t)15;
             off[i] = pos;
             size[i] = (uint64_t)body[i]->n;
@@ -163,20 +171,22 @@ void write_elf_obj(Obj *obj, const char *out)
         e16(&file, 64);
         e16(&file, 0); e16(&file, 0);                /* sin cabeceras de programa */
         e16(&file, 64);                               /* e_shentsize */
-        e16(&file, ES_N);
+        e16(&file, nsec);
         e16(&file, ES_SHSTR);
-        for (i = 1; i < ES_N; i++) {
+        for (i = 1; i < nsec; i++) {
             while ((uint64_t)file.n < off[i]) buf_byte(&file, 0);
             buf_bytes(&file, (const char *)body[i]->p, body[i]->n);
         }
         while ((uint64_t)file.n < pos) buf_byte(&file, 0);
         /* la tabla de secciones */
-        for (i = 0; i < ES_N; i++) {
-            static const uint32_t type[ES_N] = {0, 1, 1, 4, 4, 2, 3, 3};   /* PROGBITS, RELA, SYMTAB, STRTAB */
-            static const uint64_t flags[ES_N] = {0, 6, 3, 0x40, 0x40, 0, 0, 0};   /* AX, WA, INFO_LINK */
-            static const uint64_t align[ES_N] = {0, 8, 8, 8, 8, 8, 1, 1};
+        for (i = 0; i < nsec; i++) {
+            /* PROGBITS, RELA, SYMTAB, STRTAB y SHT_LLVM_DEPENDENT_LIBRARIES */
+            static const uint32_t type[ES_N] = {0, 1, 1, 4, 4, 2, 3, 3, 0x6fff4c04};
+            static const uint64_t flags[ES_N] = {0, 6, 3, 0x40, 0x40, 0, 0, 0, 0x30};   /* AX, WA, INFO_LINK, MERGE|STRINGS */
+            static const uint64_t align[ES_N] = {0, 8, 8, 8, 8, 8, 1, 1, 1};
             uint32_t link = 0, info = 0;
             uint64_t entsize = 0;
+            if (i == ES_DEPLIBS) entsize = 1;
             if (i == ES_RELT || i == ES_RELD) { link = ES_SYM; info = i == ES_RELT ? ES_TEXT : ES_DATA; entsize = 24; }
             if (i == ES_SYM) { link = ES_STR; info = (uint32_t)nlocal; entsize = 24; }
             e32(&file, sh_name[i]);

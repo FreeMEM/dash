@@ -984,7 +984,7 @@ static void parse_into(Program *p)
             Func f = {0};
             Token *name;
             if (accept(P_LP)) {
-                expect(T_STR);
+                f.lib = expect(T_STR)->text;
                 expect(P_RP);
             }
             expect(K_FUNC);
@@ -1009,7 +1009,10 @@ static void parse_into(Program *p)
                 expect(P_RP);
             }
             f.ret = TY_VOID;
-            if (accept(P_ARROW)) f.ret = parse_type();
+            if (accept(P_ARROW)) {
+                f.ret_ptr = peek()->kind == T_ID && !strcmp(peek()->text, "Pointer");
+                f.ret = parse_type();
+            }
             /* (un struct: uno que el C toma de Dash, prestado: se sostiene al guardarlo, como el de una función) */
             if (f.ret != TY_VOID && f.ret != TY_INT && f.ret != TY_BOOL && f.ret != TY_STR &&
                 (f.ret < TY_NAMED || f.ret >= TY_ARR))

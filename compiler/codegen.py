@@ -32551,6 +32551,19 @@ static LONG _dash_mui_wait_event(void) { return dash_ui_wait_event ? dash_ui_wai
         params_str = ", ".join(params) if params else "void"
 
         proto = f"extern {ret_type} {extern.name}({params_str});"
+        if self.host:
+            # a desktop: the system's headers may declare it with other types (atoi, getenv...): its own name in
+            # C, bound to the real symbol (with the platform's prefix: _ on macOS)
+            if not any(x.startswith("#define _DASH_EXT_STR2") for x in self.extern_protos):
+                self.extern_protos.append("#define _DASH_EXT_STR2(x) #x\n#define _DASH_EXT_STR(x) _DASH_EXT_STR2(x)\n"
+                                          "#define _DASH_EXT_NAME(n) __asm__(_DASH_EXT_STR(__USER_LABEL_PREFIX__) n)")
+            proto = (f'extern {ret_type} _dash_ext_{extern.name}({params_str}) _DASH_EXT_NAME("{extern.name}");\n'
+                     f"#define {extern.name} _dash_ext_{extern.name}")
+        lib = extern.library or ""
+        if self.host and lib and not lib.endswith(".library") and \
+                f'#pragma comment(lib, "{lib}")' not in self.extern_protos:
+            # a desktop (Dash 3.0, E3): the system library, for the linker (lld: .deplibs, as -l<lib>)
+            self.extern_protos.append(f'#pragma comment(lib, "{lib}")')
         self.extern_protos.append(proto)
 
     def _generate_native_func(self, native: NativeFunc):

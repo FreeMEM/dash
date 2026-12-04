@@ -3688,6 +3688,8 @@ static int gen_call(Node *n)
             rt_call("_dl_str_tmpcopy_c", 1, 1);
         } else if (f->ret == TY_BOOL) {
             c_bool();
+        } else if (f->ret == TY_INT && !f->ret_ptr) {
+            c_int_result();                            /* (un int de C: en 64 bits, los 32 de arriba sin definir) */
         }
         forget_d0();
         return f->ret;
@@ -7468,6 +7470,20 @@ void gen_program(Program *p, Obj *o)
             e.off = (uint32_t)labels.v[func_label[i]];
             VEC_PUSH(obj->exports, e);
         }
+#ifdef DASH_X64
+    /* el escritorio (Dash 3.0, E3): las librerías del sistema de @extern("nombre"), para el enlazador (.deplibs,
+       como -lnombre); las de Amiga (.library) y "" no */
+    for (i = 0; i < p->funcs.n; i++) {
+        const char *lib = p->funcs.v[i].lib;
+        size_t ln;
+        int j;
+        if (p->funcs.v[i].native != 2 || !lib || !*lib) continue;
+        ln = strlen(lib);
+        if (ln > 8 && !strcmp(lib + ln - 8, ".library")) continue;
+        for (j = 0; j < obj->deplibs.n && strcmp(obj->deplibs.v[j], lib); j++) ;
+        if (j == obj->deplibs.n) VEC_PUSH(obj->deplibs, lib);
+    }
+#endif
 #ifndef DASH_A64
     labels_free();
 #endif

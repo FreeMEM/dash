@@ -550,6 +550,8 @@ static void call_method(int slot, int nargs)
 }
 
 /* un BOOL de C (cualquier no 0) a 0 o 1 */
+static void c_int_result(void) { }                     /* (el 68000: un LONG ya es el Int) */
+
 static void c_bool(void)
 {
     w(0x4A80);                                         /* tst.l d0 */

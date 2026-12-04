@@ -17,6 +17,7 @@ Catalogs/<idioma>/ de su cajón, con el idioma english; "# dashos-catalog: lib/x
 idioma (el castellano de serie). En DashOS los textos son UTF-8 (en el Amiga, Latin-1): una
 línea "# dashos-line N: texto" cambia la línea N de la salida esperada, y "# dashos-skip: motivo" deja fuera el test;
 con --anfitrion, "# anfitrion-line N: texto" y "# anfitrion-skip: motivo" (el escritorio no tiene chip RAM...).
+"# anfitrion-only: motivo" lo deja solo para el escritorio (las librerías del sistema...).
 Los de tests/dashos/ son solo de DashOS. Los que usan ventanas (mui_*) necesitan libkit_c.a de DashOS
 (tools/dashos_run.py: $DASH_KIT_C o $DASHOS_DIR); sin ella salen como "sin-kit-c" y no cuentan como fallo."""
 import argparse
@@ -169,7 +170,8 @@ def main():
     BE = a.be
     fs = [f for f in sorted(REPO.glob("tests/test_*.dash")) + sorted(REPO.glob("tests/dashos/test_*.dash"))
           if a.k in f.name and "# expect-out:" in (t := f.read_text(encoding="utf-8", errors="replace"))
-          and "# dashos-skip:" not in t and not (HOST and "# anfitrion-skip:" in t)]
+          and "# dashos-skip:" not in t and not (HOST and "# anfitrion-skip:" in t)
+          and (HOST or "# anfitrion-only:" not in t)]
     with tempfile.TemporaryDirectory() as tmp, cf.ThreadPoolExecutor(os.cpu_count()) as ex:
         res = dict(zip(fs, ex.map(lambda f: one(f, tmp), fs)))
     errs = collections.Counter()

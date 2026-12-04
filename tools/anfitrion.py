@@ -28,6 +28,10 @@ CFLAGS = ["-O2", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks", "-fw
           "-I" + str(REPO / "runtime" / "anfitrion" / "include"), "-I" + str(RT), "-DDASH_PLAT_POSIX"]
 
 
+# el enlace: lld (lee .deplibs: las librerías del sistema de @extern) y la pila sin ejecutar
+LINK = ["-fuse-ld=lld", "-Wl,-z,noexecstack"]
+
+
 def cflags(sistema="linux", cpu="x64"):
     """Las opciones de clang para ese sistema y procesador (hoy, el del PC)"""
     return CFLAGS
@@ -87,7 +91,7 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             objs.append(str(o))
         from compiler.clibs import LIBRARIES, uses_library
         objs += [str(library(n, sistema, cpu)) for n in LIBRARIES if uses_library(n, text)]
-        r = subprocess.run(["clang", *objs, "-lm", "-o", str(exe)], capture_output=True, text=True)
+        r = subprocess.run(["clang", *LINK, *objs, "-lm", "-o", str(exe)], capture_output=True, text=True)
         if r.returncode:
             return False, r.stderr
     return True, ""
@@ -115,7 +119,7 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
         if r.returncode:
             return False, r.stderr
         libs = [str(library(n, sistema, cpu)) for n in ("ryu", "fdlibm", "zlib")]
-        r = subprocess.run(["clang", "-Wl,-z,noexecstack", str(o), str(rt), str(plat), *libs, str(rt), "-lm",
+        r = subprocess.run(["clang", *LINK, str(o), str(rt), str(plat), *libs, str(rt), "-lm",
                             "-o", str(exe)], capture_output=True, text=True)
         if r.returncode:
             return False, r.stderr

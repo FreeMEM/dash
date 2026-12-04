@@ -439,6 +439,8 @@ static void call_method(int slot, int nargs)
     x0_dirty = 1;
 }
 
+static void c_int_result(void) { sxtw(0); wrote(0); }   /* un int de C, extendido (eax: lo de arriba, sin definir) */
+
 static void c_bool(void)                               /* un BOOL de C a 0 o 1 */
 {
     op_r(0, 0, 0x85, 0, 0);                            /* test eax, eax */

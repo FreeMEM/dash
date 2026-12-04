@@ -250,6 +250,8 @@ typedef struct {
     int native;      /* 1, @native: su C va en la librería de dashc (solo los de lib/amiga); 2, @extern: de @link */
     int boolret;     /* una lambda "fn(a, b) -> a < b": da un Bool (sort: si a va antes que b) */
     int exported;    /* @export: va siempre, con su nombre de C (_nombre), para el C de @link */
+    int ret_ptr;     /* @extern ... -> Pointer: lo devuelto es una dirección (64 bits en el escritorio, sin cortar) */
+    const char *lib; /* @extern("lib"): la librería (en el escritorio, la del sistema: libSDL3...) */
     NodeList body;
 } Func;
 
@@ -395,6 +397,7 @@ typedef struct {
     uint32_t bss, chipbss;                       /* y el tamaño de su bss y su bss de chip */
     struct { SecReloc *v; int n, cap; } srelocs;
     struct { Export *v; int n, cap; } exports;   /* las funciones @export */
+    struct { const char **v; int n, cap; } deplibs;   /* las librerías del sistema de @extern (el escritorio: .deplibs) */
 } Obj;
 
 void gen_program(Program *prog, Obj *obj);

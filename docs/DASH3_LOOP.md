@@ -158,3 +158,10 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   primer parámetro en funciones con muchas variables (`test_inflate_auto` de ARM64 ya pasa); `[1, 0.5]` da una
   lista de decimales en el directo, como por C; `json_scan` solo, sin más textos, no compilaba; `Wait` en el
   directo de DashOS y escritorio.
+- 2026-12-04, E3 (1): `@extern("nombre")` en el escritorio llama a la librería del sistema `libnombre`, por los dos
+  caminos. El directo escribe sus nombres en `.deplibs` del objeto; por C, `#pragma comment(lib)`. Los dos los lee
+  lld como `-lnombre` (Windows y macOS tienen lo mismo: `.drectve` y `LC_LINKER_OPTION`). Un `int` de C se extiende
+  a 64 bits; `-> Pointer` vuelve entero. Por C, cada `@extern` lleva nombre propio atado al símbolo, para no chocar
+  con las cabeceras de la libc. Test: `tests/dashos/test_anfitrion_extern.dash` (libc y zlib).
+  Pendiente: por C, una `@extern` con el nombre de un builtin (`abs`, `adler32`) llama al builtin (el directo, a la
+  de C); Float y Double en `@extern`; funciones de Dash como callbacks de C; structs por valor.
