@@ -76,6 +76,30 @@ def win_resource(cpu="x64"):
         return out
 
 
+def win_libz(cpu="x64"):
+    """Windows no trae zlib: una libz.a (las fuentes de runtime/zlib, con sus nombres de siempre, sin el z_ del
+    runtime; z_errmsg, que no lo lleva, con otro nombre) para @extern("z"), en el cajón que se da al enlazador con -L;
+    devuelve ese cajón"""
+    with _lib_lock:
+        src = REPO / "runtime" / "zlib"
+        out = out_dir("windows", cpu)
+        lib = out / "libz.a"
+        names = ["adler32.c", "crc32.c", "deflate.c", "inffast.c", "inflate.c", "inftrees.c", "trees.c", "zutil.c"]
+        newest = max((src / n).stat().st_mtime for n in names)
+        if not lib.exists() or lib.stat().st_mtime < newest:
+            out.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory() as tmp:
+                objs = []
+                for n in names:
+                    o = Path(tmp) / (n[:-2] + ".o")
+                    subprocess.run([mingw(), "-O2", "-w", "-DNO_GZIP", "-Dz_errmsg=dash_libz_errmsg", f"-I{src}", "-c", str(src / n), "-o", str(o)],
+                                   check=True)
+                    objs.append(str(o))
+                subprocess.run(["llvm-ar", "rcs", str(Path(tmp) / "libz.a"), *objs], check=True)
+                shutil.move(str(Path(tmp) / "libz.a"), str(lib))
+        return out
+
+
 def plat_sources(sistema="linux"):
     """El C de la plataforma: plat.c (y en Windows, win32.c, aparte por windows.h)"""
     return [RT / "plat.c"] + ([REPO / "runtime" / "anfitrion" / "win32.c"] if sistema == "windows" else [])
@@ -144,10 +168,17 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
                 return False, r.stderr.replace(str(c), "prog.c")
             objs.append(str(o))
         from compiler.clibs import LIBRARIES, uses_library
-        objs += [str(library(n, sistema, cpu)) for n in LIBRARIES if uses_library(n, text)]
+        try:
+            objs += [str(library(n, sistema, cpu)) for n in LIBRARIES if uses_library(n, text)]
+        except subprocess.CalledProcessError as e:      # (una librería de C que aún pide cabeceras del Amiga)
+            return False, e.stderr or f"{e}\n"
+        libs = []
         if sistema == "windows":
             objs.append(str(win_resource(cpu)))
-        r = subprocess.run([compiler, *link_flags(sistema), *objs, "-lm", "-o", str(exe)], capture_output=True,
+            # (clang con mingw no hace caso de #pragma comment(lib): las librerías de @extern, a mano)
+            libs = sorted({f"-l{m}" for m in re.findall(r'^#pragma comment\(lib, "([^"]+)"\)', text, re.M)
+                           if m != "c"}) + [f"-L{win_libz(cpu)}"]      # (la libc es la ucrt; zlib, la de Dash)
+        r = subprocess.run([compiler, *link_flags(sistema), *objs, *libs, "-lm", "-o", str(exe)], capture_output=True,
                            text=True)
         if r.returncode:
             return False, r.stderr
@@ -155,28 +186,39 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
 
 
 def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
-    """Por el compilador directo (dashc-x64: fase E2), sin C: el objeto ELF del programa, enlazado con el runtime de
-    dashc para el escritorio (dashc/runtime/dashos/build.py --anfitrion) y la libc; devuelve (ok, mensajes)"""
+    """Por el compilador directo (dashc-x64: fase E2), sin C: el objeto del programa (ELF; en Windows, COFF), enlazado
+    con el runtime de dashc para el escritorio (dashc/runtime/dashos/build.py --anfitrion) y la libc; devuelve (ok,
+    mensajes)"""
     sys.path.insert(0, str(REPO / "dashc" / "runtime" / "dashos"))
     import build as rt_build
     dashc = REPO / "dashc" / f"dashc-{cpu}"
     if not dashc.exists():
         return False, f"falta {dashc.name}: make -C dashc {dashc.name}\n"
+    try:
+        compiler = cc(sistema, cpu)
+    except FileNotFoundError as e:
+        return False, f"{e}\n"
     with tempfile.TemporaryDirectory() as tmp:
         o = Path(tmp) / "prog.o"
-        r = subprocess.run([str(dashc), str(src), "-o", str(o), *(["--memcheck"] if memcheck else [])],
-                           cwd=REPO, capture_output=True, text=True)
+        r = subprocess.run([str(dashc), str(src), "-o", str(o), *(["--memcheck"] if memcheck else []),
+                            *(["--windows"] if sistema == "windows" else [])], cwd=REPO, capture_output=True, text=True)
         if r.returncode:
             return False, r.stdout + r.stderr
         with _lib_lock:
             rt = rt_build.build(memcheck, host=f"{sistema}-{cpu}")
-        plat = Path(tmp) / "plat.o"
-        r = subprocess.run(["clang", *cflags(sistema, cpu), "-c", str(RT / "plat.c"), "-o", str(plat)],
-                           capture_output=True, text=True)
-        if r.returncode:
-            return False, r.stderr
+        if not rt:
+            return False, f"no compila el runtime de {sistema}-{cpu}: {out_dir(sistema, cpu)}/dashc_rt_error.c\n"
+        plats = []
+        for p in plat_sources(sistema):
+            po = Path(tmp) / (p.stem + ".o")
+            r = subprocess.run([compiler, *cflags(sistema, cpu), "-c", str(p), "-o", str(po)], capture_output=True,
+                               text=True)
+            if r.returncode:
+                return False, r.stderr
+            plats.append(str(po))
         libs = [str(library(n, sistema, cpu)) for n in ("ryu", "fdlibm", "zlib")]
-        r = subprocess.run(["clang", *LINK, str(o), str(rt), str(plat), *libs, str(rt), "-lm",
+        extra = [str(win_resource(cpu)), f"-L{win_libz(cpu)}"] if sistema == "windows" else []
+        r = subprocess.run([compiler, *link_flags(sistema), str(o), str(rt), *plats, *libs, str(rt), *extra, "-lm",
                             "-o", str(exe)], capture_output=True, text=True)
         if r.returncode:
             return False, r.stderr

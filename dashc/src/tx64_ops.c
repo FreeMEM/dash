@@ -287,8 +287,13 @@ static void pop_a0(void) { pop_x(XA0); }
 static void pop_d1(void) { pop_x(1); }
 static void load_byte_a0_d1(void) { op_mx(0, 0, 0x0FB6, 0, XA0, 1, 0, 0, 0); wrote(0); }   /* movzx eax, byte [rsi + rcx] */
 
-static void call_a0(const char *sym) { mov_reg(7, XA0); jsr_sym(sym); }                       /* rdi = a0 */
-static void call_a0_d1(const char *sym) { mov_reg(7, XA0); mov_reg(6, 1); jsr_sym(sym); }     /* rdi = a0, rsi = d1 */
+static void call_a0(const char *sym) { mov_reg(ARG0, XA0); jsr_sym(sym); }                    /* rdi = a0 */
+static void call_a0_d1(const char *sym)                /* rdi = a0, rsi = d1 (Windows: rcx y rdx; d1 es rcx: antes) */
+{
+    if (x64_win) { mov_reg(2, 1); mov_reg(1, XA0); }
+    else { mov_reg(7, XA0); mov_reg(6, 1); }
+    jsr_sym(sym);
+}
 
 /* ---- textos de Dash: la cabecera (_DashStrHdr: size, len, self) delante del texto, 16 bytes ---- */
 static void cbz_label(int reg, int label, int nz)      /* (aquí, con test: cambia las banderas) */
@@ -397,8 +402,8 @@ static void fail_if_nil(int file, int line)
 {
     int ok = new_label();
     cbz_label(0, ok, 1);
-    addr_data(7, add_string("campo de nil", 12));       /* rdi */
-    mov_imm(6, (long)((uint32_t)file << 16 | (line & 0xFFFF)));   /* rsi */
+    addr_data(ARG0, add_string("campo de nil", 12));    /* rdi */
+    mov_imm(ARG1, (long)((uint32_t)file << 16 | (line & 0xFFFF)));   /* rsi */
     jsr_sym("_dl_fail_at");
     def_label(ok);
 }
@@ -426,7 +431,14 @@ static int bin_pop(int op)
     return 1;
 }
 
-static void call_d0(int nargs) { mov_reg(XT, 0); load_args(nargs); op_r(0, 0, 0xFF, 2, XT); x0_dirty = 1; }   /* call r11 */
+static void call_d0(int nargs)                         /* call r11 */
+{
+    mov_reg(XT, 0);
+    load_args(nargs);
+    op_r(0, 0, 0xFF, 2, XT);
+    w64_after_call();
+    x0_dirty = 1;
+}
 
 static void call_method(int slot, int nargs)
 {
@@ -436,6 +448,7 @@ static void call_method(int slot, int nargs)
     mem64(1, XT, XT, 8 * slot);
     load_args(nargs);
     op_r(0, 0, 0xFF, 2, XT);                           /* call r11 */
+    w64_after_call();
     x0_dirty = 1;
 }
 
@@ -682,16 +695,19 @@ static void brk_check(void) { }
 static void debug_nop(void) { cb(0x90); }
 static void skip_stack(int bytes) { lea(XSP, XSP, bytes); }
 
-/* ---- funciones: marco con rbp; los parámetros llegan en rdi, rsi... y se guardan en el marco ---- */
-static uint32_t fn_frame_at;
+/* ---- funciones: marco con rbp; los parámetros llegan en rdi, rsi... (Windows: rcx, rdx...) y se guardan en el
+   marco. En Windows, la pila crece tocando una página de guarda: un marco grande se tantea antes (___chkstk_ms), y
+   rsi y rdi se guardan ---- */
+static uint32_t fn_frame_at, fn_probe_at;
 static int fn_param_base(int nregs) { (void)nregs; return 0; }
 
 static int param_off(int i)
 {
     if (i + 1 > fn_nparams) fn_nparams = i + 1;
-    if (i < 6) mem64(0, arg_reg[i], XBP, -8 * (i + 1));   /* el parámetro, a su hueco */
+    if (i < NARG_REGS) mem64(0, arg_reg[i], XBP, -8 * (i + 1));   /* el parámetro, a su hueco */
     else {
-        mem64(1, XT, XBP, 16 + 8 * (i - 6));           /* (los de la pila, encima de la vuelta) */
+        /* (los de la pila, encima de la vuelta; en Windows, también de los 32 bytes del llamado) */
+        mem64(1, XT, XBP, x64_win ? 16 + 32 + 8 * (i - 4) : 16 + 8 * (i - 6));
         mem64(0, XT, XBP, -8 * (i + 1));
     }
     return -8 * (i + 1);
@@ -706,6 +722,12 @@ static void fn_prologue(int frameless, int used)
     fn_nparams = 0;
     cb(0x55);                                          /* push rbp */
     op_r(0, 1, 0x89, XSP, XBP);                        /* mov rbp, rsp */
+    if (x64_win) {
+        cb(0xB8);                                      /* mov eax, marco (se pone al final) */
+        fn_probe_at = (uint32_t)obj->code.n;
+        c32(0);
+        cb(0x0F); cb(0x1F); cb(0x44); cb(0); cb(0);    /* nop de 5 bytes: con un marco grande, call ___chkstk_ms */
+    }
     op_r(0, 1, 0x81, 5, XSP);                          /* sub rsp, marco (se pone al final) */
     fn_frame_at = (uint32_t)obj->code.n;
     c32(0);
@@ -716,6 +738,7 @@ static void fn_prologue(int frameless, int used)
             cb(0x50 | (x & 7));                        /* push */
             n++;
         }
+    if (x64_win) { cb(0x56); cb(0x57); n += 2; }       /* push rsi; push rdi */
     if (n & 1) lea(XSP, XSP, -8);                      /* (rsp, alineado a 16) */
     fn_saved = n;
 }
@@ -728,7 +751,8 @@ static void fn_epilogue(int frameless, int used, int nframe)
     (void)frameless;
     for (r = 0; r < 16; r++)
         if (used & 1 << r) regs[n++] = XREG(r);
-    if (n & 1) lea(XSP, XSP, 8);
+    if ((n + (x64_win ? 2 : 0)) & 1) lea(XSP, XSP, 8);
+    if (x64_win) { cb(0x5F); cb(0x5E); }               /* pop rdi; pop rsi */
     for (i = n - 1; i >= 0; i--) {
         rex(0, 0, 0, 0, regs[i], 0);
         cb(0x58 | (regs[i] & 7));                      /* pop */
@@ -738,6 +762,14 @@ static void fn_epilogue(int frameless, int used, int nframe)
     x0_dirty = 0;
     frame = (8 * (fn_nparams + nframe) + 15) & ~15;
     put32(fn_frame_at, (uint32_t)frame);
+    if (x64_win) {
+        put32(fn_probe_at, (uint32_t)frame);
+        if (frame >= 3072) {                           /* (lo que queda de la página, para lo que se apila después) */
+            obj->code.p[fn_probe_at + 4] = 0xE8;       /* call ___chkstk_ms */
+            add_reloc_t(fn_probe_at + 5, -1, "___chkstk_ms", R_PLT32, -4);
+            put32(fn_probe_at + 5, 0);
+        }
+    }
 }
 
 static void clear_global(long off)
@@ -777,10 +809,10 @@ static void destroy_begin(void)
     op_r(0, 1, 0x89, XSP, XBP);                        /* mov rbp, rsp */
     cb(0x41); cb(0x57);                                /* push r15 */
     lea(XSP, XSP, -8);
-    mov_reg(XA2, 7);                                   /* mov r15, rdi */
+    mov_reg(XA2, ARG0);                                /* mov r15, rdi */
 }
 
-static void destroy_field(int off, const char *sym) { mem64(1, 7, XA2, off); jsr_sym(sym); }
+static void destroy_field(int off, const char *sym) { mem64(1, ARG0, XA2, off); jsr_sym(sym); }
 
 static void destroy_end(void)
 {
@@ -802,12 +834,13 @@ static void jmp_sym(const char *sym)
     cb(0xE9);                                          /* jmp sym */
     add_reloc_t((uint32_t)obj->code.n, -1, c_name(sym), R_PLT32, -4);
     c32(0);
+    w64_pending = -1;                                  /* (no vuelve) */
     x0_dirty = 0;
 }
 
 /* la cabecera de los literales de los campos (dash_lit), al arrancar */
 static void lit_init_begin(void) { cb(0x55); op_r(0, 1, 0x89, XSP, XBP); }   /* push rbp; mov rbp, rsp */
-static void lit_init_one(uint32_t off) { addr_data(7, off); jsr_sym("_dl_str_lit"); }
+static void lit_init_one(uint32_t off) { addr_data(ARG0, off); jsr_sym("_dl_str_lit"); }
 static void lit_init_end(void) { cb(0x5D); cb(0xC3); x0_dirty = 0; }           /* pop rbp; ret */
 
 /* la dirección de un array de n cosas que el recorrido dejó en la pila desde off(sp), cada una en 16 bytes: se

@@ -26,8 +26,8 @@ dashc-a64: $(SRC) src/elf.c src/dashc.h src/ta64_base.c src/ta64_ops.c src/ta64_
 
 # dashc para x86-64 (Dash 3.0, docs/DASH3_LOOP.md, E2): el mismo recorrido con el generador de Intel; el objeto ELF
 # se enlaza con el runtime de escritorio (la libc del sistema)
-dashc-x64: $(SRC) src/elf.c src/dashc.h src/tx64_base.c src/tx64_ops.c src/tx64_arith.c src/tx64_opt.c build/rt_blob.c build/rt_fpu_blob.c build/rt_fpu_mc_blob.c build/builtins_tab.c
-	$(CC) $(CFLAGS) -DDASH_A64 -DDASH_X64 -o $@ $(SRC) src/elf.c build/rt_blob.c build/rt_fpu_blob.c build/rt_fpu_mc_blob.c build/builtins_tab.c $(RYU) $(ZLIB)
+dashc-x64: $(SRC) src/elf.c src/coff.c src/dashc.h src/tx64_base.c src/tx64_ops.c src/tx64_arith.c src/tx64_opt.c build/rt_blob.c build/rt_fpu_blob.c build/rt_fpu_mc_blob.c build/builtins_tab.c
+	$(CC) $(CFLAGS) -DDASH_A64 -DDASH_X64 -o $@ $(SRC) src/elf.c src/coff.c build/rt_blob.c build/rt_fpu_blob.c build/rt_fpu_mc_blob.c build/builtins_tab.c $(RYU) $(ZLIB)
 
 amiga: build/dashc.amiga
 # (los runtimes de --memcheck y --fpu van aparte, en build/dashc_mc.drt y build/dashc_fpu.drt: se copian junto a dashc)

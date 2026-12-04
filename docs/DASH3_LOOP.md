@@ -189,10 +189,10 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   0 fallos (Linux por C, 169; directo, 151). Wine falla en `mbsrtowcs` con UTF-8: el orden de textos decodifica
   el UTF-8 él mismo, en todos los sistemas. Pendiente: el directo (COFF y la convención de Microsoft), un
   `long` de 32 bits en Windows (`dash_plat_now_us` da la vuelta a los 71 minutos).
-- 2026-12-04, E6 (2): la batería en el Windows 11 emulado, sin wine: `DASH_WINDOWS_SSH="-F
+- 2026-12-04, E6 (2, 6d811a5): la batería en el Windows 11 emulado, sin wine: `DASH_WINDOWS_SSH="-F
   ~/.cache/dash-emu/win11/ssh_config win11" tests/dashos_tests.py --windows` (cmd por ssh; cada test en un cajón
   del usuario). 163 bien, 0 fallos, como con wine.
-- 2026-12-04, E4 (1): intuition y graphics imitadas sobre SDL3 (`runtime/anfitrion/amiga/`: `amiga_gui.h` declara lo
+- 2026-12-04, E4 (1, 8037e69): intuition y graphics imitadas sobre SDL3 (`runtime/anfitrion/amiga/`: `amiga_gui.h` declara lo
   que usan los runtimes; lo que no hay responde como un Amiga sin ello: `OpenScreen` da NULL, sin sprites ni
   datatypes). Ventanas con bordes del Amiga, eventos (cierre, teclas con sus códigos, ratón, INTUITICKS, tamaño),
   `On Timer`, `WaitTOF`, dibujo, texto con fuente 8x8, bitmaps de planos y lápices; los registros de la CIA y del
@@ -202,3 +202,11 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   (E8), interrupciones, copper, pantallas propias y de 24 bits, el directo. Decisión pendiente: las plantillas
   guardan punteros en LONG y etiquetas en `(ULONG)`; hoy se reescriben con expresiones regulares en el C del
   escritorio (`_host_gui`): lo sano es `_DashP`/`IPTR` en las plantillas (mismo binario de Amiga, otro texto de C).
+- 2026-12-04, E6 (3): el directo para Windows, `dashc-x64 --windows`: la convención de Microsoft (rcx, rdx, r8, r9;
+  32 bytes para el llamado en cada llamada; rsi y rdi se guardan; un decimal de `@extern` va en su xmm y en su
+  entero) y el objeto COFF (`dashc/src/coff.c`; `@extern` en `.drectve` como `-defaultlib:`). Un marco de 3 KB o
+  más tantea la pila con `___chkstk_ms` (Windows la hace crecer por una página de guarda). El runtime directo,
+  con llvm-mingw (`build.py --anfitrion windows-x64`). `@extern("c")` no hace falta en Windows (la ucrt va
+  siempre) y `@extern("z")` usa una `libz.a` de las fuentes de Dash. Por C, las librerías de `@extern` van como
+  `-l` (clang con mingw no lee `#pragma comment(lib)`). Windows 11: por C 164 bien, directo 151, 0 fallos; Linux
+  igual que antes. `test_path_free_kb` ya fallaba en el directo de DashOS en main (no es de esto).

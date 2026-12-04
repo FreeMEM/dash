@@ -35,7 +35,8 @@ def try_one(name, b, tmp):
     if r.returncode:
         return False
     flags = anfitrion.cflags(*HOST.split("-")) if HOST else dashos_run.CFLAGS
-    r = subprocess.run(["clang", *flags, "-c", str(c), "-o", str(d / "p.o")], capture_output=True)
+    cc = anfitrion.cc(*HOST.split("-")) if HOST else "clang"         # (Windows: el de llvm-mingw)
+    r = subprocess.run([cc, *flags, "-c", str(c), "-o", str(d / "p.o")], capture_output=True)
     return r.returncode == 0
 
 

@@ -220,6 +220,9 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--memcheck")) memcheck = 1;
         else if (!strcmp(argv[i], "--handler")) handler_mode = 1;
         else if (!strcmp(argv[i], "--be")) elf_be = 1;
+#ifdef DASH_X64
+        else if (!strcmp(argv[i], "--windows")) x64_win = 1;   /* (Dash 3.0, E6: COFF y la convención de Microsoft) */
+#endif
         else if (!strcmp(argv[i], "--debug")) debug = 1;
         else if (!strcmp(argv[i], "--debug-info") && i + 1 < argc) return debug_info_show(argv[i + 1]);
         else if (!strcmp(argv[i], "--perfil") || !strcmp(argv[i], "--profile")) profile = 1;
@@ -341,6 +344,10 @@ int main(int argc, char **argv)
         return check_errors ? 1 : 0;
     }   /* --check: los errores salen al generar; sin ejecutable */
 #ifdef DASH_A64
+#ifdef DASH_X64
+    if (x64_win) write_coff_obj(&obj, out);   /* (Windows: COFF) */
+    else
+#endif
     write_elf_obj(&obj, out);   /* (se enlaza aparte con el runtime para ARM: docs/AARCH64_LOOP.md) */
 #else
     link_exe(&obj, rt, rtlen, out);

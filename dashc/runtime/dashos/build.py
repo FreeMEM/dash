@@ -180,7 +180,8 @@ def build(memcheck=False, be=False, host=None):
         o = Path(tmp) / "dashc_rt.o"
         flags = [f for f in (anfitrion.cflags(*host.split("-")) if host else dashos_run.cflags(be))
                  if f != "-Werror=implicit-function-declaration"]
-        r = subprocess.run(["clang", *flags, *(["-DDASH_MEMCHECK"] if memcheck else []), "-Wno-unused-function",
+        cc = anfitrion.cc(*host.split("-")) if host else "clang"     # (Windows: el de llvm-mingw)
+        r = subprocess.run([cc, *flags, *(["-DDASH_MEMCHECK"] if memcheck else []), "-Wno-unused-function",
                             "-c", str(c), "-o", str(o)], capture_output=True, text=True)
         if r.returncode:
             (out / "dashc_rt_error.c").write_text(text, encoding="utf-8")
