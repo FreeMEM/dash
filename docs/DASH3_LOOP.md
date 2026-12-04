@@ -115,7 +115,10 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   base `win11-ntfs` de AmiCachy, copiada en un disco propio de 26 GB. `vm.py start` la arranca sin ventana (unos
   4 min); `ssh -F ~/.cache/dash-emu/win11/ssh_config win11` entra con la llave `~/.ssh/id_dash_win` (usuario
   `tester`, contraseña `Dash3tester`); `vm.py shot x.png` captura la pantalla, `vm.py type`/`key` teclea, `vm.py
-  stop` apaga. Probado: un `.exe` de llvm-mingw corre ahí por SSH.
+  stop` apaga. Probado: un `.exe` de llvm-mingw corre ahí por SSH. Desde el 2026-12-04 entra sola en el escritorio
+  (AutoAdminLogon): por SSH no hay escritorio, y OpenGL sin él no deja leer sus píxeles. Con
+  `DASH_WINDOWS_DESKTOP=1`, lo que pide ventanas de verdad (`SDL_VIDEO_DRIVER=windows`, los tests de `gl_*`) corre
+  ahí con una tarea programada interactiva (`tools/anfitrion.py`).
 - **wine** 10 en pegaso (`ssh pegaso`), para las pruebas rápidas: probado con el mismo `.exe`.
 - **Compilador para Windows:** llvm-mingw 20261202 en `~/.local/opt/toolchains/llvm-mingw-20261202-ucrt-ubuntu-22.04-x86_64`
   (x86-64 y ARM64; sin `sudo`). Es el `gcc` del camino por C y da las bibliotecas de importación al directo.
@@ -235,3 +238,8 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   Pendiente: `gl_texture` pide `image_decode`, que aún no está en el escritorio (tareas y `runtime/imgdec`): por eso
   no compilan `test_gl` (4) ni `test_gl_sin` (2); `test_doc_gl` lee el rojo del píxel central (126 en OpenGL, más de
   128 en MiniGL: el centro de píxel cae medio píxel por debajo). El directo.
+- 2026-12-04, E5 (2): `gl_*` también por el directo. Los parámetros Float llegan como bits y el envoltorio de 64
+  bits los convierte (`dl_fget`, como el del 68000); los `gl_*` van en el runtime gráfico (`portables_gui.txt`) y
+  enlazan `amiga_gl.c`. En Windows 11, OpenGL sin escritorio no deja leer sus píxeles: la máquina entra sola y los
+  tests de `gl_*` corren en su escritorio (`DASH_WINDOWS_DESKTOP=1`). Linux y Windows 11: por C 198 bien, directo 179
+  (antes 172), 0 fallos.

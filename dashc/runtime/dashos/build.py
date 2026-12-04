@@ -45,7 +45,7 @@ def portables(host=None, gui=False):
     """Los builtins que compilan para DashOS o para el escritorio (runtime/dashos/portables.py, que se ejecuta si
     hace falta); con gui, también los de ventanas y gráficos del escritorio (fase E4: portables_gui.txt)"""
     f = (host_out(host) if host else OUT) / "portables.txt"
-    fuentes = [REPO / "compiler" / "codegen.py", REPO / "compiler" / "amiga_builtins.py",
+    fuentes = [REPO / "compiler" / "codegen.py", REPO / "compiler" / "amiga_builtins.py", HERE / "portables.py",
                *(REPO / "runtime" / "dashos").glob("*.h")]
     if not f.exists() or f.stat().st_mtime < max(x.stat().st_mtime for x in fuentes):   # (unos 30 s)
         subprocess.run([sys.executable, str(HERE / "portables.py"), *(["--anfitrion", host] if host else [])], check=True)
@@ -162,12 +162,16 @@ def builtin_wrappers(host=None, gui=False):
     out = ["\n/* ---- builtins (compiler/amiga_builtins.py) ---- */\n"
            "#pragma clang diagnostic ignored \"-Wint-conversion\"\n"
            "#pragma clang diagnostic ignored \"-Wint-to-pointer-cast\"\n"
-           "#pragma clang diagnostic ignored \"-Wpointer-to-int-cast\"\n"]
+           "#pragma clang diagnostic ignored \"-Wpointer-to-int-cast\"\n"
+           "static inline float dl_fget(_DashP v) { union { unsigned u; float f; } x; x.u = (unsigned)v; return x.f; }\n"]
+    from compiler.codegen import builtin_float_params
     for n in portables(host, gui):
         b = bs[n]
         params = ", ".join(f"_DashP _a{i}" for i in range(len(b.params))) or "void"
         dp = gen_lib.double_params(n, b)
-        code = Template(ab.DASHOS_TEMPLATES.get(n, b.c_template)).substitute({p: f"dl_dget((STRPTR)_a{i})" if i in dp else f"_a{i}"
+        fp = builtin_float_params(b)   # (gl_*: llegan los bits de un Float, como en el 68000)
+        code = Template(ab.DASHOS_TEMPLATES.get(n, b.c_template)).substitute({p: f"dl_dget((STRPTR)_a{i})" if i in dp else
+                                                  f"dl_fget(_a{i})" if i in fp else f"_a{i}"
                                                   for i, p in enumerate(b.params)})
         if b.return_type == "double":
             out.append(f"_DashP db_{n}({params}) {{ return (_DashP)dl_dbox({code}); }}\n")

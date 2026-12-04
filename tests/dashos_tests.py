@@ -140,6 +140,10 @@ def _one(f, tmp):
             env = {"LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8", "LANGUAGE": "", **env}
             # (ventanas sin pantalla: las de SDL3 de runtime/anfitrion/amiga/amiga_gui.c, fase E4; DASH_EVENTS...)
             env = {"SDL_VIDEO_DRIVER": "offscreen", **env}
+            # (en Windows, "offscreen" no tiene OpenGL: el 3D va en una ventana de verdad, en el escritorio de la
+            # máquina de pruebas: DASH_WINDOWS_DESKTOP, tools/anfitrion.py)
+            if SISTEMA == "windows" and '"lib/amiga/gl.dash"' in text:
+                env["SDL_VIDEO_DRIVER"] = "windows"
             for m in marks(text, "# anfitrion-env:"):
                 k, _, v = m.partition("=")
                 env[k.strip()] = v.strip().replace("{dir}", str(cwd))

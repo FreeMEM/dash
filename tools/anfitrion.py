@@ -241,7 +241,7 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
                 return False, f"{e}\n"
         plats = []
         amiga = REPO / "runtime" / "anfitrion" / "amiga"
-        for p in plat_sources(sistema) + ([amiga / "amiga_gui.c", amiga / "amiga_faltan.c"] if gui else []):
+        for p in plat_sources(sistema) + ([amiga / "amiga_gui.c", amiga / "amiga_gl.c", amiga / "amiga_faltan.c"] if gui else []):
             po = Path(tmp) / (p.stem + ".o")
             r = subprocess.run([compiler, *cflags(sistema, cpu), "-I" + str(REPO / "runtime" / "anfitrion"), "-c",
                                 str(p), "-o", str(po)], capture_output=True, text=True)
@@ -340,11 +340,53 @@ def run_windows_ssh(exe, timeout, cwd, env, args):
     sets = "".join(f'set "{k}={v.replace(str(cwd), home) if cwd else v}" & ' for k, v in env.items()
                    if k not in ("LC_ALL", "LANG", "LANGUAGE"))
     quoted = " ".join('"' + a.replace('"', '\\"') + '"' if (" " in a or not a) else a for a in args)
+    if os.environ.get("DASH_WINDOWS_DESKTOP") and env.get("SDL_VIDEO_DRIVER") == "windows":   # (ventanas de verdad)
+        return _run_windows_desktop(ssh, d, where, name, sets, quoted, timeout)
     cmd = (f'cmd /v:on /c "cd /d %USERPROFILE%\\{where} & {sets}%USERPROFILE%\\{d}\\{name} {quoted} & '
            f'set RC=!errorlevel! & cd /d %USERPROFILE% & rmdir /s /q {d} & exit !RC!"')
     r = subprocess.run(["ssh", *opts, host, cmd], capture_output=True, timeout=timeout + 30)
     fix = lambda b: b.decode("utf-8", "replace").replace("\r\n", "\n")
     return r.returncode, fix(r.stdout), fix(r.stderr)
+
+
+def _run_windows_desktop(ssh, d, where, name, sets, quoted, timeout):
+    """Lo de run_windows_ssh, en la sesión de escritorio del usuario, para lo que pide ventanas de verdad
+    (SDL_VIDEO_DRIVER=windows) con DASH_WINDOWS_DESKTOP=1 (el equipo entra solo, con AutoAdminLogon): por ssh no hay
+    escritorio, y OpenGL sin él no deja leer sus píxeles. Una tarea programada
+    interactiva ejecuta un .bat que deja la salida, los errores y el código en ficheros del cajón"""
+    import time
+    opts, host = ssh[:-1], ssh[-1]
+    task = f"dash-{d}"
+    bat = (f'@echo off\r\nchcp 65001 >nul\r\ncd /d %USERPROFILE%\\{where}\r\n{sets.replace(" & ", "\r\n")}'
+           f'%USERPROFILE%\\{d}\\{name} {quoted} > %USERPROFILE%\\{d}\\out.txt 2> %USERPROFILE%\\{d}\\err.txt\r\n'
+           f'echo !errorlevel! > %USERPROFILE%\\{d}\\rc.tmp\r\nmove /y %USERPROFILE%\\{d}\\rc.tmp %USERPROFILE%\\{d}\\rc.txt >nul\r\n')
+    bat = bat.replace("@echo off\r\n", "@echo off\r\nsetlocal enabledelayedexpansion\r\n", 1)
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "run.bat").write_bytes(bat.encode("utf-8"))
+        subprocess.run(["scp", "-q", *opts, str(Path(tmp) / "run.bat"), f"{host}:{d}/"], check=True, timeout=60)
+    ps = (f"$a = New-ScheduledTaskAction -Execute $env:USERPROFILE\\{d}\\run.bat; "
+          f"$p = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive; "
+          f"$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; "
+          f"Register-ScheduledTask -TaskName {task} -Action $a -Principal $p -Settings $s -Force | Out-Null; "
+          f"Start-ScheduledTask -TaskName {task}")
+    subprocess.run(["ssh", *opts, host, f'powershell -NoProfile -Command "{ps}"'], check=True, timeout=60,
+                   capture_output=True)
+    fix = lambda b: b.decode("utf-8", "replace").replace("\r\n", "\n")
+    end = time.monotonic() + timeout
+    rc = None
+    while time.monotonic() < end:
+        time.sleep(1)
+        r = subprocess.run(["ssh", *opts, host, f"type {d}\\rc.txt"], capture_output=True, timeout=30)
+        if r.returncode == 0 and r.stdout.strip():
+            rc = int(r.stdout.strip())
+            break
+    out = subprocess.run(["ssh", *opts, host, f"type {d}\\out.txt"], capture_output=True, timeout=30).stdout
+    err = subprocess.run(["ssh", *opts, host, f"type {d}\\err.txt"], capture_output=True, timeout=30).stdout
+    subprocess.run(["ssh", *opts, host, f'cmd /c "schtasks /end /tn {task} & schtasks /delete /f /tn {task} & '
+                    f'rmdir /s /q {d}"'], capture_output=True, timeout=60)
+    if rc is None:
+        raise subprocess.TimeoutExpired(name, timeout)
+    return rc, fix(out), fix(err)
 
 
 def run(exe, timeout=30, cwd=None, env=None, args=()):

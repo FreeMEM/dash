@@ -6935,9 +6935,10 @@ DASHOS_NOT_YET = {"arg", "arg_count"}
 
 
 # Dash 3.0 (docs/DASH3_LOOP.md): what a desktop (DASH_HOST: linux, windows, macos) has beyond DashOS
-HOST_HAS = {"arg", "arg_count"}
-# ... and only by C (./dash --linux --gcc): gl_* over the system's OpenGL (E5, runtime/anfitrion/amiga/amiga_gl.c)
-HOST_HAS_BY_C = set(GL_FUNCTIONS)
+# (gl_*: over the system's OpenGL, E5, runtime/anfitrion/amiga/amiga_gl.c)
+HOST_HAS = {"arg", "arg_count"} | set(GL_FUNCTIONS)
+# ... and only by C (./dash --linux --gcc): nothing now
+HOST_HAS_BY_C = set()
 
 
 def dashos_missing(name: str, host: str = "", by_c: bool = False) -> bool:
