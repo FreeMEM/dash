@@ -6936,12 +6936,14 @@ DASHOS_NOT_YET = {"arg", "arg_count"}
 
 # Dash 3.0 (docs/DASH3_LOOP.md): what a desktop (DASH_HOST: linux, windows, macos) has beyond DashOS
 HOST_HAS = {"arg", "arg_count"}
+# ... and only by C (./dash --linux --gcc): gl_* over the system's OpenGL (E5, runtime/anfitrion/amiga/amiga_gl.c)
+HOST_HAS_BY_C = set(GL_FUNCTIONS)
 
 
-def dashos_missing(name: str, host: str = "") -> bool:
+def dashos_missing(name: str, host: str = "", by_c: bool = False) -> bool:
     """A builtin of the Amiga that DashOS (or, with host, that desktop: ./dash --linux) does not have yet: a compile
-    error"""
-    if host and name in HOST_HAS:
+    error. by_c: the C way (the analyzer of ./dash --gcc), not the direct one (dashc's table)"""
+    if host and (name in HOST_HAS or by_c and name in HOST_HAS_BY_C):
         return False
     return name.startswith("mui_") and name not in DASHOS_MUI or name.startswith("gl_") or name in DASHOS_NOT_YET \
         or name in HANDLER_FUNCTIONS

@@ -158,8 +158,9 @@ long dash_plat_choose(int save);
 const char *dash_plat_getenv(const char *name);
 /* la llave del compositor ("ventanas"), según las que traía el programa al nacer: 3 si las tenía, si no 1 */
 long dash_plat_windows_key(void);
-/* un escritorio (DASH_PLAT_POSIX): microsegundos de un reloj que no vuelve atrás (time_ms) */
-unsigned long dash_plat_now_us(void);
+/* un escritorio (DASH_PLAT_POSIX): microsegundos de un reloj que no vuelve atrás (time_ms); long long, porque en
+   Windows un long es de 32 bits */
+unsigned long long dash_plat_now_us(void);
 /* la ruta entera del ejecutable en out (cap bytes); su largo, o 0 si no se sabe */
 long dash_plat_program_path(char *out, long cap);
 /* la memoria libre (o con MEMF_TOTAL, toda) del sistema, como AvailMem: sin chip (MEMF_CHIP da 0); como mucho 2 GB - 1,

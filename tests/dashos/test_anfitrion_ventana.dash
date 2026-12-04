@@ -1,0 +1,48 @@
+# Una ventana en el escritorio (Dash 3.0, E4): intuition y graphics imitadas sobre SDL3
+# (runtime/anfitrion/amiga/amiga_gui.c), sin pantalla (SDL_VIDEO_DRIVER=offscreen). Dibuja un
+# rectángulo, una línea, un punto y un texto y los lee con gfx_pixel_read; el interior empieza con
+# el lápiz 0. DASH_EVENTS la cierra a los 400 ms y DASH_SHOT deja una foto en PNG a los 200.
+# anfitrion-only: ventanas de SDL3, solo en el escritorio
+# anfitrion-env: DASH_EVENTS=close@400
+# anfitrion-env: DASH_SHOT={dir}/RAM/foto.png
+# anfitrion-env: DASH_SHOT_MS=200
+# expect-out: rect 3 3 0
+# expect-out: linea 2 2 2 0
+# expect-out: punto 4 0
+# expect-out: texto 1 0 1
+# expect-out: cerrada
+# expect-out: foto true 80 78 71
+
+Window W
+    title "Prueba"
+    width 200
+    height 100
+end
+
+Main
+    W.open
+    gfx_pen(3)
+    gfx_rect(10, 10, 29, 19)
+    Print "rect #{gfx_pixel_read(10, 10)} #{gfx_pixel_read(29, 19)} #{gfx_pixel_read(30, 20)}"
+    gfx_pen(2)
+    gfx_line(40, 10, 60, 30)
+    Print "linea #{gfx_pixel_read(40, 10)} #{gfx_pixel_read(50, 20)} #{gfx_pixel_read(60, 30)} #{gfx_pixel_read(41, 10)}"
+    gfx_pen(4)
+    gfx_pixel(70, 5)
+    Print "punto #{gfx_pixel_read(70, 5)} #{gfx_pixel_read(71, 5)}"
+    # la H de topaz 8: la fila de arriba (la línea base menos 6) es ##..##..
+    gfx_pen(1)
+    gfx_text_at(80, 30, "Hola")
+    Print "texto #{gfx_pixel_read(80, 24)} #{gfx_pixel_read(82, 24)} #{gfx_pixel_read(84, 24)}"
+
+    EventLoop
+        On Close
+            Print "cerrada"
+            Stop
+        end
+    end
+
+    b = buffer_alloc(200000)
+    file_load("RAM:foto.png", b, 200000)
+    Print "foto #{file_exists("RAM:foto.png")} #{buffer_get_byte(b, 1)} #{buffer_get_byte(b, 2)} #{buffer_get_byte(b, 3)}"
+end

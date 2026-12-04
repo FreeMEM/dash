@@ -31622,7 +31622,69 @@ static LONG _dash_event_window_handle(void) {{
         # The clock (time_ms, A7): the system counter of the CPU instead of timer.device
         if CTemplates.TIME_RUNTIME in program:
             program = program.replace(CTemplates.TIME_RUNTIME, self.DASHOS_TIME_RUNTIME, 1)
+        # 3D on a desktop (Dash 3.0, E5): gl_* over the system's OpenGL (runtime/anfitrion/amiga/amiga_gl.c), not MiniGL
+        if self.host and CTemplates.GL_RUNTIME in program:
+            program = program.replace(CTemplates.GL_RUNTIME, self.HOST_GL_RUNTIME, 1)
+        if self.host and re.search(r"\bstruct (?:Window|Screen|RastPort|BitMap|IntuiMessage)\b", program):
+            program = self._host_gui(program)
         return program
+
+    # The headers of the NDK that the runtimes of windows and graphics include; on a desktop, amiga_gui.h has it all
+    _HOST_GUI_INCLUDE = re.compile(r"^#include <(?:proto|clib|exec|graphics|intuition|devices|hardware|libraries|"
+                                   r"datatypes|cybergraphx|utility|diskfont)/[\w/]+\.h>.*\n", re.M)
+    # A line of the C with the name of a tag (WA_Title, SA_Depth, BMA_FLAGS, TAG_DONE...)
+    _HOST_TAG_LINE = re.compile(r"\b(?:[A-Z]*A|BIDTAG|GSTAG|OBP|TAG)_[A-Za-z]")
+
+    def _host_gui(self, program: str) -> str:
+        """A program with windows or graphics on a desktop (Dash 3.0, E4): intuition and graphics from
+        runtime/anfitrion/amiga/amiga_gui.h (over SDL3) instead of the NDK's headers. The tags go as IPTR, not ULONG:
+        a pointer (WA_Title, (ULONG)title) does not fit in 32 bits. IntuitionBase is an APTR in dash_dashos.h. The
+        calls to Picasso96 in 68k asm cannot run here (OpenLibrary does not give it): a trap."""
+        program = self._HOST_GUI_INCLUDE.sub("", program)
+        program = program.replace('#include "dash_dashos.h"\n',
+                                  '#include "dash_dashos.h"\n#include "amiga/amiga_gui.h"\n', 1)
+        program = "\n".join(l.replace("(ULONG)", "(IPTR)") if self._HOST_TAG_LINE.search(l) else l
+                            for l in program.split("\n"))
+        program = program.replace("IntuitionBase->", "((struct IntuitionBase *)IntuitionBase)->")
+        program = re.sub(r' __asm\("[ad][0-7]"\)', "", program)
+        program = re.sub(r'__asm volatile \("jsr a6@\(-?\d+:W\)".*?\);', "__builtin_trap();", program, flags=re.S)
+        # The chipset code (copper lists, sprite multiplexer, blitter, joystick registers) keeps chip addresses in
+        # ULONG. It never runs here (no chip memory, no custom screens), but it has to compile in 64 bits
+        program = self._HOST_CHIPSET_FN.sub(self._host_chipset_body, program)
+        program = program.replace("(ULONG)&", "(ULONG)(_DashP)&")    # (an address as a seed)
+        # Fonts, images and RGB buffers travel as an Int (32 bits): their memory is under 2 GB here, like a
+        # buffer_alloc (amiga_gui.c gives its font from there; an image comes from dash_plat_buffer_alloc)
+        program = self._HOST_HANDLE_FN.sub(self._host_handle_body, program)
+        program = re.sub(r"(\b_dash_(?:font|img|image|gfx_pens|rgb_draw|pens_rgb)\w*\()\(APTR\)", r"\1(APTR)(_DashP)",
+                         program)
+        return program
+
+    _HOST_HANDLE_FN = re.compile(r"^(?:static |)[^\n;{}()]*\b_dash_(?:font|img|image|gfx_pens|rgb_draw|pens_rgb|"
+                                 r"window_find|window_found|wm)\w*\([^;{}]*\)\s*\{(?:[^\n]*\}\n|\n.*?^\}\n)",
+                                 re.M | re.S)
+
+    @staticmethod
+    def _host_handle_body(m) -> str:
+        body = m.group(0)
+        body = body.replace("(_DashImg *)AllocVec(sizeof(_DashImg), MEMF_CLEAR)",
+                            "(_DashImg *)dash_plat_buffer_alloc(sizeof(_DashImg))")
+        body = body.replace("FreeVec(img)", "dash_plat_buffer_free(img)")
+        body = re.sub(r"_dash_pens_rgb_buf = \(UBYTE \*\)AllocVec\(([^,]+), MEMF_ANY\)",
+                      r"_dash_pens_rgb_buf = (UBYTE *)dash_plat_buffer_alloc(\1)", body)
+        body = body.replace("FreeVec(_dash_pens_rgb_buf)", "dash_plat_buffer_free(_dash_pens_rgb_buf)")
+        body = re.sub(r"(?<!sizeof)\((U?LONG|APTR)\)", r"(\1)(_DashP)", body)
+        return re.sub(r"(\((?:const )?(?:struct )?\w+ \*\))(?=\w)", r"\1(_DashP)", body)
+
+    _HOST_CHIPSET_FN = re.compile(r"^(?:static |)[^\n;{}()]*\b_dash_(?:cfx|scr_ucl|mux|sprite|joy|bar|scroll|"
+                                  r"screen_flip|blit|bline|bfx|scop|cop)\w*\([^;{}]*\)\s*\{\n.*?^\}\n", re.M | re.S)
+
+    @staticmethod
+    def _host_chipset_body(m) -> str:
+        body = m.group(0)
+        for a, b in (("(ULONG)", "(ULONG)(_DashP)"), ("(LONG)", "(LONG)(_DashP)"), ("(APTR)(", "(APTR)(_DashP)("),
+                     ("(volatile UWORD *)(", "(volatile UWORD *)(_DashP)(")):
+            body = body.replace(a, b)
+        return body
 
     @staticmethod
     def _dashos_catalog() -> str:
@@ -31771,6 +31833,14 @@ static STRPTR _dash_arg(LONG i) {
 
 """
 
+    # GL_RUNTIME on a desktop (Dash 3.0, E5): the gl_* in runtime/anfitrion/amiga/amiga_gl.c, over the system's OpenGL
+    # in a window of SDL3 (tools/anfitrion.py adds amiga_gl.c when the C includes its header)
+    HOST_GL_RUNTIME = """\
+/* Dash MiniGL Runtime on a desktop: the gl_* builtins over the system's OpenGL (runtime/anfitrion/amiga/amiga_gl.c) */
+#include "amiga/amiga_gl.h"
+
+"""
+
     # SYSINFO_RUNTIME on a desktop (Dash 3.0): the same functions over the system's libc. What only an Amiga has
     # (cpu_model, chipset_model, library_version...) answers "not here": 0, "" or -1
     HOST_SYSINFO_RUNTIME = """\
@@ -31778,9 +31848,16 @@ static STRPTR _dash_arg(LONG i) {
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+const char *dash_win_language(void);            /* (runtime/anfitrion/win32.c) */
+int dash_win_open(const char *path);
+int dash_win_priority(int n);
+#define setenv(n, v, o) _putenv_s(n, v)
+#else
 #include <unistd.h>
 #include <sys/resource.h>
-#include <sys/stat.h>
+#endif
 static LONG _dash_time_unix(void) { return (LONG)time(NULL); }
 static LONG _dash_clock_days(void) { return (LONG)((time(NULL) - 252460800L) / 86400L); }   /* days since 1978 */
 static STRPTR _dash_build_date(void) {
@@ -31801,12 +31878,20 @@ static LONG _dash_run_command(STRPTR command) {
     _dash_console_flush();
     rc = system((const char *)command);
     if (rc == -1) return -1;
+#ifdef _WIN32
+    return rc;                                  /* (en Windows, el código tal cual) */
+#else
     return WIFEXITED(rc) ? WEXITSTATUS(rc) : -1;
+#endif
 }
 static void _dash_program_exit(LONG rc) { _dash_exit((int)rc); }
 /* Opens a file or folder with the program the desktop has for it */
 static BOOL _dash_wb_open(STRPTR path) {
     char cmd[1100];
+#ifdef _WIN32
+    (void)cmd;
+    return path && *path && dash_win_open((const char *)path);
+#endif
     if (!path || !*path || strlen((char *)path) > 1000 || strchr((char *)path, '\\'')) return FALSE;
 #ifdef __APPLE__
     snprintf(cmd, sizeof cmd, "open '%s' >/dev/null 2>&1", (char *)path);
@@ -31826,8 +31911,13 @@ static STRPTR _dash_locale_language(void) {
         {"it", "italiano"}, {"pt", "português"}, {"nl", "nederlands"}, {"sv", "svenska"}, {"da", "dansk"},
         {"no", "norsk"}, {"nb", "norsk"}, {"fi", "suomi"}, {"pl", "polski"}, {"cs", "czech"}, {"el", "greek"},
         {"ru", "russian"}, {"ca", "català"}, {"eu", "euskara"}, {"gl", "galego"}, {NULL, NULL} };
+#ifdef _WIN32
+    const char *l = dash_win_language();        /* (el de Windows: LANG es de otros sistemas) */
+#else
     const char *l = getenv("LC_ALL");
+#endif
     int i;
+    if (!l || !*l) l = getenv("LC_ALL");
     if (!l || !*l) l = getenv("LC_MESSAGES");
     if (!l || !*l) l = getenv("LANG");
     if (l && *l)
@@ -31844,12 +31934,16 @@ static LONG _dash_library_revision(STRPTR name) { (void)name; return -1; }
 static LONG _dash_resident_version(STRPTR name) { (void)name; return -1; }
 /* The program's priority, as on the Amiga (-128..127, higher goes first) over nice (-20..19); gives the old one */
 static LONG _dash_task_priority(LONG n) {
+#ifdef _WIN32
+    return (LONG)dash_win_priority((int)n);
+#else
     int old = getpriority(PRIO_PROCESS, 0);
     LONG nice = -n / 6;
     if (nice < -20) nice = -20;
     if (nice > 19) nice = 19;
     setpriority(PRIO_PROCESS, 0, (int)nice);
     return (LONG)(-old * 6);
+#endif
 }
 /* env_get(name): a variable of the program's environment, else of ENV: (up to its first line end); "" without it */
 static STRPTR _dash_env_read(STRPTR name, BOOL whole) {
@@ -31929,7 +32023,13 @@ static BOOL _dash_env_set(STRPTR name, STRPTR value, BOOL save) {
    the system's locale. */
 #include <time.h>
 #include <locale.h>
+#ifdef _WIN32
+void dash_win_locale(void);                     /* (runtime/anfitrion/win32.c) */
+const char *dash_win_d_fmt(void);
+#define localtime_r(t, tm) localtime_s(tm, t)
+#else
 #include <langinfo.h>
+#endif
 #include <wchar.h>
 #include <wctype.h>
 #include <stdlib.h>
@@ -31944,8 +32044,12 @@ static void _dash_host_locale(void) {
     static int done = 0;
     if (!done) {
         done = 1;
+#ifdef _WIN32
+        dash_win_locale();                      /* (con los textos en UTF-8) */
+#else
         setlocale(LC_ALL, "");
         setlocale(LC_NUMERIC, "C");
+#endif
     }
 }
 
@@ -31978,7 +32082,11 @@ static LONG _dash_locale_gmt_offset(void) {
     time_t t = time(NULL);
     struct tm tm;
     localtime_r(&t, &tm);
+#ifdef _WIN32
+    return (LONG)((_mkgmtime(&tm) - t) / 60);   /* (la hora local leída como GMT, menos la de verdad) */
+#else
     return (LONG)(tm.tm_gmtoff / 60);
+#endif
 }
 
 /* What goes before the decimals and what separates the thousands, in the user's country */
@@ -31988,7 +32096,16 @@ static STRPTR _dash_locale_sep(int group) {
     strncpy(keep, old ? old : "C", sizeof keep - 1);
     keep[sizeof keep - 1] = 0;
     _dash_host_locale();
+#ifdef _WIN32
+    {                                           /* (el del usuario en UTF-8, que ya tienen los textos) */
+        char user[64];
+        strncpy(user, setlocale(LC_CTYPE, NULL), sizeof user - 1);
+        user[sizeof user - 1] = 0;
+        setlocale(LC_NUMERIC, user);
+    }
+#else
     setlocale(LC_NUMERIC, "");
+#endif
     lc = localeconv();
     strncpy(out, group ? lc->thousands_sep : lc->decimal_point, sizeof out - 1);
     out[sizeof out - 1] = 0;
@@ -32005,7 +32122,11 @@ static STRPTR _dash_locale_date_order(void) {
     char o[4];
     LONG n = 0, i;
     _dash_host_locale();
+#ifdef _WIN32
+    f = dash_win_d_fmt();
+#else
     f = nl_langinfo(D_FMT);
+#endif
     if (!f || !*f) f = "%d-%b-%y";
     for (; *f && n < 3; f++) {
         const char *add = NULL;
@@ -32038,12 +32159,22 @@ static void _dash_date_cleanup(void) {}
 /* Two UTF-8 texts in the order of the user's language: -1, 0 or 1 (wcscoll in the system's locale; with
    ignore_case, both in lower case first). */
 static wchar_t *_dash_collate_w(STRPTR s, wchar_t *buf, size_t size, LONG ignore_case) {
-    size_t n, i;
-    mbstate_t st;
-    const char *p = s ? (const char *)s : "";
-    memset(&st, 0, sizeof st);
-    n = mbsrtowcs(buf, &p, size - 1, &st);
-    if (n == (size_t)-1) n = 0;
+    size_t n = 0, i;
+    const unsigned char *p = s ? (const unsigned char *)s : (const unsigned char *)"";
+    /* (UTF-8 a mano, como son los textos de Dash: mbsrtowcs depende del locale y el de wine no lo hace bien) */
+    while (*p && n + 2 < size) {
+        unsigned long c = *p++;
+        int k = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+        if (k) c &= 0x3F >> k;
+        for (; k && (*p & 0xC0) == 0x80; k--) c = c << 6 | (*p++ & 0x3F);
+        if (k) c = 0xFFFD;
+        if (sizeof(wchar_t) == 2 && c > 0xFFFF) {        /* (Windows: UTF-16) */
+            c -= 0x10000;
+            buf[n++] = (wchar_t)(0xD800 | c >> 10);
+            c = 0xDC00 | (c & 0x3FF);
+        }
+        buf[n++] = (wchar_t)c;
+    }
     buf[n] = 0;
     if (ignore_case)
         for (i = 0; i < n; i++) buf[i] = (wchar_t)towlower((wint_t)buf[i]);
@@ -32063,9 +32194,9 @@ static LONG _dash_str_compare_locale(STRPTR a, STRPTR b, LONG ignore_case) {
 
     DASHOS_TIME_RUNTIME = """\
 /* Dash Time Runtime (DashOS: the system counter) */
-static unsigned long _dash_time_c0 = 0;
+static unsigned long long _dash_time_c0 = 0;    /* (long long: a long has 32 bits on Windows) */
 
-static unsigned long _dash_time_count(void) {
+static unsigned long long _dash_time_count(void) {
 #ifdef DASH_PLAT_POSIX
     return dash_plat_now_us();
 #else
@@ -32081,14 +32212,14 @@ static void _dash_time_init(void) {
 
 /* Milliseconds since the first call (and so since the program started, see main) */
 static LONG _dash_time_ms(void) {
-    unsigned long f;
+    unsigned long long f;
     _dash_time_init();
 #ifdef DASH_PLAT_POSIX
     f = 1000000;
 #else
     __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
 #endif
-    return f ? (LONG)((_dash_time_count() - _dash_time_c0) * 1000UL / f) : 0;
+    return f ? (LONG)((_dash_time_count() - _dash_time_c0) * 1000ULL / f) : 0;
 }
 
 static void _dash_time_cleanup(void) {}

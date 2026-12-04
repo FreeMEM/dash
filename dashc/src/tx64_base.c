@@ -9,6 +9,10 @@
    Las llamadas, como en C (System V): los argumentos en rdi, rsi, rdx, rcx, r8, r9 y los demás en la pila; el
    resultado en rax. El recorrido deja cada argumento en 16 bytes de la pila (el 0, arriba) y load_args los pasa.
 
+   En Windows (--windows, x64_win: fase E6) las llamadas son las de Microsoft: los argumentos en rcx, rdx, r8 y r9,
+   los demás en la pila encima de 32 bytes que el llamado puede usar (se reservan en cada llamada), y rsi y rdi se
+   guardan (el prólogo los guarda). El objeto, COFF (coff.c).
+
    Las banderas: como en ARM (ta64_base.c), lo que el 68000 hace al mover a d0 se hace comparando rax con 0 antes de
    saltar (x0_dirty). Lo que en el 68000 no toca las banderas (lea, la pila, movem) aquí tampoco: lea y mov. */
 
@@ -259,12 +263,39 @@ static void j8_here(uint32_t at)
 }
 
 /* ---- llamadas: los argumentos que dejó el recorrido en la pila (el 0, arriba, cada uno en 16 bytes) ---- */
-static const int arg_reg[6] = { 7, 6, 2, 1, 8, 9 };   /* rdi, rsi, rdx, rcx, r8, r9 */
+static const int sysv_arg_reg[6] = { 7, 6, 2, 1, 8, 9 };   /* rdi, rsi, rdx, rcx, r8, r9 */
+static const int win_arg_reg[4] = { 1, 2, 8, 9 };          /* rcx, rdx, r8, r9 */
+#define arg_reg (x64_win ? win_arg_reg : sysv_arg_reg)
+#define NARG_REGS (x64_win ? 4 : 6)
+#define ARG0 arg_reg[0]
+#define ARG1 arg_reg[1]
+
+/* Windows: lo que la llamada que viene bajó rsp (los 32 bytes del llamado y los argumentos de la pila); -1, nada */
+static int w64_pending = -1;
+
+static void lea(int d, int base, long off);
+static void w64_reserve(int nargs)                     /* rsp -= los 32 bytes y los argumentos que no van en registros */
+{
+    int x = nargs > 4 ? (32 + 8 * (nargs - 4) + 15) & ~15 : 32, i;
+    lea(XSP, XSP, -x);
+    for (i = 4; i < nargs; i++) {
+        op_m(0, 1, 0x8B, XT, XSP, x + 16 * i);
+        op_m(0, 1, 0x89, XT, XSP, 32 + 8 * (i - 4));
+    }
+    w64_pending = x;
+}
+static void w64_before_call(void) { if (x64_win && w64_pending < 0) w64_reserve(0); }
+static void w64_after_call(void)
+{
+    if (x64_win && w64_pending >= 0) lea(XSP, XSP, w64_pending);
+    w64_pending = -1;
+}
 
 static void load_args(int nargs)
 {
     int i;
-    for (i = 0; i < nargs && i < 6; i++) op_m(0, 1, 0x8B, arg_reg[i], XSP, 16 * i);   /* mov reg, [rsp + 16i] */
+    for (i = 0; i < nargs && i < NARG_REGS; i++) op_m(0, 1, 0x8B, arg_reg[i], XSP, 16 * i);   /* mov reg, [rsp + 16i] */
+    if (x64_win) { w64_reserve(nargs); return; }
     /* los que no caben en registros, juntos (de 8 en 8) desde rsp, como los espera C: cada uno a un sitio más bajo
        que el suyo o que el de uno ya leído */
     for (i = 6; i < nargs; i++) {
@@ -275,22 +306,27 @@ static void load_args(int nargs)
 
 static void jsr_label(int label)
 {
+    w64_before_call();
     cb(0xE8);                                          /* call rel32 */
     fixup(label, 2);
     c32(0);
+    w64_after_call();
     x0_dirty = 1;
 }
 
 static void jsr_sym(const char *sym)
 {
+    w64_before_call();
     cb(0xE8);                                          /* call sym */
     add_reloc_t((uint32_t)obj->code.n, -1, c_name(sym), R_PLT32, -4);
     c32(0);
+    w64_after_call();
     x0_dirty = 1;
 }
 
 /* Float: el recorrido pide las funciones de libgcc del 68000 (___addsf3, ___cmpsf2...), con los bits del float en
-   los dos primeros argumentos (edi, esi); aquí son instrucciones de SSE. El resultado, como un Int. */
+   los dos primeros argumentos (edi, esi; en Windows, ecx, edx); aquí son instrucciones de SSE. El resultado, como un
+   Int. */
 static int fpu_call(const char *sym)
 {
     static const struct { const char *name; uint32_t op; } ops[] = {
@@ -299,15 +335,16 @@ static int fpu_call(const char *sym)
     int i;
     for (i = 0; i < (int)(sizeof ops / sizeof ops[0]) && strcmp(sym, ops[i].name); i++) ;
     if (i == (int)(sizeof ops / sizeof ops[0])) return 0;
+    if (x64_win) w64_after_call();                     /* (no hay llamada: lo reservado vuelve) */
     if (ops[i].op == 1) {
-        op_r(0xF3, 0, 0x0F2A, 0, 7);                   /* cvtsi2ss xmm0, edi */
+        op_r(0xF3, 0, 0x0F2A, 0, ARG0);                /* cvtsi2ss xmm0, edi */
         op_r(0x66, 0, 0x0F7E, 0, 0);                   /* movd eax, xmm0 */
     } else if (ops[i].op == 2) {
-        op_r(0x66, 0, 0x0F6E, 0, 7);                   /* movd xmm0, edi */
+        op_r(0x66, 0, 0x0F6E, 0, ARG0);                /* movd xmm0, edi */
         op_r(0xF3, 0, 0x0F2C, 0, 0);                   /* cvttss2si eax, xmm0 (hacia 0, como C) */
     } else {
-        op_r(0x66, 0, 0x0F6E, 0, 7);                   /* movd xmm0, edi */
-        op_r(0x66, 0, 0x0F6E, 1, 6);                   /* movd xmm1, esi */
+        op_r(0x66, 0, 0x0F6E, 0, ARG0);                /* movd xmm0, edi */
+        op_r(0x66, 0, 0x0F6E, 1, ARG1);                /* movd xmm1, esi */
         if (ops[i].op) {
             op_r(0xF3, 0, ops[i].op, 0, 1);            /* addss/subss/mulss/divss xmm0, xmm1 */
             op_r(0x66, 0, 0x0F7E, 0, 0);               /* movd eax, xmm0 */
@@ -342,6 +379,17 @@ static void call_label(int label, int nargs) { load_args(nargs); jsr_label(label
 static void call_ffi(const char *sym, int nargs, unsigned fmask)
 {
     int i, ri = 0, fi = 0, k = 0;
+    if (x64_win) {
+        /* Windows: cada argumento en su sitio (el i, en rcx... o xmm_i); un decimal, en los dos (las variádicas lo
+           leen del entero) */
+        for (i = 0; i < nargs && i < 4; i++) {
+            op_m(0, 1, 0x8B, win_arg_reg[i], XSP, 16 * i);
+            if (fmask >> i & 1) op_m(0xF3, 0, 0x0F7E, i, XSP, 16 * i);   /* movq xmm_i, [rsp + 16i] */
+        }
+        w64_reserve(nargs);
+        jsr_sym(sym);
+        return;
+    }
     for (i = 0; i < nargs; i++) {
         if (fmask >> i & 1) {
             if (fi < 8) { op_m(0xF3, 0, 0x0F7E, fi++, XSP, 16 * i); continue; }   /* movq xmm, [rsp + 16i] */

@@ -177,3 +177,61 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   directo y no se puede extender); structs por valor.
 - 2026-12-04, E3 (2): `Float` y `Double` en `@extern` en el escritorio, por los dos caminos (x86-64 y ARM64: van
   en xmm/d; `al` con cuántos, para las variádicas). Test con la libm: `test_anfitrion_extern_fp.dash`.
+- 2026-12-04: E1, E2 y la primera parte de E3 fusionadas en main (PR #237, 51e1836; runtime del 68000 rehecho en
+  main, 76ab826). Comprobado: run_tests 860/860, `make -C dashc test` en A1200 y A500 bien, identicos 3660/3666
+  (los 6, el arreglo de listas mixtas). Empieza E4 (intuition y graphics sobre SDL3).
+- 2026-12-04, E6 (1, faca54e): `./dash --windows --gcc`, un .exe de Windows x86-64 por C con llvm-mingw (ucrt). Lo de
+  Win32 va en `runtime/anfitrion/win32.c` (aparte: `windows.h` choca con los tipos del Amiga); `dos.c` gana lo
+  de Windows (caminos `C:/x`, fechas con `_utime`, el comentario en el flujo NTFS `fichero:amiga.comment`, borrar
+  o fechar algo protegido contra escritura como en el Amiga). Un manifiesto pone el programa en UTF-8. RAM:, T: y
+  ENV: en `%TEMP%\dash`, ENVARC: en `%APPDATA%\dash`. Idioma, formato de fecha y prioridad, de Windows. Arnés:
+  `DASH_WINE_HOST=pegaso tests/dashos_tests.py --windows` (con wine aquí o por ssh). Windows por C: 163 bien,
+  0 fallos (Linux por C, 169; directo, 151). Wine falla en `mbsrtowcs` con UTF-8: el orden de textos decodifica
+  el UTF-8 él mismo, en todos los sistemas. Pendiente: el directo (COFF y la convención de Microsoft), un
+  `long` de 32 bits en Windows (`dash_plat_now_us` da la vuelta a los 71 minutos).
+- 2026-12-04, E6 (2, 6d811a5): la batería en el Windows 11 emulado, sin wine: `DASH_WINDOWS_SSH="-F
+  ~/.cache/dash-emu/win11/ssh_config win11" tests/dashos_tests.py --windows` (cmd por ssh; cada test en un cajón
+  del usuario). 163 bien, 0 fallos, como con wine.
+- 2026-12-04, E4 (1, 8037e69): intuition y graphics imitadas sobre SDL3 (`runtime/anfitrion/amiga/`: `amiga_gui.h` declara lo
+  que usan los runtimes; lo que no hay responde como un Amiga sin ello: `OpenScreen` da NULL, sin sprites ni
+  datatypes). Ventanas con bordes del Amiga, eventos (cierre, teclas con sus códigos, ratón, INTUITICKS, tamaño),
+  `On Timer`, `WaitTOF`, dibujo, texto con fuente 8x8, bitmaps de planos y lápices; los registros de la CIA y del
+  chipset que leen `mouse_wait`, `joy_*` y `key_down`, en una página en su dirección. Por C en Linux; sin pantalla,
+  `DASH_EVENTS` mete eventos y `DASH_SHOT` guarda un PNG; marca de test `# anfitrion-env:`. Linux por C: 192 bien
+  (antes 165); 55 de 79 tests de ventanas compilan. El C del Amiga, idéntico. Pendiente: gadgets, menús y GadTools
+  (E8), interrupciones, copper, pantallas propias y de 24 bits, el directo. Decisión pendiente: las plantillas
+  guardan punteros en LONG y etiquetas en `(ULONG)`; hoy se reescriben con expresiones regulares en el C del
+  escritorio (`_host_gui`): lo sano es `_DashP`/`IPTR` en las plantillas (mismo binario de Amiga, otro texto de C).
+- 2026-12-04, E6 (3, 7ada7f0; 2f75f8f: `./dash --windows` va directo): el directo para Windows, `dashc-x64 --windows`: la convención de Microsoft (rcx, rdx, r8, r9;
+  32 bytes para el llamado en cada llamada; rsi y rdi se guardan; un decimal de `@extern` va en su xmm y en su
+  entero) y el objeto COFF (`dashc/src/coff.c`; `@extern` en `.drectve` como `-defaultlib:`). Un marco de 3 KB o
+  más tantea la pila con `___chkstk_ms` (Windows la hace crecer por una página de guarda). El runtime directo,
+  con llvm-mingw (`build.py --anfitrion windows-x64`). `@extern("c")` no hace falta en Windows (la ucrt va
+  siempre) y `@extern("z")` usa una `libz.a` de las fuentes de Dash. Por C, las librerías de `@extern` van como
+  `-l` (clang con mingw no lee `#pragma comment(lib)`). Windows 11: por C 164 bien, directo 151, 0 fallos; Linux
+  igual que antes. `test_path_free_kb` ya fallaba en el directo de DashOS en main (no es de esto).
+- 2026-12-04, E6 (4, ad560fe): `dash_plat_now_us` en 64 bits (`long long`): en Windows un `long` es de 32 bits y el reloj
+  de `time_ms` y del timer.device imitado daba la vuelta a los 71 minutos.
+- 2026-12-04, E4 (2, 550665e): ventanas y gráficos por el directo en Linux. El runtime directo tiene dos variantes: la de
+  consola de siempre y la gráfica (`build.py --gui`, `dashc_rt_gui.a`), con los 219 builtins que solo compilan
+  con `amiga_gui.h` (`portables_gui.txt`), la parte de ventanas y EventLoop de `api.c` y la ventana de la cocina
+  del 68000. `build_direct` mira los símbolos que pide el objeto (`llvm-nm -u`) y elige; solo la gráfica enlaza
+  `amiga_gui.c` y SDL3. Lo que el escritorio aún no imita y nombran las plantillas de pantallas, copper e
+  interrupciones va débil en `amiga_faltan.c` (NULL, nada). GadTools y menús, fuera hasta E8. Linux directo: 172
+  bien (antes 151), 0 fallos.
+- 2026-12-04, E4 y E6 (5): ventanas en Windows por los dos caminos, con SDL3 3.4.22 para mingw (el paquete
+  SDL3-devel-mingw de libsdl.org en `~/.local/opt/sdl3-mingw`, o `DASH_SDL3_MINGW`; no va al repo). `SDL3.dll` se
+  copia junto al `.exe`, y los ejecutores la llevan con él. La página de los registros del Amiga se pide por su
+  bloque de 64 KB (lo que reserva Windows); `timespec_get` en vez de `clock_gettime`. Windows 11: por C 192 bien,
+  directo 172, 0 fallos (como Linux).
+- 2026-12-04, E5 (1) (92d659f): `gl_*` por C en el escritorio sobre el OpenGL del sistema (`runtime/anfitrion/amiga/amiga_gl.c`):
+  una ventana de SDL3 con contexto de compatibilidad (OpenGL 1.x); las funciones se piden a SDL
+  (`SDL_GL_GetProcAddress`), sin enlazar libGL. `HOST_GL_RUNTIME` cambia `GL_RUNTIME` en `_dashos_port`; solo por C
+  (`HOST_HAS_BY_C`: la tabla del directo sigue sin ellos). Sin pantalla, `SDL_VIDEO_DRIVER=offscreen` da EGL de Mesa
+  (la tarjeta o llvmpipe, igual resultado); sin OpenGL (`dummy`), `gl_open` da false como un Amiga sin MiniGL.
+  `DASH_SHOT` guarda el último `gl_swap` al cerrar (`DASH_SHOT_MS`, el primero pasados n ms). Los números de
+  `gl_draw_elements` se leen con el alto delante, como los escribe `buffer_set_word`. `gl_open_screen` abre una
+  ventana. Linux por C: 198 bien (antes 192): `test_gl_arrays` (4) y `tests/dashos/test_anfitrion_gl*.dash`.
+  Pendiente: `gl_texture` pide `image_decode`, que aún no está en el escritorio (tareas y `runtime/imgdec`): por eso
+  no compilan `test_gl` (4) ni `test_gl_sin` (2); `test_doc_gl` lee el rojo del píxel central (126 en OpenGL, más de
+  128 en MiniGL: el centro de píxel cae medio píxel por debajo). El directo.

@@ -11,6 +11,7 @@ la esperada, como en el A1200.
     python3 tests/dashos_tests.py --be         # en big-endian (la caja Amiga), en qemu-aarch64_be
     python3 tests/dashos_tests.py --anfitrion  # en este PC, por C con su libc (Dash 3.0: tools/anfitrion.py)
     python3 tests/dashos_tests.py --anfitrion --directo   # en este PC, por el directo (dashc-x64)
+    DASH_WINE_HOST=pegaso python3 tests/dashos_tests.py --windows   # .exe de Windows por C, con wine (aquí o por ssh)
 
 Un test con "# expect-rc: N" debe acabar con ese código. "# emu-catalog: lib/x.ct" compila ese catálogo en
 Catalogs/<idioma>/ de su cajón, con el idioma english; "# dashos-catalog: lib/x.ct", en UTF-8 en LOCALE:Catalogs/ y sin
@@ -18,6 +19,9 @@ idioma (el castellano de serie). En DashOS los textos son UTF-8 (en el Amiga, La
 línea "# dashos-line N: texto" cambia la línea N de la salida esperada, y "# dashos-skip: motivo" deja fuera el test;
 con --anfitrion, "# anfitrion-line N: texto" y "# anfitrion-skip: motivo" (el escritorio no tiene chip RAM...).
 "# anfitrion-only: motivo" lo deja solo para el escritorio (las librerías del sistema...).
+"# anfitrion-env: VAR=valor" pone esa variable al ejecutarlo en el escritorio ({dir}: su cajón), p. ej.
+DASH_EVENTS="close@500" o DASH_SHOT={dir}/foto.png para las ventanas (runtime/anfitrion/amiga/amiga_gui.c, sin
+pantalla: SDL_VIDEO_DRIVER=offscreen).
 Los de tests/dashos/ son solo de DashOS. Los que usan ventanas (mui_*) necesitan libkit_c.a de DashOS
 (tools/dashos_run.py: $DASH_KIT_C o $DASHOS_DIR); sin ella salen como "sin-kit-c" y no cuentan como fallo."""
 import argparse
@@ -44,6 +48,7 @@ DIRECT = False
 PIE = False
 BE = False
 HOST = False
+SISTEMA = "linux"
 
 
 # Con --anfitrion, lo que es de una fase posterior de Dash 3.0 (docs/DASH3_LOOP.md): gráficos, ventanas, sonido,
@@ -74,17 +79,19 @@ def with_imports(f, seen=None):
 
 def one(f, tmp):
     k, m = _one(f, tmp)
-    if HOST and k in ("rc", "salida", "timeout") and POSTERIOR.search(with_imports(f.resolve())):
+    if (HOST and k in ("rc", "salida", "timeout") and POSTERIOR.search(with_imports(f.resolve()))
+            and "# anfitrion-only:" not in f.read_text(encoding="utf-8", errors="replace")):
         return "posterior", m                        # (compila, pero lo que prueba es de una fase posterior)
     return k, m
 
 
 def _one(f, tmp):
     text = f.read_text(encoding="utf-8", errors="replace")
-    exe = Path(tmp) / f.stem
+    exe = Path(tmp) / (f.stem + (".exe" if SISTEMA == "windows" else ""))
     memcheck = any(l.strip() == "# memcheck" for l in text.splitlines())
     if HOST:
-        ok, msg = (anfitrion.build_direct if DIRECT else anfitrion.build)(f.relative_to(REPO), exe, memcheck=memcheck)
+        ok, msg = (anfitrion.build_direct if DIRECT else anfitrion.build)(f.relative_to(REPO), exe, memcheck=memcheck,
+                                                                          sistema=SISTEMA)
     else:
         ok, msg = (dashos_run.build_direct if DIRECT else dashos_run.build)(f.relative_to(REPO), exe, memcheck=memcheck,
                                                                             pie=PIE, be=BE)   # (relativo: como en los errores del A1200)
@@ -131,6 +138,11 @@ def _one(f, tmp):
         if HOST:      # ("# emu-args:", los argumentos del programa, como en el Shell; en inglés, como el Amiga emulado)
             import shlex
             env = {"LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8", "LANGUAGE": "", **env}
+            # (ventanas sin pantalla: las de SDL3 de runtime/anfitrion/amiga/amiga_gui.c, fase E4; DASH_EVENTS...)
+            env = {"SDL_VIDEO_DRIVER": "offscreen", **env}
+            for m in marks(text, "# anfitrion-env:"):
+                k, _, v = m.partition("=")
+                env[k.strip()] = v.strip().replace("{dir}", str(cwd))
             rc, out, err = anfitrion.run(exe, timeout=30, cwd=cwd, env=env,
                                          args=shlex.split((marks(text, "# emu-args:") or [""])[0]))
         else:
@@ -162,9 +174,12 @@ def main():
     ap.add_argument("--pie", action="store_true", help="enlazados como PIE (qemu los carga en otra dirección)")
     ap.add_argument("--be", action="store_true", help="big-endian (la caja Amiga)")
     ap.add_argument("--anfitrion", action="store_true", help="en este PC, por C con su libc (tools/anfitrion.py)")
+    ap.add_argument("--windows", action="store_true",
+                    help="con --anfitrion: .exe de Windows (llvm-mingw), con wine o en $DASH_WINE_HOST")
     a = ap.parse_args()
-    global DIRECT, PIE, BE, HOST
-    HOST = a.anfitrion
+    global DIRECT, PIE, BE, HOST, SISTEMA
+    HOST = a.anfitrion or a.windows
+    SISTEMA = "windows" if a.windows else "linux"
     DIRECT = a.directo
     PIE = a.pie
     BE = a.be
@@ -172,7 +187,7 @@ def main():
           if a.k in f.name and "# expect-out:" in (t := f.read_text(encoding="utf-8", errors="replace"))
           and "# dashos-skip:" not in t and not (HOST and "# anfitrion-skip:" in t)
           and (HOST or "# anfitrion-only:" not in t)]
-    with tempfile.TemporaryDirectory() as tmp, cf.ThreadPoolExecutor(os.cpu_count()) as ex:
+    with tempfile.TemporaryDirectory() as tmp, cf.ThreadPoolExecutor(6 if SISTEMA == "windows" else os.cpu_count()) as ex:   # (ssh: pocas a la vez)
         res = dict(zip(fs, ex.map(lambda f: one(f, tmp), fs)))
     errs = collections.Counter()
     for f, (k, m) in res.items():

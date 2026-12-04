@@ -5,7 +5,12 @@
 
    Un búfer de Dash (buffer_alloc, file_open...) se guarda en un Int de 32 bits: va por debajo de 2 GB, como en
    DashOS. Linux y macOS de Intel dejan poner memoria ahí; macOS en ARM64 no (su __PAGEZERO ocupa los 4 GB de
-   abajo): pendiente para la fase E7. */
+   abajo): pendiente para la fase E7.
+
+   En Windows, lo mismo sobre Win32: win32.h. */
+#ifdef _WIN32
+#include "win32.h"
+#else
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -109,11 +114,11 @@ ULONG AvailMem(ULONG flags)
     return n > 0x7FFFFFFFULL ? 0x7FFFFFFFUL : (ULONG)n;
 }
 
-unsigned long dash_plat_now_us(void)
+unsigned long long dash_plat_now_us(void)
 {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (unsigned long)ts.tv_sec * 1000000UL + (unsigned long)ts.tv_nsec / 1000UL;
+    return (unsigned long long)ts.tv_sec * 1000000ULL + (unsigned long long)ts.tv_nsec / 1000ULL;
 }
 
 /* Al salir (por exit o al volver de main): lo que el programa pidió con atexit y la salida que quede en el búfer */
@@ -125,3 +130,4 @@ static void dash_posix_fin(void)
     Flush(1);
 }
 __attribute__((constructor)) static void dash_posix_inicio(void) { atexit(dash_posix_fin); }
+#endif   /* !_WIN32 */

@@ -1,0 +1,209 @@
+/* Dash en Windows (Dash 3.0, docs/DASH3_LOOP.md, fase E6): las funciones de plataforma de runtime/dashos/plat.c
+   sobre Win32 y la ucrt (llvm-mingw). Va aparte de plat.c porque windows.h define ULONG, BYTE... de otro modo que
+   el Amiga: aquí solo tipos de C (los declara win32.h, que incluye posix.h en Windows). lo demás (arranque, exit, malloc, stdio) es de
+   la ucrt, como en Linux de la libc. Los textos van en UTF-8: la consola se pone en UTF-8 al arrancar, y el
+   manifiesto de cada .exe (win32.rc) pone en UTF-8 la página de códigos del programa (nombres de fichero de la
+   ucrt y funciones A de Win32).
+
+   Un búfer de Dash va por debajo de 2 GB, como en Linux: VirtualAlloc en una dirección fija. */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <io.h>
+#include <stdint.h>
+#include <locale.h>
+#include <shellapi.h>
+
+#define MEMF_CHIP (1UL << 1)
+#define MEMF_TOTAL (1UL << 19)
+
+long dash_plat_write(const void *buf, long len)
+{
+    static HANDLE out;
+    const char *p = buf;
+    long n = len;
+    if (!out) out = GetStdHandle(STD_OUTPUT_HANDLE);
+    while (n > 0) {
+        DWORD w = 0;
+        if (!WriteFile(out, p, (DWORD)n, &w, NULL) || !w) return -1;
+        p += w;
+        n -= (long)w;
+    }
+    return len;
+}
+
+void dash_plat_exit(int code) { exit(code); }
+
+void dash_plat_sleep(unsigned long us)
+{
+    Sleep((DWORD)((us + 999) / 1000));
+}
+
+/* páginas nuevas a cero; se piden por encima de 4 GB para que un puntero cortado a 32 bits no valga */
+static unsigned long long posix_heap_next = 0x100000000ULL;
+void *dash_plat_pages(unsigned long bytes)
+{
+    void *p = NULL;
+    int i;
+    for (i = 0; i < 64 && !p; i++) {
+        p = VirtualAlloc((void *)(uintptr_t)posix_heap_next, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (!p) posix_heap_next += 0x10000000ULL;    /* (ocupado: 256 MB más allá) */
+    }
+    if (!p) p = VirtualAlloc(NULL, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!p) return NULL;
+    posix_heap_next = (unsigned long long)(uintptr_t)p + bytes;
+    return p;
+}
+
+/* memoria en una dirección fija (los búferes por debajo de 2 GB, la caja por debajo de 4 GB); 0 si está ocupada */
+int dash_posix_map(unsigned long at, unsigned long bytes)
+{
+    void *p = VirtualAlloc((void *)(uintptr_t)at, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!p) return 0;
+    if ((uintptr_t)p != (uintptr_t)at) { VirtualFree(p, 0, MEM_RELEASE); return 0; }
+    return 1;
+}
+
+/* las llamadas propias de DashOS (canales, llaves, procesos...): no hay en un escritorio */
+long dash_os_call(long n, long a, long b, long c, long d, long e, long out[2])
+{
+    (void)n; (void)a; (void)b; (void)c; (void)d; (void)e;
+    if (out) out[0] = out[1] = 0;
+    return -6;                                    /* E_TIPO */
+}
+
+long dash_plat_windows_key(void) { return 1; }
+
+long dash_plat_program_path(char *out, long cap)
+{
+    wchar_t w[1024];
+    DWORD n = GetModuleFileNameW(NULL, w, 1024);
+    int m;
+    if (!n || n >= 1024) return 0;
+    m = WideCharToMultiByte(CP_UTF8, 0, w, (int)n, out, (int)cap - 1, NULL, NULL);
+    if (m <= 0) return 0;
+    out[m] = 0;
+    for (n = 0; (int)n < m; n++) if (out[n] == '\\') out[n] = '/';
+    return m;
+}
+
+unsigned int AvailMem(unsigned int flags)
+{
+    MEMORYSTATUSEX ms;
+    unsigned long long n;
+    if (flags & MEMF_CHIP) return 0;
+    ms.dwLength = sizeof ms;
+    if (!GlobalMemoryStatusEx(&ms)) return 0;
+    n = flags & MEMF_TOTAL ? ms.ullTotalPhys : ms.ullAvailPhys;
+    return n > 0x7FFFFFFFULL ? 0x7FFFFFFFU : (unsigned int)n;
+}
+
+unsigned long long dash_plat_now_us(void)
+{
+    static LARGE_INTEGER f;
+    LARGE_INTEGER c;
+    if (!f.QuadPart) QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&c);
+    /* (en dos partes: c * 1000000 se saldría de 64 bits a los 21 días encendido) */
+    return (unsigned long long)(c.QuadPart / f.QuadPart) * 1000000ULL +
+           (unsigned long long)(c.QuadPart % f.QuadPart) * 1000000ULL / (unsigned long long)f.QuadPart;
+}
+
+/* el espacio libre del disco de un camino, en bytes; -1 si no se sabe. Windows lo pide de un cajón: de un fichero,
+   el de su cajón */
+long long dash_win_free_bytes(const char *path)
+{
+    ULARGE_INTEGER libre;
+    char p[1024];
+    char *c;
+    if (strlen(path) >= sizeof p) return -1;
+    strcpy(p, path);
+    for (;;) {
+        if (GetDiskFreeSpaceExA(p, &libre, NULL, NULL)) return (long long)libre.QuadPart;
+        if (GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES && !(GetFileAttributesA(p) & FILE_ATTRIBUTE_DIRECTORY) &&
+            ((c = strrchr(p, '/')) || (c = strrchr(p, '\\'))) && c > p) {
+            *c = 0;                               /* (un fichero: su cajón) */
+            continue;
+        }
+        return -1;
+    }
+}
+
+/* el idioma del usuario como en $LANG ("es_ES"), de Windows; "" si no se sabe */
+const char *dash_win_language(void)
+{
+    static char l[LOCALE_NAME_MAX_LENGTH];
+    WCHAR w[LOCALE_NAME_MAX_LENGTH];
+    int i;
+    if (!l[0] && GetUserDefaultLocaleName(w, LOCALE_NAME_MAX_LENGTH))
+        for (i = 0; w[i] && i < LOCALE_NAME_MAX_LENGTH - 1; i++) l[i] = w[i] == '-' ? '_' : (char)w[i];
+    return l;
+}
+
+/* el locale del usuario con los textos en UTF-8 (como en Linux, "es-ES.UTF-8"); los números, en "C" */
+void dash_win_locale(void)
+{
+    char n[LOCALE_NAME_MAX_LENGTH + 8];
+    const char *l = dash_win_language();
+    snprintf(n, sizeof n, "%s.UTF-8", l);
+    if (n[2] == '_') n[2] = '-';
+    if (!*l || !setlocale(LC_ALL, n)) setlocale(LC_ALL, ".UTF-8");
+    setlocale(LC_NUMERIC, "C");
+}
+
+/* el orden de la fecha corta del usuario, con los códigos de strftime ("%d/%m/%Y"), como nl_langinfo(D_FMT) */
+const char *dash_win_d_fmt(void)
+{
+    static char f[64];
+    WCHAR w[80];
+    int i, n = 0;
+    if (!GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_SSHORTDATE, w, 80)) return "%d/%m/%Y";
+    for (i = 0; w[i] && n < (int)sizeof f - 3; ) {
+        WCHAR c = w[i];
+        int k = 0;
+        while (w[i] == c) i++, k++;
+        if (c == 'd' && k <= 2) f[n++] = '%', f[n++] = 'd';
+        else if (c == 'M') f[n++] = '%', f[n++] = k >= 3 ? 'b' : 'm';
+        else if (c == 'y') f[n++] = '%', f[n++] = k >= 3 ? 'Y' : 'y';
+        else if (c != 'd' && c != 'g' && c < 128) while (k-- && n < (int)sizeof f - 3) f[n++] = (char)c;
+    }
+    f[n] = 0;
+    return f;
+}
+
+/* abre un fichero o cajón (UTF-8) con el programa que Windows tiene para él */
+int dash_win_open(const char *path)
+{
+    WCHAR w[1024];
+    if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, w, 1024)) return 0;
+    return (INT_PTR)ShellExecuteW(NULL, L"open", w, NULL, NULL, SW_SHOWNORMAL) > 32;
+}
+
+/* la prioridad del programa, como en el Amiga (-128..127), sobre las clases de Windows; da la de antes */
+int dash_win_priority(int n)
+{
+    DWORD old = GetPriorityClass(GetCurrentProcess());
+    DWORD c = n >= 20 ? HIGH_PRIORITY_CLASS : n >= 5 ? ABOVE_NORMAL_PRIORITY_CLASS : n > -5 ? NORMAL_PRIORITY_CLASS :
+              n > -20 ? BELOW_NORMAL_PRIORITY_CLASS : IDLE_PRIORITY_CLASS;
+    SetPriorityClass(GetCurrentProcess(), c);
+    return old == HIGH_PRIORITY_CLASS || old == REALTIME_PRIORITY_CLASS ? 20 : old == ABOVE_NORMAL_PRIORITY_CLASS ? 5 :
+           old == BELOW_NORMAL_PRIORITY_CLASS ? -5 : old == IDLE_PRIORITY_CLASS ? -20 : 0;
+}
+
+/* Al salir (por exit o al volver de main): lo que el programa pidió con atexit y la salida que quede en el búfer */
+void _dash_atexit_run(void);
+int32_t Flush(intptr_t fh);
+static void dash_posix_fin(void)
+{
+    _dash_atexit_run();
+    Flush(1);
+}
+__attribute__((constructor)) static void dash_posix_inicio(void)
+{
+    SetConsoleOutputCP(CP_UTF8);                  /* (los textos de Dash son UTF-8) */
+    setlocale(LC_CTYPE, ".UTF-8");                /* (fopen, stat... de la ucrt: los nombres en UTF-8) */
+    atexit(dash_posix_fin);
+}

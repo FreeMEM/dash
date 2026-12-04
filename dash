@@ -5,6 +5,7 @@
     ./dash --gcc programa.dash -o programa [...]
     ./dash --dashos programa.dash -o programa [--memcheck] [--gcc] [--pie] [--be]
     ./dash --linux programa.dash -o programa [--x64 | --arm64] [--memcheck] [--gcc]
+    ./dash --windows programa.dash -o programa.exe [--memcheck] [--gcc]
     ./dash --check programa.dash [--gcc]       solo comprueba: los errores (todos los que puede, hasta 20), sin
                                                hacer el ejecutable; vale un módulo sin Main
     ./dash --check programa.dash --texto lib/modulo.dash=T:copia   el texto sin guardar de un módulo
@@ -29,10 +30,11 @@ tools/dashos_run.py lo ejecuta en el PC con qemu-aarch64 (o qemu-aarch64_be).
 
 Con --linux, el programa es para Linux (Dash 3.0, docs/DASH3_LOOP.md), de momento solo de consola. Sin --x64 ni
 --arm64, para el procesador de este PC.
-  --x64     un PC: un ejecutable normal de Linux, con la libc del sistema. Por ahora siempre por C (con clang).
+  --x64     un PC: un ejecutable normal de Linux, con la libc del sistema (directo, o por C con clang).
   --arm64   Raspberry Pi y otros ARM con Linux de 64 bits: un ELF estático que no necesita nada instalado; en un PC
             se ejecuta con qemu-aarch64.
---windows y --macos llegarán después."""
+Con --windows, un .exe de Windows de 64 bits (10 o más nuevo), directo o, con --gcc, por C; los dos enlazan con
+llvm-mingw (x86_64-w64-mingw32-clang en el PATH, o DASH_MINGW). --macos llegará después."""
 import os
 import re
 import subprocess
@@ -90,8 +92,9 @@ def anfitrion(args):
     import platform
     cpu = "arm64" if "--arm64" in args else "x64" if "--x64" in args else \
         "arm64" if platform.machine() in ("aarch64", "arm64") else "x64"
-    if sistema != "--linux":
-        print(f"dash: {sistema} aún no está hecho (Dash 3.0, docs/DASH3_LOOP.md); hoy: --linux", file=sys.stderr)
+    if sistema == "--macos":
+        print(f"dash: {sistema} aún no está hecho (Dash 3.0, docs/DASH3_LOOP.md); hoy: --linux y --windows --gcc",
+              file=sys.stderr)
         return 1
     sys.path.insert(0, os.path.join(ROOT, "tools"))
     import dashos_run
@@ -105,6 +108,21 @@ def anfitrion(args):
         print("uso: dash --linux programa.dash -o programa [--x64 | --arm64] [--memcheck] [--gcc]" +
               (f" (Linux aún no admite {' '.join(otras)})" if otras else ""), file=sys.stderr)
         return 1
+    if sistema == "--windows":
+        import anfitrion
+        if "--arm64" in args:
+            print("dash: Windows de ARM aún no está; hoy, --windows es x86-64", file=sys.stderr)
+            return 1
+        if not os.path.splitext(out)[1]:
+            out += ".exe"
+        if not por_gcc and not os.path.exists(os.path.join(ROOT, "dashc", "dashc-x64")):
+            print("dash: falta el compilador para x86-64; constrúyelo con: make -C dashc dashc-x64", file=sys.stderr)
+            return 1
+        ok, msg = (anfitrion.build if por_gcc else anfitrion.build_direct)(
+            Path(srcs[0]).resolve(), Path(out).resolve(), memcheck="--memcheck" in opts, sistema="windows", cpu="x64")
+        if not ok:
+            sys.stderr.write(msg)
+        return 0 if ok else 1
     if cpu == "x64":
         import anfitrion
         if not por_gcc and not os.path.exists(os.path.join(ROOT, "dashc", "dashc-x64")):

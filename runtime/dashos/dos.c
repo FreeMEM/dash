@@ -63,12 +63,33 @@ static const char *dos_ultimo(const char *path)
 #if defined(DASH_PLAT_POSIX)
 /* ======== un escritorio (Linux, macOS): la libc del sistema ========
    Un nombre con volumen del Amiga usa $DASH_X_DIR (como en Linux con qemu); sin ella, LOCALE: es Locale y SYS: y
-   PROGDIR: el cajón actual. Un camino de Unix ("/home/x/y") vale tal cual. */
+   PROGDIR: el cajón actual. Un camino de Unix ("/home/x/y") vale tal cual; en Windows, también "C:/x" y "C:\\x".
+   Windows (la ucrt, fase E6) no tiene pread, lstat ni enlaces: lo de abajo los pone. */
 #include <dirent.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>
+#include <sys/utime.h>
+#define mkdir(p, m) _mkdir(p)
+#define lstat stat
+#define S_ISLNK(m) 0
+#define O_CLOEXEC (O_BINARY | O_NOINHERIT)
+static long pread(int fd, void *buf, size_t n, long long off)
+{
+    if (_lseeki64(fd, off, SEEK_SET) < 0) return -1;
+    return _read(fd, buf, (unsigned)n);
+}
+static long pwrite(int fd, const void *buf, size_t n, long long off)
+{
+    if (_lseeki64(fd, off, SEEK_SET) < 0) return -1;
+    return _write(fd, buf, (unsigned)n);
+}
+long long dash_win_free_bytes(const char *path);   /* (win32.c) */
+#else
 #include <sys/statvfs.h>
+#endif
 #ifdef __linux__
 #include <sys/xattr.h>
 #endif
@@ -79,7 +100,11 @@ const char *dash_plat_getenv(const char *name) { return getenv(name); }
 static void p_crear(char *path)
 {
     char *p;
+#ifdef _WIN32
+    for (p = path + (path[0] && path[1] == ':' ? 3 : 1); *p; p++)   /* (sin la unidad) */
+#else
     for (p = path + 1; *p; p++)
+#endif
         if (*p == '/') { *p = 0; mkdir(path, 0700); *p = '/'; }
     mkdir(path, 0700);
 }
@@ -92,16 +117,35 @@ static const char *p_volumen(const char *vol)
     static char sitios[6][DOS_CAMINO];
     static const char *nombres[6] = { "RAM", "T", "ENV", "ENVARC", "PROGDIR", "LOCALE" };
     int i;
+#ifdef _WIN32
+    if (!strcmp(vol, "SYS")) {                     /* (la unidad de Windows) */
+        static char sys[8];
+        const char *d = getenv("SystemDrive");
+        snprintf(sys, sizeof sys, "%s/", d && *d ? d : "C:");
+        return sys;
+    }
+#else
     if (!strcmp(vol, "SYS")) return "/";
+#endif
     for (i = 0; i < 6 && strcmp(vol, nombres[i]); i++) ;
     if (i == 6) return NULL;
     if (!sitios[i][0]) {
-        const char *t = getenv("TMPDIR"), *h = getenv("HOME");
         char exe[DOS_CAMINO];
         long n;
+#ifdef _WIN32
+        /* (%TEMP%\dash\RAM...; ENVARC: en %APPDATA%\dash\ENVARC) */
+        const char *t = getenv("TEMP"), *h = getenv("APPDATA");
+        char *q;
+        if (!t || !*t) t = ".";
+        if (i < 3) snprintf(sitios[i], DOS_CAMINO, "%s/dash/%s", t, nombres[i]);
+        else if (i == 3) snprintf(sitios[i], DOS_CAMINO, "%s/dash/ENVARC", h && *h ? h : t);
+        for (q = sitios[i]; *q; q++) if (*q == '\\') *q = '/';
+#else
+        const char *t = getenv("TMPDIR"), *h = getenv("HOME");
         if (!t || !*t) t = "/tmp";
         if (i < 3) snprintf(sitios[i], DOS_CAMINO, "%s/dash-%ld/%s", t, (long)getuid(), nombres[i]);
         else if (i == 3) snprintf(sitios[i], DOS_CAMINO, "%s/.config/dash/ENVARC", h && *h ? h : t);
+#endif
         else {
             n = dash_plat_program_path(exe, sizeof exe);
             while (n > 0 && exe[n - 1] != '/') n--;
@@ -137,10 +181,36 @@ static void p_info(const struct stat *st, DInfo *d)
     d->comment[0] = 0;
 }
 
-/* El comentario, en Linux, en el atributo extendido user.amiga.comment (si el sistema de archivos los tiene) */
+/* El comentario, en Linux, en el atributo extendido user.amiga.comment (si el sistema de archivos los tiene); en
+   Windows, en el flujo "fichero:amiga.comment" de NTFS */
+#ifdef _WIN32
+static void p_flujo(const char *path, char *out)
+{
+    snprintf(out, DOS_CAMINO + 16, "%s:amiga.comment", path);
+}
+/* Windows: un fichero de solo lectura no se fecha ni se borra; en el Amiga, la protección contra escritura no lo
+   impide. Le quita el "solo lectura" (devuelve el modo de antes, o -1) */
+static int p_escribible(const char *path)
+{
+    struct stat st;
+    if (stat(path, &st) < 0 || (st.st_mode & _S_IWRITE)) return -1;
+    _chmod(path, _S_IREAD | _S_IWRITE);
+    return (int)st.st_mode;
+}
+#endif
 static void p_comentario(const char *path, DInfo *d)
 {
-#ifdef __linux__
+#ifdef _WIN32
+    char f[DOS_CAMINO + 16];
+    FILE *h;
+    size_t n = 0;
+    p_flujo(path, f);
+    if ((h = fopen(f, "rb"))) {
+        n = fread(d->comment, 1, sizeof d->comment - 1, h);
+        fclose(h);
+    }
+    d->comment[n] = 0;
+#elif defined(__linux__)
     ssize_t n = getxattr(path, "user.amiga.comment", d->comment, sizeof d->comment - 1);
     d->comment[n > 0 ? n : 0] = 0;
 #else
@@ -182,8 +252,11 @@ static void ds_close(long h) { close((int)h); }
 static long ds_mkdir(const DSitio *s) { return mkdir(p_camino(s), 0777) < 0 ? -errno : 0; }
 static long ds_delete(const DSitio *s)
 {
+#ifdef _WIN32
+    p_escribible(p_camino(s));                    /* (sin volver a ponerlo: se va) */
+#endif
     if (unlink(p_camino(s)) == 0) return 0;
-    if (errno == EISDIR || errno == EPERM) return rmdir(p_camino(s)) < 0 ? -errno : 0;
+    if (errno == EISDIR || errno == EPERM || errno == EACCES) return rmdir(p_camino(s)) < 0 ? -errno : 0;
     return -errno;
 }
 static long ds_rename(const DSitio *a, const DSitio *b)
@@ -200,7 +273,21 @@ static long ds_protect(const DSitio *s, long prot)
 }
 static long ds_comment(const DSitio *s, const char *t)
 {
-#ifdef __linux__
+#ifdef _WIN32
+    char f[DOS_CAMINO + 16];
+    FILE *h;
+    int modo = p_escribible(p_camino(s)), r = 0;
+    p_flujo(p_camino(s), f);
+    if (!*t) {
+        if (unlink(f) < 0 && errno != ENOENT) r = -errno;
+    } else if (!(h = fopen(f, "wb")) || fwrite(t, 1, strlen(t), h) != strlen(t)) {
+        r = -errno;
+        if (h) fclose(h);
+    } else
+        fclose(h);
+    if (modo >= 0) _chmod(p_camino(s), modo & (_S_IREAD | _S_IWRITE));
+    return r;
+#elif defined(__linux__)
     if (*t) return setxattr(p_camino(s), "user.amiga.comment", t, strlen(t), 0) < 0 ? -errno : 0;
     if (removexattr(p_camino(s), "user.amiga.comment") < 0 && errno != ENODATA) return -errno;
     return 0;
@@ -211,8 +298,21 @@ static long ds_comment(const DSitio *s, const char *t)
 }
 static long ds_setdate(const DSitio *s, long t)
 {
+#ifdef _WIN32
+    struct _utimbuf u;
+    struct stat st;
+    int modo, r;
+    if (stat(p_camino(s), &st) < 0) return -2;
+    u.actime = st.st_atime;                       /* el acceso igual, la modificación t */
+    u.modtime = (time_t)t;
+    modo = p_escribible(p_camino(s));
+    r = _utime(p_camino(s), &u) < 0 ? -errno : 0;
+    if (modo >= 0) _chmod(p_camino(s), modo & (_S_IREAD | _S_IWRITE));
+    return r;
+#else
     struct timespec ts[2] = { { 0, UTIME_OMIT }, { (time_t)t, 0 } };   /* el acceso igual, la modificación t */
     return utimensat(AT_FDCWD, p_camino(s), ts, 0) < 0 ? -errno : 0;
+#endif
 }
 
 /* Lo que tiene un cajón, entrada a entrada */
@@ -258,10 +358,16 @@ static int dos_sitio(const char *name, DSitio *s);
 long dash_plat_path_free_kb(const char *name)
 {
     DSitio s;
-    struct statvfs v;
     unsigned long long kb;
+#ifdef _WIN32
+    long long b;
+    if (!dos_sitio(name, &s) || (b = dash_win_free_bytes(p_camino(&s))) < 0) return -1;
+    kb = (unsigned long long)b / 1024ULL;
+#else
+    struct statvfs v;
     if (!dos_sitio(name, &s) || statvfs(p_camino(&s), &v) < 0) return -1;
     kb = (unsigned long long)v.f_bavail * (unsigned long long)v.f_frsize / 1024ULL;
+#endif
     return kb > 0x7FFFFFFFULL ? 0x7FFFFFFFL : (long)kb;
 }
 
@@ -804,6 +910,9 @@ static int dos_sitio(const char *name, DSitio *s)
     char vol[32];
     unsigned long i;
     if (!name) return 0;
+#if defined(DASH_PLAT_POSIX) && defined(_WIN32)
+    if (c == name + 1 && (c[1] == '/' || c[1] == '\\') && ((*name | 32) >= 'a' && (*name | 32) <= 'z')) c = NULL;   /* C:/x */
+#endif
     if (c) {
         if ((unsigned long)(c - name) >= sizeof vol) return 0;
         for (i = 0; name + i < c; i++) vol[i] = name[i] >= 'a' && name[i] <= 'z' ? name[i] - 32 : name[i];
@@ -811,7 +920,11 @@ static int dos_sitio(const char *name, DSitio *s)
         return dos_volumen(vol, c + 1, s);
     }
 #ifdef DASH_PLAT_POSIX
+#ifdef _WIN32
+    if (*name == '/' || *name == '\\' || (name[0] && name[1] == ':')) {   /* un camino de Windows entero */
+#else
     if (*name == '/') {                           /* un camino de Unix entero */
+#endif
         if (strlen(name) >= DOS_CAMINO) return 0;
         s->root = 0;
         strcpy(s->path, name);

@@ -24,7 +24,12 @@ import anfitrion  # noqa: E402
 HOST = sys.argv[sys.argv.index("--anfitrion") + 1] if "--anfitrion" in sys.argv else ""
 
 
+GUI_INCLUDE = '#include "amiga/amiga_gui.h"'
+
+
 def try_one(name, b, tmp):
+    """0 si no compila; 1 si compila; 2 si compila con intuition y graphics imitadas (amiga_gui.h, fase E4 de Dash
+    3.0): van en el runtime de los programas con ventanas"""
     d = Path(tempfile.mkdtemp(dir=tmp))
     src = d / "p.dash"
     src.write_text("Main\n    " + f"{name}({', '.join('0' for _ in b.params)})\n" + "end\n", encoding="utf-8")
@@ -33,21 +38,27 @@ def try_one(name, b, tmp):
                        env=dict(os.environ, DASH_TARGET="dashos", **({"DASH_HOST": HOST.split("-")[0]} if HOST else {})),
                        capture_output=True, text=True)
     if r.returncode:
-        return False
+        return 0
     flags = anfitrion.cflags(*HOST.split("-")) if HOST else dashos_run.CFLAGS
-    r = subprocess.run(["clang", *flags, "-c", str(c), "-o", str(d / "p.o")], capture_output=True)
-    return r.returncode == 0
+    cc = anfitrion.cc(*HOST.split("-")) if HOST else "clang"         # (Windows: el de llvm-mingw)
+    gui = HOST and GUI_INCLUDE in c.read_text(encoding="latin-1")
+    extra = ["-I" + str(REPO / "runtime" / "anfitrion")] if gui else []
+    r = subprocess.run([cc, *flags, *extra, "-c", str(c), "-o", str(d / "p.o")], capture_output=True)
+    return 0 if r.returncode else 2 if gui else 1
 
 
 def main():
     bs = gen_lib.builtins(dashos=True)
     with tempfile.TemporaryDirectory() as tmp, cf.ThreadPoolExecutor(os.cpu_count()) as ex:
         res = dict(zip(bs, ex.map(lambda n: try_one(n, bs[n], tmp), bs)))
-    ok = sorted(n for n, v in res.items() if v)
+    ok = sorted(n for n, v in res.items() if v == 1)
+    gui = sorted(n for n, v in res.items() if v == 2)
     out = (anfitrion.out_dir(*HOST.split("-")) if HOST else REPO / "build" / "dashos") / "portables.txt"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(ok) + "\n")
-    print(f"{len(ok)} de {len(bs)} builtins compilan para DashOS: {out}")
+    if HOST:
+        out.with_name("portables_gui.txt").write_text("\n".join(gui) + "\n")
+    print(f"{len(ok)} de {len(bs)} builtins compilan para DashOS: {out}" + (f"; {len(gui)} más con ventanas" if HOST else ""))
 
 
 if __name__ == "__main__":
