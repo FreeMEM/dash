@@ -226,7 +226,7 @@ botón de cerrar o `mui_window_dispose`), se despiertan. Vale para cada vez que 
 abierta sobre otra duerme también la primera, y al cerrarse no despierta a nadie antes de tiempo. Una ventana que
 se abre con la modal ya abierta no se duerme. (Lo pidió David Martínez.)
 
-```ruby
+```dash
 dlg = mui_window_begin("Opciones", 0)
     ok = mui_button("_Aceptar")
     mui_on_press(ok, 10)
@@ -243,7 +243,7 @@ busy pointer and ignore the mouse and the keyboard. When `win` closes (with `mui
 puts the first one to sleep too, and when it closes it wakes nobody too early. A window opened while the modal is
 already open does not sleep. (Requested by David Martínez.)
 
-```ruby
+```dash
 dlg = mui_window_begin("Options", 0)
     ok = mui_button("_OK")
     mui_on_press(ok, 10)

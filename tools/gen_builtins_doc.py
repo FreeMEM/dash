@@ -20,7 +20,7 @@ from compiler import builtins_doc  # noqa: E402
 OUTPUTS = {"es": PROJECT_ROOT / "docs" / "BUILTINS.md", "en": PROJECT_ROOT / "docs" / "BUILTINS.en.md"}
 
 # (attribute, Spanish title, English title)
-GROUPS = [
+_GROUPS = [
     ("GRAPHICS_BASIC", "Gráficos básicos", "Basic graphics"),
     ("GRAPHICS_ADVANCED", "Gráficos avanzados", "Advanced graphics"),
     ("INPUT_FUNCTIONS", "Entrada (teclado, ratón, joystick)", "Input (keyboard, mouse, joystick)"),
@@ -67,6 +67,50 @@ GROUPS = [
     ("GL_FUNCTIONS", "3D con MiniGL", "3D with MiniGL"),
     ("DASHOS_FUNCTIONS", "DashOS (solo con ./dash --dashos)", "DashOS (only with ./dash --dashos)"),   # A7
 ]
+
+# The groups by theme (Ferrán García, 2026-11-30: to find a function, the related groups together). In the files
+# the themes and the groups of each theme go in alphabetical order, and so do the functions of each group.
+# (Spanish title, English title, groups)
+THEMES = [
+    ("Datos y búferes", "Data and buffers",
+     ["BUFFER_FUNCTIONS", "BUFSEARCH_FUNCTIONS", "ZLIB_FUNCTIONS", "JSON_FUNCTIONS"]),
+    ("Entrada", "Input", ["INPUT_FUNCTIONS", "SIMINPUT_FUNCTIONS"]),
+    ("Ficheros", "Files", ["DOS_FUNCTIONS", "HANDLER_FUNCTIONS"]),
+    ("Gráficos", "Graphics",
+     ["GRAPHICS_BASIC", "GRAPHICS_ADVANCED", "FONT_FUNCTIONS", "TTF_FUNCTIONS", "BLEND_FUNCTIONS", "RTG_FUNCTIONS",
+      "GL_FUNCTIONS"]),
+    ("Imágenes", "Images", ["IMAGE_FUNCTIONS", "IMGDEC_FUNCTIONS", "RGB_FUNCTIONS"]),
+    ("Interfaz", "User interface",
+     ["INTUITION_EXPANDED", "GADTOOLS_FUNCTIONS", "MENU_FUNCTIONS", "ASL_FUNCTIONS", "REACTION_FUNCTIONS",
+      "MUI_FUNCTIONS", "WM_FUNCTIONS", "OTHERWIN_FUNCTIONS"]),
+    ("Números", "Numbers", ["DOUBLE_FUNCTIONS", "MATH_FUNCTIONS"]),
+    ("Red", "Network", ["NET_FUNCTIONS", "NETBG_FUNCTIONS", "TLS_FUNCTIONS"]),
+    ("Sistema", "System",
+     ["SYSTEM_FUNCTIONS", "SYSPROG_FUNCTIONS", "TASK_FUNCTIONS", "ARGS_FUNCTIONS", "DEBUGGER_FUNCTIONS",
+      "DASHOS_FUNCTIONS"]),
+    ("Sonido", "Sound", ["AUDIO_FUNCTIONS"]),
+    ("Texto", "Text", ["TEXT_FUNCTIONS", "UTF8_FUNCTIONS", "REGEX_FUNCTIONS", "COLLATE_FUNCTIONS", "CLIP_FUNCTIONS"]),
+]
+
+def alpha(text: str) -> str:
+    """Key for the alphabetical order: without accents or case"""
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", text.lower()) if unicodedata.category(c) != "Mn")
+
+
+_TITLES = {attr: (es, en) for attr, es, en in _GROUPS}
+_THEMED = [a for _, _, attrs in THEMES for a in attrs]
+if sorted(_THEMED) != sorted(_TITLES) or len(set(_THEMED)) != len(_THEMED):
+    raise SystemExit("tools/gen_builtins_doc.py: every group of _GROUPS must be in exactly one theme of THEMES")
+# the groups in the order of the files (by theme), also for tools/gen_ayuda.py
+def themed(lang: str) -> list:
+    """The themes in the order of the files in a language: [(title, [(attr, Spanish title, English title)])]"""
+    i = 0 if lang == "es" else 1
+    return [(th[i], [(a, *_TITLES[a]) for a in sorted(th[2], key=lambda a: alpha(_TITLES[a][i]))])
+            for th in sorted(THEMES, key=lambda th: alpha(th[i]))]
+
+
+GROUPS = [g for _, groups in themed("es") for g in groups]
 
 # The generator's own texts. The descriptions of the builtins: in English in the code (BUILTINS.en.md), in Spanish in
 # compiler/builtins_es.py (BUILTINS.md)
@@ -144,12 +188,12 @@ def details(lang: str, group: dict, t: dict, table: str) -> list:
     heading takes you back to the group's table (its anchor, table) and to the index (Ferrán García, who reads
     this file on the Amiga with the Markdown datatype)"""
     out = []
-    for name, b in group.items():
+    for name, b in sorted(group.items(), key=lambda nb: nb[0].lower()):
         doc = builtins_doc.FUNCS.get(name)
         if not doc:
             continue
         ret = ret_type(b, t)
-        head = f"### [`{name}({', '.join(b.params)})`](#{table})" + (f" → `{ret}`" if ret else "")
+        head = f"#### [`{name}({', '.join(b.params)})`](#{table})" + (f" → `{ret}`" if ret else "")
         head += f" · [{t['toc_link']}](#{t['toc_anchor']})"
         out += [f'<a id="{name}"></a>', "", head, "", doc[lang].strip(), ""]
         if doc.get("see"):
@@ -187,45 +231,49 @@ def render(lang: str) -> str:
     total = implemented = 0
     sections = []
     toc = []
-    for attr, title_es, title_en in GROUPS:
-        group = getattr(builtins_module, attr)
-        rows = []
-        for name, b in group.items():
-            assert isinstance(b, BuiltinFunc)
-            total += 1
-            status = t["unimplemented"] if name in missing else ""
-            implemented += name not in missing
-            params = ", ".join(b.params)
-            if lang == "es":
-                if name not in DESC_ES:
-                    raise SystemExit(f"tools/gen_builtins_doc.py: {name} has no Spanish description in "
-                                     "compiler/builtins_es.py")
-                desc = DESC_ES[name].replace("|", "\\|")
-            else:
-                desc = b.description.replace("|", "\\|")
-            call = f"`{name}({params})`"
-            if name in builtins_doc.FUNCS:
-                call = f"[{call}](#{name})"
-            ret = ret_type(b, t, b.return_type) if b.return_type != "void" else "—"
-            rows.append(f"| {call} | {ret} | {desc} | {status} |")
-        title = title_es if lang == "es" else title_en
-        toc.append(f"- [{title}](#{attr.lower()}) ({t['count'].format(n=len(group))})")
-        sections += [f'<a id="{attr.lower()}"></a>', "", f"## {title}", ""]   # an anchor without accents
-        gdoc = builtins_doc.GROUPS.get(attr)
-        if gdoc:
-            sections += [gdoc[lang].strip(), ""]
-            examples = gdoc.get("example") or []
-            for path in [examples] if isinstance(examples, str) else examples:
-                sections += [t["example"].format(path=path), "", "```dash", example(path), "```", ""]
-            more = gdoc.get("function_examples") or []
-            if more:
-                sections += [t["more_examples"] + " " + ", ".join(f"`{p}`" for p in more) + ".", ""]
-            if examples:
-                sections += [t["index"], ""]
-        table = f"{attr.lower()}_table"
-        sections += [f'<a id="{table}"></a>', "", t["header"], "|---|---|---|---|", *rows, ""]
-        sections += details(lang, group, t, table)
-        sections += [t["back"], ""]
+    for theme, groups in themed(lang):
+        theme_anchor = ("tema_" if lang == "es" else "theme_") + alpha(theme).replace(" ", "_")
+        toc.append(f"- **[{theme}](#{theme_anchor})**")
+        sections += [f'<a id="{theme_anchor}"></a>', "", f"## {theme}", ""]
+        for attr, title_es, title_en in groups:
+            group = getattr(builtins_module, attr)
+            rows = []
+            for name, b in sorted(group.items(), key=lambda nb: nb[0].lower()):
+                assert isinstance(b, BuiltinFunc)
+                total += 1
+                status = t["unimplemented"] if name in missing else ""
+                implemented += name not in missing
+                params = ", ".join(b.params)
+                if lang == "es":
+                    if name not in DESC_ES:
+                        raise SystemExit(f"tools/gen_builtins_doc.py: {name} has no Spanish description in "
+                                         "compiler/builtins_es.py")
+                    desc = DESC_ES[name].replace("|", "\\|")
+                else:
+                    desc = b.description.replace("|", "\\|")
+                call = f"`{name}({params})`"
+                if name in builtins_doc.FUNCS:
+                    call = f"[{call}](#{name})"
+                ret = ret_type(b, t, b.return_type) if b.return_type != "void" else "—"
+                rows.append(f"| {call} | {ret} | {desc} | {status} |")
+            title = title_es if lang == "es" else title_en
+            toc.append(f"  - [{title}](#{attr.lower()}) ({t['count'].format(n=len(group))})")
+            sections += [f'<a id="{attr.lower()}"></a>', "", f"### {title}", ""]   # an anchor without accents
+            gdoc = builtins_doc.GROUPS.get(attr)
+            if gdoc:
+                sections += [gdoc[lang].strip(), ""]
+                examples = gdoc.get("example") or []
+                for path in [examples] if isinstance(examples, str) else examples:
+                    sections += [t["example"].format(path=path), "", "```dash", example(path), "```", ""]
+                more = gdoc.get("function_examples") or []
+                if more:
+                    sections += [t["more_examples"] + " " + ", ".join(f"`{p}`" for p in more) + ".", ""]
+                if examples:
+                    sections += [t["index"], ""]
+            table = f"{attr.lower()}_table"
+            sections += [f'<a id="{table}"></a>', "", t["header"], "|---|---|---|---|", *rows, ""]
+            sections += details(lang, group, t, table)
+            sections += [t["back"], ""]
     # every builtin must be in a group: a new group missing from GROUPS would be left out silently
     listed = {name for attr, _, _ in GROUPS for name in getattr(builtins_module, attr)}
     left_out = sorted(set(builtins_module.ALL_BUILTINS) - listed)

@@ -9,7 +9,7 @@ mismo fuente da el mismo resultado por los dos caminos: `./dash` (directo a hunk
 Un bloque `asm ... end` dentro de una función o de `Main`. La línea de `asm` dice qué entra y qué sale; el cuerpo es
 ensamblador con la sintaxis de Motorola (Devpac, ASM-One, vasm):
 
-```ruby
+```dash
 func suma_lista(datos: Pointer, n: Int) -> Int
     asm in a0 = datos, d0 = n - 1 out total = d1
         moveq   #0,d1
@@ -83,7 +83,7 @@ distinguen. Los operandos pueden llevar espacios (`move.l d0, d1`).
 
 ### Funciones enteras: asm func
 
-```ruby
+```dash
 asm func suma_lista(datos: [Int], n: Int) -> Int in a0 = datos, d0 = n - 1 out d1 uses d2
     moveq   #0,d1
 .bucle:
@@ -97,7 +97,7 @@ Una función de Dash cuyo cuerpo es un bloque asm. Se llama como cualquier otra 
 con `in`, cada registro con su expresión, como en un bloque. Sin `out`, lo que devuelve sale de d0; `out d1` lo
 saca de d1 (solo el registro). Devuelve Int, Bool o Pointer, o nada. `uses` como en un bloque. Por dentro es
 
-```ruby
+```dash
 func suma_lista(datos: [Int], n: Int) -> Int
     asm in a0 = datos, d0 = n - 1 out __dash_asm_r = d1 uses d2
         ...

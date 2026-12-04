@@ -91,7 +91,7 @@ instalación del entorno (GCC para Amiga, emulador, SDK de MUI) está en [INSTAL
 
 Un programa mínimo:
 
-```ruby
+```dash
 Main
     Print "Hola, Amiga"
 end
@@ -105,7 +105,7 @@ end
 
 ### 4.1 Estructura de un programa
 
-```ruby
+```dash
 import "lib/utilidades.dash"   # módulos
 
 const MAX = 100                # constantes
@@ -157,7 +157,7 @@ Conversiones: `Int(x)`, `Float(n)`, `Fixed(n)`, `Int("42")`.
 
 ### 4.3 Operadores
 
-```ruby
+```dash
 a + b   a - b   a * b   a / b   a % b      # aritmética (/ y % enteros con Int)
 a == b  a != b  a < b   a > b   a <= b  a >= b
 1 <= a <= 10                                # encadenadas, como en Python
@@ -171,7 +171,7 @@ a & b   a | b   a ^ b   ~a   a << n   a >> n  # bits de enteros (precedencia de 
 
 ### 4.4 Control de flujo
 
-```ruby
+```dash
 if n > 10
     Print "grande"
 elif n > 5
@@ -201,7 +201,7 @@ existen dentro de él; las de fuera se pueden leer y cambiar.
 
 ### 4.5 Funciones
 
-```ruby
+```dash
 func suma(a, b)              # sin tipos: se deducen al usarla
     return a + b
 end
@@ -228,7 +228,7 @@ por `_` son privadas.
 
 ### 4.6 Textos
 
-```ruby
+```dash
 s = "Hola, " + nombre
 m = "Tienes #{puntos * 2} puntos"   # interpolación: cualquier expresión (comillas de dentro: \")
 n = s.length
@@ -244,7 +244,7 @@ Más: `str_replace`, `str_starts`, `str_ends`, `str_lower`, `str_code`, `str_cha
 
 ### 4.7 Listas y diccionarios
 
-```ruby
+```dash
 numeros = [3, 1, 4]
 numeros[0] = 9
 total = numeros.length
@@ -276,7 +276,7 @@ Las listas comprueban los índices: fuera de la lista, leer da `0` (o `nil`) y e
 
 ### 4.8 Structs y enums
 
-```ruby
+```dash
 struct Enemigo
     x: Int = 0
     vida: Int = 100
@@ -308,7 +308,7 @@ st = Estado.ANDANDO
 
 ### 4.9 Módulos
 
-```ruby
+```dash
 import "lib/geometria.dash"         # funciones, structs, constantes y enums públicos del módulo
 import "ventanas.dashui"            # ventanas MUI hechas con el editor visual (sección 6)
 ```
@@ -340,7 +340,7 @@ queda vivo al salir. Para casos especiales: `retain`, `release`, `refcount` y ar
 
 ### 5.1 Ventanas y eventos
 
-```ruby
+```dash
 Window Principal
     title "Dash"
     width 320
@@ -405,7 +405,7 @@ Por `bsdsocket.library` (Roadshow, MiamiDx, AmiTCP...):
 No hay HTTP como builtin: cada programa lo escribe sobre TCP o TLS. Tampoco sockets raw ni tramas SANA-II en
 crudo.
 
-```ruby
+```dash
 s = net_connect("aminet.net", 80, 10000)
 if s >= 0
     net_send(s, "HEAD / HTTP/1.0\r\nHost: aminet.net\r\n\r\n")
@@ -460,7 +460,7 @@ end
 propia que pinta una función Dash (`mui_canvas`; sabe dónde está el puntero con `mui_canvas_on_move` y repinta
 solo un trozo con `mui_canvas_update_area`):
 
-```ruby
+```dash
 const ID_HOLA = 1
 
 Main
@@ -491,7 +491,7 @@ end
 `editor/vscode/`). Se guardan en un fichero `.dashui` que el programa importa; cada ventana da una función que
 la construye y devuelve sus objetos:
 
-```ruby
+```dash
 import "navegador.dashui"
 
 Main
@@ -512,7 +512,7 @@ Diseño de la API: [MUI_DISEÑO.md](MUI_DISEÑO.md); formato y editor: [MUI_EDIT
 
 Para lo que no tiene builtin:
 
-```ruby
+```dash
 @extern("milib.library")            # una función de una librería del sistema
 func MiFuncion(x: Int) -> Int
 
@@ -536,7 +536,7 @@ Todo esto es C dentro del programa, y solo lo compila Dash 1.x (`./dash1`).
 Con Dash 2.0 (`./dash`) el C va aparte: se compila con el GCC de Amiga a un objeto (`.o`) o una biblioteca (`.a`)
 y el programa lo enlaza. Funciona igual con `./dash1`.
 
-```ruby
+```dash
 @link "c/saludo.o"                               # ruta relativa a este fichero
 
 @extern("saludo") func suma(a: Int, b: Int) -> Int   # una función del C enlazado

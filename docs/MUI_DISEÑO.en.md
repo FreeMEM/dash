@@ -144,7 +144,7 @@ Event numbers belong to the program (`const ID_ATRAS = 1`) and are greater than 
 
 ### Drawing area
 
-```ruby
+```dash
 func pinta(x: Int, y: Int, ancho: Int, alto: Int)
     gfx_pen(2)
     gfx_rect(x, y, x + ancho - 1, y + alto - 1)
@@ -188,7 +188,7 @@ and simpler than putting the area inside a `Virtgroup`.
 
 ## Example: the browser window
 
-```ruby
+```dash
 const ID_ATRAS = 1
 const ID_ADELANTE = 2
 const ID_RECARGAR = 3
