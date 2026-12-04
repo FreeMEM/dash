@@ -283,3 +283,14 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   (antes 207), directo 196 (antes 187), 0 fallos. DashOS, igual. Pendiente: los motores nativos; ReAction y MUI;
   `test_gt_events`, `test_gt_more` y `test_gadgets`, que lanzan un proceso de exec con `@native`; las teclas de menú
   en `DASH_EVENTS` (no lleva calificadores).
+- 2026-12-04, E8 (2, 3c347cc y el siguiente): el motor "win32" de GadTools (`amiga_motor_win32.c`, con lo de
+  windows.h aparte en `runtime/anfitrion/win32_gt.c`). En Windows, con ventanas de verdad, cada gadget es un control
+  nativo: botón, casilla, campo, número, ciclo, deslizador, lista, radios, texto. La paleta es una ventana propia. La
+  tira de menús es un HMENU; sus atajos (Ctrl+letra) van aunque el foco esté en un control, con un gancho de teclado.
+  El scroller lo sigue dibujando el motor "amiga". Para que se vea como Windows: el fondo (lápiz 0) es el color del
+  sistema; la ventana va a 1,5 por la escala del monitor (la letra de Windows es vez y media la topaz 8), con los
+  controles y el dibujo a esa escala (`DASH_GUI_ESCALA` la cambia); las etiquetas se miden y se centran con su
+  control. Con `DASH_GUI_MOTOR=amiga`, o sin pantalla (offscreen), sigue el motor "amiga". Prueba en el escritorio:
+  `tools/windows/raton.c` (clics y teclas con SendInput) y `# windows-raton:`/`# windows-out:` en los tests;
+  `test_anfitrion_gt` pasa así en Windows 11 por los dos caminos. Linux: 220 y 198, igual. Pendiente: GTK 4, Qt y
+  Cocoa; ReAction y MUI encima; el pulgar del deslizador sale pequeño.

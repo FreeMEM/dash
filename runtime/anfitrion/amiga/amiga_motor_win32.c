@@ -2,7 +2,7 @@
    en la ventana (runtime/anfitrion/win32_gt.c, aparte por los tipos de windows.h), y la tira de menús un HMENU.
    El programa no cambia: amiga_gadtools.c guarda el estado y manda los IntuiMessage, como con el motor "amiga".
 
-   Lo que Windows no tiene (PALETTE_KIND, SCROLLER_KIND) lo dibuja el motor "amiga" en el búfer de la ventana; el
+   Lo que Windows no tiene: PALETTE_KIND es una ventana propia de win32_gt.c, y SCROLLER_KIND lo dibuja el motor "amiga" en el búfer de la ventana; el
    ratón y el teclado que llegan a la ventana (no a un control) también van a él. Lo elige amiga_gadtools.c cuando
    las ventanas son de verdad (el vídeo "windows" de SDL) y DASH_GUI_MOTOR no pide "amiga". */
 #ifdef _WIN32
@@ -14,11 +14,19 @@
 #include "amiga_gadtools.h"
 
 /* de win32_gt.c */
-enum { W_BOTON = 1, W_CASILLA, W_CICLO, W_TEXTO, W_NUMERO, W_DESLIZA, W_LISTA, W_ETIQUETA, W_RADIO, W_INFO, W_ETIQUETA_D };
+enum { W_BOTON = 1, W_CASILLA, W_CICLO, W_TEXTO, W_NUMERO, W_DESLIZA, W_LISTA, W_ETIQUETA, W_RADIO, W_INFO, W_ETIQUETA_D, W_PALETA };
 enum { A_ARRIBA = 1, A_MUEVE, A_MENU };
 extern void (*dash_w32_aviso)(void *dueno, int tipo, int valor);
 extern unsigned long dash_w32_fondo;
+extern int dash_w32_px;
 unsigned long dash_gui_color_fondo(void);
+unsigned long dash_gui_color_lapiz(int n);
+void dash_gui_pon_fondo(unsigned long rgb);
+float dash_gui_escala(struct Window *w);
+void *dash_w32_paleta(void *padre, int x, int y, int w, int h, int indw, void *dueno);
+void dash_w32_paleta_colores(void *ctl, const unsigned long *rgb, int n);
+int dash_w32_mide(const char *texto);
+unsigned long dash_w32_color_sistema(void);
 void *dash_w32_crea(void *padre, int clase, int x, int y, int w, int h, const char *texto, void *dueno);
 void *dash_w32_radios(void *padre, int x, int y, int w, int h, int sep, const char **textos, int n, void *dueno);
 void dash_w32_destruye(void *ctl);
@@ -53,7 +61,7 @@ static int es_nativo(ULONG kind)
 {
     return kind == BUTTON_KIND || kind == CHECKBOX_KIND || kind == INTEGER_KIND || kind == STRING_KIND ||
            kind == CYCLE_KIND || kind == SLIDER_KIND || kind == MX_KIND || kind == LISTVIEW_KIND ||
-           kind == TEXT_KIND || kind == NUMBER_KIND;
+           kind == TEXT_KIND || kind == NUMBER_KIND || kind == PALETTE_KIND;
 }
 
 /* el texto del programa (con GT_Underscore: "_Abrir") como lo quiere Windows ("&Abrir") */
@@ -69,25 +77,27 @@ static void texto_win(GtGadget *g, const UBYTE *s, char *d, size_t n)
     d[i] = 0;
 }
 
-static LONG largo_txt(const char *s) { LONG n = 0; for (; *s; s++) if ((*s & 0xC0) != 0x80 && *s != '&') n++; return n; }
 
-/* la etiqueta, donde la pone GadTools (PLACETEXT_*); a lo ancho, unos 7 píxeles por letra */
+/* la etiqueta, donde la pone GadTools (PLACETEXT_*), centrada a lo alto con el control */
 static void *etiqueta(void *padre, GtGadget *g, LONG x, LONG y, LONG w, LONG h)
 {
     char t[256];
-    LONG tw, lx, ly;
+    LONG tw, lx, ly, lh = h, sep = dash_w32_px / 2;
     ULONG p = g->place & 0x1F;
     if (!g->label || !*g->label) return NULL;
     if (!p) p = g->kind == BUTTON_KIND ? PLACETEXT_IN : PLACETEXT_LEFT;
     if (p & PLACETEXT_IN) return NULL;
     texto_win(g, g->label, t, sizeof t);
-    tw = largo_txt(t) * 7 + 6;
-    if (p & PLACETEXT_RIGHT) { lx = x + w + 6; ly = y; }
-    else if (p & PLACETEXT_ABOVE) { lx = x + (w - tw) / 2; ly = y - h - 1; }
-    else if (p & PLACETEXT_BELOW) { lx = x + (w - tw) / 2; ly = y + h + 1; }
-    else { lx = x - tw - 4; ly = y; }
+    tw = dash_w32_mide(t) + 4;
+    if (p & (PLACETEXT_ABOVE | PLACETEXT_BELOW)) lh = dash_w32_px * 3 / 2;
+    if (lh < dash_w32_px + 4) { ly = (dash_w32_px + 4 - lh) / 2; lh = dash_w32_px + 4; } else ly = 0;
+    if (p & PLACETEXT_RIGHT) { lx = x + w + sep; ly = y - ly; }
+    else if (p & PLACETEXT_ABOVE) { lx = x + (w - tw) / 2; ly = y - lh - 2; }
+    else if (p & PLACETEXT_BELOW) { lx = x + (w - tw) / 2; ly = y + h + 2; }
+    else { lx = x - tw - sep; ly = y - ly; }
     if (lx < 0) lx = 0;
-    return dash_w32_crea(padre, (p & (PLACETEXT_RIGHT | PLACETEXT_ABOVE | PLACETEXT_BELOW)) ? W_ETIQUETA : W_ETIQUETA_D, (int)lx, (int)ly + (h > 16 ? (h - 16) / 2 : 0), (int)tw, (int)(h < 16 ? h : 16), t, NULL);
+    return dash_w32_crea(padre, (p & (PLACETEXT_RIGHT | PLACETEXT_ABOVE | PLACETEXT_BELOW)) ? W_ETIQUETA : W_ETIQUETA_D,
+                         (int)lx, (int)ly, (int)tw, (int)lh, t, NULL);
 }
 
 static void opciones_ciclo(GtGadget *g, Nativo *n)
@@ -130,6 +140,14 @@ static void al_dia(GtGadget *g, Nativo *n)
         dash_w32_valor(n->ctl, (int)g->lvsel);
         break;
     case TEXT_KIND: dash_w32_texto(n->ctl, g->text ? (const char *)g->text : ""); break;
+    case PALETTE_KIND: {
+        unsigned long c[256];
+        int i, k = 1 << (g->depth < 1 ? 1 : g->depth > 8 ? 8 : g->depth);
+        for (i = 0; i < k; i++) c[i] = dash_gui_color_lapiz(i);
+        dash_w32_paleta_colores(n->ctl, c, k);
+        dash_w32_valor(n->ctl, (int)g->color);
+        break;
+    }
     case NUMBER_KIND: snprintf(t, sizeof t, "%ld", (long)g->number); dash_w32_texto(n->ctl, t); break;
     }
 }
@@ -141,12 +159,19 @@ static void crea(GtGadget *g)
     char t[256];
     LONG x, y, w, h;
     int clase;
+    float k = dash_gui_escala(g->win);
     if (!p || !(n = calloc(1, sizeof *n))) return;
     /* (en una ventana GimmeZeroZero se cuentan desde el interior, como dibuja el RastPort de la ventana) */
     x = g->g.LeftEdge - ((g->win->Flags & WFLG_GIMMEZEROZERO) ? 0 : g->win->BorderLeft);
     y = g->g.TopEdge - ((g->win->Flags & WFLG_GIMMEZEROZERO) ? 0 : g->win->BorderTop);
     w = g->g.Width;
     h = g->g.Height;
+    /* (a la escala de la ventana: amiga_gui.c la agranda al tamaño de la letra de Windows) */
+    x = (LONG)((float)x * k + 0.5f);
+    y = (LONG)((float)y * k + 0.5f);
+    w = (LONG)((float)w * k + 0.5f);
+    h = (LONG)((float)h * k + 0.5f);
+    dash_w32_px = (int)(8.0f * k + 0.5f);
     texto_win(g, g->label, t, sizeof t);
     switch (g->kind) {
     case BUTTON_KIND: clase = W_BOTON; break;
@@ -157,13 +182,17 @@ static void crea(GtGadget *g)
     case SLIDER_KIND: clase = W_DESLIZA; break;
     case LISTVIEW_KIND: clase = W_LISTA; break;
     case TEXT_KIND: case NUMBER_KIND: clase = W_INFO; break;
+    case PALETTE_KIND: clase = W_PALETA; break;
     default: clase = W_RADIO; break;
     }
     if (clase == W_RADIO) {
         const char *v[32];
         LONG i;
         for (i = 0; i < g->nlabels && i < 32; i++) v[i] = (const char *)g->labels[i];
-        n->ctl = dash_w32_radios(p, (int)x, (int)y, 200, (int)h, (int)g->spacing, v, (int)i, g);
+        n->ctl = dash_w32_radios(p, (int)x, (int)y, (int)(200 * k), (int)h, (int)((float)g->spacing * k + 0.5f), v, (int)i, g);
+    } else if (clase == W_PALETA) {
+        n->ctl = dash_w32_paleta(p, (int)x, (int)y, (int)w, (int)h, (int)((float)g->indw * k + 0.5f), g);
+        n->etq = etiqueta(p, g, x, y, w, h);
     } else {
         n->ctl = dash_w32_crea(p, clase, (int)x, (int)y, (int)w, (int)h, clase == W_BOTON ? t : "", g);
         if (clase != W_BOTON) n->etq = etiqueta(p, g, x, y, w, h);
@@ -218,6 +247,7 @@ static void aviso(void *dueno, int tipo, int v)
         break;
     case CYCLE_KIND: g->active = v; dash_gt_avisa(g, IDCMP_GADGETUP, (UWORD)v); break;
     case MX_KIND: g->active = v; dash_gt_avisa(g, IDCMP_GADGETDOWN, (UWORD)v); break;
+    case PALETTE_KIND: g->color = v; dash_gt_avisa(g, IDCMP_GADGETUP, (UWORD)v); break;
     case LISTVIEW_KIND: if (!g->readonly) g->lvsel = v; dash_gt_avisa(g, IDCMP_GADGETUP, (UWORD)v); break;
     case SLIDER_KIND: {                          /* (un clic en la guía o una tecla: el nivel cambia sin arrastre) */
         int cambia = g->level != v;
@@ -333,6 +363,7 @@ const struct DashGtMotor dash_gt_motor_win32 = {
 void dash_gt_motor_win32_arranca(void)
 {
     dash_w32_aviso = aviso;
+    dash_gui_pon_fondo(dash_w32_color_sistema());   /* (el fondo de las ventanas, el de Windows) */
     dash_w32_fondo = dash_gui_color_fondo();
 }
 #endif

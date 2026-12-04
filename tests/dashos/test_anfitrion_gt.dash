@@ -3,8 +3,9 @@
 # el botón y la casilla, arrastra el deslizador, escribe en el campo y lo acaba con Return, cambia el
 # ciclo y elige una opción de marca del menú con el botón derecho, como en el Amiga.
 # anfitrion-only: ventanas de SDL3, solo en el escritorio
-# (windows-raton: lo mismo en el escritorio de Windows, con tools/windows/raton.c)
-# windows-raton: v GadTools w 400 m 60 15 c w 300 m 143 13 c w 300 m 64 36 p w 200 m 140 36 w 300 m 219 36 w 300 s w 300 m 150 57 c k 35 t cd k 13 w 300 m 100 77 c w 400 k 40 k 13 w 400 k 17+79 w 300 m 24 -10 c w 400 k 40 k 40 k 13 w 400 k 18+115
+# (windows-raton: lo mismo en el escritorio de Windows, con tools/windows/raton.c; en píxeles de Windows, a la
+# escala de 1,5 de la ventana)
+# windows-raton: v GadTools w 400 m 90 22 c w 300 m 214 20 c w 300 m 99 54 p w 200 m 210 54 w 300 m 328 54 w 300 s w 300 m 225 85 c k 35 t cd k 13 w 300 m 150 115 c w 400 k 40 k 13 w 400 k 17+79 w 300 m 24 -10 c w 400 k 40 k 40 k 13 w 400 k 18+115
 # anfitrion-env: DASH_EVENTS=click@300:60,15,click@500:143,13,down@700:68,36,move@760:140,36,move@820:219,36,up@880:219,36,click@1000:150,57,text@1100:cd,raw@1200:0x44,click@1400:100,77,rdown@1600:30,5,move@1650:30,26,rup@1700:30,26,close@2000
 # expect-out: botón 0, casilla 1, deslizador 2, campo 3, ciclo 4
 # expect-out: gadget 0

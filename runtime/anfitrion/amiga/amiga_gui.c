@@ -52,6 +52,8 @@ struct Ventana {
     struct Rectangle capa_z[4];
     int capa_n;
     int nativa;                    /* con controles del sistema (dash_gui_hwnd) */
+    float esc;                     /* píxeles de la ventana del sistema por píxel del Amiga (1; con controles
+                                      nativos, lo que los agranda al tamaño de la letra del sistema) */
     struct Ventana *sig;
 };
 
@@ -1695,6 +1697,12 @@ int dash_gui_nativa(void)
 /* el color del fondo (el lápiz 0 de la pantalla), 0xRRGGBB: el de los controles nativos */
 unsigned long dash_gui_color_fondo(void) { return (unsigned long)(wb_pal.rgb[0] & 0xFFFFFF); }
 
+/* el de un lápiz de la pantalla (la paleta nativa de GadTools) */
+unsigned long dash_gui_color_lapiz(int n) { return n >= 0 && n < 256 ? (unsigned long)(wb_pal.rgb[n] & 0xFFFFFF) : 0; }
+
+/* con controles nativos, el fondo (lápiz 0) es el del sistema: las ventanas se ven como las demás */
+void dash_gui_pon_fondo(unsigned long rgb) { color_pon(&wb_pal.cm, 0, rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255); }
+
 #ifdef _WIN32
 /* el HWND de una ventana, para los controles de Windows (amiga_motor_win32.c). Su dibujo va por el renderer
    "software" de SDL, que copia por GDI y respeta los controles hijos (WS_CLIPCHILDREN): lo elige OpenWindowTagList */
@@ -1706,6 +1714,17 @@ void *dash_gui_hwnd(struct Window *win)
 }
 #endif
 
+/* de píxeles del Amiga a los de la ventana del sistema, y al revés */
+#define A_SIS(v, n) ((int)((float)(n) * (v)->esc + 0.5f))
+#define A_AMIGA(v, n) ((LONG)((float)(n) / (v)->esc))
+
+/* la escala de una ventana (amiga_motor_win32.c pone ahí sus controles) */
+float dash_gui_escala(struct Window *win)
+{
+    struct Ventana *v = (struct Ventana *)win;
+    return v && v->esc > 0 ? v->esc : 1.0f;
+}
+
 static void presentar(struct Ventana *v)
 {
     LONG iw = v->w.GZZWidth, ih = v->w.GZZHeight, x, y;
@@ -1715,7 +1734,7 @@ static void presentar(struct Ventana *v)
         if (v->tex) SDL_DestroyTexture(v->tex);
         v->tex = SDL_CreateTexture(v->ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, iw, ih);
         if (!v->tex) return;
-        SDL_SetTextureScaleMode(v->tex, SDL_SCALEMODE_NEAREST);
+        SDL_SetTextureScaleMode(v->tex, v->esc != 1.0f ? SDL_SCALEMODE_PIXELART : SDL_SCALEMODE_NEAREST);
         v->tw = iw;
         v->th = ih;
     }
@@ -2046,17 +2065,17 @@ static void evento(SDL_Event *e)
         break;
     case SDL_EVENT_WINDOW_RESIZED:
         if ((v = de_sdl(e->window.windowID)) && !(v->w.Flags & WFLG_SIZEGADGET) &&
-            (e->window.data1 != v->w.GZZWidth || e->window.data2 != v->w.GZZHeight)) {
+            (e->window.data1 != A_SIS(v, v->w.GZZWidth) || e->window.data2 != A_SIS(v, v->w.GZZHeight))) {
             /* una ventana sin gadget de tamaño no la cambia el usuario: fue el sistema (en Windows, la barra de
                menús nativa le quita su alto); vuelve a su tamaño */
-            SDL_SetWindowSize(v->sdl, v->w.GZZWidth, v->w.GZZHeight);
+            SDL_SetWindowSize(v->sdl, A_SIS(v, v->w.GZZWidth), A_SIS(v, v->w.GZZHeight));
             v->gen_vista = v->bm.gen - 1;
             break;
         }
         if ((v = de_sdl(e->window.windowID)) &&
-            (e->window.data1 != v->w.GZZWidth || e->window.data2 != v->w.GZZHeight)) {
-            redimensionar(v, e->window.data1 + v->w.BorderLeft + v->w.BorderRight,
-                          e->window.data2 + v->w.BorderTop + v->w.BorderBottom);
+            (A_AMIGA(v, e->window.data1) != v->w.GZZWidth || A_AMIGA(v, e->window.data2) != v->w.GZZHeight)) {
+            redimensionar(v, A_AMIGA(v, e->window.data1) + v->w.BorderLeft + v->w.BorderRight,
+                          A_AMIGA(v, e->window.data2) + v->w.BorderTop + v->w.BorderBottom);
             mensaje(v, IDCMP_NEWSIZE, 0, NULL);
             mensaje(v, IDCMP_CHANGEWINDOW, 0, NULL);
         }
@@ -2087,13 +2106,13 @@ static void evento(SDL_Event *e)
         break;
     }
     case SDL_EVENT_MOUSE_MOTION:
-        if ((v = de_sdl(e->motion.windowID))) raton_mueve(v, (LONG)e->motion.x, (LONG)e->motion.y);
+        if ((v = de_sdl(e->motion.windowID))) raton_mueve(v, A_AMIGA(v, e->motion.x), A_AMIGA(v, e->motion.y));
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
         if ((v = de_sdl(e->button.windowID)))
-            raton_boton(v, e->button.button, e->type == SDL_EVENT_MOUSE_BUTTON_DOWN, (LONG)e->button.x,
-                        (LONG)e->button.y);
+            raton_boton(v, e->button.button, e->type == SDL_EVENT_MOUSE_BUTTON_DOWN, A_AMIGA(v, e->button.x),
+                        A_AMIGA(v, e->button.y));
         break;
     case SDL_EVENT_MOUSE_WHEEL:                     /* (la rueda, como NewMouse: RAWKEY 0x7A arriba, 0x7B abajo) */
         if ((v = de_sdl(e->wheel.windowID)) && e->wheel.y != 0) {
@@ -2508,13 +2527,21 @@ struct Window *OpenWindowTagList(const void *nw, const struct TagItem *tags)
         v->sdl = SDL_CreateWindow(titulo ? (const char *)titulo : "", w->GZZWidth, w->GZZHeight, f);
         if (v->sdl) {
             v->ren = NULL;
+            v->esc = 1.0f;
 #ifdef _WIN32
             /* con los controles de Windows (el motor nativo de GadTools, si no se pide "amiga"), el dibujo va por
                GDI desde el principio: lo que presentó Direct3D en una ventana tapa lo que se copie después por GDI */
             {
                 const char *m = getenv("DASH_GUI_MOTOR");
-                if ((!m || strcmp(m, "amiga")) && dash_gui_nativa() && (v->ren = SDL_CreateRenderer(v->sdl, "software")))
+                if ((!m || strcmp(m, "amiga")) && dash_gui_nativa() && (v->ren = SDL_CreateRenderer(v->sdl, "software"))) {
+                    /* (la letra de Windows, 9 puntos, es vez y media la topaz 8 del Amiga: los controles y el dibujo,
+                       a esa escala, por la del monitor; DASH_GUI_ESCALA la cambia) */
+                    const char *e = getenv("DASH_GUI_ESCALA");
+                    float d = SDL_GetWindowDisplayScale(v->sdl);
                     v->nativa = 1;
+                    v->esc = e && atof(e) > 0 ? (float)atof(e) : 1.5f * (d > 0 ? d : 1.0f);
+                    SDL_SetWindowSize(v->sdl, A_SIS(v, w->GZZWidth), A_SIS(v, w->GZZHeight));
+                }
             }
 #endif
             if (!v->ren) v->ren = SDL_CreateRenderer(v->sdl, NULL);
@@ -2523,8 +2550,8 @@ struct Window *OpenWindowTagList(const void *nw, const struct TagItem *tags)
         if (v->sdl) {
             SDL_SetWindowPosition(v->sdl, left + w->BorderLeft, top + w->BorderTop);
             if (flags & WFLG_SIZEGADGET) {
-                SDL_SetWindowMinimumSize(v->sdl, minw > w->BorderLeft + w->BorderRight ? minw - w->BorderLeft - w->BorderRight : 1,
-                                         minh > w->BorderTop + w->BorderBottom ? minh - w->BorderTop - w->BorderBottom : 1);
+                SDL_SetWindowMinimumSize(v->sdl, A_SIS(v, minw > w->BorderLeft + w->BorderRight ? minw - w->BorderLeft - w->BorderRight : 1),
+                                         A_SIS(v, minh > w->BorderTop + w->BorderBottom ? minh - w->BorderTop - w->BorderBottom : 1));
             }
             SDL_ShowWindow(v->sdl);
             if (flags & WFLG_ACTIVATE) SDL_RaiseWindow(v->sdl);
@@ -2649,7 +2676,7 @@ void ChangeWindowBox(struct Window *win, LONG left, LONG top, LONG ancho, LONG a
     redimensionar(v, ancho, alto);
     if (v->sdl) {
         SDL_SetWindowPosition(v->sdl, left + win->BorderLeft, top + win->BorderTop);
-        SDL_SetWindowSize(v->sdl, win->GZZWidth, win->GZZHeight);
+        SDL_SetWindowSize(v->sdl, A_SIS(v, win->GZZWidth), A_SIS(v, win->GZZHeight));
     }
     if (win->Width != viejo_w || win->Height != viejo_h) mensaje(v, IDCMP_NEWSIZE, 0, NULL);
     mensaje(v, IDCMP_CHANGEWINDOW, 0, NULL);
