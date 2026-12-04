@@ -253,3 +253,17 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   `test_anfitrion_tareas.dash`. Linux y Windows 11: por C 207 bien (antes 198), directo 187 (antes 179), 0 fallos.
   Pendiente: `test_task` (en un PC la tarea acaba antes de la segunda vuelta), `test_task_signal` y los de `@native`
   con exec (SetSignal, Delay), `test_image_decode_salida` (mide con `mem_total`), `test_doc_gl` (el píxel central).
+- 2026-12-04, E8 (1, 74fa62b): GadTools y menús en el escritorio, por los dos caminos. `gadtools.library` y lo de
+  intuition que tocan gadgets y menús (AddGList, SetMenuStrip, ItemAddress...) están imitados en
+  `runtime/anfitrion/amiga/amiga_gadtools.c`: la API y el estado. Debajo va un motor intercambiable
+  (`amiga_motor.h`). Hoy hay uno, "amiga" (`amiga_motor_amiga.c`): dibuja como GadTools de Workbench 3.1 en el
+  búfer de la ventana y abre los menús con el botón derecho (tira NewLook, marcas, Amiga+tecla, submenús). Los
+  nativos (Win32 con HMENU, GTK 4) irán con la misma tabla. `amiga_gui.c` pasa el ratón y las teclas al motor y
+  compone el menú abierto encima, también en `DASH_SHOT`. `input.device` acepta `IND_WRITEEVENT`, así que
+  `input_click` funciona. `DASH_EVENTS` gana `down`, `up`, `rdown`, `rup` y `text`. Las plantillas de GadTools y
+  menús no cambian: `_host_gui` pasa a IPTR las etiquetas `GT*`. El directo ya lleva `dl_get_gt`, `dl_menu_*` y las
+  teclas de los gadgets, y abre GadToolsBase. La tabla de builtins de dashc no cambia. Tests nuevos:
+  `tests/dashos/test_anfitrion_gt.dash` y `test_anfitrion_gt_gadgets.dash`. Linux y Windows 11: por C 217 bien
+  (antes 207), directo 196 (antes 187), 0 fallos. DashOS, igual. Pendiente: los motores nativos; ReAction y MUI;
+  `test_gt_events`, `test_gt_more` y `test_gadgets`, que lanzan un proceso de exec con `@native`; las teclas de menú
+  en `DASH_EVENTS` (no lleva calificadores).
