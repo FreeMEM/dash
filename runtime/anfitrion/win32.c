@@ -101,14 +101,15 @@ unsigned int AvailMem(unsigned int flags)
     return n > 0x7FFFFFFFULL ? 0x7FFFFFFFU : (unsigned int)n;
 }
 
-unsigned long dash_plat_now_us(void)
+unsigned long long dash_plat_now_us(void)
 {
     static LARGE_INTEGER f;
     LARGE_INTEGER c;
     if (!f.QuadPart) QueryPerformanceFrequency(&f);
     QueryPerformanceCounter(&c);
-    /* (unsigned long es de 32 bits en Windows: da la vuelta a las 71 minutos, como un contador; time_ms resta) */
-    return (unsigned long)((unsigned long long)c.QuadPart * 1000000ULL / (unsigned long long)f.QuadPart);
+    /* (en dos partes: c * 1000000 se saldría de 64 bits a los 21 días encendido) */
+    return (unsigned long long)(c.QuadPart / f.QuadPart) * 1000000ULL +
+           (unsigned long long)(c.QuadPart % f.QuadPart) * 1000000ULL / (unsigned long long)f.QuadPart;
 }
 
 /* el espacio libre del disco de un camino, en bytes; -1 si no se sabe. Windows lo pide de un cajón: de un fichero,

@@ -32183,9 +32183,9 @@ static LONG _dash_str_compare_locale(STRPTR a, STRPTR b, LONG ignore_case) {
 
     DASHOS_TIME_RUNTIME = """\
 /* Dash Time Runtime (DashOS: the system counter) */
-static unsigned long _dash_time_c0 = 0;
+static unsigned long long _dash_time_c0 = 0;    /* (long long: a long has 32 bits on Windows) */
 
-static unsigned long _dash_time_count(void) {
+static unsigned long long _dash_time_count(void) {
 #ifdef DASH_PLAT_POSIX
     return dash_plat_now_us();
 #else
@@ -32201,14 +32201,14 @@ static void _dash_time_init(void) {
 
 /* Milliseconds since the first call (and so since the program started, see main) */
 static LONG _dash_time_ms(void) {
-    unsigned long f;
+    unsigned long long f;
     _dash_time_init();
 #ifdef DASH_PLAT_POSIX
     f = 1000000;
 #else
     __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
 #endif
-    return f ? (LONG)((_dash_time_count() - _dash_time_c0) * 1000UL / f) : 0;
+    return f ? (LONG)((_dash_time_count() - _dash_time_c0) * 1000ULL / f) : 0;
 }
 
 static void _dash_time_cleanup(void) {}

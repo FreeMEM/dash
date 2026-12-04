@@ -202,7 +202,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   (E8), interrupciones, copper, pantallas propias y de 24 bits, el directo. Decisión pendiente: las plantillas
   guardan punteros en LONG y etiquetas en `(ULONG)`; hoy se reescriben con expresiones regulares en el C del
   escritorio (`_host_gui`): lo sano es `_DashP`/`IPTR` en las plantillas (mismo binario de Amiga, otro texto de C).
-- 2026-12-04, E6 (3): el directo para Windows, `dashc-x64 --windows`: la convención de Microsoft (rcx, rdx, r8, r9;
+- 2026-12-04, E6 (3, 7ada7f0; 2f75f8f: `./dash --windows` va directo): el directo para Windows, `dashc-x64 --windows`: la convención de Microsoft (rcx, rdx, r8, r9;
   32 bytes para el llamado en cada llamada; rsi y rdi se guardan; un decimal de `@extern` va en su xmm y en su
   entero) y el objeto COFF (`dashc/src/coff.c`; `@extern` en `.drectve` como `-defaultlib:`). Un marco de 3 KB o
   más tantea la pila con `___chkstk_ms` (Windows la hace crecer por una página de guarda). El runtime directo,
@@ -210,3 +210,5 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   siempre) y `@extern("z")` usa una `libz.a` de las fuentes de Dash. Por C, las librerías de `@extern` van como
   `-l` (clang con mingw no lee `#pragma comment(lib)`). Windows 11: por C 164 bien, directo 151, 0 fallos; Linux
   igual que antes. `test_path_free_kb` ya fallaba en el directo de DashOS en main (no es de esto).
+- 2026-12-04, E6 (4): `dash_plat_now_us` en 64 bits (`long long`): en Windows un `long` es de 32 bits y el reloj
+  de `time_ms` y del timer.device imitado daba la vuelta a los 71 minutos.

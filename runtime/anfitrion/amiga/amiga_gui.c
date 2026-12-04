@@ -315,7 +315,7 @@ void ReplyMsg(struct Message *m)
 /* ---------------------------------------------------------------------------------------------------------------
    timer.device: TR_ADDREQUEST (el On Timer de EventLoop) */
 #define MAX_RELOJES 32
-static struct { struct IORequest *io; unsigned long vence_us; } relojes[MAX_RELOJES];
+static struct { struct IORequest *io; unsigned long long vence_us; } relojes[MAX_RELOJES];
 static struct Device dispositivo_timer, dispositivo_teclado;
 static void matriz_teclas(UBYTE *m, ULONG n);
 
@@ -327,7 +327,7 @@ static void reloj_listo(struct IORequest *io)
 
 static void relojes_mirar(void)
 {
-    unsigned long t = dash_plat_now_us();
+    unsigned long long t = dash_plat_now_us();
     int i;
     for (i = 0; i < MAX_RELOJES; i++)
         if (relojes[i].io && t >= relojes[i].vence_us) {
@@ -340,7 +340,7 @@ static void relojes_mirar(void)
 /* los ms hasta el reloj más próximo (o tope) */
 static long relojes_espera(long tope)
 {
-    unsigned long t = dash_plat_now_us();
+    unsigned long long t = dash_plat_now_us();
     int i;
     for (i = 0; i < MAX_RELOJES; i++)
         if (relojes[i].io) {
@@ -392,7 +392,7 @@ void SendIO(struct IORequest *io)
         for (i = 0; i < MAX_RELOJES && relojes[i].io; i++) ;
         if (i < MAX_RELOJES) {
             relojes[i].io = io;
-            relojes[i].vence_us = dash_plat_now_us() + (unsigned long)tr->tr_time.tv_secs * 1000000UL +
+            relojes[i].vence_us = dash_plat_now_us() + (unsigned long long)tr->tr_time.tv_secs * 1000000ULL +
                                   tr->tr_time.tv_micro;
             return;
         }
@@ -1628,7 +1628,7 @@ static void presentar_todo(void)
 static void mensaje(struct Ventana *v, ULONG clase, UWORD code, APTR iaddr)
 {
     struct MensajeI *m;
-    unsigned long t;
+    unsigned long long t;
     if (!v || !v->w.UserPort || !(v->w.IDCMPFlags & clase)) return;
     if (!(m = calloc(1, sizeof *m))) return;
     t = dash_plat_now_us();

@@ -114,11 +114,11 @@ ULONG AvailMem(ULONG flags)
     return n > 0x7FFFFFFFULL ? 0x7FFFFFFFUL : (ULONG)n;
 }
 
-unsigned long dash_plat_now_us(void)
+unsigned long long dash_plat_now_us(void)
 {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (unsigned long)ts.tv_sec * 1000000UL + (unsigned long)ts.tv_nsec / 1000UL;
+    return (unsigned long long)ts.tv_sec * 1000000ULL + (unsigned long long)ts.tv_nsec / 1000ULL;
 }
 
 /* Al salir (por exit o al volver de main): lo que el programa pidió con atexit y la salida que quede en el búfer */
