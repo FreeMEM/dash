@@ -41,26 +41,30 @@ def host_out(host):
     return anfitrion.out_dir(*host.split("-"))
 
 
-def portables(host=None):
+def portables(host=None, gui=False):
     """Los builtins que compilan para DashOS o para el escritorio (runtime/dashos/portables.py, que se ejecuta si
-    hace falta)"""
+    hace falta); con gui, también los de ventanas y gráficos del escritorio (fase E4: portables_gui.txt)"""
     f = (host_out(host) if host else OUT) / "portables.txt"
     fuentes = [REPO / "compiler" / "codegen.py", REPO / "compiler" / "amiga_builtins.py",
                *(REPO / "runtime" / "dashos").glob("*.h")]
     if not f.exists() or f.stat().st_mtime < max(x.stat().st_mtime for x in fuentes):   # (unos 30 s)
         subprocess.run([sys.executable, str(HERE / "portables.py"), *(["--anfitrion", host] if host else [])], check=True)
-    return [n for n in f.read_text().split() if n]
+    names = [n for n in f.read_text().split() if n]
+    if host and gui:
+        names += [n for n in f.with_name("portables_gui.txt").read_text().split() if n]
+    return names
 
 
-def runtime_c(memcheck, host=None):
+def runtime_c(memcheck, host=None, gui=False):
     """El C del runtime: el de la cocina (más una llamada a cada builtin que se puede usar) sin lo del programa"""
     sys.path.insert(0, str(DASHC / "runtime"))
     import gen_lib
     bs = gen_lib.builtins(dashos=True)
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "cocina.dash"
-        src.write_text((HERE / "cocina.dash").read_text(encoding="utf-8") + "\nfunc _cocina_builtins()\n" +
-                       "".join(f"    {n}({', '.join('0' for _ in bs[n].params)})\n" for n in portables(host)) + "end\n",
+        src.write_text(cocina(gui) + "\nfunc _cocina_builtins()\n" +
+                       "".join(f"    {n}({', '.join('0' for _ in bs[n].params)})\n" for n in portables(host, gui)) +
+                       "end\n",
                        encoding="utf-8")
         c = Path(tmp) / "cocina.c"
         env = dict(os.environ, DASH_TARGET="dashos", **({"DASH_HOST": host.split("-")[0]} if host else {}))
@@ -78,6 +82,8 @@ def runtime_c(memcheck, host=None):
     text, n = re.subn(r"static const char \*const _dash_srcfiles\[\] = \{[^\n]*\};", "extern const char *_dash_srcfiles[64];", text)
     assert n == 1, "no encuentro _dash_srcfiles"
     text = text.replace("static const char *_dash_mc_where = NULL;", "const char *_dash_mc_where = NULL;")
+    if gui:      # (la ventana de la cocina: la del programa la abre y la cierra el código de dashc)
+        text = "\n".join(ln for ln in text.split("\n") if "win_CocinaWin" not in ln)
     # @catalog: el nombre, la versión y el idioma propio los pone el programa al arrancar (como gen_lib.py)
     old = ("#ifndef _DASH_CATALOG_NAME\n#define _DASH_CATALOG_NAME NULL\n#define _DASH_CATALOG_VERSION 0\n"
            "#define _DASH_CATALOG_BUILTIN NULL\n#endif\n")
@@ -93,10 +99,20 @@ def runtime_c(memcheck, host=None):
     return text
 
 
-def api_wrappers():
-    """Las funciones de api.c que no tocan AmigaOS, desde los textos hasta el final (sin lo del perfil)"""
-    src = (DASHC / "runtime" / "api.c").read_text(encoding="latin-1")
-    src = src[src.index("/* ---- textos ---- */"):]
+# Lo que la variante con ventanas del escritorio (fase E4) sí lleva de SKIP: intuition está imitada; GadTools y los
+# menús aún no (E8), ni el Ctrl-C del 68000 (TRAP #14) ni DASH_TEST_AUTOCLOSE
+SKIP_GUI_OK = {n for n in SKIP if not n.startswith(("dl_pc_", "dl_prof_"))} - \
+    {"dl_get_gt", "dl_event_take_gt", "dl_event_gt_on", "dl_menu_begin", "dl_menu_next", "dl_ac_loop"}
+GUI_NOT = {"dl_brk"}
+
+
+def api_wrappers(gui=False):
+    """Las funciones de api.c que no tocan AmigaOS, desde los textos hasta el final (sin lo del perfil); con gui (el
+    escritorio con intuition y graphics imitadas), también las de las ventanas y su EventLoop"""
+    whole = (DASHC / "runtime" / "api.c").read_text(encoding="latin-1")
+    src = whole[whole.index("/* ---- textos ---- */"):]
+    if gui:
+        src = whole[whole.index("/* ---- ventanas (Window) y su EventLoop"):whole.index("/* ---- textos ---- */")] + src
     a = src.index("/* ---- --perfil")
     b = src.index("/* ---- diccionarios con una clave literal")
     src = src[:a] + src[b:]
@@ -109,16 +125,34 @@ def api_wrappers():
                 j += 1
         block = "\n".join(lines[i:j + 1])
         m = re.match(r"^[A-Za-z_][\w \*]*?\b(dl_\w+)\s*\(", ln)
-        if not (m and m.group(1) in SKIP):
+        if not (m and (m.group(1) in SKIP and not (gui and m.group(1) in SKIP_GUI_OK) or gui and m.group(1) in GUI_NOT)):
             out.append(block)
         i = j + 1
     text = "\n".join(out)
     # lo que devuelven las dl_* de Int, Bool o ULONG: a _DashP
     text = re.sub(r"^(?:LONG|ULONG|BOOL) (dl_\w+\()", r"_DashP \1", text, flags=re.M)
+    if gui:                                           # (las etiquetas en IPTR... como el C del escritorio)
+        from compiler.codegen import CodeGenerator
+        text = CodeGenerator._host_gui(CodeGenerator, text)
+        text = text.replace("    return (LONG)w;\n", "    return (LONG)(_DashP)w;\n")   # (por debajo de 2 GB)
+        text = text.replace("return (LONG)d->title;", "return (_DashP)d->title;")   # (un texto: puntero entero)
+        text = text.replace("return (LONG)w->Title;", "return (_DashP)w->Title;")
     return text
 
 
-def builtin_wrappers(host=None):
+def cocina(gui=False):
+    """El programa del que sale el runtime: el de DashOS; con gui, más la ventana y su EventLoop de la cocina del
+    68000 (runtime/cocina.dash), para que entren las plantillas de ventanas"""
+    text = (HERE / "cocina.dash").read_text(encoding="utf-8")
+    if gui:
+        amiga = (DASHC / "runtime" / "cocina.dash").read_text(encoding="utf-8")
+        a = amiga.index("Window CocinaWin")
+        b = amiga.index("    CocinaWin.close\nend\n", a) + len("    CocinaWin.close\nend\n")
+        text += "\n" + amiga[a:b]
+    return text
+
+
+def builtin_wrappers(host=None, gui=False):
     """Cada builtin que se puede usar como db_nombre(_DashP...), como gen_lib.builtin_wrappers pero de 64 bits"""
     from string import Template
     sys.path.insert(0, str(DASHC / "runtime"))
@@ -129,7 +163,7 @@ def builtin_wrappers(host=None):
            "#pragma clang diagnostic ignored \"-Wint-conversion\"\n"
            "#pragma clang diagnostic ignored \"-Wint-to-pointer-cast\"\n"
            "#pragma clang diagnostic ignored \"-Wpointer-to-int-cast\"\n"]
-    for n in portables(host):
+    for n in portables(host, gui):
         b = bs[n]
         params = ", ".join(f"_DashP _a{i}" for i in range(len(b.params))) or "void"
         dp = gen_lib.double_params(n, b)
@@ -155,22 +189,27 @@ int main(int argc, char **argv)
 """
 
 
-def build(memcheck=False, be=False, host=None):
+def build(memcheck=False, be=False, host=None, gui=False):
+    """El runtime de dashc (un .a). En el escritorio, con gui, el de los programas con ventanas: lleva además los
+    builtins de intuition y graphics imitadas (runtime/anfitrion/amiga, fase E4), que piden SDL3"""
     import dashos_run
     import anfitrion
     out = host_out(host) if host else dashos_run.out_dir(be)
     out.mkdir(parents=True, exist_ok=True)
-    lib = out / ("dashc_rt_mc.a" if memcheck else "dashc_rt.a")
+    gui = bool(host and gui)
+    lib = out / ("dashc_rt" + ("_gui" if gui else "") + ("_mc" if memcheck else "") + ".a")
     srcs = [HERE / "cocina.dash", HERE / "start.c", DASHC / "runtime" / "api.c", Path(__file__),
             REPO / "compiler" / "codegen.py", REPO / "compiler" / "latin1.py", REPO / "tools" / "dashos_run.py",
             REPO / "tools" / "anfitrion.py", REPO / "runtime" / "anfitrion" / "posix.h",
-            *(REPO / "runtime" / "dashos").glob("*.h")]
+            *(REPO / "runtime" / "dashos").glob("*.h"),
+            *((REPO / "runtime" / "anfitrion" / "amiga").glob("*.h") if gui else [])]
     if lib.exists() and lib.stat().st_mtime >= max(p.stat().st_mtime for p in srcs):
         return lib
     sys.path.insert(0, str(REPO))
     from compiler.latin1 import latin1_escapes_to_utf8      # (los textos de DashOS son UTF-8)
-    text = runtime_c(memcheck, host) + "\n/* ---- runtime/api.c ---- */\n" + \
-        latin1_escapes_to_utf8(api_wrappers() + "\n" + (HERE / "start.c").read_text(encoding="utf-8")) + builtin_wrappers(host)
+    text = runtime_c(memcheck, host, gui) + "\n/* ---- runtime/api.c ---- */\n" + \
+        latin1_escapes_to_utf8(api_wrappers(gui) + "\n" + (HERE / "start.c").read_text(encoding="utf-8")) + \
+        builtin_wrappers(host, gui)
     if host:
         text += HOST_MAIN % ("    _dash_argc = argc;\n    _dash_argv = argv;\n" if "_dash_argc" in text else
                              "    (void)argc; (void)argv;\n")
@@ -182,6 +221,7 @@ def build(memcheck=False, be=False, host=None):
                  if f != "-Werror=implicit-function-declaration"]
         cc = anfitrion.cc(*host.split("-")) if host else "clang"     # (Windows: el de llvm-mingw)
         r = subprocess.run([cc, *flags, *(["-DDASH_MEMCHECK"] if memcheck else []), "-Wno-unused-function",
+                            *(["-I" + str(REPO / "runtime" / "anfitrion")] if gui else []),
                             "-c", str(c), "-o", str(o)], capture_output=True, text=True)
         if r.returncode:
             (out / "dashc_rt_error.c").write_text(text, encoding="utf-8")
@@ -195,4 +235,4 @@ def build(memcheck=False, be=False, host=None):
 
 if __name__ == "__main__":
     print(build("--memcheck" in sys.argv, "--be" in sys.argv,
-                sys.argv[sys.argv.index("--anfitrion") + 1] if "--anfitrion" in sys.argv else None))
+                sys.argv[sys.argv.index("--anfitrion") + 1] if "--anfitrion" in sys.argv else None, "--gui" in sys.argv))

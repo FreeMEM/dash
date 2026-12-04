@@ -204,15 +204,20 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
                             *(["--windows"] if sistema == "windows" else [])], cwd=REPO, capture_output=True, text=True)
         if r.returncode:
             return False, r.stdout + r.stderr
+        # con ventanas o gráficos (lo que pide el objeto: api.c de ventanas o builtins de portables_gui.txt), el
+        # runtime con intuition y graphics imitadas sobre SDL3 (fase E4)
+        gui = _direct_gui(o, sistema, cpu)
         with _lib_lock:
-            rt = rt_build.build(memcheck, host=f"{sistema}-{cpu}")
-        if not rt:
-            return False, f"no compila el runtime de {sistema}-{cpu}: {out_dir(sistema, cpu)}/dashc_rt_error.c\n"
+            try:
+                rt = rt_build.build(memcheck, host=f"{sistema}-{cpu}", gui=gui)
+            except SystemExit as e:
+                return False, f"{e}\n"
         plats = []
-        for p in plat_sources(sistema):
+        amiga = REPO / "runtime" / "anfitrion" / "amiga"
+        for p in plat_sources(sistema) + ([amiga / "amiga_gui.c", amiga / "amiga_faltan.c"] if gui else []):
             po = Path(tmp) / (p.stem + ".o")
-            r = subprocess.run([compiler, *cflags(sistema, cpu), "-c", str(p), "-o", str(po)], capture_output=True,
-                               text=True)
+            r = subprocess.run([compiler, *cflags(sistema, cpu), "-I" + str(REPO / "runtime" / "anfitrion"), "-c",
+                                str(p), "-o", str(po)], capture_output=True, text=True)
             if r.returncode:
                 return False, r.stderr
             plats.append(str(po))
@@ -223,6 +228,18 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
         if r.returncode:
             return False, r.stderr
     return True, ""
+
+
+def _direct_gui(obj, sistema, cpu):
+    """¿El objeto de dashc pide algo de ventanas o gráficos? (sus símbolos sin definir)"""
+    gui_file = out_dir(sistema, cpu) / "portables_gui.txt"
+    if not gui_file.exists():
+        sys.path.insert(0, str(REPO / "dashc" / "runtime" / "dashos"))
+        import build as rt_build
+        rt_build.portables(f"{sistema}-{cpu}")
+    names = {"db_" + n for n in gui_file.read_text().split()} | {"dl_window_open", "dl_event_next", "dl_win_member"}
+    r = subprocess.run(["llvm-nm", "-u", str(obj)], capture_output=True, text=True)
+    return any(ln.split()[-1] in names for ln in r.stdout.splitlines() if ln.strip())
 
 
 def _no_core():
