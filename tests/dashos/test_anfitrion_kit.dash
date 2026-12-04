@@ -1,0 +1,39 @@
+# MUI en el escritorio con el kit de DashOS (Dash 3.0, E12a): los mui_* son ventanas del kit (Material 3), el kit-c de
+# DashOS tal cual sobre una imitación de DashOS (runtime/anfitrion/kit) que las enseña con SDL (kit_ventanas.c). El
+# guion pulsa Aceptar, escribe en el campo y vuelve a pulsar; al cerrar, el evento de cerrar.
+# anfitrion-only: ventanas de SDL3, solo en el escritorio
+# anfitrion-env: DASH_EVENTS=click@600:85,138,click@800:200,30,text@900:x ñ,click@1200:85,138,close@1500
+# expect-out: evento 1: Amiga 1200
+# expect-out: evento 1: Amiga 1200x ñ
+# expect-out: casilla 1, ciclo 0
+# expect-out: evento 3
+# expect-out: fin
+
+Main
+    mui_app_begin("Prueba", "PRUEBA")
+    win = mui_window_begin("Ajustes", 1)
+        mui_vgroup_begin()
+            mui_label("Nombre")
+            nombre = mui_string("Amiga 1200", 40)
+            casilla = mui_checkbox(true)
+            ciclo = mui_cycle("Workbench|PAL|NTSC")
+            mui_hgroup_begin()
+                ok = mui_button("Aceptar")
+                no = mui_button("Cancelar")
+            mui_group_end()
+        mui_group_end()
+    mui_window_end()
+    mui_on_press(ok, 1)
+    mui_on_press(no, 2)
+    mui_on_close(win, 3)
+    mui_window_open(win)
+    ev = mui_wait_event()
+    while ev == 1
+        Print "evento #{ev}: #{mui_get_text(nombre)}"
+        ev = mui_wait_event()
+    end
+    Print "casilla #{mui_get_value(casilla)}, ciclo #{mui_get_value(ciclo)}"
+    Print "evento #{ev}"
+    mui_app_end()
+    Print "fin"
+end

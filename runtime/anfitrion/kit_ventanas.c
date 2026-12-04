@@ -1,0 +1,505 @@
+/* Dash en el escritorio (Dash 3.0, E12a): las ventanas del kit de DashOS (los mui_* con el aspecto de DashOS). kit-c
+   de DashOS dibuja cada ventana en memoria; el compositor pequeño de runtime/anfitrion/kit/dashos/ventanas.rs la
+   enseña aquí, en una ventana de SDL, y le pasa el ratón y el teclado (con los números de tecla de Linux, evdev, que
+   el kit traduce con su mapa de teclado).
+
+   Para las pruebas, como las ventanas de amiga_gui.c:
+   - DASH_EVENTS="click@500:120,40,move@600:10,10,key@700:a,text@800:hola,close@900": eventos en la primera ventana,
+     en ms desde que se abrió (coordenadas del interior);
+   - DASH_SHOT=fichero.png: lo que enseña la primera ventana, en PNG, al cerrarla (o con DASH_SHOT_MS=n, la primera vez
+     que se pinta pasados n ms). */
+#include <SDL3/SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
+
+enum { EV_MUEVE = 1, EV_BOTON, EV_RUEDA, EV_TECLA, EV_CERRAR, EV_FOCO, EV_SALE, EV_TAMANO };
+
+typedef struct Kv {
+    unsigned id;
+    SDL_Window *sdl;
+    SDL_Renderer *ren;
+    SDL_Texture *tex;
+    int w, h, tw, th;
+    unsigned *copia;              /* lo último enseñado (para DASH_SHOT) */
+    struct Kv *sig;
+} Kv;
+
+static Kv *ventanas;
+static int iniciado, con_sdl;
+static Uint64 t0, t_primera;
+
+/* el guion de DASH_EVENTS */
+typedef struct { unsigned long ms; char tipo; int a, b; } Paso;
+#define MAX_GUION 512
+static Paso guion[MAX_GUION];
+static int n_guion, i_guion;
+static const char *foto;
+static long foto_ms = -1;
+static int foto_hecha;
+
+/* la cola de eventos para el compositor */
+#define MAX_COLA 256
+static int cola[MAX_COLA][8];
+static int c_ini, c_fin;
+
+static unsigned long ahora_ms(void) { return (unsigned long)(SDL_GetTicks() - t0); }
+
+static void meter(int tipo, unsigned id, int a, int b, int c)
+{
+    int *e = cola[c_fin];
+    if ((c_fin + 1) % MAX_COLA == c_ini) return;
+    e[0] = tipo; e[1] = (int)id; e[2] = a; e[3] = b; e[4] = c; e[5] = (int)ahora_ms();
+    c_fin = (c_fin + 1) % MAX_COLA;
+}
+
+/* ---- las teclas: de SDL (USB, por su sitio) a evdev (lo que espera el kit) ---- */
+static int evdev(SDL_Scancode s)
+{
+    static const unsigned char letras[26] = { 30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19,
+                                              31, 20, 22, 47, 17, 45, 21, 44 };
+    if (s >= SDL_SCANCODE_A && s <= SDL_SCANCODE_Z) return letras[s - SDL_SCANCODE_A];
+    if (s >= SDL_SCANCODE_1 && s <= SDL_SCANCODE_0) return 2 + (s - SDL_SCANCODE_1);
+    if (s >= SDL_SCANCODE_F1 && s <= SDL_SCANCODE_F10) return 59 + (s - SDL_SCANCODE_F1);
+    switch (s) {
+    case SDL_SCANCODE_RETURN: return 28;
+    case SDL_SCANCODE_ESCAPE: return 1;
+    case SDL_SCANCODE_BACKSPACE: return 14;
+    case SDL_SCANCODE_TAB: return 15;
+    case SDL_SCANCODE_SPACE: return 57;
+    case SDL_SCANCODE_MINUS: return 12;
+    case SDL_SCANCODE_EQUALS: return 13;
+    case SDL_SCANCODE_LEFTBRACKET: return 26;
+    case SDL_SCANCODE_RIGHTBRACKET: return 27;
+    case SDL_SCANCODE_BACKSLASH: return 43;
+    case SDL_SCANCODE_SEMICOLON: return 39;
+    case SDL_SCANCODE_APOSTROPHE: return 40;
+    case SDL_SCANCODE_GRAVE: return 41;
+    case SDL_SCANCODE_COMMA: return 51;
+    case SDL_SCANCODE_PERIOD: return 52;
+    case SDL_SCANCODE_SLASH: return 53;
+    case SDL_SCANCODE_NONUSBACKSLASH: return 86;
+    case SDL_SCANCODE_CAPSLOCK: return 58;
+    case SDL_SCANCODE_F11: return 87;
+    case SDL_SCANCODE_F12: return 88;
+    case SDL_SCANCODE_INSERT: return 110;
+    case SDL_SCANCODE_HOME: return 102;
+    case SDL_SCANCODE_PAGEUP: return 104;
+    case SDL_SCANCODE_DELETE: return 111;
+    case SDL_SCANCODE_END: return 107;
+    case SDL_SCANCODE_PAGEDOWN: return 109;
+    case SDL_SCANCODE_RIGHT: return 106;
+    case SDL_SCANCODE_LEFT: return 105;
+    case SDL_SCANCODE_DOWN: return 108;
+    case SDL_SCANCODE_UP: return 103;
+    case SDL_SCANCODE_LCTRL: return 29;
+    case SDL_SCANCODE_LSHIFT: return 42;
+    case SDL_SCANCODE_LALT: return 56;
+    case SDL_SCANCODE_LGUI: return 125;
+    case SDL_SCANCODE_RCTRL: return 97;
+    case SDL_SCANCODE_RSHIFT: return 54;
+    case SDL_SCANCODE_RALT: return 100;
+    case SDL_SCANCODE_RGUI: return 126;
+    case SDL_SCANCODE_KP_ENTER: return 96;
+    default: return 0;
+    }
+}
+
+/* una letra del guion (key@, text@) en el teclado español del kit: su tecla y si va con mayúsculas */
+static int tecla_de(int c, int *mayus)
+{
+    static const char *normal = "\0\0" "1234567890'\xa1\0\0" "qwertyuiop`+\0\0" "asdfghjkl\xf1\0\0\0\0" "zxcvbnm,.-";
+    static const char *alta = "\0\0" "!\"\xb7$%&/()=?\xbf\0\0" "QWERTYUIOP^*\0\0" "ASDFGHJKL\xd1\0\0\0\0" "ZXCVBNM;:_";
+    int k;
+    *mayus = 0;
+    if (c == ' ') return 57;
+    if (c == '\n') return 28;
+    for (k = 2; k <= 53; k++) {
+        if ((unsigned char)normal[k] == (unsigned char)c && c) return k;
+        if ((unsigned char)alta[k] == (unsigned char)c && c) { *mayus = 1; return k; }
+    }
+    return 0;
+}
+
+static void guion_leer(const char *s)
+{
+    while (s && *s && n_guion < MAX_GUION) {
+        char tipo[16];
+        int k = 0, a = 0, b = 0;
+        unsigned long ms;
+        char *fin;
+        while (*s == ',' || *s == ' ') s++;
+        while (*s && *s != '@' && k < 15) tipo[k++] = *s++;
+        tipo[k] = 0;
+        if (*s != '@') break;
+        ms = strtoul(s + 1, &fin, 10);
+        s = fin;
+        if (*s == ':') {
+            s++;
+            if (!strcmp(tipo, "text") || !strcmp(tipo, "key")) {        /* (una letra cada 20 ms) */
+                int una = !strcmp(tipo, "key");
+                while (*s && (*s != ',' || una) && n_guion < MAX_GUION) {
+                    guion[n_guion].ms = ms;
+                    guion[n_guion].tipo = 'k';
+                    unsigned char c = (unsigned char)*s++;
+                    /* (UTF-8 de dos bytes, lo de Latin-1: ñ, ¡, ¿...) */
+                    if ((c & 0xe0) == 0xc0 && ((unsigned char)*s & 0xc0) == 0x80) c = (unsigned char)(((c & 0x1f) << 6) | ((unsigned char)*s++ & 0x3f));
+                    guion[n_guion].a = c;
+                    n_guion++;
+                    ms += 20;
+                    if (una) break;
+                }
+                continue;
+            }
+            a = (int)strtol(s, &fin, 0);
+            s = fin;
+            if (*s == ',' && (s[1] == '-' || (s[1] >= '0' && s[1] <= '9'))) { b = (int)strtol(s + 1, &fin, 0); s = fin; }
+        }
+        guion[n_guion].ms = ms;
+        guion[n_guion].a = a;
+        guion[n_guion].b = b;
+        guion[n_guion].tipo = !strcmp(tipo, "close") ? 'c' : !strcmp(tipo, "click") ? 'p' : !strcmp(tipo, "rclick") ? 'd' :
+                              !strcmp(tipo, "move") ? 'm' : !strcmp(tipo, "down") ? '1' : !strcmp(tipo, "up") ? '2' :
+                              !strcmp(tipo, "raw") ? 'r' : !strcmp(tipo, "wheel") ? 'w' : '?';
+        n_guion++;
+    }
+}
+
+static void guion_mirar(void)
+{
+    unsigned long t;
+    Kv *v = ventanas;
+    if (!t_primera || !v) return;
+    while (v->sig) v = v->sig;                     /* (la primera que se abrió: la lista va al revés) */
+    t = (unsigned long)(SDL_GetTicks() - t_primera);
+    while (i_guion < n_guion && t >= guion[i_guion].ms) {
+        Paso *p = &guion[i_guion++];
+        switch (p->tipo) {
+        case 'c': meter(EV_CERRAR, v->id, 0, 0, 0); break;
+        case 'm': meter(EV_MUEVE, v->id, p->a, p->b, 0); break;
+        case 'p': case 'd':
+            meter(EV_MUEVE, v->id, p->a, p->b, 0);
+            meter(EV_BOTON, v->id, p->tipo == 'p' ? 1 : 3, 1, 0);
+            meter(EV_BOTON, v->id, p->tipo == 'p' ? 1 : 3, 0, 0);
+            break;
+        case '1': meter(EV_MUEVE, v->id, p->a, p->b, 0); meter(EV_BOTON, v->id, 1, 1, 0); break;
+        case '2': meter(EV_MUEVE, v->id, p->a, p->b, 0); meter(EV_BOTON, v->id, 1, 0, 0); break;
+        case 'w': meter(EV_RUEDA, v->id, p->a, 0, 0); break;
+        case 'r': meter(EV_TECLA, v->id, p->a, 1, 0); meter(EV_TECLA, v->id, p->a, 0, 0); break;
+        case 'k': {
+            int mayus, k = tecla_de(p->a, &mayus);
+            if (!k) break;
+            if (mayus) meter(EV_TECLA, v->id, 42, 1, 0);
+            meter(EV_TECLA, v->id, k, 1, 0);
+            meter(EV_TECLA, v->id, k, 0, 0);
+            if (mayus) meter(EV_TECLA, v->id, 42, 0, 0);
+            break;
+        }
+        }
+    }
+}
+
+/* ---- el PNG de DASH_SHOT: 24 bits sin comprimir (bloques "stored" de deflate) ---- */
+static unsigned long crc_png(const unsigned char *d, size_t n, unsigned long c)
+{
+    size_t i;
+    int k;
+    c ^= 0xFFFFFFFFUL;
+    for (i = 0; i < n; i++) {
+        c ^= d[i];
+        for (k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320UL & (0UL - (c & 1)));
+    }
+    return c ^ 0xFFFFFFFFUL;
+}
+
+static void be32(unsigned char *p, unsigned long v) { p[0] = (unsigned char)(v >> 24); p[1] = (unsigned char)(v >> 16); p[2] = (unsigned char)(v >> 8); p[3] = (unsigned char)v; }
+
+static void trozo(FILE *f, const char *tipo, const unsigned char *d, size_t n)
+{
+    unsigned char b[4];
+    unsigned long c;
+    be32(b, (unsigned long)n);
+    fwrite(b, 1, 4, f);
+    fwrite(tipo, 1, 4, f);
+    if (n) fwrite(d, 1, n, f);
+    c = crc_png((const unsigned char *)tipo, 4, 0);
+    c = crc_png(d, n, c);
+    be32(b, c);
+    fwrite(b, 1, 4, f);
+}
+
+static void png(const char *nombre, const unsigned *px, int w, int h)
+{
+    size_t fila = (size_t)w * 3 + 1, crudo = fila * (size_t)h, bloques = (crudo + 65534) / 65535, n = 2 + crudo + bloques * 5 + 4, i, k = 0;
+    unsigned char *raw = malloc(crudo), *z = malloc(n), ihdr[13];
+    unsigned long a = 1, b = 0;
+    FILE *f;
+    int x, y;
+    if (!raw || !z || !(f = fopen(nombre, "wb"))) { free(raw); free(z); return; }
+    for (y = 0; y < h; y++) {
+        unsigned char *r = raw + (size_t)y * fila;
+        *r++ = 0;
+        for (x = 0; x < w; x++) {
+            unsigned p = px[(size_t)y * w + x];
+            *r++ = (unsigned char)(p >> 16); *r++ = (unsigned char)(p >> 8); *r++ = (unsigned char)p;
+        }
+    }
+    z[k++] = 0x78; z[k++] = 0x01;
+    for (i = 0; i < crudo; i += 65535) {
+        size_t m = crudo - i < 65535 ? crudo - i : 65535;
+        z[k++] = (unsigned char)(i + m >= crudo); z[k++] = (unsigned char)m; z[k++] = (unsigned char)(m >> 8);
+        z[k++] = (unsigned char)~m; z[k++] = (unsigned char)(~m >> 8);
+        memcpy(z + k, raw + i, m);
+        k += m;
+    }
+    for (i = 0; i < crudo; i++) { a = (a + raw[i]) % 65521; b = (b + a) % 65521; }
+    be32(z + k, (b << 16) | a);
+    k += 4;
+    fwrite("\x89PNG\r\n\x1a\n", 1, 8, f);
+    be32(ihdr, (unsigned long)w); be32(ihdr + 4, (unsigned long)h);
+    ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = ihdr[11] = ihdr[12] = 0;
+    trozo(f, "IHDR", ihdr, 13);
+    trozo(f, "IDAT", z, k);
+    trozo(f, "IEND", NULL, 0);
+    fclose(f);
+    free(raw);
+    free(z);
+}
+
+static void hacer_foto(Kv *v)
+{
+    if (foto && !foto_hecha && v->copia) {
+        png(foto, v->copia, v->w, v->h);
+        foto_hecha = 1;
+    }
+}
+
+/* ---- lo que llama el compositor (kit/dashos/ventanas.rs) ---- */
+
+static void iniciar(void)
+{
+    const char *e;
+    if (iniciado) return;
+    iniciado = 1;
+    t0 = SDL_GetTicks();
+    con_sdl = SDL_InitSubSystem(SDL_INIT_VIDEO);
+    guion_leer(getenv("DASH_EVENTS"));
+    foto = getenv("DASH_SHOT");
+    if ((e = getenv("DASH_SHOT_MS")) && *e) foto_ms = strtol(e, NULL, 10);
+}
+
+static Kv *de(unsigned id)
+{
+    Kv *v;
+    for (v = ventanas; v; v = v->sig)
+        if (v->id == id) return v;
+    return NULL;
+}
+
+static Kv *de_sdl(SDL_WindowID w)
+{
+    Kv *v;
+    for (v = ventanas; v; v = v->sig)
+        if (v->sdl && SDL_GetWindowID(v->sdl) == w) return v;
+    return NULL;
+}
+
+int dash_kit_ventana_abre(unsigned id, int w, int h, const char *titulo, size_t n)
+{
+    Kv *v;
+    char t[256];
+    iniciar();
+    if (!(v = calloc(1, sizeof *v))) return 0;
+    if (n >= sizeof t) n = sizeof t - 1;
+    memcpy(t, titulo, n);
+    t[n] = 0;
+    v->id = id;
+    v->w = w;
+    v->h = h;
+    if (con_sdl && (v->sdl = SDL_CreateWindow(t, w, h, 0))) {
+        v->ren = SDL_CreateRenderer(v->sdl, NULL);
+        SDL_StartTextInput(v->sdl);
+    }
+    v->sig = ventanas;
+    ventanas = v;
+    if (!t_primera) t_primera = SDL_GetTicks();
+    meter(EV_FOCO, id, 1, 0, 0);
+    return 1;
+}
+
+void dash_kit_ventana_titulo(unsigned id, const char *titulo, size_t n)
+{
+    Kv *v = de(id);
+    char t[256];
+    if (!v || !v->sdl) return;
+    if (n >= sizeof t) n = sizeof t - 1;
+    memcpy(t, titulo, n);
+    t[n] = 0;
+    SDL_SetWindowTitle(v->sdl, t);
+}
+
+void dash_kit_ventana_pinta(unsigned id, const unsigned *px, int w, int h, int paso)
+{
+    Kv *v = de(id);
+    int y;
+    if (!v) return;
+    if (v->w != w || v->h != h || !v->copia) {
+        free(v->copia);
+        v->copia = malloc((size_t)w * h * 4);
+        v->w = w;
+        v->h = h;
+    }
+    if (v->copia)
+        for (y = 0; y < h; y++) memcpy(v->copia + (size_t)y * w, (const char *)px + (size_t)y * paso, (size_t)w * 4);
+    if (foto && foto_ms >= 0 && !foto_hecha && t_primera && (long)(SDL_GetTicks() - t_primera) >= foto_ms) hacer_foto(v);
+    if (!v->ren) return;
+    if (!v->tex || v->tw != w || v->th != h) {
+        if (v->tex) SDL_DestroyTexture(v->tex);
+        v->tex = SDL_CreateTexture(v->ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+        v->tw = w;
+        v->th = h;
+        if (!v->tex) return;
+    }
+    SDL_UpdateTexture(v->tex, NULL, px, paso);
+    SDL_RenderClear(v->ren);
+    SDL_RenderTexture(v->ren, v->tex, NULL, NULL);
+    SDL_RenderPresent(v->ren);
+}
+
+void dash_kit_ventana_cierra(unsigned id)
+{
+    Kv **p, *v;
+    for (p = &ventanas; (v = *p); p = &v->sig)
+        if (v->id == id) {
+            if (!v->sig) hacer_foto(v);                 /* (la primera) */
+            *p = v->sig;
+            if (v->tex) SDL_DestroyTexture(v->tex);
+            if (v->ren) SDL_DestroyRenderer(v->ren);
+            if (v->sdl) SDL_DestroyWindow(v->sdl);
+            free(v->copia);
+            free(v);
+            return;
+        }
+}
+
+static void de_sdl_evento(const SDL_Event *e)
+{
+    Kv *v;
+    switch (e->type) {
+    case SDL_EVENT_MOUSE_MOTION:
+        if ((v = de_sdl(e->motion.windowID))) meter(EV_MUEVE, v->id, (int)e->motion.x, (int)e->motion.y, 0);
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        if ((v = de_sdl(e->button.windowID))) {
+            meter(EV_MUEVE, v->id, (int)e->button.x, (int)e->button.y, 0);
+            meter(EV_BOTON, v->id, e->button.button == SDL_BUTTON_RIGHT ? 3 : e->button.button == SDL_BUTTON_MIDDLE ? 2 : 1,
+                  e->type == SDL_EVENT_MOUSE_BUTTON_DOWN, 0);
+        }
+        break;
+    case SDL_EVENT_MOUSE_WHEEL:
+        if ((v = de_sdl(e->wheel.windowID)) && e->wheel.y != 0) meter(EV_RUEDA, v->id, e->wheel.y > 0 ? 1 : -1, 0, 0);
+        break;
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP: {
+        int k = evdev(e->key.scancode);
+        if (k && (v = de_sdl(e->key.windowID))) meter(EV_TECLA, v->id, k, e->type == SDL_EVENT_KEY_DOWN, 0);
+        break;
+    }
+    case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+        if ((v = de_sdl(e->window.windowID))) meter(EV_CERRAR, v->id, 0, 0, 0);
+        break;
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+        if ((v = de_sdl(e->window.windowID))) meter(EV_FOCO, v->id, e->type == SDL_EVENT_WINDOW_FOCUS_GAINED, 0, 0);
+        break;
+    case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+        if ((v = de_sdl(e->window.windowID))) meter(EV_SALE, v->id, 0, 0, 0);
+        break;
+    case SDL_EVENT_WINDOW_RESIZED:
+        if ((v = de_sdl(e->window.windowID)) && (e->window.data1 != v->w || e->window.data2 != v->h))
+            meter(EV_TAMANO, v->id, e->window.data1, e->window.data2, 0);
+        break;
+    }
+}
+
+int dash_kit_evento(unsigned long long espera_us, int *ev)
+{
+    SDL_Event e;
+    iniciar();
+    for (;;) {
+        if (c_ini != c_fin) {
+            memcpy(ev, cola[c_ini], sizeof cola[0]);
+            c_ini = (c_ini + 1) % MAX_COLA;
+            return 1;
+        }
+        guion_mirar();
+        if (c_ini != c_fin) continue;
+        if (con_sdl) {
+            int ms = (int)(espera_us / 1000);
+            /* (con guion, se despierta a tiempo para su siguiente paso) */
+            if (i_guion < n_guion && t_primera) {
+                long falta = (long)guion[i_guion].ms - (long)(SDL_GetTicks() - t_primera);
+                if (falta < ms) ms = falta < 0 ? 0 : (int)falta;
+            }
+            if (ms > 0 ? SDL_WaitEventTimeout(&e, ms) : SDL_PollEvent(&e)) {
+                de_sdl_evento(&e);
+                while (SDL_PollEvent(&e)) de_sdl_evento(&e);
+                espera_us = 0;
+                continue;
+            }
+            guion_mirar();
+            if (c_ini != c_fin) continue;
+            return 0;
+        }
+        if (espera_us) SDL_Delay((Uint32)(espera_us / 1000));
+        guion_mirar();
+        if (c_ini == c_fin) return 0;
+    }
+}
+
+/* ---- lo demás que pide la imitación de DashOS (kit/dashos/lib.rs) ---- */
+
+void dash_kit_linea(const char *p, size_t n)
+{
+    if (getenv("DASH_UI_DEPURA")) fwrite(p, 1, n, stderr);
+}
+
+void dash_kit_dormir_us(unsigned long long us) { SDL_DelayNS((Uint64)us * 1000); }
+
+unsigned long long dash_kit_ms(void) { return (unsigned long long)SDL_GetTicks(); }
+
+/* la memoria de una ventana, donde la quiere kit-c (una dirección fija, lejos del montón) */
+int dash_kit_proyectar(size_t va, size_t tam)
+{
+#ifdef _WIN32
+    return VirtualAlloc((void *)va, tam, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) == (void *)va ? 0 : -1;
+#else
+#ifndef MAP_FIXED_NOREPLACE
+#define MAP_FIXED_NOREPLACE MAP_FIXED
+#endif
+    void *p = mmap((void *)va, tam, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    return p == (void *)va ? 0 : -1;
+#endif
+}
+
+void dash_kit_quitar(size_t va, size_t tam)
+{
+#ifdef _WIN32
+    (void)tam;
+    VirtualFree((void *)va, 0, MEM_RELEASE);
+#else
+    munmap((void *)va, tam);
+#endif
+}
+
+/* el core y el alloc de Rust que vienen hechos se compilaron para deshacer la pila en un pánico; kit-c no lo hace
+   (panic = "abort"), pero sus objetos aún nombran la rutina: una que no se llama nunca */
+void rust_eh_personality(void) {}

@@ -321,3 +321,15 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   `test_anfitrion_gt` pasa así en Windows 11 por los dos caminos. Las ejecuciones de escritorio van de una en una
   (si no, se quitan el foco). Windows 11 por C: 220. Linux: 220 y 198, igual. Pendiente: GTK 4, Qt y
   Cocoa; ReAction y MUI encima; el pulgar del deslizador sale pequeño.
+- 2026-12-04, E12a (1): MUI en el escritorio de Linux con el kit de DashOS. `tools/anfitrion.py` compila el
+  `kit-c` de DashOS tal cual (de `$DASH_DASHOS`, si no `~/Projects/dashos`) como biblioteca estática. Le pone
+  debajo una imitación del crate `dashos`: `runtime/anfitrion/kit/dashos`, con canales, llaves, memoria, relojes y
+  un compositor de Wayland pequeño dentro del programa. Ese compositor enseña cada ventana en una de SDL
+  (`runtime/anfitrion/kit_ventanas.c`), con ratón, rueda, teclado español y cerrar; la memoria de las ventanas va
+  a una dirección fija, como en DashOS. `DASH_EVENTS` (`click`, `text`, `key`, `close`...) y `DASH_SHOT` para
+  probar sin pantalla. La ventana se abre a su medida (en niri, flotando). El usuario vio el kit con medidas de
+  Material 3 y dijo que "desaprovecha mucho espacio": el kit tiene ya medidas compactas, sacadas de GTK 4 y Qt 6
+  (rama `kit-compacto` de DashOS, ddbb30db, sin fusionar: antes tienen que pasar las baterías de arranque de
+  DashOS en QEMU). Test nuevo: `tests/dashos/test_anfitrion_kit.dash`. Linux por C: 225 bien (antes 220), 0
+  fallos. Pendiente: Windows (target gnullvm de Rust), el directo, los 38 `mui_` que usa Tachyon y faltan en
+  kit-c, y el tema del escritorio (colores y modo oscuro).

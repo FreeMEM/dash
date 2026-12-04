@@ -184,6 +184,52 @@ def link_inputs(files, tmp, sistema="linux", cpu="x64"):
     return True, out
 
 
+# los mui_* con el kit de DashOS (E12a): su kit-c tal cual, con lo que usa de DashOS imitado (runtime/anfitrion/kit)
+RUST_TARGETS = {("linux", "x64"): "x86_64-unknown-linux-gnu", ("linux", "arm64"): "aarch64-unknown-linux-gnu",
+                ("windows", "x64"): "x86_64-pc-windows-gnullvm", ("windows", "arm64"): "aarch64-pc-windows-gnullvm"}
+
+
+def dashos_dir():
+    """El repositorio de DashOS (su kit): $DASH_DASHOS o ~/Projects/dashos"""
+    return Path(os.environ.get("DASH_DASHOS") or Path.home() / "Projects" / "dashos")
+
+
+def kit_c(sistema="linux", cpu="x64"):
+    """libkit_c.a de DashOS para el escritorio: kit-c/src/lib.rs de DashOS como biblioteca, con el crate `dashos` de
+    runtime/anfitrion/kit/dashos (canales, memoria y un compositor pequeño que enseña las ventanas con
+    kit_ventanas.c). Se rehace con cargo si cambia algo (cargo lo sabe). Devuelve su ruta"""
+    dashos = dashos_dir()
+    if not (dashos / "kit-c" / "src" / "lib.rs").exists():
+        raise FileNotFoundError(f"falta el kit de DashOS ({dashos}/kit-c; o DASH_DASHOS): los mui_* en el escritorio lo usan")
+    target = RUST_TARGETS[(sistema, cpu)]
+    mio = REPO / "runtime" / "anfitrion" / "kit" / "dashos"
+    with _lib_lock:
+        d = out_dir(sistema, cpu) / "kit"
+        (d / "dashos").mkdir(parents=True, exist_ok=True)
+        (d / "kitc").mkdir(parents=True, exist_ok=True)
+        archivos = {
+            "Cargo.toml": '[workspace]\nmembers = ["dashos", "kitc"]\nresolver = "2"\n\n[profile.release]\npanic = "abort"\n'
+                          'opt-level = "s"\n[profile.release.package."*"]\nopt-level = 3\n[profile.dev]\npanic = "abort"\n',
+            "dashos/Cargo.toml": f'[package]\nname = "dash-dashos-anfitrion"\nversion = "0.0.1"\nedition = "2024"\n\n'
+                                 f'[lib]\nname = "dashos"\npath = "{mio}/lib.rs"\n\n[dependencies]\n'
+                                 f'wayland = {{ package = "dashos-wayland", path = "{dashos}/wayland" }}\n',
+            "kitc/Cargo.toml": f'[package]\nname = "dash-kit-c-anfitrion"\nversion = "0.0.1"\nedition = "2024"\n\n'
+                               f'[lib]\nname = "kit_c"\npath = "{dashos}/kit-c/src/lib.rs"\ncrate-type = ["staticlib"]\n\n'
+                               f'[dependencies]\nkit = {{ package = "dashos-kit", path = "{dashos}/kit" }}\n'
+                               f'wayland = {{ package = "dashos-wayland", path = "{dashos}/wayland" }}\n'
+                               f'dashos = {{ package = "dash-dashos-anfitrion", path = "../dashos" }}\n',
+        }
+        for n, t in archivos.items():
+            f = d / n
+            if not f.exists() or f.read_text() != t:
+                f.write_text(t)
+        r = subprocess.run(["cargo", "+stable", "build", "--release", "--target", target, "--manifest-path", str(d / "Cargo.toml"),
+                            "--target-dir", str(d / "target")], capture_output=True, text=True)
+        if r.returncode:
+            raise FileNotFoundError("el kit de DashOS no compila para el escritorio:\n" + r.stderr[-3000:])
+        return d / "target" / target / "release" / "libkit_c.a"
+
+
 # intuition y graphics imitadas sobre SDL3 (E4), y GadTools con su motor "amiga" (E8: amiga_motor.h)
 GUI_SOURCES = ("amiga_gui.c", "amiga_gadtools.c", "amiga_motor_amiga.c", "amiga_motor_win32.c")
 
@@ -221,7 +267,9 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
         except FileNotFoundError as e:
             return False, f"{e}\n"
         extra += link_inc
+        kit = "dash_ui_app_begin" in text                # (mui_*: las ventanas del kit de DashOS, E12a)
         sources = [*((p, []) for p in plat_sources(sistema)),
+                   *([(REPO / "runtime" / "anfitrion" / "kit_ventanas.c", [])] if kit else []),
                    *((f, []) for f in (gui_sources(sistema) if gui else [])),
                    *([(REPO / "runtime" / "anfitrion" / "amiga" / "amiga_gl.c", [])] if gl else [])]
         for f, defs in ((c, ["-DDASH_MEMCHECK"] if memcheck else []), *sources):
@@ -241,12 +289,21 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             return False, linked
         objs = objs + linked
         libs = []
+        if kit:
+            try:
+                # (las dash_ui_* son débiles en el C: sin pedirlas, el enlazador no saca nada de la biblioteca)
+                objs += ["-Wl,--undefined-glob=dash_ui_*" if sistema != "windows" else "", str(kit_c(sistema, cpu))]
+                objs = [o for o in objs if o]
+            except FileNotFoundError as e:
+                return False, f"{e}\n"
+            if sistema != "windows":
+                libs.append("-lSDL3")
         if sistema == "windows":
             objs.append(str(win_resource(cpu)))
             # (clang con mingw no hace caso de #pragma comment(lib): las librerías de @extern, a mano)
             libs = sorted({f"-l{m}" for m in re.findall(r'^#pragma comment\(lib, "([^"]+)"\)', text, re.M)
                            if m != "c"}) + [f"-L{win_libz(cpu)}"]      # (la libc es la ucrt; zlib, la de Dash)
-            if gui or gl:
+            if gui or gl or kit:
                 try:
                     libs += sdl3_windows_link(exe)
                 except FileNotFoundError as e:
