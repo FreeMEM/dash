@@ -1,0 +1,93 @@
+# Tareas en el escritorio (Dash 3.0, E5): task_start con una función de Dash en un hilo del sistema, varias a la vez
+# mientras el programa sigue (y pide memoria: la de plat.c va con cerrojo desde el primer hilo), task_signal sin
+# ventanas, image_decode_start en un hilo y una tarea que el programa no recoge (la espera al salir).
+# anfitrion-only: hilos del sistema, solo en el escritorio
+# expect-out: suma: 500500
+# expect-out: cuatro a la vez: 1000 2000 3000 4000
+# expect-out: el programa pidió memoria: 2000
+# expect-out: señal: true
+# expect-out: inválida: 0 false 0
+# expect-out: imagen aparte: 16x8 false
+# expect-out: no está: 0
+# expect-out: fin
+
+func sumar(hasta: Int) -> Int
+    total = 0
+    i = 1
+    while i <= hasta
+        total = total + i
+        i = i + 1
+    end
+    return total
+end
+
+# vueltas de cuentas que tardan un poco (n * 1000), y da n * 1000
+func contar(n: Int) -> Int
+    k = 0
+    i = 0
+    while i < n * 1000
+        k = k + 1
+        j = 0
+        while j < 200
+            j = j + 1
+        end
+        i = i + 1
+    end
+    return k
+end
+
+func escribir(nombre: String, datos: Array) -> Bool
+    b = buffer_alloc(datos.length)
+    i = 0
+    for x in datos
+        buffer_set_byte(b, i, x)
+        i = i + 1
+    end
+    ok = file_save(nombre, b, datos.length)
+    buffer_free(b)
+    return ok
+end
+
+Main
+    t = task_start(sumar, 1000)
+    Print "suma: #{task_result(t)}"
+    task_free(t)
+
+    a = task_start(contar, 1)
+    b = task_start(contar, 2)
+    c = task_start_with(contar, 3, 65536, -1)
+    d = task_start_with(contar, 4, 0, 0)
+    textos = []
+    n = 0
+    while n < 2000
+        textos.push("texto #{n}")
+        if n % 100 == 0
+            buffer_free(buffer_alloc(1000 + n))
+        end
+        n = n + 1
+    end
+    Print "cuatro a la vez: #{task_result(a)} #{task_result(b)} #{task_result(c)} #{task_result(d)}"
+    Print "el programa pidió memoria: #{textos.length}"
+    task_free(a)
+    task_free(b)
+    task_free(c)
+    task_free(d)
+
+    Print "señal: #{task_signal() != 0}"
+    Print "inválida: #{task_result(0)} #{task_done(0)} #{task_start(0, 1)}"
+
+    png = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 16, 0, 0, 0, 8, 8, 2, 0, 0, 0, 127, 20, 232, 192, 0, 0, 0, 30, 73, 68, 65, 84, 120, 156, 99, 252, 207, 128, 29, 48, 50, 96, 151, 97, 98, 32, 17, 48, 141, 68, 13, 140, 56, 66, 15, 39, 0, 0, 47, 16, 3, 13, 30, 105, 216, 199, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]
+    escribir("RAM:t.png", png)
+    i = image_decode_start("RAM:t.png", 0, 0)
+    while not image_decode_ready(i)
+        time_delay(1)
+    end
+    img = image_decode_finish(i)
+    Print "imagen aparte: #{image_decoded_width(img)}x#{image_decoded_height(img)} #{image_decoded_alpha(img)}"
+    image_decoded_free(img)
+    Print "no está: #{image_decode_finish(image_decode_start("RAM:noesta.png", 0, 0))}"
+
+    sin_recoger = task_start(contar, 2)
+    sin_imagen = image_decode_start("RAM:t.png", 0, 0)
+    Print "fin"
+end

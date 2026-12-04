@@ -238,6 +238,7 @@ typedef struct {
     char *name;
     int type;
     int untyped;     /* sin ": Tipo": el de lo que se le pasa en la primera llamada (Int si es un número) */
+    int sext;        /* ": Int" o ": Bool" escrito (no Pointer): en 64 bits, un callback de C lo extiende (E3) */
 } Param;
 
 typedef struct {
@@ -251,6 +252,8 @@ typedef struct {
     int boolret;     /* una lambda "fn(a, b) -> a < b": da un Bool (sort: si a va antes que b) */
     int exported;    /* @export: va siempre, con su nombre de C (_nombre), para el C de @link */
     int ret_ptr;     /* @extern ... -> Pointer: lo devuelto es una dirección (64 bits en el escritorio, sin cortar) */
+    int as_value;    /* va como valor (Func) en algún sitio: la puede llamar C (E3) */
+    int byval;       /* @extern("lib", byval): sus structs van y vuelven por valor, como los de C (E3) */
     const char *lib; /* @extern("lib"): la librería (en el escritorio, la del sistema: libSDL3...) */
     NodeList body;
 } Func;
@@ -461,6 +464,7 @@ void write_elf_obj(Obj *obj, const char *out);
 extern int x64_win;     /* dashc-x64 --windows (Dash 3.0, E6): la convención de Microsoft y el objeto COFF (coff.c) */
 void write_coff_obj(Obj *obj, const char *out);   /* dashc para DashOS (-DDASH_A64): el objeto ELF (elf.c) */
 void link_add(const char *path);
+void links_write(const char *path);   /* hunk.c: las rutas de @link, a un fichero (el escritorio) */
 void prepare_runtime(const uint8_t *rt, size_t len, const char *out);   /* dashc --preparar: hunk.c */     /* @link: un objeto o una biblioteca más que enlazar */
 
 #endif

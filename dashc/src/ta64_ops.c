@@ -698,6 +698,11 @@ static int param_off(int i)
     return -8 * (i + 1);
 }
 
+/* lo que devuelve un struct por valor de C (E3): x1 (la segunda palabra) y x0, a la pila (x0 arriba) */
+static void ffi_ret_pair(void) { push_x(1); push_x(0); }
+/* un parámetro Int de un callback de C (E3): sus 32 bits de abajo, con el signo */
+static void param_sext(int i) { ldrsw(XT, 29, -8 * (i + 1)); mem64(0, XT, 29, -8 * (i + 1)); }
+
 static void fn_prologue(int frameless, int used)
 {
     int r, prev = -1;

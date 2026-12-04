@@ -1,6 +1,6 @@
 # 3D en el escritorio sin OpenGL (Dash 3.0, E5): con el vídeo "dummy" de SDL no hay contexto de OpenGL, y los gl_*
-# hacen como en un Amiga sin minigl.library (test_gl_sin.dash, menos gl_texture: image_decode aún no está en el
-# escritorio): gl_open da false y lo demás no hace nada, sin colgarse ni caerse.
+# hacen como en un Amiga sin minigl.library (como test_gl_sin.dash, que en el escritorio también va con "dummy"):
+# gl_open da false y lo demás no hace nada, sin colgarse ni caerse.
 # anfitrion-only: el OpenGL del sistema, solo en el escritorio
 # anfitrion-env: SDL_VIDEO_DRIVER=dummy
 # expect-out: gl_open: false

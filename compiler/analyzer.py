@@ -18,7 +18,7 @@ from compiler.ast_nodes import (AmigaCast, InExpr, InRangeExpr,
     EnumDef, EnumValue, FunctionParam, ExternFunc, NativeFunc, ConstDecl,
     StructMethod, LambdaFunc, FunctionRef, SelfRef, constant_int, KEY_NAMES, FloatLiteral, GlobalVarDecl, SourceLocation
 )
-from compiler.amiga_builtins import is_builtin, get_builtin
+from compiler.amiga_builtins import is_builtin, get_builtin, shadow_builtins
 import re as _re
 
 # Words of C (and main, and the gcc macros below) that a Dash name can be: the compiler renames them in the C (compiler/main.py,
@@ -271,6 +271,7 @@ class SemanticAnalyzer(ASTVisitor):
     def analyze(self, program: Program) -> AnalysisResult:
         """Perform semantic analysis on the program."""
         self.program = program
+        shadow_builtins(e.name for e in program.extern_funcs)    # (an @extern hides a builtin of its name)
         self.visit(program)
 
         return AnalysisResult(
@@ -396,6 +397,17 @@ class SemanticAnalyzer(ASTVisitor):
                 node=func
             )
             self.define_symbol(symbol, func)
+
+        # @extern("lib", byval): its structs by value, as C's: 1 to 4 Int fields (up to 16 bytes of int; Dash 3.0, E3)
+        struct_defs = {s.name: s for s in node.structs}
+        for extern in node.extern_funcs:
+            if not extern.byval:
+                continue
+            types = [p.param_type for p in extern.params if isinstance(p, FunctionParam)] + [extern.return_type]
+            for st in (struct_defs[t] for t in types if t in struct_defs):
+                if not 1 <= len(st.fields) <= 4 or any(f.field_type not in (None, "Int") for f in st.fields):
+                    self.error(f"@extern {extern.name}: a struct by value has 1 to 4 Int fields ({st.name} does not)",
+                               extern)
 
         # Register all extern functions
         for extern in node.extern_funcs:

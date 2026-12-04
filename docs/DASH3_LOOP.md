@@ -13,6 +13,9 @@ facilidad a otras plataformas.
   escritorio sin cambios (ventanas, gráficos, sonido, entrada, GadTools, ReAction, MUI, 3D).
 - **Y además lo del sistema anfitrión:** el programa puede usar GTK, Qt, Cocoa, Win32/WinUI y cualquier otra
   biblioteca del sistema (FFI).
+- **Qt, obligatorio** (lo dijo el usuario el 2026-12-04): dos usos. Como motor nativo de GadTools, ReAction y
+  MUI (E8), junto al de Win32 y el de GTK 4: en Linux con KDE el programa se ve como el resto. Y como toolkit
+  que el programa usa directamente (E10). Va por una biblioteca puente en C++ con API en C.
 
 ## Punto de partida
 
@@ -51,7 +54,7 @@ facilidad a otras plataformas.
   de funciones, pero es mucho trabajo. Más adelante.
 - **Windows Forms:** es .NET. Habría que arrancar el runtime de .NET dentro del programa. No compensa: fuera,
   salvo que el usuario diga lo contrario.
-- **Qt:** es C++, sin API en C. Necesita una pequeña biblioteca puente en C++ (compilada aparte, o por el camino
+- **Qt (obligatorio):** es C++, sin API en C. Necesita una pequeña biblioteca puente en C++ (compilada aparte, o por el camino
   de C). Viable, con ese coste.
 
 ## Fases
@@ -115,7 +118,10 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   base `win11-ntfs` de AmiCachy, copiada en un disco propio de 26 GB. `vm.py start` la arranca sin ventana (unos
   4 min); `ssh -F ~/.cache/dash-emu/win11/ssh_config win11` entra con la llave `~/.ssh/id_dash_win` (usuario
   `tester`, contraseña `Dash3tester`); `vm.py shot x.png` captura la pantalla, `vm.py type`/`key` teclea, `vm.py
-  stop` apaga. Probado: un `.exe` de llvm-mingw corre ahí por SSH.
+  stop` apaga. Probado: un `.exe` de llvm-mingw corre ahí por SSH. Desde el 2026-12-04 entra sola en el escritorio
+  (AutoAdminLogon): por SSH no hay escritorio, y OpenGL sin él no deja leer sus píxeles. Con
+  `DASH_WINDOWS_DESKTOP=1`, lo que pide ventanas de verdad (`SDL_VIDEO_DRIVER=windows`, los tests de `gl_*`) corre
+  ahí con una tarea programada interactiva (`tools/anfitrion.py`).
 - **wine** 10 en pegaso (`ssh pegaso`), para las pruebas rápidas: probado con el mismo `.exe`.
 - **Compilador para Windows:** llvm-mingw 20261202 en `~/.local/opt/toolchains/llvm-mingw-20261202-ucrt-ubuntu-22.04-x86_64`
   (x86-64 y ARM64; sin `sudo`). Es el `gcc` del camino por C y da las bibliotecas de importación al directo.
@@ -235,3 +241,45 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   Pendiente: `gl_texture` pide `image_decode`, que aún no está en el escritorio (tareas y `runtime/imgdec`): por eso
   no compilan `test_gl` (4) ni `test_gl_sin` (2); `test_doc_gl` lee el rojo del píxel central (126 en OpenGL, más de
   128 en MiniGL: el centro de píxel cae medio píxel por debajo). El directo.
+- 2026-12-04, E5 (2, 6a43611): `gl_*` también por el directo. Los parámetros Float llegan como bits y el envoltorio de 64
+  bits los convierte (`dl_fget`, como el del 68000); los `gl_*` van en el runtime gráfico (`portables_gui.txt`) y
+  enlazan `amiga_gl.c`. En Windows 11, OpenGL sin escritorio no deja leer sus píxeles: la máquina entra sola y los
+  tests de `gl_*` corren en su escritorio (`DASH_WINDOWS_DESKTOP=1`). Linux y Windows 11: por C 198 bien, directo 179
+  (antes 172), 0 fallos.
+- 2026-12-04, E5 (3, 2360723): `task_*` e `image_decode` en el escritorio, por los dos caminos. Las tareas van en hilos
+  del sistema (`HOST_TASK_RUNTIME`: pthreads; en Windows, `CreateThread` en `win32.c`). La memoria de `plat.c`
+  (AllocVec, pools, búferes) toma un cerrojo desde el primer hilo; sin tareas no cambia nada, y en DashOS no existe.
+  `task_signal` usa las señales imitadas si hay ventanas (`Signal` atómica, despierta a SDL). `runtime/imgdec`
+  compila en el escritorio: la imagen y sus píxeles en búferes (viajan en un Int), libwebp con el malloc del sistema
+  y sin SSE2 ni NEON (un `config.h` vacío). El directo enlaza imgdec; su runtime va con `--gc-sections` (un "hola",
+  38 KB). Entran `test_gl` (4), `test_gl_sin` (2, con SDL "dummy"), `test_image_decode` y
+  `test_anfitrion_tareas.dash`. Linux y Windows 11: por C 207 bien (antes 198), directo 187 (antes 179), 0 fallos.
+  Pendiente: `test_task` (en un PC la tarea acaba antes de la segunda vuelta), `test_task_signal` y los de `@native`
+  con exec (SetSignal, Delay), `test_image_decode_salida` (mide con `mem_total`), `test_doc_gl` (el píxel central).
+- 2026-12-04, E3 (3, 9244b6d): lo pendiente de E3, por los dos caminos. Callbacks: una función de Dash que va como
+  valor extiende al entrar sus parámetros escritos `Int` o `Bool` (directo x86-64 y ARM64; un `Pointer` o uno sin
+  tipo, no); un int negativo de C llega con su signo. `@extern("lib", byval)`: sus structs van y vuelven por valor,
+  de 1 a 4 campos `Int` (hasta 16 bytes de int de C). Por C, un envoltorio con un struct de C; por el directo, en
+  una o dos palabras (System V y ARM64), o en Windows hasta 8 bytes en un registro y más por una copia (y lo
+  devuelto, por una dirección delante). En el directo del Amiga da un error. Por C, una `@extern` con el nombre de
+  un builtin (`abs`, `adler32`) llama a la de C. `@link` en el escritorio: un `.c` se compila con el clang del
+  sistema, un `.o` o un `.a` va tal cual; el directo pasa las rutas con `dashc --enlaces`; sus funciones, con
+  `@extern("")`. Tests: `test_anfitrion_link.dash`, `test_anfitrion_byval.dash` (C en `tests/dashos/c/`). Linux y
+  Windows 11: por C 210 bien (antes 207; entra también `test_c_link`), directo 189 (antes 187), 0 fallos. DashOS
+  sin cambios. Pendiente: structs con campos que no son `Int` (Float, Pointer, Byte: el `Color` de raylib) o de más
+  de 16 bytes; uno de 16 bytes que no cabe entero en los registros (error); Float o Double como parámetros de un
+  callback; `@link` en Linux ARM64 (`--arm64`) y en DashOS.
+- 2026-12-04, E8 (1, 74fa62b): GadTools y menús en el escritorio, por los dos caminos. `gadtools.library` y lo de
+  intuition que tocan gadgets y menús (AddGList, SetMenuStrip, ItemAddress...) están imitados en
+  `runtime/anfitrion/amiga/amiga_gadtools.c`: la API y el estado. Debajo va un motor intercambiable
+  (`amiga_motor.h`). Hoy hay uno, "amiga" (`amiga_motor_amiga.c`): dibuja como GadTools de Workbench 3.1 en el
+  búfer de la ventana y abre los menús con el botón derecho (tira NewLook, marcas, Amiga+tecla, submenús). Los
+  nativos (Win32 con HMENU, GTK 4) irán con la misma tabla. `amiga_gui.c` pasa el ratón y las teclas al motor y
+  compone el menú abierto encima, también en `DASH_SHOT`. `input.device` acepta `IND_WRITEEVENT`, así que
+  `input_click` funciona. `DASH_EVENTS` gana `down`, `up`, `rdown`, `rup` y `text`. Las plantillas de GadTools y
+  menús no cambian: `_host_gui` pasa a IPTR las etiquetas `GT*`. El directo ya lleva `dl_get_gt`, `dl_menu_*` y las
+  teclas de los gadgets, y abre GadToolsBase. La tabla de builtins de dashc no cambia. Tests nuevos:
+  `tests/dashos/test_anfitrion_gt.dash` y `test_anfitrion_gt_gadgets.dash`. Linux y Windows 11: por C 217 bien
+  (antes 207), directo 196 (antes 187), 0 fallos. DashOS, igual. Pendiente: los motores nativos; ReAction y MUI;
+  `test_gt_events`, `test_gt_more` y `test_gadgets`, que lanzan un proceso de exec con `@native`; las teclas de menú
+  en `DASH_EVENTS` (no lleva calificadores).

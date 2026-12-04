@@ -255,6 +255,7 @@ static Node *lambda(Token *t)
             Param pa;
             pa.name = expect(T_ID)->text;
             pa.untyped = !accept(P_COLON);
+            pa.sext = !pa.untyped && peek()->kind == T_ID && (!strcmp(peek()->text, "Int") || !strcmp(peek()->text, "Bool"));
             pa.type = pa.untyped ? TY_INT : parse_type();
             VEC_PUSH(f.params, pa);
         } while (accept(P_COMMA));
@@ -732,6 +733,7 @@ static void parse_func(Program *p, Struct *st)
         strcat(f.name, name->text);
         self.name = "self";
         self.untyped = 0;
+        self.sext = 0;
         self.type = -1;
         for (i = 0; i < type_names.n; i++)
             if (!strcmp(type_names.v[i], st->name)) self.type = TY_NAMED + i;
@@ -747,6 +749,7 @@ static void parse_func(Program *p, Struct *st)
             Param pa;
             pa.name = expect(T_ID)->text;
             pa.untyped = !accept(P_COLON);
+            pa.sext = !pa.untyped && peek()->kind == T_ID && (!strcmp(peek()->text, "Int") || !strcmp(peek()->text, "Bool"));
             pa.type = pa.untyped ? TY_INT : parse_type();
             VEC_PUSH(f.params, pa);
         } while (accept(P_COMMA));
@@ -992,6 +995,12 @@ static void parse_into(Program *p)
             Token *name;
             if (accept(P_LP)) {
                 f.lib = expect(T_STR)->text;
+                if (accept(P_COMMA)) {
+                    /* @extern("lib", byval): los structs, por valor (el escritorio, E3) */
+                    Token *o = expect(T_ID);
+                    if (strcmp(o->text, "byval")) fatal_at(o->line, o->col, "@extern(\"lib\", byval): no se esperaba %s", o->text);
+                    f.byval = 1;
+                }
                 expect(P_RP);
             }
             expect(K_FUNC);
@@ -1006,6 +1015,7 @@ static void parse_into(Program *p)
                     Param pa;
                     pa.name = expect(T_ID)->text;
                     pa.untyped = !accept(P_COLON);
+                    pa.sext = 0;
                     pa.type = pa.untyped ? TY_INT : parse_type();
                     /* (un struct: su puntero, prestado mientras dura la llamada) */
                     if (pa.type != TY_INT && pa.type != TY_BOOL && pa.type != TY_STR &&

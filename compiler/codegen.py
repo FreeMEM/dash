@@ -31622,6 +31622,11 @@ static LONG _dash_event_window_handle(void) {{
         # The clock (time_ms, A7): the system counter of the CPU instead of timer.device
         if CTemplates.TIME_RUNTIME in program:
             program = program.replace(CTemplates.TIME_RUNTIME, self.DASHOS_TIME_RUNTIME, 1)
+        # Tasks on a desktop (Dash 3.0, E5): threads of the system; image_decode_start's job and picture in buffers
+        if self.host and CTemplates.TASK_RUNTIME in program:
+            program = program.replace(CTemplates.TASK_RUNTIME, self.HOST_TASK_RUNTIME, 1)
+        if self.host and CTemplates.IMGDEC_RUNTIME in program:
+            program = program.replace(CTemplates.IMGDEC_RUNTIME, self._host_imgdec(), 1)
         # 3D on a desktop (Dash 3.0, E5): gl_* over the system's OpenGL (runtime/anfitrion/amiga/amiga_gl.c), not MiniGL
         if self.host and CTemplates.GL_RUNTIME in program:
             program = program.replace(CTemplates.GL_RUNTIME, self.HOST_GL_RUNTIME, 1)
@@ -31633,7 +31638,7 @@ static LONG _dash_event_window_handle(void) {{
     _HOST_GUI_INCLUDE = re.compile(r"^#include <(?:proto|clib|exec|graphics|intuition|devices|hardware|libraries|"
                                    r"datatypes|cybergraphx|utility|diskfont)/[\w/]+\.h>.*\n", re.M)
     # A line of the C with the name of a tag (WA_Title, SA_Depth, BMA_FLAGS, TAG_DONE...)
-    _HOST_TAG_LINE = re.compile(r"\b(?:[A-Z]*A|BIDTAG|GSTAG|OBP|TAG)_[A-Za-z]")
+    _HOST_TAG_LINE = re.compile(r"\b(?:[A-Z]*A|BIDTAG|GSTAG|OBP|TAG|GT[A-Z]*|ASL[A-Z]*)_[A-Za-z]")
 
     def _host_gui(self, program: str) -> str:
         """A program with windows or graphics on a desktop (Dash 3.0, E4): intuition and graphics from
@@ -31657,10 +31662,11 @@ static LONG _dash_event_window_handle(void) {{
         program = self._HOST_HANDLE_FN.sub(self._host_handle_body, program)
         program = re.sub(r"(\b_dash_(?:font|img|image|gfx_pens|rgb_draw|pens_rgb)\w*\()\(APTR\)", r"\1(APTR)(_DashP)",
                          program)
+        program = program.replace("(APTR)(LONG)", "(APTR)(_DashP)")      # (GadTools: an Int in nm_UserData)
         return program
 
     _HOST_HANDLE_FN = re.compile(r"^(?:static |)[^\n;{}()]*\b_dash_(?:font|img|image|gfx_pens|rgb_draw|pens_rgb|"
-                                 r"window_find|window_found|wm)\w*\([^;{}]*\)\s*\{(?:[^\n]*\}\n|\n.*?^\}\n)",
+                                 r"window_find|window_found|wm|gadget_(?:nth|index|xy|selected))\w*\([^;{}]*\)\s*\{(?:[^\n]*\}\n|\n.*?^\}\n)",
                                  re.M | re.S)
 
     @staticmethod
@@ -31685,6 +31691,31 @@ static LONG _dash_event_window_handle(void) {{
                      ("(volatile UWORD *)(", "(volatile UWORD *)(_DashP)(")):
             body = body.replace(a, b)
         return body
+
+    @staticmethod
+    def _host_imgdec() -> str:
+        """IMGDEC_RUNTIME on a desktop (Dash 3.0, E5): the picture (runtime/imgdec/dash_imgdec.c) and image_decode_start's
+        job travel as an Int, so their memory is a buffer's (under 2 GB); the casts between Int and pointer, through
+        _DashP"""
+        text = CTemplates.IMGDEC_RUNTIME
+        swaps = [
+            ("(LONG)dash_imgdec_decode(", "(LONG)(_DashP)dash_imgdec_decode("),
+            ("((void *)d)", "((void *)(_DashP)d)"),
+            ("_DashImgDecJob *j = (_DashImgDecJob *)arg;", "_DashImgDecJob *j = (_DashImgDecJob *)(_DashP)arg;"),
+            ("    dash_imgdec_free((void *)result);\n    FreeVec((APTR)arg);",
+             "    dash_imgdec_free((void *)(_DashP)result);\n    dash_plat_buffer_free((APTR)(_DashP)arg);"),
+            ("(_DashImgDecJob *)AllocVec(sizeof(_DashImgDecJob) + strlen((const char *)file), MEMF_ANY)",
+             "(_DashImgDecJob *)dash_plat_buffer_alloc(sizeof(_DashImgDecJob) + strlen((const char *)file))"),
+            ("(APTR)_dash_imgdec_job, (LONG)j, 262144, -1))) FreeVec(j);",
+             "(APTR)_dash_imgdec_job, (LONG)(_DashP)j, 262144, -1))) dash_plat_buffer_free(j);"),
+            ("((struct _DashTask *)t)->drop", "((struct _DashTask *)(_DashP)t)->drop"),
+            ("j = (APTR)((struct _DashTask *)t)->arg;", "j = (APTR)(_DashP)((struct _DashTask *)(_DashP)t)->arg;"),
+            ("    _dash_task_free(t);\n    FreeVec(j);", "    _dash_task_free(t);\n    dash_plat_buffer_free(j);"),
+        ]
+        for old, new in swaps:
+            assert old in text, old
+            text = text.replace(old, new)
+        return text
 
     @staticmethod
     def _dashos_catalog() -> str:
@@ -31831,6 +31862,122 @@ static STRPTR _dash_arg(LONG i) {
     return _dash_str_dup((STRPTR)_dash_argv[i + 1], TRUE);
 }
 
+"""
+
+    # TASK_RUNTIME on a desktop (Dash 3.0, E5): task_start in a thread of the system (dash_plat_thread_start: pthreads,
+    # or Win32 in runtime/anfitrion/win32.c) instead of an AmigaOS process. The task and what it carries travel as an
+    # Int: their memory is a buffer's (under 2 GB). The signal of task_signal is intuition's imitated one when the
+    # program has windows (amiga_gui.h); without them nothing waits for it, and it is a bit of its own
+    HOST_TASK_RUNTIME = """\
+/* task_start on a desktop (Dash 3.0): a C function f(arg) -> result in another thread of the system, so the program
+   goes on while f works. Only C or Dash code without texts or lists runs there (the compiler checks it); the memory of
+   plat.c takes a lock once there is a thread. The program waits for every one still running when it ends. */
+struct _DashTask {
+    LONG (*func)(LONG);
+    void *thread;                    /* its thread (dash_plat_thread_start) */
+    LONG arg, result;
+    volatile LONG done;
+    int joined;                      /* (its thread waited for: dash_plat_thread_join, once) */
+    struct _DashTask *next;          /* all of them, for the exit */
+    void (*drop)(LONG result, LONG arg);   /* at the exit, for one the program never took: frees its result */
+};
+static struct _DashTask *_dash_tasks = NULL;
+static volatile ULONG _dash_task_sigmask = 0;
+static BYTE _dash_task_sigbit = -1;
+
+static void *_dash_task_proc(void *p) {
+    struct _DashTask *t = (struct _DashTask *)p;
+    t->result = t->func(t->arg);
+    __atomic_store_n(&t->done, 1, __ATOMIC_RELEASE);
+#ifdef DASH_AMIGA_GUI_H
+    if (_dash_task_sigmask) Signal(FindTask(NULL), _dash_task_sigmask);
+#endif
+    return NULL;
+}
+
+/* From the C of a task: wakes the program with task_signal()'s signal, without ending */
+static void _dash_task_wake(void) {
+#ifdef DASH_AMIGA_GUI_H
+    if (_dash_task_sigmask) Signal(FindTask(NULL), _dash_task_sigmask);
+#endif
+}
+
+/* A signal that every task_start sends to the program when its function returns; 0 if there are no signals left */
+static LONG _dash_task_signal(void) {
+#ifdef DASH_AMIGA_GUI_H
+    if (_dash_task_sigbit < 0 && (_dash_task_sigbit = AllocSignal(-1)) >= 0)
+#else
+    if (_dash_task_sigbit < 0 && (_dash_task_sigbit = 31) >= 0)
+#endif
+        _dash_task_sigmask = 1UL << _dash_task_sigbit;
+    return (LONG)_dash_task_sigmask;
+}
+
+static LONG _dash_task_start_with(APTR func, LONG arg, LONG stack, LONG pri) {
+    struct _DashTask *t;
+    (void)pri;
+    if (!func) return 0;
+    if (!(t = (struct _DashTask *)dash_plat_buffer_alloc(sizeof(struct _DashTask)))) return 0;
+    t->func = (LONG (*)(LONG))func;
+    t->arg = arg;
+    t->next = _dash_tasks;
+    _dash_tasks = t;
+    /* (64-bit code wants more stack than the 68000's: four times what is asked, at least 1 MB) */
+    if (!(t->thread = dash_plat_thread_start(_dash_task_proc, t, stack < 262144 ? 1048576UL : 4UL * (ULONG)stack))) {
+        _dash_tasks = t->next;
+        dash_plat_buffer_free(t);
+        return 0;
+    }
+    return (LONG)(_DashP)t;
+}
+
+static LONG _dash_task_start(APTR func, LONG arg) {
+    return _dash_task_start_with(func, arg, 0, 0);
+}
+
+static LONG _dash_task_done(LONG h) {
+    return h && __atomic_load_n(&((struct _DashTask *)(_DashP)h)->done, __ATOMIC_ACQUIRE);
+}
+
+static void _dash_task_wait(struct _DashTask *t) {
+    if (!t->joined) {
+        dash_plat_thread_join(t->thread);
+        t->joined = 1;
+    }
+}
+
+/* The result (waits for it if the function has not finished) */
+static LONG _dash_task_result(LONG h) {
+    if (!h) return 0;
+    _dash_task_wait((struct _DashTask *)(_DashP)h);
+    return ((struct _DashTask *)(_DashP)h)->result;
+}
+
+/* Forget it (waits for it if it is still running) */
+static void _dash_task_free(LONG h) {
+    struct _DashTask *t = (struct _DashTask *)(_DashP)h, **p;
+    if (!t) return;
+    _dash_task_wait(t);
+    for (p = &_dash_tasks; *p; p = &(*p)->next)
+        if (*p == t) { *p = t->next; break; }
+    dash_plat_buffer_free(t);
+}
+
+/* At exit: the threads run code of the program; each one is waited for (image_decode_start's have been told to stop
+   before: _dash_imgdec_stop). What one leaves that the program never took (a decoded image), freed by its drop */
+static void _dash_task_cleanup(void) {
+    while (_dash_tasks) {
+        struct _DashTask *t = _dash_tasks;
+        _dash_task_wait(t);
+        if (t->drop) t->drop(t->result, t->arg);
+        _dash_task_free((LONG)(_DashP)t);
+    }
+#ifdef DASH_AMIGA_GUI_H
+    if (_dash_task_sigbit >= 0) FreeSignal(_dash_task_sigbit);
+#endif
+    _dash_task_sigbit = -1;
+    _dash_task_sigmask = 0;
+}
 """
 
     # GL_RUNTIME on a desktop (Dash 3.0, E5): the gl_* in runtime/anfitrion/amiga/amiga_gl.c, over the system's OpenGL
@@ -32680,7 +32827,12 @@ static LONG _dash_mui_wait_event(void) { return dash_ui_wait_event ? dash_ui_wai
             else:
                 params.append(f"_DashP {p}")
         params_str = ", ".join(params) if params else "void"
+        if self.uses_double:
+            self.uses_strings = True   # (DOUBLE_RUNTIME makes texts: str_from_double; a builtin call says it too)
 
+        if extern.byval and self._byval_structs(extern):
+            self._generate_extern_byval(extern, ret_type, params)
+            return
         proto = f"extern {ret_type} {extern.name}({params_str});"
         if self.host:
             # a desktop: the system's headers may declare it with other types (atoi, getenv...): its own name in
@@ -32696,6 +32848,61 @@ static LONG _dash_mui_wait_event(void) { return dash_ui_wait_event ? dash_ui_wai
             # a desktop (Dash 3.0, E3): the system library, for the linker (lld: .deplibs, as -l<lib>)
             self.extern_protos.append(f'#pragma comment(lib, "{lib}")')
         self.extern_protos.append(proto)
+
+    def _byval_structs(self, extern: ExternFunc) -> dict:
+        """@extern("lib", byval): the structs among its parameter and return types, by name"""
+        structs = {s.name: s for s in self.analysis.program.structs}
+        types = [p.param_type for p in extern.params if isinstance(p, FunctionParam)] + [extern.return_type]
+        return {t: structs[t] for t in types if t in structs}
+
+    def _generate_extern_byval(self, extern: ExternFunc, ret_type: str, params: list):
+        """@extern("lib", byval) (Dash 3.0, E3): its structs go and come back by value, as C's structs of int (the
+        analyzer allows 1 to 4 Int fields). The C function gets its own name bound to the symbol; the Dash name is a
+        wrapper that copies the fields of each struct in and makes a new (temporary) struct of what comes back."""
+        structs = self._byval_structs(extern)
+        if not any(x.startswith("#define _DASH_EXT_STR2") for x in self.extern_protos):
+            self.extern_protos.append("#define _DASH_EXT_STR2(x) #x\n#define _DASH_EXT_STR(x) _DASH_EXT_STR2(x)\n"
+                                      "#define _DASH_EXT_NAME(n) __asm__(_DASH_EXT_STR(__USER_LABEL_PREFIX__) n)")
+        for name, st in structs.items():
+            typedef = (f"typedef struct {{ " + " ".join(f"LONG {f.name};" for f in st.fields) +
+                       f" }} _dash_bv_{name};")
+            if typedef not in self.extern_protos:
+                self.extern_protos.append(typedef)
+        c_params, wrap_params, copies, args = [], [], [], []
+        for i, p in enumerate(extern.params):
+            pname = p.name if isinstance(p, FunctionParam) else str(p)
+            ptype = p.param_type if isinstance(p, FunctionParam) else None
+            if ptype in structs:
+                c_params.append(f"_dash_bv_{ptype} {pname}")
+                copies.append(f"    _dash_bv_{ptype} _a{i};\n"
+                              f"    if (!{pname}) _dash_fail(\"struct nil por valor a @extern\", NULL);\n" +
+                              "".join(f"    _a{i}.{f.name} = {pname}->{f.name};\n" for f in structs[ptype].fields))
+                args.append(f"_a{i}")
+            else:
+                c_params.append(params[i])
+                args.append(pname)
+            wrap_params.append(params[i])
+        ret = extern.return_type
+        c_ret = f"_dash_bv_{ret}" if ret in structs else ret_type
+        name = extern.name
+        self.extern_protos.append(
+            f'extern {c_ret} _dash_ext_{name}({", ".join(c_params) or "void"}) _DASH_EXT_NAME("{name}");\n'
+            f'static {ret_type} _dash_bv_{name}({", ".join(wrap_params) or "void"}) __attribute__((unused));\n'
+            f"#define {name} _dash_bv_{name}")
+        call = f"_dash_ext_{name}({', '.join(args)})"
+        if ret in structs:
+            fields = ", ".join(f"_r.{f.name}" for f in structs[ret].fields)
+            tail = f"    {{ _dash_bv_{ret} _r = {call};\n    return _dash_struct_create_{ret}({fields}); }}\n"
+        elif ret_type == "void":
+            tail = f"    {call};\n"
+        else:
+            tail = f"    return {call};\n"
+        self.native_funcs.append(f"\nstatic {ret_type} _dash_bv_{name}({', '.join(wrap_params) or 'void'}) {{\n"
+                                 + "".join(copies) + tail + "}\n")
+        lib = extern.library or ""
+        if self.host and lib and not lib.endswith(".library") and \
+                f'#pragma comment(lib, "{lib}")' not in self.extern_protos:
+            self.extern_protos.append(f'#pragma comment(lib, "{lib}")')
 
     def _generate_native_func(self, native: NativeFunc):
         """Generate native function with inline C code."""

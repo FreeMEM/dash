@@ -45,8 +45,9 @@ def portables(host=None, gui=False):
     """Los builtins que compilan para DashOS o para el escritorio (runtime/dashos/portables.py, que se ejecuta si
     hace falta); con gui, también los de ventanas y gráficos del escritorio (fase E4: portables_gui.txt)"""
     f = (host_out(host) if host else OUT) / "portables.txt"
-    fuentes = [REPO / "compiler" / "codegen.py", REPO / "compiler" / "amiga_builtins.py",
-               *(REPO / "runtime" / "dashos").glob("*.h")]
+    fuentes = [REPO / "compiler" / "codegen.py", REPO / "compiler" / "amiga_builtins.py", HERE / "portables.py",
+               *(REPO / "runtime" / "dashos").glob("*.h"),
+               *((REPO / "runtime" / "anfitrion" / "amiga").glob("*.h") if host else [])]
     if not f.exists() or f.stat().st_mtime < max(x.stat().st_mtime for x in fuentes):   # (unos 30 s)
         subprocess.run([sys.executable, str(HERE / "portables.py"), *(["--anfitrion", host] if host else [])], check=True)
     names = [n for n in f.read_text().split() if n]
@@ -99,10 +100,10 @@ def runtime_c(memcheck, host=None, gui=False):
     return text
 
 
-# Lo que la variante con ventanas del escritorio (fase E4) sí lleva de SKIP: intuition está imitada; GadTools y los
-# menús aún no (E8), ni el Ctrl-C del 68000 (TRAP #14) ni DASH_TEST_AUTOCLOSE
-SKIP_GUI_OK = {n for n in SKIP if not n.startswith(("dl_pc_", "dl_prof_"))} - \
-    {"dl_get_gt", "dl_event_take_gt", "dl_event_gt_on", "dl_menu_begin", "dl_menu_next", "dl_ac_loop"}
+# Lo que la variante con ventanas del escritorio sí lleva de SKIP: intuition está imitada (fase E4) y GadTools y los
+# menús también (E8: runtime/anfitrion/amiga/amiga_gadtools.c); no el Ctrl-C del 68000 (TRAP #14) ni
+# DASH_TEST_AUTOCLOSE
+SKIP_GUI_OK = {n for n in SKIP if not n.startswith(("dl_pc_", "dl_prof_"))} - {"dl_ac_loop"}
 GUI_NOT = {"dl_brk"}
 
 
@@ -162,12 +163,16 @@ def builtin_wrappers(host=None, gui=False):
     out = ["\n/* ---- builtins (compiler/amiga_builtins.py) ---- */\n"
            "#pragma clang diagnostic ignored \"-Wint-conversion\"\n"
            "#pragma clang diagnostic ignored \"-Wint-to-pointer-cast\"\n"
-           "#pragma clang diagnostic ignored \"-Wpointer-to-int-cast\"\n"]
+           "#pragma clang diagnostic ignored \"-Wpointer-to-int-cast\"\n"
+           "static inline float dl_fget(_DashP v) { union { unsigned u; float f; } x; x.u = (unsigned)v; return x.f; }\n"]
+    from compiler.codegen import builtin_float_params
     for n in portables(host, gui):
         b = bs[n]
         params = ", ".join(f"_DashP _a{i}" for i in range(len(b.params))) or "void"
         dp = gen_lib.double_params(n, b)
-        code = Template(ab.DASHOS_TEMPLATES.get(n, b.c_template)).substitute({p: f"dl_dget((STRPTR)_a{i})" if i in dp else f"_a{i}"
+        fp = builtin_float_params(b)   # (gl_*: llegan los bits de un Float, como en el 68000)
+        code = Template(ab.DASHOS_TEMPLATES.get(n, b.c_template)).substitute({p: f"dl_dget((STRPTR)_a{i})" if i in dp else
+                                                  f"dl_fget(_a{i})" if i in fp else f"_a{i}"
                                                   for i, p in enumerate(b.params)})
         if b.return_type == "double":
             out.append(f"_DashP db_{n}({params}) {{ return (_DashP)dl_dbox({code}); }}\n")
@@ -207,12 +212,17 @@ def build(memcheck=False, be=False, host=None, gui=False):
         return lib
     sys.path.insert(0, str(REPO))
     from compiler.latin1 import latin1_escapes_to_utf8      # (los textos de DashOS son UTF-8)
-    text = runtime_c(memcheck, host, gui) + "\n/* ---- runtime/api.c ---- */\n" + \
+    # (con ventanas, las teclas de los gadgets, "_Vale": dl_event_gt_on(1) las mira, como en gen_lib.py)
+    text = ("#define _DASH_GADGET_KEYS\n" if gui else "") + runtime_c(memcheck, host, gui) + \
+        "\n/* ---- runtime/api.c ---- */\n" + \
         latin1_escapes_to_utf8(api_wrappers(gui) + "\n" + (HERE / "start.c").read_text(encoding="utf-8")) + \
         builtin_wrappers(host, gui)
     if host:
-        text += HOST_MAIN % ("    _dash_argc = argc;\n    _dash_argv = argv;\n" if "_dash_argc" in text else
-                             "    (void)argc; (void)argv;\n")
+        text += HOST_MAIN % (("    _dash_argc = argc;\n    _dash_argv = argv;\n" if "_dash_argc" in text else
+                              "    (void)argc; (void)argv;\n") +
+                             # (GadTools, que ./dash abre al empezar: la imitada no falla ni abre nada más)
+                             ('    GadToolsBase = OpenLibrary((CONST_STRPTR)"gadtools.library", 37);\n'
+                              if "struct Library *GadToolsBase" in text else ""))
     with tempfile.TemporaryDirectory() as tmp:
         c = Path(tmp) / "dashc_rt.c"
         c.write_text(text, encoding="utf-8")
@@ -220,7 +230,10 @@ def build(memcheck=False, be=False, host=None, gui=False):
         flags = [f for f in (anfitrion.cflags(*host.split("-")) if host else dashos_run.cflags(be))
                  if f != "-Werror=implicit-function-declaration"]
         cc = anfitrion.cc(*host.split("-")) if host else "clang"     # (Windows: el de llvm-mingw)
+        # (en el escritorio, cada función en su sección: el enlace con --gc-sections deja fuera lo que el programa no
+        # usa, como image_decode con su libwebp y stb_image: tools/anfitrion.py)
         r = subprocess.run([cc, *flags, *(["-DDASH_MEMCHECK"] if memcheck else []), "-Wno-unused-function",
+                            *(["-ffunction-sections", "-fdata-sections"] if host else []),
                             *(["-I" + str(REPO / "runtime" / "anfitrion")] if gui else []),
                             "-c", str(c), "-o", str(o)], capture_output=True, text=True)
         if r.returncode:

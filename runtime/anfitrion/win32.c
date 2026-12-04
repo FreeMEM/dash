@@ -174,6 +174,22 @@ const char *dash_win_d_fmt(void)
     return f;
 }
 
+/* un hilo del sistema (task_start, fase E5): f(arg) con al menos esa pila; NULL si no se puede */
+extern volatile int dash_plat_threaded;
+void *dash_plat_thread_start(void *(*f)(void *), void *arg, unsigned long stack)
+{
+    dash_plat_threaded = 1;                       /* (desde ahora, la memoria con cerrojo: plat.c) */
+    return CreateThread(NULL, stack, (LPTHREAD_START_ROUTINE)(void *)f, arg, 0, NULL);
+}
+
+void dash_plat_thread_join(void *t)
+{
+    WaitForSingleObject((HANDLE)t, INFINITE);
+    CloseHandle((HANDLE)t);
+}
+
+void dash_plat_yield(void) { SwitchToThread(); }
+
 /* abre un fichero o cajón (UTF-8) con el programa que Windows tiene para él */
 int dash_win_open(const char *path)
 {

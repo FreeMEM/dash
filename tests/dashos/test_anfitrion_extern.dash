@@ -1,5 +1,6 @@
 # Dash 3.0, E3: @extern("lib") en el escritorio llama a una librería del sistema (la libc, zlib), por los dos caminos.
-# Un int de C que vuelve negativo se extiende a 64 bits; un Pointer vuelve entero.
+# Un int de C que vuelve negativo se extiende a 64 bits; un Pointer vuelve entero. Una @extern con el nombre de un
+# builtin (abs, adler32) llama a la de C, no al builtin.
 # anfitrion-only: es del escritorio (Linux, Windows, macOS)
 # expect-out: -42
 # expect-out: 5
@@ -7,12 +8,16 @@
 # expect-out: true
 # expect-out: true
 # expect-out: 7
+# expect-out: 5
+# expect-out: 1
 @extern("c") func atoi(s: String) -> Int
 @extern("c") func strtol(s: String, fin: Pointer, base: Int) -> Int
 @extern("c") func strchr(s: String, c: Int) -> Pointer
 @extern("c") func isalpha(c: Int) -> Bool
 @extern("z") func zlibVersion() -> String
 @extern("z") func crc32(c: Int, p: Pointer, n: Int) -> Int
+@extern("c") func abs(x: Int) -> Int
+@extern("z") func adler32(a: Int, p: Pointer, n: Int) -> Int
 
 Main
     Print atoi("-42")
@@ -22,4 +27,6 @@ Main
     v = zlibVersion()
     Print v.length > 2
     Print crc32(0, 0, 0) + 7
+    Print abs(-5)
+    Print adler32(1, 0, 0)
 end

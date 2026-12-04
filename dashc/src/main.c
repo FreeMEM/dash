@@ -206,6 +206,9 @@ int main(int argc, char **argv)
     mem_init();
     find_dash_home(argv[0]);
     const char *in = NULL, *out = NULL, *rt_path = NULL, *header = NULL;
+#ifdef DASH_A64
+    const char *links_out = NULL;
+#endif
     const uint8_t *rt = NULL;
     size_t rtlen = 0, len;
     uint8_t *src;
@@ -228,6 +231,10 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--perfil") || !strcmp(argv[i], "--profile")) profile = 1;
         else if (!strcmp(argv[i], "--fpu")) fpu = cpu020 = fpu881 = 1;   /* (la FPU pide un 68020) */
         else if (!strcmp(argv[i], "--cabecera") && i + 1 < argc) header = argv[++i];
+#ifdef DASH_A64
+        /* --enlaces f: lo de @link, una ruta por línea, para quien enlaza el objeto (tools/anfitrion.py) */
+        else if (!strcmp(argv[i], "--enlaces") && i + 1 < argc) links_out = argv[++i];
+#endif
         else if (!strcmp(argv[i], "--cpu") && i + 1 < argc) {
             const char *c = argv[++i];
             if (strcmp(c, "68000") && strcmp(c, "68020") && strcmp(c, "68030") && strcmp(c, "68040") &&
@@ -349,6 +356,7 @@ int main(int argc, char **argv)
     else
 #endif
     write_elf_obj(&obj, out);   /* (se enlaza aparte con el runtime para ARM: docs/AARCH64_LOOP.md) */
+    if (links_out) links_write(links_out);
 #else
     link_exe(&obj, rt, rtlen, out);
 #endif

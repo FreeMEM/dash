@@ -1,0 +1,64 @@
+# GadTools y menús en el escritorio (Dash 3.0, E8): gadtools.library imitada con el motor "amiga"
+# (runtime/anfitrion/amiga/amiga_gadtools.c y amiga_motor_amiga.c), sin pantalla. DASH_EVENTS pulsa
+# el botón y la casilla, arrastra el deslizador, escribe en el campo y lo acaba con Return, cambia el
+# ciclo y elige una opción de marca del menú con el botón derecho, como en el Amiga.
+# anfitrion-only: ventanas de SDL3, solo en el escritorio
+# anfitrion-env: DASH_EVENTS=click@300:60,15,click@500:143,13,down@700:68,36,move@760:140,36,move@820:219,36,up@880:219,36,click@1000:150,57,text@1100:cd,raw@1200:0x44,click@1400:100,77,rdown@1600:30,5,move@1650:30,26,rup@1700:30,26,close@2000
+# expect-out: botón 0, casilla 1, deslizador 2, campo 3, ciclo 4
+# expect-out: gadget 0
+# expect-out: gadget 1: 1
+# expect-out: gadget 2: 5
+# expect-out: gadget 2: 10
+# expect-out: gadget 3: abcd
+# expect-out: gadget 4: 1
+# expect-out: menú 2: 1
+# expect-out: fin
+
+const MENU_ABRIR = 1
+const MENU_SONIDO = 2
+const MENU_SALIR = 3
+
+Window W
+    title "GadTools"
+    width 320
+    height 150
+end
+
+Main
+    W.open
+    gt_init()
+    menu_title("Proyecto")
+    menu_item("Abrir", "O", MENU_ABRIR)
+    menu_check_item("Sonido", "S", MENU_SONIDO)
+    menu_separator()
+    menu_item("Salir", "Q", MENU_SALIR)
+    menu_attach()
+
+    vale = gt_button(20, 8, 80, 14, "_Vale")
+    casilla = gt_checkbox(130, 8, 26, 11, "Marca", false)
+    nivel = gt_slider(60, 30, 160, 12, "Nivel", 0, 10, 0)
+    nombre = gt_string(60, 50, 160, 14, "Nombre", "ab", 20)
+    modo = gt_cycle(60, 70, 120, 14, "Modo", "Uno|Dos|Tres")
+    gt_attach()
+    Print "botón #{vale}, casilla #{casilla}, deslizador #{nivel}, campo #{nombre}, ciclo #{modo}"
+
+    ev = gt_wait_event()
+    while ev != -2
+        if ev == nombre
+            Print "gadget #{ev}: #{gt_get_string(ev)}"
+        elif ev == vale
+            Print "gadget #{ev}"
+        else
+            Print "gadget #{ev}: #{gt_get_value(ev)}"
+        end
+        ev = gt_wait_event()
+    end
+    m = menu_event()
+    while m > 0
+        Print "menú #{m}: #{menu_checked(MENU_SONIDO)}"
+        m = menu_event()
+    end
+    gt_cleanup()
+    W.close
+    Print "fin"
+end

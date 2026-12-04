@@ -2,6 +2,7 @@
 # dash-direct:
 # Test: gl_* without minigl.library (the systems of the other machines do not have it; the A500 and the A1200 have no
 # FPU either): gl_open gives false and every other gl_* does nothing, without hanging or crashing.
+# anfitrion-env: SDL_VIDEO_DRIVER=dummy
 # expect-out: gl_open: false
 # expect-out: pantalla: false
 # expect-out: píxel: -1 error: 0 tecla: 0 cerrada: false textura: 0

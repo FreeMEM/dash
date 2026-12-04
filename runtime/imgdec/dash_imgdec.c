@@ -15,6 +15,32 @@
 #include "nanosvg.h"
 #include "nanosvgrast.h"
 
+/* The picture and its pixels: from exec. On a desktop (Dash 3.0) a picture travels as an Int (image_decode): under
+   2 GB, in a buffer's memory (dash_plat_buffer_alloc, with a lock once there are threads) */
+#ifdef DASH_PLAT_POSIX
+#define DASH_IMG_ALLOC(n, flags) dash_plat_buffer_alloc(n)
+#define DASH_IMG_FREE(p) dash_plat_buffer_free(p)
+#else
+#define DASH_IMG_ALLOC(n, flags) AllocVec((n), (flags))
+#define DASH_IMG_FREE(p) FreeVec(p)
+#endif
+
+#ifdef DASH_PLAT_POSIX
+/* libwebp's malloc, calloc and free on a desktop: the system's, which work from any thread and are aligned as SSE
+   wants (compiled with -Dmalloc=dash_imgdec_malloc...: compiler/clibs.py) */
+#undef malloc
+#undef calloc
+#undef realloc
+#undef free
+extern void *malloc(size_t n);
+extern void *calloc(size_t n, size_t size);
+extern void *realloc(void *p, size_t n);
+extern void free(void *p);
+void *dash_imgdec_malloc(size_t n) { return malloc(n); }
+void *dash_imgdec_calloc(size_t n, size_t size) { return calloc(n, size); }
+void dash_imgdec_free_mem(void *p) { free(p); }
+void *dash_imgdec_realloc(void *p, size_t n) { return realloc(p, n); }
+#else
 /* libwebp's malloc, calloc and free (compiled with -Dmalloc=dash_imgdec_malloc...: compiler/clibs.py): from
    exec, with the size in front, so that it may run in another process */
 void *dash_imgdec_malloc(size_t n)
@@ -53,6 +79,7 @@ void *dash_imgdec_realloc(void *p, size_t n)
     dash_imgdec_free_mem(p);
     return q;
 }
+#endif
 
 typedef struct {
     long w, h, alpha;     /* alpha: 4 bytes per pixel (RGBA), else 3 (RGB) */
@@ -91,13 +118,13 @@ static UBYTE *dash_imgdec_file(const char *name, LONG *len)
 
 static DashImgDec *dash_imgdec_new(long w, long h, long alpha)
 {
-    DashImgDec *img = (DashImgDec *)AllocVec(sizeof(DashImgDec), MEMF_CLEAR);
+    DashImgDec *img = (DashImgDec *)DASH_IMG_ALLOC(sizeof(DashImgDec), MEMF_CLEAR);
     if (!img) return NULL;
     img->w = w;
     img->h = h;
     img->alpha = alpha;
-    if (!(img->px = (unsigned char *)AllocVec(w * h * (alpha ? 4 : 3), MEMF_CLEAR))) {
-        FreeVec(img);
+    if (!(img->px = (unsigned char *)DASH_IMG_ALLOC(w * h * (alpha ? 4 : 3), MEMF_CLEAR))) {
+        DASH_IMG_FREE(img);
         return NULL;
     }
     return img;
@@ -107,8 +134,8 @@ void dash_imgdec_free(void *d)
 {
     DashImgDec *img = (DashImgDec *)d;
     if (!img) return;
-    if (img->px) FreeVec(img->px);
-    FreeVec(img);
+    if (img->px) DASH_IMG_FREE(img->px);
+    DASH_IMG_FREE(img);
 }
 
 /* TJpgDec reads from memory and writes the decoded blocks into the picture */
@@ -170,7 +197,7 @@ static void dash_imgdec_reduce(DashImgDec *img, LONG k)
     LONG c = img->alpha ? 4 : 3, w = img->w / k, h = img->h / k, x, y, i, j, n, sum[4];
     UBYTE *px, *d;
     if (k < 2 || w < 1 || h < 1) return;
-    if (!(px = (UBYTE *)AllocVec(w * h * c, MEMF_ANY))) return;
+    if (!(px = (UBYTE *)DASH_IMG_ALLOC(w * h * c, MEMF_ANY))) return;
     for (y = 0, d = px; y < h && !dash_imgdec_stopped; y++)
         for (x = 0; x < w; x++) {
             sum[0] = sum[1] = sum[2] = sum[3] = 0;
@@ -181,7 +208,7 @@ static void dash_imgdec_reduce(DashImgDec *img, LONG k)
             }
             for (n = 0; n < c; n++) *d++ = (UBYTE)(sum[n] / (k * k));
         }
-    FreeVec(img->px);
+    DASH_IMG_FREE(img->px);
     img->px = px;
     img->w = w;
     img->h = h;
@@ -197,15 +224,15 @@ static DashImgDec *dash_imgdec_stb(UBYTE *data, LONG len, LONG maxw, LONG maxh)
     if (!stbi_info_from_memory(data, len, &w, &h, &comp)) return NULL;
     want = comp == 2 || comp == 4 ? 4 : 3;
     if (!(px = stbi_load_from_memory(data, len, &w, &h, &comp, want))) return NULL;
-    img = (DashImgDec *)AllocVec(sizeof(DashImgDec), MEMF_CLEAR);
+    img = (DashImgDec *)DASH_IMG_ALLOC(sizeof(DashImgDec), MEMF_CLEAR);
     if (!img) {
         stbi_image_free(px);
         return NULL;
     }
     /* (its pixels, as they are: stb_image's block is AllocVec too, but with the size in front) */
-    img->px = (unsigned char *)AllocVec((ULONG)w * h * want, MEMF_ANY);
+    img->px = (unsigned char *)DASH_IMG_ALLOC((ULONG)w * h * want, MEMF_ANY);
     if (!img->px) {
-        FreeVec(img);
+        DASH_IMG_FREE(img);
         stbi_image_free(px);
         return NULL;
     }

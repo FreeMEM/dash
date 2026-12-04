@@ -131,6 +131,10 @@ def out_dir(sistema="linux", cpu="x64"):
 
 _lib_lock = threading.Lock()
 
+# lo que una biblioteca de compiler/clibs.py pide además en el escritorio: libwebp (imgdec), un config.h vacío para que
+# no busque el SSE2 o el NEON del procesador (solo lleva su C)
+HOST_DEFINES = {"imgdec": ["-DHAVE_CONFIG_H", "-I" + str(REPO / "runtime" / "anfitrion" / "webp")]}
+
 
 def library(name, sistema="linux", cpu="x64"):
     """La biblioteca del runtime (compiler/clibs.py: zlib, ryu, fdlibm...) compilada para el escritorio"""
@@ -146,7 +150,8 @@ def library(name, sistema="linux", cpu="x64"):
                      [Path(__file__)])
         if lib.exists() and lib.stat().st_mtime >= newest:
             return lib
-        flags = [f for f in cflags(sistema, cpu) if not f.startswith("-Werror")] + spec["defines"] + [f"-I{src_dir}"]
+        flags = [f for f in cflags(sistema, cpu) if not f.startswith("-Werror")] + HOST_DEFINES.get(name, []) + \
+            spec["defines"] + [f"-I{src_dir}"]
         with tempfile.TemporaryDirectory() as tmp:
             objs = []
             for s in sources:
@@ -158,6 +163,29 @@ def library(name, sistema="linux", cpu="x64"):
             subprocess.run(["llvm-ar", "rcs", str(part), *objs], check=True)
             shutil.move(str(part), str(lib))
         return lib
+
+
+def link_inputs(files, tmp, sistema="linux", cpu="x64"):
+    """Lo de @link en el escritorio (E3): un .c se compila con el clang del sistema (en Windows, el de llvm-mingw),
+    con su cajón en -I; un .o o un .a va tal cual. Devuelve (ok, ficheros para el enlace o el error)"""
+    out = []
+    for i, f in enumerate(files):
+        if not Path(f).is_file():
+            return False, f"@link: no existe {f}\n"
+        if not f.endswith(".c"):
+            out.append(f)
+            continue
+        o = Path(tmp) / f"link{i}_{Path(f).stem}.o"
+        r = subprocess.run([cc(sistema, cpu), "-O2", f"-I{Path(f).parent}", "-c", f, "-o", str(o)],
+                           capture_output=True, text=True)
+        if r.returncode:
+            return False, r.stderr
+        out.append(str(o))
+    return True, out
+
+
+# intuition y graphics imitadas sobre SDL3 (E4), y GadTools con su motor "amiga" (E8: amiga_motor.h)
+GUI_SOURCES = ("amiga_gui.c", "amiga_gadtools.c", "amiga_motor_amiga.c")
 
 
 def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
@@ -179,8 +207,15 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
         gui = '#include "amiga/amiga_gui.h"' in text
         gl = '#include "amiga/amiga_gl.h"' in text      # (gl_*: el OpenGL del sistema, fase E5)
         extra = ["-I" + str(REPO / "runtime" / "anfitrion")] if gui or gl else []
+        # (@link: el C, el objeto o la biblioteca de fuera, y su cajón para las cabeceras de @header)
+        from compiler.cflags import link_flags as dash_links
+        try:
+            link_inc, link_files = dash_links([text])
+        except FileNotFoundError as e:
+            return False, f"{e}\n"
+        extra += link_inc
         sources = [*((p, []) for p in plat_sources(sistema)),
-                   *([(REPO / "runtime" / "anfitrion" / "amiga" / "amiga_gui.c", [])] if gui else []),
+                   *((REPO / "runtime" / "anfitrion" / "amiga" / f, []) for f in GUI_SOURCES if gui),
                    *([(REPO / "runtime" / "anfitrion" / "amiga" / "amiga_gl.c", [])] if gl else [])]
         for f, defs in ((c, ["-DDASH_MEMCHECK"] if memcheck else []), *sources):
             o = Path(tmp) / (f.stem + ".o")
@@ -194,6 +229,10 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             objs += [str(library(n, sistema, cpu)) for n in LIBRARIES if uses_library(n, text)]
         except subprocess.CalledProcessError as e:      # (una librería de C que aún pide cabeceras del Amiga)
             return False, e.stderr or f"{e}\n"
+        ok, linked = link_inputs(link_files, tmp, sistema, cpu)
+        if not ok:
+            return False, linked
+        objs = objs + linked
         libs = []
         if sistema == "windows":
             objs.append(str(win_resource(cpu)))
@@ -227,10 +266,16 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
         return False, f"{e}\n"
     with tempfile.TemporaryDirectory() as tmp:
         o = Path(tmp) / "prog.o"
-        r = subprocess.run([str(dashc), str(src), "-o", str(o), *(["--memcheck"] if memcheck else []),
+        links = Path(tmp) / "enlaces.txt"     # (lo de @link, que dashc escribe ahí)
+        r = subprocess.run([str(dashc), str(src), "-o", str(o), "--enlaces", str(links),
+                            *(["--memcheck"] if memcheck else []),
                             *(["--windows"] if sistema == "windows" else [])], cwd=REPO, capture_output=True, text=True)
         if r.returncode:
             return False, r.stdout + r.stderr
+        ok, linked = link_inputs([str(REPO / f) for f in links.read_text().split("\n")[:-1]] if links.exists() else [],
+                                 tmp, sistema, cpu)
+        if not ok:
+            return False, linked
         # con ventanas o gráficos (lo que pide el objeto: api.c de ventanas o builtins de portables_gui.txt), el
         # runtime con intuition y graphics imitadas sobre SDL3 (fase E4)
         gui = _direct_gui(o, sistema, cpu)
@@ -241,21 +286,23 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
                 return False, f"{e}\n"
         plats = []
         amiga = REPO / "runtime" / "anfitrion" / "amiga"
-        for p in plat_sources(sistema) + ([amiga / "amiga_gui.c", amiga / "amiga_faltan.c"] if gui else []):
+        for p in plat_sources(sistema) + ([amiga / f for f in GUI_SOURCES] + [amiga / "amiga_gl.c", amiga / "amiga_faltan.c"] if gui else []):
             po = Path(tmp) / (p.stem + ".o")
             r = subprocess.run([compiler, *cflags(sistema, cpu), "-I" + str(REPO / "runtime" / "anfitrion"), "-c",
                                 str(p), "-o", str(po)], capture_output=True, text=True)
             if r.returncode:
                 return False, r.stderr
             plats.append(str(po))
-        libs = [str(library(n, sistema, cpu)) for n in ("ryu", "fdlibm", "zlib")]
+        libs = [str(library(n, sistema, cpu)) for n in ("ryu", "imgdec", "fdlibm", "zlib")]   # (imgdec antes que fdlibm)
         extra = [str(win_resource(cpu)), f"-L{win_libz(cpu)}"] if sistema == "windows" else []
         if sistema == "windows" and gui:
             try:
                 extra += sdl3_windows_link(exe)
             except FileNotFoundError as e:
                 return False, f"{e}\n"
-        r = subprocess.run([compiler, *link_flags(sistema), str(o), str(rt), *plats, *libs, str(rt), *extra, "-lm",
+        # (--gc-sections: sin lo del runtime que el programa no usa: dashc/runtime/dashos/build.py)
+        r = subprocess.run([compiler, *link_flags(sistema), "-Wl,--gc-sections", str(o), *linked, str(rt), *plats, *libs, str(rt),
+                            *extra, "-lm",
                             "-o", str(exe)], capture_output=True, text=True)
         if r.returncode:
             return False, r.stderr
@@ -340,11 +387,53 @@ def run_windows_ssh(exe, timeout, cwd, env, args):
     sets = "".join(f'set "{k}={v.replace(str(cwd), home) if cwd else v}" & ' for k, v in env.items()
                    if k not in ("LC_ALL", "LANG", "LANGUAGE"))
     quoted = " ".join('"' + a.replace('"', '\\"') + '"' if (" " in a or not a) else a for a in args)
+    if os.environ.get("DASH_WINDOWS_DESKTOP") and env.get("SDL_VIDEO_DRIVER") == "windows":   # (ventanas de verdad)
+        return _run_windows_desktop(ssh, d, where, name, sets, quoted, timeout)
     cmd = (f'cmd /v:on /c "cd /d %USERPROFILE%\\{where} & {sets}%USERPROFILE%\\{d}\\{name} {quoted} & '
            f'set RC=!errorlevel! & cd /d %USERPROFILE% & rmdir /s /q {d} & exit !RC!"')
     r = subprocess.run(["ssh", *opts, host, cmd], capture_output=True, timeout=timeout + 30)
     fix = lambda b: b.decode("utf-8", "replace").replace("\r\n", "\n")
     return r.returncode, fix(r.stdout), fix(r.stderr)
+
+
+def _run_windows_desktop(ssh, d, where, name, sets, quoted, timeout):
+    """Lo de run_windows_ssh, en la sesión de escritorio del usuario, para lo que pide ventanas de verdad
+    (SDL_VIDEO_DRIVER=windows) con DASH_WINDOWS_DESKTOP=1 (el equipo entra solo, con AutoAdminLogon): por ssh no hay
+    escritorio, y OpenGL sin él no deja leer sus píxeles. Una tarea programada
+    interactiva ejecuta un .bat que deja la salida, los errores y el código en ficheros del cajón"""
+    import time
+    opts, host = ssh[:-1], ssh[-1]
+    task = f"dash-{d}"
+    bat = (f'@echo off\r\nchcp 65001 >nul\r\ncd /d %USERPROFILE%\\{where}\r\n{sets.replace(" & ", "\r\n")}'
+           f'%USERPROFILE%\\{d}\\{name} {quoted} > %USERPROFILE%\\{d}\\out.txt 2> %USERPROFILE%\\{d}\\err.txt\r\n'
+           f'echo !errorlevel! > %USERPROFILE%\\{d}\\rc.tmp\r\nmove /y %USERPROFILE%\\{d}\\rc.tmp %USERPROFILE%\\{d}\\rc.txt >nul\r\n')
+    bat = bat.replace("@echo off\r\n", "@echo off\r\nsetlocal enabledelayedexpansion\r\n", 1)
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "run.bat").write_bytes(bat.encode("utf-8"))
+        subprocess.run(["scp", "-q", *opts, str(Path(tmp) / "run.bat"), f"{host}:{d}/"], check=True, timeout=60)
+    ps = (f"$a = New-ScheduledTaskAction -Execute $env:USERPROFILE\\{d}\\run.bat; "
+          f"$p = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive; "
+          f"$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; "
+          f"Register-ScheduledTask -TaskName {task} -Action $a -Principal $p -Settings $s -Force | Out-Null; "
+          f"Start-ScheduledTask -TaskName {task}")
+    subprocess.run(["ssh", *opts, host, f'powershell -NoProfile -Command "{ps}"'], check=True, timeout=60,
+                   capture_output=True)
+    fix = lambda b: b.decode("utf-8", "replace").replace("\r\n", "\n")
+    end = time.monotonic() + timeout
+    rc = None
+    while time.monotonic() < end:
+        time.sleep(1)
+        r = subprocess.run(["ssh", *opts, host, f"type {d}\\rc.txt"], capture_output=True, timeout=30)
+        if r.returncode == 0 and r.stdout.strip():
+            rc = int(r.stdout.strip())
+            break
+    out = subprocess.run(["ssh", *opts, host, f"type {d}\\out.txt"], capture_output=True, timeout=30).stdout
+    err = subprocess.run(["ssh", *opts, host, f"type {d}\\err.txt"], capture_output=True, timeout=30).stdout
+    subprocess.run(["ssh", *opts, host, f'cmd /c "schtasks /end /tn {task} & schtasks /delete /f /tn {task} & '
+                    f'rmdir /s /q {d}"'], capture_output=True, timeout=60)
+    if rc is None:
+        raise subprocess.TimeoutExpired(name, timeout)
+    return rc, fix(out), fix(err)
 
 
 def run(exe, timeout=30, cwd=None, env=None, args=()):

@@ -5471,7 +5471,24 @@ What is there already:
 - Console programs: text, lists, files, dates, catalogs, network...
 - Amiga windows and graphics (`Window`, `EventLoop`, `gfx_*`, bitmaps, keyboard, mouse and joystick), imitated on
   SDL3.
-- `@extern("lib")` calls C functions of the system's libraries.
+- `@extern("lib")` calls C functions of the system's libraries (`@extern("m")`: libm; `@extern("z")`: zlib). An
+  `@extern` with a builtin's name (`abs`) calls the C one.
+- `@link "c/mine.c"` links your own C: a `.c` is compiled with the system's clang; a `.o` or a `.a` goes as it is.
+  Its functions are declared with `@extern("")` (no system library).
+- A Dash function can go to C as a callback (`Func`): its `Int` and `Bool` parameters arrive with their sign.
+- `@extern("lib", byval)`: the structs of that function go and come back by value, as C's. Structs of 1 to 4 `Int`
+  fields are allowed (a C `struct { int x, y; }`). What it returns is a new struct.
+
+```ruby
+@link "c/geo.c"                       # int area(Rect r); Par doble(int x, int y);
+struct Rect
+    x: Int
+    y: Int
+    w: Int
+    h: Int
+end
+@extern("", byval) func area(r: Rect) -> Int
+```
 
 The Amiga volumes are folders of the system:
 

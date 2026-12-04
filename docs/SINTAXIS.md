@@ -150,6 +150,9 @@ st = State.RUNNING
 ```ruby
 @extern("mylib.library")
 func MyFunc(x: Int) -> Int
+@extern("m") func pow(x: Double, y: Double) -> Double   # Linux/Windows: la librería del sistema (libm)
+@link "c/geo.c"                                          # Linux/Windows: un .c se compila con clang
+@extern("", byval) func area(r: Rect) -> Int             # byval: structs de 1 a 4 Int por valor, como en C
 
 @native func peek(addr: Pointer) -> Int
 """

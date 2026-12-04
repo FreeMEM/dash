@@ -1,0 +1,61 @@
+# Dash 3.0, E3: structs por valor en @extern("lib", byval), por los dos caminos: los campos Int de un struct de
+# Dash van como los int de un struct de C (de 4 a 16 bytes), y lo que devuelve el C es un struct nuevo. En Linux,
+# en registros; en Windows, hasta 8 bytes en uno y más por una copia. El C, de tests/dashos/c/anfitrion_ffi.c.
+# anfitrion-only: es del escritorio (Linux, Windows, macOS)
+# expect-out: 21
+# expect-out: 7
+# expect-out: 20 -4
+# expect-out: 5010203
+# expect-out: -3 3 9
+# expect-out: 197
+# expect-out: 8 18 8 8
+# expect-out: 44
+# expect-out: 1 2
+@link "c/anfitrion_ffi.c"
+
+struct Uno
+    a: Int
+end
+
+struct Par
+    x: Int
+    y: Int
+end
+
+struct Trio
+    r: Int
+    g: Int
+    b: Int
+end
+
+struct Rect
+    x: Int
+    y: Int
+    w: Int
+    h: Int
+end
+
+@extern("", byval) func ffi_uno(u: Uno) -> Int
+@extern("", byval) func ffi_par_suma(p: Par) -> Int
+@extern("", byval) func ffi_par(x: Int, y: Int) -> Par
+@extern("", byval) func ffi_trio(k: Int, t: Trio) -> Int
+@extern("", byval) func ffi_trio_de(v: Int) -> Trio
+@extern("", byval) func ffi_area(r: Rect) -> Int
+@extern("", byval) func ffi_rect_crece(r: Rect, d: Int) -> Rect
+@extern("", byval) func ffi_mezcla(a: Int, p: Par, b: Int, r: Rect) -> Int
+
+Main
+    Print ffi_uno(Uno(7))
+    Print ffi_par_suma(Par(10, -3))
+    p = ffi_par(10, -3)
+    Print "#{p.x} #{p.y}"
+    Print ffi_trio(5, Trio(1, 2, 3))
+    t = ffi_trio_de(-3)
+    Print "#{t.r} #{t.g} #{t.b}"
+    r = Rect(1, 2, 10, 20)
+    Print ffi_area(r)
+    c = ffi_rect_crece(Rect(10, 20, 4, 4), 2)
+    Print "#{c.x} #{c.y} #{c.w} #{c.h}"
+    Print ffi_mezcla(1, Par(2, 3), 4, r)
+    Print "#{r.x} #{r.y}"
+end

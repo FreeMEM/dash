@@ -1,0 +1,37 @@
+# Dash 3.0, E3: @link en el escritorio (un .c que se compila con el clang del sistema; también un .o o un .a) y
+# funciones de Dash como callbacks de C: un int de C negativo llega con su signo (de 32 a 64 bits), por los dos
+# caminos. Las funciones del C de @link, con @extern("") (sin librería del sistema).
+# anfitrion-only: es del escritorio (Linux, Windows, macOS)
+# expect-out: -8
+# expect-out: 3
+# expect-out: 1
+# expect-out: true
+# expect-out: false
+@link "c/anfitrion_ffi.c"
+
+@extern("") func ffi_aplicar(f: Func, a: Int, b: Int) -> Int
+@extern("") func ffi_suma_cb(f: Func, n: Int) -> Int
+@extern("") func ffi_es_cierto(f: Func, v: Int) -> Bool
+
+func resta(a: Int, b: Int) -> Int
+    return a - b
+end
+
+func cuenta_neg(x: Int) -> Int
+    if x < 0
+        return 1
+    end
+    return 0
+end
+
+func negativo(x: Int) -> Bool
+    return x < 0
+end
+
+Main
+    Print ffi_aplicar(resta, -5, 3)
+    Print ffi_suma_cb(cuenta_neg, 3)
+    Print ffi_aplicar(fn(a: Int, b: Int) -> a < b, -2, 7)
+    Print ffi_es_cierto(negativo, -1)
+    Print ffi_es_cierto(negativo, 4)
+end
