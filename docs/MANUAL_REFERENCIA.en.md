@@ -41,6 +41,7 @@
 26. [Inline assembler](#26-inline-assembler)
 27. [3D with MiniGL](#27-3d-with-minigl)
 28. [DOS handlers (file systems)](#28-dos-handlers-file-systems)
+29. [Linux and Windows (Dash 3.0, in development)](#29-linux-and-windows-dash-30-in-development)
 
 [Back to the index](#table-of-contents)
 
@@ -5443,6 +5444,46 @@ MINE:
 
 Complete example: `examples/handler_ram.dash`, a disk in memory (read, write, list, rename, delete, protection and
 comments). Tests in the emulator: `tests/test_handler_*.dash`, with `# emu-handler:` in the runner.
+
+[Back to the index](#table-of-contents)
+
+---
+
+<a id="29-linux-and-windows-dash-30-in-development"></a>
+
+## 29. Linux and Windows (Dash 3.0, in development)
+
+The same program also compiles for Linux and Windows, both ways: direct and, with `--gcc`, through C. The design
+and status are in `docs/DASH3_LOOP.md`. macOS will come later.
+
+```bash
+./dash --linux program.dash -o program              # this PC (x86-64), with the system's libc
+./dash --linux --arm64 program.dash -o program      # Raspberry Pi and other 64-bit ARM
+./dash --windows program.dash -o program.exe        # 64-bit Windows 10 or 11
+```
+
+Windows needs llvm-mingw (`x86_64-w64-mingw32-clang` in the PATH, or `DASH_MINGW`). For windows, SDL3 for mingw too
+(the `SDL3-devel-...-mingw` package from libsdl.org in `~/.local/opt/sdl3-mingw`, or `DASH_SDL3_MINGW`). `SDL3.dll`
+is left next to the `.exe` and has to go with it.
+
+What is there already:
+
+- Console programs: text, lists, files, dates, catalogs, network...
+- Amiga windows and graphics (`Window`, `EventLoop`, `gfx_*`, bitmaps, keyboard, mouse and joystick), imitated on
+  SDL3.
+- `@extern("lib")` calls C functions of the system's libraries.
+
+The Amiga volumes are folders of the system:
+
+| Volume | Linux | Windows |
+|---|---|---|
+| RAM:, T:, ENV: | `$TMPDIR/dash-UID/` | `%TEMP%\dash\` |
+| ENVARC: | `~/.config/dash/ENVARC` | `%APPDATA%\dash\ENVARC` |
+| PROGDIR: | the executable's folder | the `.exe`'s folder |
+| SYS: | `/` | the Windows drive |
+
+A path of the system (`/home/x`, `C:/x`) works as it is too. What is not there yet (GadTools, ReAction, MUI, own
+screens, copper, sound...) gives an error when compiling or answers like an Amiga without it.
 
 [Back to the index](#table-of-contents)
 

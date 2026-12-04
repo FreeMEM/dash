@@ -41,6 +41,7 @@
 26. [Ensamblador en línea](#26-ensamblador-en-línea)
 27. [3D con MiniGL](#27-3d-con-minigl)
 28. [Handlers de DOS (sistemas de archivos)](#28-handlers-de-dos-sistemas-de-archivos)
+29. [Linux y Windows (Dash 3.0, en desarrollo)](#29-linux-y-windows-dash-30-en-desarrollo)
 
 [Volver al índice](#tabla-de-contenidos)
 
@@ -5444,6 +5445,46 @@ MIO:
 
 Ejemplo completo: `examples/handler_ram.dash`, un disco en memoria (leer, escribir, listar, renombrar, borrar,
 protección y notas). Pruebas en el emulador: `tests/test_handler_*.dash`, con `# emu-handler:` en el runner.
+
+[Volver al índice](#tabla-de-contenidos)
+
+---
+
+<a id="29-linux-y-windows-dash-30-en-desarrollo"></a>
+
+## 29. Linux y Windows (Dash 3.0, en desarrollo)
+
+El mismo programa compila también para Linux y Windows. Va por los dos caminos: directo y, con `--gcc`, por C. El
+diseño y el estado están en `docs/DASH3_LOOP.md`. macOS llegará después.
+
+```bash
+./dash --linux programa.dash -o programa              # este PC (x86-64), con la libc del sistema
+./dash --linux --arm64 programa.dash -o programa      # Raspberry Pi y otros ARM de 64 bits
+./dash --windows programa.dash -o programa.exe        # Windows 10 u 11 de 64 bits
+```
+
+Para Windows hace falta llvm-mingw (`x86_64-w64-mingw32-clang` en el PATH, o `DASH_MINGW`). Para ventanas, también
+SDL3 para mingw (el paquete `SDL3-devel-...-mingw` de libsdl.org en `~/.local/opt/sdl3-mingw`, o
+`DASH_SDL3_MINGW`). `SDL3.dll` queda junto al `.exe` y hay que llevarla con él.
+
+Qué hay ya:
+
+- Programas de consola: textos, listas, ficheros, fechas, catálogos, red...
+- Ventanas y gráficos del Amiga (`Window`, `EventLoop`, `gfx_*`, bitmaps, teclado, ratón y joystick), imitados
+  sobre SDL3.
+- `@extern("lib")` llama a funciones de C de las librerías del sistema.
+
+Los volúmenes del Amiga son carpetas del sistema:
+
+| Volumen | Linux | Windows |
+|---|---|---|
+| RAM:, T:, ENV: | `$TMPDIR/dash-UID/` | `%TEMP%\dash\` |
+| ENVARC: | `~/.config/dash/ENVARC` | `%APPDATA%\dash\ENVARC` |
+| PROGDIR: | la carpeta del ejecutable | la carpeta del `.exe` |
+| SYS: | `/` | la unidad de Windows |
+
+Un camino del sistema (`/home/x`, `C:/x`) también vale tal cual. Lo que aún no está (GadTools, ReAction, MUI,
+pantallas propias, copper, sonido...) da un error al compilar o responde como un Amiga que no lo tiene.
 
 [Volver al índice](#tabla-de-contenidos)
 
