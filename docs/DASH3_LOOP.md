@@ -115,7 +115,13 @@ desarrollar y probar en el PC sin emulador.
     DashOS, su red.
   - Meta: Tachyon abre una página en Linux x86-64 y en DashOS x86-64, con captura.
 
-Después: PPC (MorphOS y AmigaOS 4) según `docs/PPC_PLAN.md`.
+- **E13. PowerPC: MorphOS y AmigaOS 4** (el usuario lo recordó el 2026-12-05: "también tiene que compilar para
+  PPC", para generar programas de MorphOS y AmigaOS 4). Es parte de Dash 3.0, no algo de después. Según
+  `docs/PPC_PLAN.md`: por C con los gcc cruzados (`ppc-morphos-gcc`, `ppc-amigaos-gcc`) y directo, con un
+  generador PPC en el compilador directo. La API de Amiga se queda (las mismas librerías en los dos, con sus
+  diferencias: interfaces de OS4, MUI 4/5 de MorphOS), y los mui_* van a la MUI de verdad. Pruebas: AmigaOS 4 en
+  QEMU pegasos2 (`~/.cache/dashos-ppc`) y MorphOS en QEMU cuando esté instalado (falta su disco). WarpOS/PowerUP,
+  detrás.
 
 ## Lo que no se puede imitar
 
