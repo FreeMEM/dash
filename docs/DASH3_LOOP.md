@@ -243,3 +243,13 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   enlazan `amiga_gl.c`. En Windows 11, OpenGL sin escritorio no deja leer sus píxeles: la máquina entra sola y los
   tests de `gl_*` corren en su escritorio (`DASH_WINDOWS_DESKTOP=1`). Linux y Windows 11: por C 198 bien, directo 179
   (antes 172), 0 fallos.
+- 2026-12-04, E5 (3, 2360723): `task_*` e `image_decode` en el escritorio, por los dos caminos. Las tareas van en hilos
+  del sistema (`HOST_TASK_RUNTIME`: pthreads; en Windows, `CreateThread` en `win32.c`). La memoria de `plat.c`
+  (AllocVec, pools, búferes) toma un cerrojo desde el primer hilo; sin tareas no cambia nada, y en DashOS no existe.
+  `task_signal` usa las señales imitadas si hay ventanas (`Signal` atómica, despierta a SDL). `runtime/imgdec`
+  compila en el escritorio: la imagen y sus píxeles en búferes (viajan en un Int), libwebp con el malloc del sistema
+  y sin SSE2 ni NEON (un `config.h` vacío). El directo enlaza imgdec; su runtime va con `--gc-sections` (un "hola",
+  38 KB). Entran `test_gl` (4), `test_gl_sin` (2, con SDL "dummy"), `test_image_decode` y
+  `test_anfitrion_tareas.dash`. Linux y Windows 11: por C 207 bien (antes 198), directo 187 (antes 179), 0 fallos.
+  Pendiente: `test_task` (en un PC la tarea acaba antes de la segunda vuelta), `test_task_signal` y los de `@native`
+  con exec (SetSignal, Delay), `test_image_decode_salida` (mide con `mem_total`), `test_doc_gl` (el píxel central).
