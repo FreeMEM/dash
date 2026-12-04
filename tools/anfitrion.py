@@ -192,6 +192,8 @@ def run_windows(exe, timeout=30, cwd=None, env=None, args=()):
     errores). Por ssh, el cajón cwd se copia allí (y vuelve) y sus rutas en env se cambian por las de allí: wine ve
     las rutas de Unix por la unidad Z:"""
     env = dict(env or {})
+    if os.environ.get("DASH_WINDOWS_SSH"):
+        return run_windows_ssh(exe, timeout, cwd, env, args)
     if shutil.which("wine"):
         r = subprocess.run(["wine", str(Path(exe).resolve()), *args], capture_output=True, timeout=timeout,
                            cwd=cwd, env=dict(os.environ, WINEDEBUG="-all", **env))
@@ -217,6 +219,33 @@ def run_windows(exe, timeout=30, cwd=None, env=None, args=()):
         cmd = f"cd {where} && env WINEDEBUG=-all {sets} timeout {int(timeout)} wine {d}/{name} " + \
               " ".join(shlex.quote(a) for a in args) + f"; rc=$?; rm -rf {d}; exit $rc"
         r = subprocess.run(["ssh", host, cmd], capture_output=True, timeout=timeout + 30)
+    fix = lambda b: b.decode("utf-8", "replace").replace("\r\n", "\n")
+    return r.returncode, fix(r.stdout), fix(r.stderr)
+
+
+def run_windows_ssh(exe, timeout, cwd, env, args):
+    """Un .exe en un Windows de verdad por ssh: $DASH_WINDOWS_SSH son las opciones de ssh y el equipo ("-F
+    ~/.cache/dash-emu/win11/ssh_config win11", docs/DASH3_LOOP.md). El shell de allí es cmd; todo va en un cajón
+    dash-XXXX del usuario, que se borra al acabar"""
+    import shlex
+    import uuid
+    ssh = shlex.split(os.path.expanduser(os.environ["DASH_WINDOWS_SSH"]))
+    opts, host = ssh[:-1], ssh[-1]
+    d = f"dash-{uuid.uuid4().hex[:10]}"
+    name = Path(exe).name
+    subprocess.run(["ssh", *opts, host, f"mkdir {d}"], check=True, timeout=30, capture_output=True)
+    subprocess.run(["scp", "-q", *opts, str(exe), f"{host}:{d}/{name}"], check=True, timeout=60)
+    where = d
+    if cwd:
+        where = f"{d}\\{Path(cwd).name}"
+        subprocess.run(["scp", "-q", "-r", *opts, str(cwd), f"{host}:{d}/"], check=True, timeout=60)
+    home = "%USERPROFILE%\\" + where
+    sets = "".join(f'set "{k}={v.replace(str(cwd), home) if cwd else v}" & ' for k, v in env.items()
+                   if k not in ("LC_ALL", "LANG", "LANGUAGE"))
+    quoted = " ".join('"' + a.replace('"', '\\"') + '"' if (" " in a or not a) else a for a in args)
+    cmd = (f'cmd /v:on /c "cd /d %USERPROFILE%\\{where} & {sets}%USERPROFILE%\\{d}\\{name} {quoted} & '
+           f'set RC=!errorlevel! & cd /d %USERPROFILE% & rmdir /s /q {d} & exit !RC!"')
+    r = subprocess.run(["ssh", *opts, host, cmd], capture_output=True, timeout=timeout + 30)
     fix = lambda b: b.decode("utf-8", "replace").replace("\r\n", "\n")
     return r.returncode, fix(r.stdout), fix(r.stderr)
 
