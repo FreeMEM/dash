@@ -1,0 +1,105 @@
+# Dash 3.0: Linux, Windows y macOS (y después MorphOS y AmigaOS 4)
+
+Plan, sin empezar (2026-12-04). Idea del usuario: el mismo programa Dash compila para el Amiga y para los sistemas
+de escritorio. Motivo: SantiDarkG está haciendo un programa de 3D para AmigaOS que hoy no se puede llevar con
+facilidad a otras plataformas.
+
+## Decisiones del usuario (2026-12-04)
+
+- **Orden:** escritorio primero (Linux, Windows, macOS). PPC (`docs/PPC_PLAN.md`) después.
+- **Los dos caminos:** `./dash` directo (sin C) desde el principio y `./dash --gcc` por C. Como siempre, todo
+  cambio del lenguaje va en los dos.
+- **API de Amiga en el escritorio:** se imita. Un programa de Amiga escrito en Dash debe funcionar en el
+  escritorio sin cambios (ventanas, gráficos, sonido, entrada, GadTools, MUI, 3D).
+- **Y además lo del sistema anfitrión:** el programa puede usar GTK, Qt, Cocoa, Win32/WinUI y cualquier otra
+  biblioteca del sistema (FFI).
+
+## Punto de partida
+
+- `dashc` ya genera 68k (`t68k_*`) y AArch64 (`ta64_*`) sobre una capa común, con punteros de 64 bits de verdad
+  en AArch64 (`docs/AARCH64_LOOP.md`). El runtime tiene funciones de plataforma enchufables (`plat.c`:
+  `DASH_PLAT_LINUX` y DashOS).
+- **Linux ARM64 ya funciona en consola**, por los dos caminos: `tools/dashos_run.py [--directo] prog.dash` da un
+  ELF estático que habla con el kernel (write, exit, mmap) y corre en `qemu-aarch64`. Probado el 2026-12-04 con
+  un bucle y `Print`. No hay opción para el usuario ni ventanas: `Window` falla al enlazar (`_dash_wait`...).
+- No hay generador de x86-64 ni formatos PE (Windows) ni Mach-O (macOS).
+- `@extern("x.library")` llama a librerías de Amiga. Es la base para llamar a las del anfitrión.
+- La caja Amiga de DashOS (`~/Projects/dashos/caja`, `caja-linux`) ya implementa exec, dos, intuition y
+  graphics sobre Linux (Wayland), y el chipset en `caja/chips`. Está hecha para programas 68k emulados (memoria
+  del Amiga, big-endian), no para código nativo, pero sus piezas pueden servir. Antes de tocarla, hablar con quien
+  lleve DashOS.
+
+## Lo que cambia según el sistema
+
+| | Linux | Windows | macOS |
+|--|--|--|--|
+| Procesadores | x86-64, ARM64 | x86-64, ARM64 | ARM64 (Apple), x86-64 (Intel, a extinguir) |
+| Formato | ELF | PE/COFF | Mach-O |
+| Llamar al sistema | kernel directo o libc | solo por DLL (kernel32, user32...) | solo por libSystem (las llamadas al kernel no son estables) |
+| Convención de llamada x86-64 | System V | Microsoft (rcx, rdx, r8, r9 y 32 bytes reservados) | System V |
+| Requisito extra | enlace dinámico para GTK | tabla de importaciones | firma de código ad hoc obligatoria en ARM64; enlace con dyld |
+| Pruebas en este PC | nativo y qemu | wine (no instalado) | ninguna: hace falta un Mac |
+
+## Toolkits del anfitrión: lo que se puede y lo que no
+
+- **GTK 4:** API en C. Directo. Sus ficheros `.gir` describen toda la API: se pueden generar los enlaces de Dash
+  solos (también GLib, GStreamer, libadwaita).
+- **Cocoa (AppKit):** sigue siendo el toolkit de macOS. Es Objective-C, pero se llama desde C con
+  `objc_msgSend`: viable. **SwiftUI** (el nuevo de Apple) solo se usa desde Swift: fuera.
+- **Win32:** API en C. Directo.
+- **WinUI 3** (el nuevo de Microsoft, Windows App SDK): es WinRT, interfaces COM. Se puede llamar por sus tablas
+  de funciones, pero es mucho trabajo. Más adelante.
+- **Windows Forms:** es .NET. Habría que arrancar el runtime de .NET dentro del programa. No compensa: fuera,
+  salvo que el usuario diga lo contrario.
+- **Qt:** es C++, sin API en C. Necesita una pequeña biblioteca puente en C++ (compilada aparte, o por el camino
+  de C). Viable, con ese coste.
+
+## Fases
+
+Cada fase deja algo usable y probado. El camino de 68k sigue idéntico byte a byte (`dashc/tests/identicos.py`).
+
+- **E1. Opción de usuario y Linux ARM64.** `./dash --linux prog.dash -o prog` (y `--windows`, `--macos`, con
+  `--arm64`/`--x64`; por defecto, el procesador del PC). Sale de lo que ya hay: consola, texto, ficheros,
+  listas, structs, matemáticas. El runner de tests gana un modo `--host` que compila y ejecuta los tests de
+  consola en Linux (nativo o qemu), sin emulador de Amiga.
+- **E2. x86-64 directo.** Generador nuevo `tx64_*` sobre la capa común, como `ta64`. ELF de Linux x86-64. Por C,
+  clang. Con esto, los tests corren nativos en este PC.
+- **E3. Enlace dinámico y FFI del anfitrión.** `@extern("libgtk-4.so.1")` en el directo: ELF dinámico (DT_NEEDED,
+  PLT/GOT), tipos de C (punteros, structs por valor, callbacks). Base de todo lo que sigue.
+- **E4. API de Amiga en el escritorio, nivel 1.** Builtins de ventanas, gráficos 2D, entrada, sonido, tiempo y
+  ficheros (dos) sobre una capa común (SDL3: los tres sistemas). Rutas de Amiga (`RAM:`, `PROGDIR:`, `T:`) a rutas
+  del anfitrión.
+- **E5. 3D.** `gl_*` (MiniGL, que ya imita OpenGL) a OpenGL del anfitrión (o Vulkan/Metal por debajo más
+  adelante). Prueba de fuego: el programa de SantiDarkG, si está en Dash (preguntar).
+- **E6. Windows.** PE/COFF con tabla de importaciones y la convención de Microsoft; x86-64 y ARM64. Por C,
+  clang con mingw-w64. Pruebas con wine; al final, en un Windows de verdad.
+- **E7. macOS.** Mach-O con dyld (chained fixups), libSystem y firma ad hoc; ARM64 y x86-64. Por C, clang con el
+  SDK de macOS. Pruebas solo en un Mac.
+- **E8. API de Amiga, nivel 2.** GadTools y MUI sobre controles nativos (GTK, Cocoa, Win32): el diseño de MUI
+  (grupos que se reparten el espacio) encaja con los tres. Los `.dashui` del editor visual valen tal cual.
+- **E9. Chipset.** Copper, blitter, sprites y pantallas de Amiga dentro de una ventana (un framebuffer con su
+  paleta), para juegos y demos. Mirar si sirve `caja/chips` de DashOS.
+- **E10. Toolkits del anfitrión.** Enlaces de GTK 4 generados desde `.gir`, Cocoa por `objc_msgSend`, Win32;
+  después Qt (puente C++) y WinUI 3.
+- **E11. Paquetes.** Instalador o paquete por sistema (AppImage/deb, zip o MSI, `.app`), y Forja/VS Code con el
+  destino elegible.
+
+Después: PPC (MorphOS y AmigaOS 4) según `docs/PPC_PLAN.md`.
+
+## Lo que no se puede imitar
+
+Lo que toca el hardware del Amiga por direcciones (`peek`/`poke` a `$DFF000`, ensamblador 68k en línea, `@native`
+con código de Amiga) no funciona en el escritorio. El compilador debe decirlo al compilar, con la línea, no fallar
+al ejecutar. Los builtins que solo tienen sentido en Amiga se marcan como los de DashOS (`needs_dashos`).
+
+## Preguntas abiertas
+
+1. ¿Hay un Mac para probar? Sin él, macOS se hace a ciegas.
+2. ¿Un Windows de verdad para la prueba final, o basta con wine?
+3. ¿El programa de 3D de SantiDarkG está escrito en Dash? Si no, ¿en qué (C, AMOS, Blitz)?
+4. ¿Se puede instalar en este PC `wine` y `mingw-w64` (o `zig`, que trae los dos destinos)?
+5. ¿Nombre del destino en la orden: `--linux`/`--windows`/`--macos` o `--target linux-x64`?
+
+## Bitácora
+
+(vacía)
