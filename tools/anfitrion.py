@@ -292,8 +292,10 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
         if kit:
             try:
                 # (las dash_ui_* son débiles en el C: sin pedirlas, el enlazador no saca nada de la biblioteca)
-                objs += ["-Wl,--undefined-glob=dash_ui_*" if sistema != "windows" else "", str(kit_c(sistema, cpu))]
-                objs = [o for o in objs if o]
+                # (en Windows, lld no tiene --undefined-glob: una -u por cada dash_ui_* que nombra el programa)
+                pedir = (["-Wl,--undefined-glob=dash_ui_*"] if sistema != "windows" else
+                         [f"-Wl,-u,{n}" for n in sorted(set(re.findall(r"\bdash_ui_\w+", text)))])
+                objs += [*pedir, str(kit_c(sistema, cpu))]
             except FileNotFoundError as e:
                 return False, f"{e}\n"
             if sistema != "windows":
@@ -303,6 +305,8 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             # (clang con mingw no hace caso de #pragma comment(lib): las librerías de @extern, a mano)
             libs = sorted({f"-l{m}" for m in re.findall(r'^#pragma comment\(lib, "([^"]+)"\)', text, re.M)
                            if m != "c"}) + [f"-L{win_libz(cpu)}"]      # (la libc es la ucrt; zlib, la de Dash)
+            if kit:
+                libs.append("-l:libunwind.a")      # (lo pide el core de Rust del kit; sin esto, libunwind.dll al lado)
             if gui or gl or kit:
                 try:
                     libs += sdl3_windows_link(exe)

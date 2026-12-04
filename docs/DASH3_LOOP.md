@@ -340,3 +340,8 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   del acento de DWM en el registro; si no, el violeta de Material 3 y el modo de `SDL_GetSystemTheme`. Si el
   escritorio cambia de modo, se reparte otra vez. `DASH_TEMA=color[,oscuro|,claro]` lo fija. Probado en niri (oscuro,
   acento gris azulado). Pendiente: macOS (`controlAccentColor`); la letra del escritorio (el kit trae Roboto).
+- 2026-12-04, E12a (3): el kit en Windows. kit-c para `x86_64-pc-windows-gnullvm`. El lld de llvm-mingw no tiene
+  `--undefined-glob`: una `-u` por cada `dash_ui_*` que nombra el programa. Además, libunwind estática (la pide el
+  core de Rust del kit). La memoria fija va con VirtualAlloc, y el acento, del registro (DWM). `test_anfitrion_kit`
+  pasa con wine en pegaso. Pendiente: verlo en el escritorio de Windows 11 (la VM estaba parada mientras DashOS
+  pasaba sus pruebas de QEMU x86).
