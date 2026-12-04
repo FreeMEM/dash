@@ -3676,7 +3676,7 @@ La ventana se describe de arriba abajo. Cada objeto que se crea entra en el grup
 `mui_window_begin` abre un grupo vertical y `mui_hgroup_begin`/`mui_vgroup_begin` abren otros dentro.
 Los objetos son números (como los buffers o los ficheros): se guardan en variables y se pasan a otras funciones.
 
-```ruby
+```dash
 const ID_SALUDA = 1
 
 Main
@@ -3811,7 +3811,7 @@ Los objetos dejan de valer después de `mui_app_end()`.
 
 Ejemplo de zona de dibujo con su barra:
 
-```ruby
+```dash
 func pinta(x: Int, y: Int, ancho: Int, alto: Int)
     gfx_pen(2)
     gfx_rect(x, y, x + ancho - 1, y + alto - 1)
@@ -3836,7 +3836,7 @@ En un A1200 (68020 a 14 MHz) repintar 320 x 200 cuesta unos 20 ms el fondo y uno
 Un fichero `.dashui` (JSON, formato en `docs/MUI_EDITOR.md`) describe ventanas MUI. Se importa como un módulo y
 cada ventana da un struct con sus objetos con nombre y una función `<Ventana>_create()` que la construye:
 
-```ruby
+```dash
 import "ventana.dashui"
 
 Main
@@ -4013,7 +4013,7 @@ programa las incluye. El C de fuera puede usar el stdio de libnix (`printf`). `.
 Una funcion `@native` que tarda (decodificar una imagen, por ejemplo) puede ir en otro proceso de
 AmigaOS mientras el programa sigue con lo suyo (su bucle de MUI):
 
-```ruby
+```dash
 @native func decodificar(datos: Int) -> Int
 """
     /* C: puede usar malloc/free (los de libnix toman un semaforo) */
@@ -4079,7 +4079,7 @@ cerrando su ventana.
 
 ### Un programa sin ventana que se puede parar: break_check y single_instance
 
-```ruby
+```dash
 Main
     if not single_instance("Trasfondo")
         Print "Ya estaba en marcha: se para"    # la otra copia recibe Ctrl-C
@@ -4101,7 +4101,7 @@ programa sin ventana desde el Workbench lo cierra.
 Un programa sin ventana puede ser una commodity: sale en Exchange, que le manda órdenes (Mostrar, Ocultar,
 Desactivar, Activar, Eliminar), y puede tener una tecla rápida.
 
-```ruby
+```dash
 const CX_OCULTAR = 1
 const CX_MOSTRAR = 2
 const CX_DESACTIVAR = 3
@@ -4151,7 +4151,7 @@ Cada lectura se hace de nuevo, así que un volumen que se va, una red que se cae
 la siguiente. Solo el driver al que preguntan `wifi_read_device` y `net_driver_read` se queda abierto entre una
 lectura y otra (ver abajo). Ninguna espera más de su tiempo.
 
-```ruby
+```dash
 n = disks_read(500)                  # cada volumen montado, esperando 500 ms como mucho
 for i in (0..n - 1)
     if disk_kb(i) >= 0
@@ -4229,7 +4229,7 @@ Cada ratón con su aceleración: el del Amiga y cada ratón o trackpad USB (Pose
 USB llega a `input.device` desde la tarea de `hid.class` de ese ratón (`hid.class<emisor>`); el número de esa
 tarea es su **emisor**. El emisor 0 es el ratón Amiga (y cualquier movimiento que no venga de un ratón USB).
 
-```ruby
+```dash
 mouse_prefs_set(1, false)            # el sistema: velocidad 1, sin aceleración (vuelven solas al acabar)
 mouse_curve(0, [100, 100, 150, 200]) # el ratón Amiga: igual hasta 2, después más rápido
 n = usb_hid_read()                   # -1: no hay Poseidon
@@ -4266,7 +4266,7 @@ un trozo de 8 bytes que pasa todo sin tocar y no se libera nunca (`mouse_patch_l
 En vez de leer un fichero cada poco por si ha cambiado (los ajustes en `ENV:` que escribe un programa de
 preferencias), el sistema avisa cuando cambia:
 
-```ruby
+```dash
 ajustes = file_notify("ENV:MiPrograma.prefs")      # también si aún no existe; 0 si no se puede
 while true
     orden = cx_wait(1000)                           # 7: cambió un fichero vigilado
@@ -4351,7 +4351,7 @@ end
 
 ### La fecha y la hora: clock_* y date_text
 
-```ruby
+```dash
 clock_read()                                   # toma la fecha y la hora del reloj del sistema
 Print "#{clock_day()}/#{clock_month()}/#{clock_year()} #{clock_hour()}:#{clock_minute()}"
 Print date_text("%A %d-%b-%Y %H:%M")           # "Saturday 24-Oct-2026 18:05", en el idioma del sistema
@@ -4380,7 +4380,7 @@ Print date_text("%A %d-%b-%Y %H:%M")           # "Saturday 24-Oct-2026 18:05", e
 Los textos que ve el usuario pueden salir de un catálogo de `locale.library`, en su idioma. El programa lleva
 sus textos en su propio idioma, y cada uno con un número:
 
-```ruby
+```dash
 @catalog "Tachyon.catalog" 1 "español"   # el catálogo, su versión (0: cualquiera) y el idioma de los textos
 
 const MSG_SALIR = 3
@@ -4421,7 +4421,7 @@ Latin-1, como los textos del programa. La versión del `.ct` (`1.0`) debe coinci
 
 ### Sin requesters de DOS: dos_requesters
 
-```ruby
+```dash
 dos_requesters(false)            # sin "Inserte el volumen" ni errores de disco
 h = file_open("NOEXISTE:x", 1005)    # da 0 enseguida, sin esperar un clic
 dos_requesters(true)             # como estaban
@@ -4438,7 +4438,7 @@ escritos, o -1 si el texto no es base64 (entonces no escribe nada) o el fichero 
 
 ### CPU de cada tarea: cpu_sample
 
-```ruby
+```dash
 if cpu_start()                         # false sin EClock o antes de OS 2.04
     while true
         time_delay(50)                 # un segundo
@@ -4460,7 +4460,7 @@ toca ni se cuenta. La cuenta de una tarea incluye las interrupciones que llegan 
 
 ### Dibujar en el fondo del Workbench: desktop_canvas
 
-```ruby
+```dash
 func panel(x, y, w, h)
     gfx_pen(1)
     gfx_text_at(x + 4, y + 12, "CPU #{cpu_total() / 10} %")
@@ -4972,7 +4972,7 @@ long aplicar(long (*f)(long), long x) { return f(x) + triple(x); }
 
 El programa:
 
-```ruby
+```dash
 @link "c/saludo.o"
 
 @extern("saludo") func suma(a: Int, b: Int) -> Int
@@ -5234,7 +5234,7 @@ ASM-One y vasm). Es para demos y para lo que tiene que ir lo más rápido posibl
 `./dash` lo ensambla él mismo y `./dash --gcc` se lo pasa al ensamblador de GCC. Diseño completo:
 `docs/ASM_DISEÑO.md`. Lo pidió el usuario, para demos.
 
-```ruby
+```dash
 func suma_lista(datos: [Int]) -> Int
     asm in a0 = datos, d0 = datos.length - 1 out total = d1
         moveq   #0,d1
@@ -5290,7 +5290,7 @@ derecha a izquierda (4 bytes cada uno), lo que devuelve en d0; el bloque quita l
 d0, d1, a0 y a1 (el compilador ya lo sabe) y deja los demás como estaban. Del runtime se usan las bases de las
 librerías: `SysBase`, `DOSBase`, `GfxBase`, `IntuitionBase`.
 
-```ruby
+```dash
 asm in d2 = 21 out r = d0
     move.l  d2,-(sp)
     jsr     doble               ; una función de Dash: doble(21)
@@ -5304,7 +5304,7 @@ Una función entera en ensamblador es una `asm func`. Sin `in`, los parámetros 
 `out`, lo que devuelve sale de d0 (`out d1`: de d1). Devuelve Int, Bool o Pointer, o nada. Se llama como cualquier
 otra, también con `jsr` y como valor:
 
-```ruby
+```dash
 asm func suma(a: Int, b: Int) -> Int
     add.l   d1,d0
 end
@@ -5344,7 +5344,7 @@ Classic encima de Warp3D o Wazp3D, PiStorm3D o RadeonGL. La biblioteca necesita 
 biblioteca, `gl_open` da `false`. Van por los dos caminos, con y sin `--fpu` (con `--fpu`, las cuentas del programa
 van más rápidas). Lo pidió el usuario.
 
-```ruby
+```dash
 import "lib/amiga/gl.dash"      # GL_TRIANGLES, GL_DEPTH_TEST...
 
 Main
@@ -5388,7 +5388,7 @@ Con Dash se puede escribir un handler de DOS de AmigaOS 3.x: el programa que hay
 dos caminos: `./dash --handler` y `./dash --gcc --handler`, o la directiva `@handler`, que ya pone
 `lib/amiga/handler.dash` al importarlo. Idea del usuario. Plan y bitácora: [HANDLER_LOOP.md](HANDLER_LOOP.md).
 
-```ruby
+```dash
 import "lib/amiga/handler.dash"   # @handler, DosPacket, FileLock, FileInfoBlock, ACTION_*, ERROR_*...
 
 Main
@@ -5480,7 +5480,7 @@ Qué hay ya:
 - `@extern("lib", byval)`: los structs de esa función van y vuelven por valor, como los de C. Valen structs de 1 a
   4 campos `Int` (un `struct { int x, y; }` de C). Lo que devuelve es un struct nuevo.
 
-```ruby
+```dash
 @link "c/geo.c"                       # int area(Rect r); Par doble(int x, int y);
 struct Rect
     x: Int

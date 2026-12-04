@@ -89,7 +89,7 @@ En `tools/`: el emulador (`emu_run.py`, `emu_preview.py`, `emu_sys_*.sh`), el de
 Implementar scope léxico estilo Python/Ruby donde las variables definidas en bloques internos no escapan al scope exterior.
 
 **Comportamiento esperado:**
-```ruby
+```dash
 x = 10
 if true
     x = 20        # modifica x del scope exterior
@@ -132,7 +132,7 @@ end                         }
 Funciones definidas por el usuario con parámetros y retorno.
 
 **Sintaxis:**
-```ruby
+```dash
 # Función simple
 func saludar(nombre)
     Print "Hola " + nombre
@@ -204,7 +204,7 @@ LONG resultado = suma(5, 3);
 Arrays dinámicos con sintaxis simple.
 
 **Sintaxis:**
-```ruby
+```dash
 # Crear array
 numeros = [1, 2, 3, 4, 5]
 nombres = ["Ana", "Bob", "Carlos"]
@@ -277,7 +277,7 @@ LONG x = DashArray_get(numeros, 1);
 Operaciones de string más allá de literales.
 
 **Sintaxis:**
-```ruby
+```dash
 nombre = "Amiga"
 saludo = "Hola, " + nombre + "!"    # concatenación
 inicial = nombre[0]                   # "A"
@@ -320,7 +320,7 @@ LONG longitud = DashString_length(nombre);
 **Complejidad:** Baja
 
 **Sintaxis:**
-```ruby
+```dash
 # Iterar sobre rango
 for i in (1..10)
     Print i
@@ -364,7 +364,7 @@ for (LONG _idx_item = 0; _idx_item < DashArray_length(arr); _idx_item++) {
 **Complejidad:** Media
 
 **Sintaxis:**
-```ruby
+```dash
 # Importar archivo completo
 import "utils.dash"
 
@@ -392,7 +392,7 @@ import "lib/math_utils.dash"
 - [x] Tests: `test_import_basic.dash`, `lib/math_utils.dash`
 
 **Ejemplo:**
-```ruby
+```dash
 # lib/utils.dash
 func helper(x)
     return x * 2
@@ -453,7 +453,7 @@ Combinar:
 - **Imágenes y fuentes:** datatypes, píxeles RGB/RGBA, transparencias, fuentes de disco
 
 **Ejemplo - gráficos:**
-```ruby
+```dash
 Window MyWindow
     title "Gráficos"
     width 320
@@ -489,7 +489,7 @@ memory, rtg, sprites...) que se importan con `import "lib/amiga/graphics.dash"`.
 **Complejidad:** Alta
 
 **Sintaxis:**
-```ruby
+```dash
 # Declarar función externa
 @extern("mylib.library")
 func CustomFunc(x: Int, y: Int) -> Int
@@ -516,7 +516,7 @@ FFI es para librerías custom que no están en los headers estándar.
 > Gadgets y menús existen, con GadTools, ReAction y MUI.
 
 #### amiga/intuition
-```ruby
+```dash
 import Intuition from "amiga/intuition"
 
 # Ventanas (ya parcialmente implementado)
@@ -549,7 +549,7 @@ filename = Intuition.fileRequest("Abrir archivo")
 ```
 
 #### amiga/graphics
-```ruby
+```dash
 import Graphics from "amiga/graphics"
 
 # Colores
@@ -577,7 +577,7 @@ Graphics.drawMode(JAM1)  # JAM1, JAM2, COMPLEMENT, etc.
 ```
 
 #### amiga/dos
-```ruby
+```dash
 import DOS from "amiga/dos"
 
 # Archivos
@@ -608,7 +608,7 @@ DOS.execute("dir")
 ### 4.1 Tipos Opcionales
 **Estado:** ✅ Completado
 
-```ruby
+```dash
 # Con tipos explícitos
 func suma(a: Int, b: Int) -> Int
     return a + b
@@ -626,7 +626,7 @@ struct o de un enum, listas con tipo (`[String]`, `[Nodo]`) y diccionarios (`{St
 ### 4.2 Structs
 **Estado:** ✅ Completado
 
-```ruby
+```dash
 struct Player
     name: String
     x: Int
@@ -647,7 +647,7 @@ Print player.name
 ### 4.3 Enums
 **Estado:** ✅ Completado
 
-```ruby
+```dash
 enum Direction
     UP
     DOWN

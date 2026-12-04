@@ -24,7 +24,7 @@ An up-to-date summary of the language for writing Dash code. Full reference: `do
 <a id="structure-of-a-program"></a>
 
 ## Structure of a program
-```ruby
+```dash
 import "lib/math_utils.dash"   # imports (relative paths)
 
 const MAX = 100                # constants
@@ -43,7 +43,7 @@ end
 <a id="variables-and-types-the-first-assignment-declares"></a>
 
 ## Variables and types (the first assignment declares)
-```ruby
+```dash
 x = 10
 name = "Dash"
 active = true
@@ -60,7 +60,7 @@ c = 0xDFF000                   # hex and binary literals (0b1010)
 <a id="control-flow"></a>
 
 ## Control flow
-```ruby
+```dash
 if cond
 else
 end
@@ -86,7 +86,7 @@ end
 <a id="functions-optional-types"></a>
 
 ## Functions (optional types)
-```ruby
+```dash
 func add(a, b)
     return a + b
 end
@@ -103,7 +103,7 @@ double_l = fn(x) -> x * 2      # lambda (partial support, see examples/test_lamb
 <a id="arrays-and-strings"></a>
 
 ## Arrays and strings
-```ruby
+```dash
 arr = [1, 2, 3, 4, 5]
 arr[2] = 99
 n = arr.length
@@ -121,7 +121,7 @@ m = "Hello #{name}!"           # interpolation
 <a id="structs-with-methods-and-enums"></a>
 
 ## Structs with methods, and enums
-```ruby
+```dash
 struct Enemy
     x: Int = 0
     health: Int = 100
@@ -147,7 +147,7 @@ st = State.RUNNING
 <a id="ffi"></a>
 
 ## FFI
-```ruby
+```dash
 @extern("mylib.library")
 func MyFunc(x: Int) -> Int
 @extern("m") func pow(x: Double, y: Double) -> Double   # Linux/Windows: the system's library (libm)
@@ -166,7 +166,7 @@ end
 <a id="inline-assembler-68000-motorola-syntax-docsasm_diseñomd"></a>
 
 ## Inline assembler (68000, Motorola syntax; docs/ASM_DISEÑO.md)
-```ruby
+```dash
 func add(a: Int, b: Int) -> Int
     asm in d0 = a, d1 = b out r = d0 uses d2     # in: register = value; out: variable = register
         move.l  d1,d2                           ; ; starts a comment; labels .x: or x:
@@ -181,7 +181,7 @@ A string goes in as the address of its characters and a list as the address of i
 stack, result in d0); `GfxBase`, `DOSBase`... are the bases. 68020 instructions (`muls.l`, `bfextu`, `([a0],4)`...),
 with `--cpu 68020`; the FPU (`fmove`, `fadd`, `fbeq`... and `uses fp2`), with `--fpu`. `asm` is not reserved:
 outside that line it is just a name (`func asm(x)`), like `int` or `default`.
-```ruby
+```dash
 asm func add(a: Int, b: Int) -> Int     # a function in asm: parameters in d0, d1...; returns d0 (or out d1)
     add.l   d1,d0
 end
@@ -193,7 +193,7 @@ s = vblank_server(my_vblank, data)       # my_vblank(data) on each VBlank; int_s
 <a id="windows-and-events"></a>
 
 ## Windows and events
-```ruby
+```dash
 MyWindow.open
 
 EventLoop

@@ -24,7 +24,7 @@ Resumen al día del lenguaje para escribir código Dash. Referencia completa: `d
 <a id="estructura-de-un-programa"></a>
 
 ## Estructura de un programa
-```ruby
+```dash
 import "lib/math_utils.dash"   # imports (rutas relativas)
 
 const MAX = 100                # constantes
@@ -43,7 +43,7 @@ end
 <a id="variables-y-tipos-primera-asignación-declara"></a>
 
 ## Variables y tipos (primera asignación declara)
-```ruby
+```dash
 x = 10
 nombre = "Dash"
 activo = true
@@ -60,7 +60,7 @@ c = 0xDFF000                   # literales hex y binarios (0b1010)
 <a id="control-de-flujo"></a>
 
 ## Control de flujo
-```ruby
+```dash
 if cond
 else
 end
@@ -86,7 +86,7 @@ end
 <a id="funciones-tipos-opcionales"></a>
 
 ## Funciones (tipos opcionales)
-```ruby
+```dash
 func suma(a, b)
     return a + b
 end
@@ -103,7 +103,7 @@ doble_l = fn(x) -> x * 2       # lambda (soporte parcial, ver examples/test_lamb
 <a id="arrays-y-strings"></a>
 
 ## Arrays y strings
-```ruby
+```dash
 arr = [1, 2, 3, 4, 5]
 arr[2] = 99
 n = arr.length
@@ -121,7 +121,7 @@ m = "Hola #{nombre}!"          # interpolación
 <a id="structs-con-métodos-y-enums"></a>
 
 ## Structs con métodos y enums
-```ruby
+```dash
 struct Enemy
     x: Int = 0
     health: Int = 100
@@ -147,7 +147,7 @@ st = State.RUNNING
 <a id="ffi"></a>
 
 ## FFI
-```ruby
+```dash
 @extern("mylib.library")
 func MyFunc(x: Int) -> Int
 @extern("m") func pow(x: Double, y: Double) -> Double   # Linux/Windows: la librería del sistema (libm)
@@ -166,7 +166,7 @@ end
 <a id="ensamblador-en-línea-68000-sintaxis-de-motorola-docsasm_diseñomd"></a>
 
 ## Ensamblador en línea (68000, sintaxis de Motorola; docs/ASM_DISEÑO.md)
-```ruby
+```dash
 func suma(a: Int, b: Int) -> Int
     asm in d0 = a, d1 = b out r = d0 uses d2     # in: registro = valor; out: variable = registro
         move.l  d1,d2                           ; ; es comentario; etiquetas .x: o x:
@@ -181,7 +181,7 @@ Un texto entra como la dirección de sus caracteres y una lista como la de su pr
 la pila, resultado en d0); `GfxBase`, `DOSBase`... son las bases. Del 68020 (`muls.l`, `bfextu`, `([a0],4)`...),
 con `--cpu 68020`; la FPU (`fmove`, `fadd`, `fbeq`... y `uses fp2`), con `--fpu`. `asm` no es reservada: fuera de
 esa línea es un nombre más (`func asm(x)`), como `int` o `default`.
-```ruby
+```dash
 asm func suma(a: Int, b: Int) -> Int    # una función en asm: parámetros en d0, d1...; devuelve d0 (o out d1)
     add.l   d1,d0
 end
@@ -193,7 +193,7 @@ s = vblank_server(mi_vblank, datos)      # mi_vblank(datos) en cada VBlank; int_
 <a id="ventanas-y-eventos"></a>
 
 ## Ventanas y eventos
-```ruby
+```dash
 MiVentana.open
 
 EventLoop

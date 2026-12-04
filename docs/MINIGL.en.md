@@ -40,7 +40,7 @@ Dash does not need the MiniGL SDK: it calls the library through its table of fun
 
 ## How to use it
 
-```ruby
+```dash
 import "lib/amiga/gl.dash"      # GL_TRIANGLES, GL_DEPTH_TEST, GL_BLEND...
 
 Main
