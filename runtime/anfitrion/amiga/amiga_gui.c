@@ -29,7 +29,7 @@
 #ifndef _WIN32
 #include <sys/mman.h>
 #endif
-#include "amiga_gui.h"
+#include "amiga_motor.h"
 #include "fuente8.h"
 
 #undef Delay
@@ -48,6 +48,9 @@ struct Ventana {
     ULONG gen_vista, pal_vista;    /* lo último enseñado: bm.gen y la paleta */
     int tick_pendiente;            /* un INTUITICKS sin contestar (Intuition no manda otro) */
     unsigned long prox_tick;       /* ms */
+    struct BitMap *capa_bm;        /* lo que el motor de GadTools pinta encima (el menú abierto), o NULL */
+    struct Rectangle capa_z[4];
+    int capa_n;
     struct Ventana *sig;
 };
 
@@ -364,6 +367,10 @@ static long relojes_espera(long tope)
     return tope;
 }
 
+/* input.device: IND_WRITEEVENT mete eventos como si vinieran del ratón y del teclado (en la ventana activa) */
+static struct Device dispositivo_entrada;
+static void entrada_escribe(struct InputEvent *ie);
+
 BYTE OpenDevice(CONST_STRPTR name, ULONG unit, struct IORequest *io, ULONG flags)
 {
     (void)unit; (void)flags;
@@ -374,6 +381,11 @@ BYTE OpenDevice(CONST_STRPTR name, ULONG unit, struct IORequest *io, ULONG flags
     }
     if (name && !strcmp((const char *)name, "keyboard.device")) {
         io->io_Device = &dispositivo_teclado;
+        io->io_Error = 0;
+        return 0;
+    }
+    if (name && !strcmp((const char *)name, "input.device")) {
+        io->io_Device = &dispositivo_entrada;
         io->io_Error = 0;
         return 0;
     }
@@ -416,6 +428,10 @@ void SendIO(struct IORequest *io)
         timespec_get(&ts, TIME_UTC);                  /* (C11: también en la ucrt) */
         tr->tr_time.tv_secs = (ULONG)(ts.tv_sec - 252460800L);   /* (desde 1978, como el Amiga) */
         tr->tr_time.tv_micro = (ULONG)(ts.tv_nsec / 1000);
+    } else if (io->io_Device == &dispositivo_entrada && io->io_Command == IND_WRITEEVENT) {
+        entrada_escribe((struct InputEvent *)((struct IOStdReq *)io)->io_Data);
+    } else if (io->io_Device == &dispositivo_entrada) {
+        ;                                                         /* (IND_ADDHANDLER...: nada) */
     } else if (io->io_Device == &dispositivo_teclado && io->io_Command == KBD_READMATRIX) {
         struct IOStdReq *sr = (struct IOStdReq *)io;
         matriz_teclas(sr->io_Data, sr->io_Length);
@@ -1444,6 +1460,18 @@ static void guion_leer(const char *s)
         s = fin;
         if (*s == ':') {
             s++;
+            if (!strcmp(tipo, "text")) {                       /* text@ms:hola: una tecla cada 20 ms */
+                unsigned long t2 = ms;
+                while (*s && *s != ',' && n_guion < MAX_GUION) {
+                    guion[n_guion].ms = t2;
+                    guion[n_guion].a = (UBYTE)*s++;
+                    guion[n_guion].b = 0;
+                    guion[n_guion].tipo = 'k';
+                    n_guion++;
+                    t2 += 20;
+                }
+                continue;
+            }
             if (!strcmp(tipo, "key")) { a = (UBYTE)*s; if (*s) s++; }
             else {
                 a = strtol(s, &fin, 0);
@@ -1455,7 +1483,9 @@ static void guion_leer(const char *s)
         guion[n_guion].a = a;
         guion[n_guion].b = b;
         guion[n_guion].tipo = !strcmp(tipo, "close") ? 'c' : !strcmp(tipo, "key") ? 'k' : !strcmp(tipo, "raw") ? 'r' :
-                              !strcmp(tipo, "click") ? 'p' : !strcmp(tipo, "rclick") ? 'd' : !strcmp(tipo, "move") ? 'm' : 0;
+                              !strcmp(tipo, "click") ? 'p' : !strcmp(tipo, "rclick") ? 'd' : !strcmp(tipo, "move") ? 'm' :
+                              !strcmp(tipo, "down") ? '1' : !strcmp(tipo, "up") ? '2' : !strcmp(tipo, "rdown") ? '3' :
+                              !strcmp(tipo, "rup") ? '4' : 0;
         if (guion[n_guion].tipo) n_guion++;
     }
 }
@@ -1604,7 +1634,8 @@ struct Library *OpenLibrary(CONST_STRPTR nombre, ULONG version)
     if (!strcmp(n, "diskfont.library")) return &lib_diskfont;
     if (!strcmp(n, "utility.library")) return &lib_utility;
     if (!strcmp(n, "exec.library")) return &exec_lib.LibNode;
-    return NULL;                                   /* (datatypes, cybergraphics, gadtools...: no hay) */
+    if (!strcmp(n, "gadtools.library")) { static struct Library gt; gt.lib_Version = 40; return &gt; }
+    return NULL;                                   /* (datatypes, cybergraphics...: no hay) */
 }
 
 void CloseLibrary(struct Library *lib) { (void)lib; }
@@ -1612,6 +1643,45 @@ void CloseLibrary(struct Library *lib) { (void)lib; }
 /* ---------------------------------------------------------------------------------------------------------------
    enseñar: el interior de la ventana, con la paleta, en su textura */
 static void foto_guardar(struct Ventana *v);
+
+/* lo que el motor de GadTools pinta encima (el menú abierto), sobre el interior ya en RGB */
+static void capa_componer(struct Ventana *v, ULONG *rgb, LONG iw, LONG ih)
+{
+    int i;
+    LONG x, y;
+    if (!v->capa_bm) return;
+    for (i = 0; i < v->capa_n; i++) {
+        const struct Rectangle *z = &v->capa_z[i];
+        LONG x1 = z->MaxX < iw - 1 ? z->MaxX : iw - 1, y1 = z->MaxY < ih - 1 ? z->MaxY : ih - 1;
+        if (x1 >= v->capa_bm->BytesPerRow) x1 = v->capa_bm->BytesPerRow - 1;
+        if (y1 >= v->capa_bm->Rows) y1 = v->capa_bm->Rows - 1;
+        for (y = z->MinY < 0 ? 0 : z->MinY; y <= y1; y++)
+            for (x = z->MinX < 0 ? 0 : z->MinX; x <= x1; x++)
+                rgb[y * iw + x] = wb_pal.rgb[v->capa_bm->Planes[0][y * v->capa_bm->BytesPerRow + x]];
+    }
+}
+
+void dash_gui_capa(struct Window *w, struct BitMap *bm, const struct Rectangle *zonas, int n)
+{
+    struct Ventana *v = (struct Ventana *)w;
+    if (!v) return;
+    if (n > 4) n = 4;
+    v->capa_bm = n > 0 ? bm : NULL;
+    v->capa_n = n > 0 ? n : 0;
+    if (n > 0) memcpy(v->capa_z, zonas, sizeof(struct Rectangle) * (size_t)n);
+    v->gen_vista = v->bm.gen - 1;
+}
+
+struct BitMap *dash_gui_bitmap(LONG w, LONG h)
+{
+    struct BitMap *bm = malloc(sizeof *bm);
+    if (bm && !bm_chunky_init(bm, w, h, 8)) { free(bm); bm = NULL; }
+    return bm;
+}
+
+void dash_gui_mensaje(struct Window *w, ULONG clase, UWORD code, APTR iaddr);
+
+const struct DashGtMotor *dash_gt_motor = NULL;
 
 static void presentar(struct Ventana *v)
 {
@@ -1631,6 +1701,7 @@ static void presentar(struct Ventana *v)
         const UBYTE *s = v->bm.Planes[0] + (y + v->w.BorderTop) * v->bm.BytesPerRow + v->w.BorderLeft;
         for (x = 0; x < iw; x++) fila[y * iw + x] = wb_pal.rgb[s[x]];
     }
+    capa_componer(v, fila, iw, ih);
     SDL_UpdateTexture(v->tex, NULL, fila, (int)(iw * 4));
     free(fila);
     SDL_RenderClear(v->ren);
@@ -1676,6 +1747,11 @@ static void mensaje(struct Ventana *v, ULONG clase, UWORD code, APTR iaddr)
     m->im.IDCMPWindow = &v->w;
     if (clase == IDCMP_INTUITICKS) v->tick_pendiente = 1;
     PutMsg(v->w.UserPort, &m->im.ExecMessage);
+}
+
+void dash_gui_mensaje(struct Window *w, ULONG clase, UWORD code, APTR iaddr)
+{
+    mensaje((struct Ventana *)w, clase, code, iaddr);
 }
 
 static struct Ventana *de_sdl(SDL_WindowID id)
@@ -1846,6 +1922,7 @@ static void tecla(struct Ventana *v, int raw, int abajo, int repite)
     LONG n;
     if (!v || raw < 0) return;
     tecla_abajo = abajo ? raw : tecla_abajo == raw ? -1 : tecla_abajo;
+    if (dash_gt_motor && dash_gt_motor->tecla && dash_gt_motor->tecla(&v->w, raw, abajo, qual_teclas)) return;
     if (repite) qual_teclas |= IEQUALIFIER_REPEAT;
     if (abajo && (v->w.IDCMPFlags & IDCMP_VANILLAKEY) && (n = tecla_texto((UWORD)raw, qual_teclas, t, 4)) > 0) {
         const UBYTE *p = t;
@@ -1868,6 +1945,7 @@ static void raton_en(struct Ventana *v, LONG x, LONG y)
 static void raton_mueve(struct Ventana *v, LONG x, LONG y)
 {
     raton_en(v, x, y);
+    if (dash_gt_motor && dash_gt_motor->mueve && dash_gt_motor->mueve(&v->w)) return;
     if ((v->w.Flags & WFLG_REPORTMOUSE) || qual_raton) mensaje(v, IDCMP_MOUSEMOVE, IECODE_NOBUTTON, NULL);
 }
 
@@ -1878,11 +1956,51 @@ static void raton_boton(struct Ventana *v, int boton, int abajo, LONG x, LONG y)
     raton_en(v, x, y);
     if (abajo) { qual_raton |= q; activar(v); }
     else qual_raton &= ~q;
+    if (dash_gt_motor && dash_gt_motor->boton && dash_gt_motor->boton(&v->w, boton, abajo)) return;
     if (boton == 3 && !(v->w.Flags & WFLG_RMBTRAP)) {
         if (!abajo) mensaje(v, IDCMP_MENUPICK, 0xFFFF, NULL);   /* (MENUNULL: el botón de los menús, sin menú) */
         return;
     }
     mensaje(v, IDCMP_MOUSEBUTTONS, (UWORD)(code | (abajo ? 0 : IECODE_UP_PREFIX)), NULL);
+}
+
+/* input.device (IND_WRITEEVENT): los eventos de una cadena, en la ventana activa (las coordenadas de la pantalla
+   pasan a las del interior) */
+static void entrada_escribe(struct InputEvent *ie)
+{
+    for (; ie; ie = ie->ie_NextEvent) {
+        struct Ventana *v = activa ? activa : ventanas;
+        LONG x, y;
+        if (!v) return;
+        x = v->w.GZZMouseX;
+        y = v->w.GZZMouseY;
+        if (ie->ie_Class == IECLASS_RAWKEY) {
+            UWORD q = qual_teclas;
+            qual_teclas = ie->ie_Qualifier & 0x1FF;
+            tecla(v, ie->ie_Code & 0x7F, !(ie->ie_Code & IECODE_UP_PREFIX), 0);
+            qual_teclas = q;
+            continue;
+        }
+        if (ie->ie_Class == IECLASS_NEWPOINTERPOS && ie->ie_SubClass == IESUBCLASS_PIXEL && ie->ie_EventAddress) {
+            struct IEPointerPixel *pp = (struct IEPointerPixel *)ie->ie_EventAddress;
+            x = pp->iepp_Position.X - v->w.LeftEdge - v->w.BorderLeft;
+            y = pp->iepp_Position.Y - v->w.TopEdge - v->w.BorderTop;
+            raton_mueve(v, x, y);
+        } else if (ie->ie_Class == IECLASS_POINTERPOS) {
+            x = ie->ie_X - v->w.LeftEdge - v->w.BorderLeft;
+            y = ie->ie_Y - v->w.TopEdge - v->w.BorderTop;
+            raton_mueve(v, x, y);
+        } else if (ie->ie_Class == IECLASS_RAWMOUSE) {
+            UWORD c = ie->ie_Code & ~IECODE_UP_PREFIX;
+            if (ie->ie_X || ie->ie_Y) {                    /* (0, 0: el botón donde está el puntero) */
+                if (ie->ie_Qualifier & IEQUALIFIER_RELATIVEMOUSE) { x += ie->ie_X; y += ie->ie_Y; }
+                else { x = ie->ie_X - v->w.LeftEdge - v->w.BorderLeft; y = ie->ie_Y - v->w.TopEdge - v->w.BorderTop; }
+                if (c == IECODE_NOBUTTON) raton_mueve(v, x, y);
+            }
+            if (c == IECODE_LBUTTON || c == IECODE_RBUTTON || c == IECODE_MBUTTON)
+                raton_boton(v, c == IECODE_LBUTTON ? 1 : c == IECODE_RBUTTON ? 3 : 2, !(ie->ie_Code & IECODE_UP_PREFIX), x, y);
+        }
+    }
 }
 
 static void redimensionar(struct Ventana *v, LONG w, LONG h);
@@ -1998,6 +2116,8 @@ static void guion_mirar(void)
             raton_boton(v, soltar_boton, 1, a, b);
             break;
         case 'm': raton_mueve(v, a, b); break;
+        case '1': case '3': raton_boton(v, guion[i_guion].tipo == '1' ? 1 : 3, 1, a, b); break;
+        case '2': case '4': raton_boton(v, guion[i_guion].tipo == '2' ? 1 : 3, 0, a, b); break;
         }
         i_guion++;
     }
@@ -2184,6 +2304,7 @@ static void foto_guardar(struct Ventana *v)
     for (y = 0; y < ih; y++)
         for (x = 0; x < iw; x++)
             rgb[y * iw + x] = wb_pal.rgb[v->bm.Planes[0][(y + v->w.BorderTop) * v->bm.BytesPerRow + x + v->w.BorderLeft]];
+    capa_componer(v, rgb, iw, ih);
     png_escribir(foto, rgb, iw, ih);
     free(rgb);
 }
@@ -2420,6 +2541,7 @@ void CloseWindow(struct Window *win)
         while (u && u->sig) u = u->sig;
         if (u == v) foto_guardar(v);
     }
+    if (dash_gt_motor && dash_gt_motor->ventana_cierra) dash_gt_motor->ventana_cierra(win);
     for (pp = &ventanas; *pp; pp = &(*pp)->sig)
         if (*pp == v) { *pp = v->sig; break; }
     {

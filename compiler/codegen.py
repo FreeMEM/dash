@@ -31638,7 +31638,7 @@ static LONG _dash_event_window_handle(void) {{
     _HOST_GUI_INCLUDE = re.compile(r"^#include <(?:proto|clib|exec|graphics|intuition|devices|hardware|libraries|"
                                    r"datatypes|cybergraphx|utility|diskfont)/[\w/]+\.h>.*\n", re.M)
     # A line of the C with the name of a tag (WA_Title, SA_Depth, BMA_FLAGS, TAG_DONE...)
-    _HOST_TAG_LINE = re.compile(r"\b(?:[A-Z]*A|BIDTAG|GSTAG|OBP|TAG)_[A-Za-z]")
+    _HOST_TAG_LINE = re.compile(r"\b(?:[A-Z]*A|BIDTAG|GSTAG|OBP|TAG|GT[A-Z]*|ASL[A-Z]*)_[A-Za-z]")
 
     def _host_gui(self, program: str) -> str:
         """A program with windows or graphics on a desktop (Dash 3.0, E4): intuition and graphics from
@@ -31662,10 +31662,11 @@ static LONG _dash_event_window_handle(void) {{
         program = self._HOST_HANDLE_FN.sub(self._host_handle_body, program)
         program = re.sub(r"(\b_dash_(?:font|img|image|gfx_pens|rgb_draw|pens_rgb)\w*\()\(APTR\)", r"\1(APTR)(_DashP)",
                          program)
+        program = program.replace("(APTR)(LONG)", "(APTR)(_DashP)")      # (GadTools: an Int in nm_UserData)
         return program
 
     _HOST_HANDLE_FN = re.compile(r"^(?:static |)[^\n;{}()]*\b_dash_(?:font|img|image|gfx_pens|rgb_draw|pens_rgb|"
-                                 r"window_find|window_found|wm)\w*\([^;{}]*\)\s*\{(?:[^\n]*\}\n|\n.*?^\}\n)",
+                                 r"window_find|window_found|wm|gadget_(?:nth|index|xy|selected))\w*\([^;{}]*\)\s*\{(?:[^\n]*\}\n|\n.*?^\}\n)",
                                  re.M | re.S)
 
     @staticmethod
