@@ -224,7 +224,10 @@ def build(memcheck=False, be=False, host=None, gui=False):
         flags = [f for f in (anfitrion.cflags(*host.split("-")) if host else dashos_run.cflags(be))
                  if f != "-Werror=implicit-function-declaration"]
         cc = anfitrion.cc(*host.split("-")) if host else "clang"     # (Windows: el de llvm-mingw)
+        # (en el escritorio, cada función en su sección: el enlace con --gc-sections deja fuera lo que el programa no
+        # usa, como image_decode con su libwebp y stb_image: tools/anfitrion.py)
         r = subprocess.run([cc, *flags, *(["-DDASH_MEMCHECK"] if memcheck else []), "-Wno-unused-function",
+                            *(["-ffunction-sections", "-fdata-sections"] if host else []),
                             *(["-I" + str(REPO / "runtime" / "anfitrion")] if gui else []),
                             "-c", str(c), "-o", str(o)], capture_output=True, text=True)
         if r.returncode:

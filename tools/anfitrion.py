@@ -131,6 +131,10 @@ def out_dir(sistema="linux", cpu="x64"):
 
 _lib_lock = threading.Lock()
 
+# lo que una biblioteca de compiler/clibs.py pide además en el escritorio: libwebp (imgdec), un config.h vacío para que
+# no busque el SSE2 o el NEON del procesador (solo lleva su C)
+HOST_DEFINES = {"imgdec": ["-DHAVE_CONFIG_H", "-I" + str(REPO / "runtime" / "anfitrion" / "webp")]}
+
 
 def library(name, sistema="linux", cpu="x64"):
     """La biblioteca del runtime (compiler/clibs.py: zlib, ryu, fdlibm...) compilada para el escritorio"""
@@ -146,7 +150,8 @@ def library(name, sistema="linux", cpu="x64"):
                      [Path(__file__)])
         if lib.exists() and lib.stat().st_mtime >= newest:
             return lib
-        flags = [f for f in cflags(sistema, cpu) if not f.startswith("-Werror")] + spec["defines"] + [f"-I{src_dir}"]
+        flags = [f for f in cflags(sistema, cpu) if not f.startswith("-Werror")] + HOST_DEFINES.get(name, []) + \
+            spec["defines"] + [f"-I{src_dir}"]
         with tempfile.TemporaryDirectory() as tmp:
             objs = []
             for s in sources:
@@ -248,14 +253,16 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             if r.returncode:
                 return False, r.stderr
             plats.append(str(po))
-        libs = [str(library(n, sistema, cpu)) for n in ("ryu", "fdlibm", "zlib")]
+        libs = [str(library(n, sistema, cpu)) for n in ("ryu", "imgdec", "fdlibm", "zlib")]   # (imgdec antes que fdlibm)
         extra = [str(win_resource(cpu)), f"-L{win_libz(cpu)}"] if sistema == "windows" else []
         if sistema == "windows" and gui:
             try:
                 extra += sdl3_windows_link(exe)
             except FileNotFoundError as e:
                 return False, f"{e}\n"
-        r = subprocess.run([compiler, *link_flags(sistema), str(o), str(rt), *plats, *libs, str(rt), *extra, "-lm",
+        # (--gc-sections: sin lo del runtime que el programa no usa: dashc/runtime/dashos/build.py)
+        r = subprocess.run([compiler, *link_flags(sistema), "-Wl,--gc-sections", str(o), str(rt), *plats, *libs, str(rt),
+                            *extra, "-lm",
                             "-o", str(exe)], capture_output=True, text=True)
         if r.returncode:
             return False, r.stderr

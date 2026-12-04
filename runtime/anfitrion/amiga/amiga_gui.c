@@ -244,17 +244,29 @@ BYTE AllocSignal(LONG n)
     if (n < 0) for (n = 31; n >= 16 && (tarea.tc_SigAlloc & (1UL << n)); n--) ;
     if (n < 16 || n > 31 || (tarea.tc_SigAlloc & (1UL << n))) return -1;
     tarea.tc_SigAlloc |= 1UL << n;
-    senales &= ~(1UL << n);
+    __atomic_and_fetch(&senales, ~(1UL << n), __ATOMIC_SEQ_CST);
     return (BYTE)n;
 }
 
 void FreeSignal(LONG n) { if (n >= 0 && n < 32) tarea.tc_SigAlloc &= ~(1UL << n); }
-void Signal(struct Task *t, ULONG s) { (void)t; senales |= s; }
+/* (puede llegar de otro hilo: una tarea de task_start que acaba; se despierta a quien espera en SDL) */
+void Signal(struct Task *t, ULONG s)
+{
+    (void)t;
+    __atomic_or_fetch(&senales, s, __ATOMIC_SEQ_CST);
+    if (con_sdl) {
+        SDL_Event e;
+        SDL_zero(e);
+        e.type = SDL_EVENT_USER;
+        SDL_PushEvent(&e);
+    }
+}
 
 ULONG SetSignal(ULONG nuevas, ULONG mascara)
 {
-    ULONG antes = senales;
-    senales = (senales & ~mascara) | (nuevas & mascara);
+    ULONG antes = __atomic_load_n(&senales, __ATOMIC_SEQ_CST), luego;
+    do luego = (antes & ~mascara) | (nuevas & mascara);
+    while (!__atomic_compare_exchange_n(&senales, &antes, luego, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST));
     return antes;
 }
 
@@ -283,7 +295,7 @@ void PutMsg(struct MsgPort *p, struct Message *m)
 {
     m->mn_Node.ln_Type = NT_MESSAGE;
     AddTail(&p->mp_MsgList, &m->mn_Node);
-    senales |= 1UL << p->mp_SigBit;
+    __atomic_or_fetch(&senales, 1UL << p->mp_SigBit, __ATOMIC_SEQ_CST);
 }
 
 static void bombear(int espera_ms);
@@ -2049,16 +2061,12 @@ ULONG Wait(ULONG mascara)
         ULONG r;
         presentar_todo();
         bombear(0);
-        if ((r = senales & mascara)) {
-            senales &= ~r;
+        if ((r = __atomic_fetch_and(&senales, ~mascara, __ATOMIC_SEQ_CST) & mascara))
             return r;
-        }
         if (!mascara) return 0;
         bombear(espera_max());
-        if ((r = senales & mascara)) {
-            senales &= ~r;
+        if ((r = __atomic_fetch_and(&senales, ~mascara, __ATOMIC_SEQ_CST) & mascara))
             return r;
-        }
     }
 }
 

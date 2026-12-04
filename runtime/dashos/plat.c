@@ -438,6 +438,22 @@ void *dash_plat_box_alloc(unsigned long bytes)
 
 void dash_plat_box_free(void *p, unsigned long bytes) { (void)p; (void)bytes; }
 
+/* ---- el cerrojo de la memoria (un escritorio con hilos: task_start, image_decode_start). Hasta el primer hilo no se
+   toma: un programa sin tareas va igual de rápido ---- */
+#ifdef DASH_PLAT_POSIX
+volatile int dash_plat_threaded = 0;
+static volatile char mem_cerrojo = 0;
+static void mem_lock(void)
+{
+    if (dash_plat_threaded)
+        while (__atomic_test_and_set(&mem_cerrojo, __ATOMIC_ACQUIRE)) dash_plat_yield();
+}
+static void mem_unlock(void) { if (dash_plat_threaded) __atomic_clear(&mem_cerrojo, __ATOMIC_RELEASE); }
+#else
+#define mem_lock() ((void)0)
+#define mem_unlock() ((void)0)
+#endif
+
 /* ---- búferes de Dash (buffer_alloc y memory_map, A7): entre 1,5 y 2 GB. Un programa guarda un búfer en un Int,
    que en DashOS es de 32 bits (LONG): aquí su dirección cabe. 0x6000_0000..0x7000_0000 para buffer_alloc (lista
    de libres sin juntar: los búferes suelen ser pocos y grandes); 0x7000_0000..0x7800_0000, 32 huecos de 4 MB
@@ -448,7 +464,17 @@ typedef struct BufH { unsigned long size; struct BufH *next; } BufH;
 static unsigned long buf_next = DASH_BUF_BASE, buf_end = DASH_BUF_BASE;
 static BufH *buf_free;
 
+static void *buffer_alloc_(unsigned long bytes);
 void *dash_plat_buffer_alloc(unsigned long bytes)
+{
+    void *p;
+    mem_lock();
+    p = buffer_alloc_(bytes);
+    mem_unlock();
+    return p;
+}
+
+static void *buffer_alloc_(unsigned long bytes)
 {
     unsigned long n = (bytes + 15) & ~15UL;
     BufH **pp, *h;
@@ -487,8 +513,10 @@ void dash_plat_buffer_free(void *p)
     BufH *h;
     if (!p) return;
     h = (BufH *)p - 1;
+    mem_lock();
     h->next = buf_free;
     buf_free = h;
+    mem_unlock();
 }
 
 #ifndef DASH_PLAT_POSIX     /* (en un escritorio arranca la libc: posix.h) */
@@ -595,7 +623,7 @@ static void *raw(unsigned long n)   /* n múltiplo de 16 */
     return p;
 }
 
-static void *blk_alloc(unsigned long size, int clear)
+static void *blk_alloc_(unsigned long size, int clear)
 {
     unsigned long n = (size + 15) & ~15UL;
     Blk *b;
@@ -623,7 +651,7 @@ static void *blk_alloc(unsigned long size, int clear)
     return b + 1;
 }
 
-static void blk_free(void *p)
+static void blk_free_(void *p)
 {
     Blk *b;
     if (!p) return;
@@ -637,6 +665,22 @@ static void blk_free(void *p)
         g->next = big_free;
         big_free = g;
     }
+}
+
+static void *blk_alloc(unsigned long size, int clear)
+{
+    void *p;
+    mem_lock();
+    p = blk_alloc_(size, clear);
+    mem_unlock();
+    return p;
+}
+
+static void blk_free(void *p)
+{
+    mem_lock();
+    blk_free_(p);
+    mem_unlock();
 }
 
 /* un pool: la lista de sus bloques, para soltarlos todos con DeletePool */
@@ -659,10 +703,12 @@ APTR AllocPooled(APTR pool, ULONG size)
     Pool *p = pool;
     PNode *n = blk_alloc(sizeof(PNode) + size, (p->flags & MEMF_CLEAR) != 0);
     if (!n) return NULL;
+    mem_lock();
     n->next = p->head.next;
     n->prev = &p->head;
     p->head.next->prev = n;
     p->head.next = n;
+    mem_unlock();
     return n + 1;
 }
 
@@ -671,8 +717,10 @@ void FreePooled(APTR pool, APTR mem, ULONG size)
     PNode *n = (PNode *)mem - 1;
     (void)pool;
     (void)size;
+    mem_lock();
     n->prev->next = n->next;
     n->next->prev = n->prev;
+    mem_unlock();
     blk_free(n);
 }
 

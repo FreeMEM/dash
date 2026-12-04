@@ -167,6 +167,13 @@ long dash_plat_program_path(char *out, long cap);
    porque Dash la da en un Int. Solo en el escritorio: en DashOS los builtins mem_* siguen sin estar */
 #ifdef DASH_PLAT_POSIX
 ULONG AvailMem(ULONG flags);
+/* hilos del sistema (task_start e image_decode_start en un escritorio): f(arg) en otro hilo con al menos esa pila (0: la
+   de serie); su asa, o NULL. Desde el primero, dash_plat_threaded vale 1 y la memoria de plat.c (AllocVec, pools,
+   búferes) va con cerrojo */
+extern volatile int dash_plat_threaded;
+void *dash_plat_thread_start(void *(*f)(void *), void *arg, unsigned long stack);
+void dash_plat_thread_join(void *t);         /* espera a que acabe y lo suelta */
+void dash_plat_yield(void);                  /* deja la CPU a otro hilo */
 #endif
 /* el espacio libre en KB del volumen de un camino del Amiga o del sistema; -1 si no se sabe (runtime/dashos/dos.c) */
 long dash_plat_path_free_kb(const char *name);

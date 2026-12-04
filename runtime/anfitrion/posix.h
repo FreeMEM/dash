@@ -17,6 +17,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sched.h>
 #include <sys/mman.h>
 
 long dash_plat_write(const void *buf, long len)
@@ -75,6 +76,24 @@ long dash_os_call(long n, long a, long b, long c, long d, long e, long out[2])
 }
 
 long dash_plat_windows_key(void) { return 1; }
+
+/* un hilo del sistema (task_start, fase E5): f(arg) con al menos esa pila; NULL si no se puede */
+#include <pthread.h>
+void *dash_plat_thread_start(void *(*f)(void *), void *arg, unsigned long stack)
+{
+    pthread_t t;
+    pthread_attr_t at;
+    int r;
+    if (pthread_attr_init(&at)) return NULL;
+    if (stack) pthread_attr_setstacksize(&at, (size_t)stack);
+    dash_plat_threaded = 1;                       /* (desde ahora, la memoria con cerrojo: plat.c) */
+    r = pthread_create(&t, &at, f, arg);
+    pthread_attr_destroy(&at);
+    return r ? NULL : (void *)t;
+}
+
+void dash_plat_thread_join(void *t) { pthread_join((pthread_t)t, NULL); }
+void dash_plat_yield(void) { sched_yield(); }
 
 long dash_plat_program_path(char *out, long cap)
 {

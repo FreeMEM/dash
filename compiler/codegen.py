@@ -31622,6 +31622,11 @@ static LONG _dash_event_window_handle(void) {{
         # The clock (time_ms, A7): the system counter of the CPU instead of timer.device
         if CTemplates.TIME_RUNTIME in program:
             program = program.replace(CTemplates.TIME_RUNTIME, self.DASHOS_TIME_RUNTIME, 1)
+        # Tasks on a desktop (Dash 3.0, E5): threads of the system; image_decode_start's job and picture in buffers
+        if self.host and CTemplates.TASK_RUNTIME in program:
+            program = program.replace(CTemplates.TASK_RUNTIME, self.HOST_TASK_RUNTIME, 1)
+        if self.host and CTemplates.IMGDEC_RUNTIME in program:
+            program = program.replace(CTemplates.IMGDEC_RUNTIME, self._host_imgdec(), 1)
         # 3D on a desktop (Dash 3.0, E5): gl_* over the system's OpenGL (runtime/anfitrion/amiga/amiga_gl.c), not MiniGL
         if self.host and CTemplates.GL_RUNTIME in program:
             program = program.replace(CTemplates.GL_RUNTIME, self.HOST_GL_RUNTIME, 1)
@@ -31685,6 +31690,31 @@ static LONG _dash_event_window_handle(void) {{
                      ("(volatile UWORD *)(", "(volatile UWORD *)(_DashP)(")):
             body = body.replace(a, b)
         return body
+
+    @staticmethod
+    def _host_imgdec() -> str:
+        """IMGDEC_RUNTIME on a desktop (Dash 3.0, E5): the picture (runtime/imgdec/dash_imgdec.c) and image_decode_start's
+        job travel as an Int, so their memory is a buffer's (under 2 GB); the casts between Int and pointer, through
+        _DashP"""
+        text = CTemplates.IMGDEC_RUNTIME
+        swaps = [
+            ("(LONG)dash_imgdec_decode(", "(LONG)(_DashP)dash_imgdec_decode("),
+            ("((void *)d)", "((void *)(_DashP)d)"),
+            ("_DashImgDecJob *j = (_DashImgDecJob *)arg;", "_DashImgDecJob *j = (_DashImgDecJob *)(_DashP)arg;"),
+            ("    dash_imgdec_free((void *)result);\n    FreeVec((APTR)arg);",
+             "    dash_imgdec_free((void *)(_DashP)result);\n    dash_plat_buffer_free((APTR)(_DashP)arg);"),
+            ("(_DashImgDecJob *)AllocVec(sizeof(_DashImgDecJob) + strlen((const char *)file), MEMF_ANY)",
+             "(_DashImgDecJob *)dash_plat_buffer_alloc(sizeof(_DashImgDecJob) + strlen((const char *)file))"),
+            ("(APTR)_dash_imgdec_job, (LONG)j, 262144, -1))) FreeVec(j);",
+             "(APTR)_dash_imgdec_job, (LONG)(_DashP)j, 262144, -1))) dash_plat_buffer_free(j);"),
+            ("((struct _DashTask *)t)->drop", "((struct _DashTask *)(_DashP)t)->drop"),
+            ("j = (APTR)((struct _DashTask *)t)->arg;", "j = (APTR)(_DashP)((struct _DashTask *)(_DashP)t)->arg;"),
+            ("    _dash_task_free(t);\n    FreeVec(j);", "    _dash_task_free(t);\n    dash_plat_buffer_free(j);"),
+        ]
+        for old, new in swaps:
+            assert old in text, old
+            text = text.replace(old, new)
+        return text
 
     @staticmethod
     def _dashos_catalog() -> str:
@@ -31831,6 +31861,122 @@ static STRPTR _dash_arg(LONG i) {
     return _dash_str_dup((STRPTR)_dash_argv[i + 1], TRUE);
 }
 
+"""
+
+    # TASK_RUNTIME on a desktop (Dash 3.0, E5): task_start in a thread of the system (dash_plat_thread_start: pthreads,
+    # or Win32 in runtime/anfitrion/win32.c) instead of an AmigaOS process. The task and what it carries travel as an
+    # Int: their memory is a buffer's (under 2 GB). The signal of task_signal is intuition's imitated one when the
+    # program has windows (amiga_gui.h); without them nothing waits for it, and it is a bit of its own
+    HOST_TASK_RUNTIME = """\
+/* task_start on a desktop (Dash 3.0): a C function f(arg) -> result in another thread of the system, so the program
+   goes on while f works. Only C or Dash code without texts or lists runs there (the compiler checks it); the memory of
+   plat.c takes a lock once there is a thread. The program waits for every one still running when it ends. */
+struct _DashTask {
+    LONG (*func)(LONG);
+    void *thread;                    /* its thread (dash_plat_thread_start) */
+    LONG arg, result;
+    volatile LONG done;
+    int joined;                      /* (its thread waited for: dash_plat_thread_join, once) */
+    struct _DashTask *next;          /* all of them, for the exit */
+    void (*drop)(LONG result, LONG arg);   /* at the exit, for one the program never took: frees its result */
+};
+static struct _DashTask *_dash_tasks = NULL;
+static volatile ULONG _dash_task_sigmask = 0;
+static BYTE _dash_task_sigbit = -1;
+
+static void *_dash_task_proc(void *p) {
+    struct _DashTask *t = (struct _DashTask *)p;
+    t->result = t->func(t->arg);
+    __atomic_store_n(&t->done, 1, __ATOMIC_RELEASE);
+#ifdef DASH_AMIGA_GUI_H
+    if (_dash_task_sigmask) Signal(FindTask(NULL), _dash_task_sigmask);
+#endif
+    return NULL;
+}
+
+/* From the C of a task: wakes the program with task_signal()'s signal, without ending */
+static void _dash_task_wake(void) {
+#ifdef DASH_AMIGA_GUI_H
+    if (_dash_task_sigmask) Signal(FindTask(NULL), _dash_task_sigmask);
+#endif
+}
+
+/* A signal that every task_start sends to the program when its function returns; 0 if there are no signals left */
+static LONG _dash_task_signal(void) {
+#ifdef DASH_AMIGA_GUI_H
+    if (_dash_task_sigbit < 0 && (_dash_task_sigbit = AllocSignal(-1)) >= 0)
+#else
+    if (_dash_task_sigbit < 0 && (_dash_task_sigbit = 31) >= 0)
+#endif
+        _dash_task_sigmask = 1UL << _dash_task_sigbit;
+    return (LONG)_dash_task_sigmask;
+}
+
+static LONG _dash_task_start_with(APTR func, LONG arg, LONG stack, LONG pri) {
+    struct _DashTask *t;
+    (void)pri;
+    if (!func) return 0;
+    if (!(t = (struct _DashTask *)dash_plat_buffer_alloc(sizeof(struct _DashTask)))) return 0;
+    t->func = (LONG (*)(LONG))func;
+    t->arg = arg;
+    t->next = _dash_tasks;
+    _dash_tasks = t;
+    /* (64-bit code wants more stack than the 68000's: four times what is asked, at least 1 MB) */
+    if (!(t->thread = dash_plat_thread_start(_dash_task_proc, t, stack < 262144 ? 1048576UL : 4UL * (ULONG)stack))) {
+        _dash_tasks = t->next;
+        dash_plat_buffer_free(t);
+        return 0;
+    }
+    return (LONG)(_DashP)t;
+}
+
+static LONG _dash_task_start(APTR func, LONG arg) {
+    return _dash_task_start_with(func, arg, 0, 0);
+}
+
+static LONG _dash_task_done(LONG h) {
+    return h && __atomic_load_n(&((struct _DashTask *)(_DashP)h)->done, __ATOMIC_ACQUIRE);
+}
+
+static void _dash_task_wait(struct _DashTask *t) {
+    if (!t->joined) {
+        dash_plat_thread_join(t->thread);
+        t->joined = 1;
+    }
+}
+
+/* The result (waits for it if the function has not finished) */
+static LONG _dash_task_result(LONG h) {
+    if (!h) return 0;
+    _dash_task_wait((struct _DashTask *)(_DashP)h);
+    return ((struct _DashTask *)(_DashP)h)->result;
+}
+
+/* Forget it (waits for it if it is still running) */
+static void _dash_task_free(LONG h) {
+    struct _DashTask *t = (struct _DashTask *)(_DashP)h, **p;
+    if (!t) return;
+    _dash_task_wait(t);
+    for (p = &_dash_tasks; *p; p = &(*p)->next)
+        if (*p == t) { *p = t->next; break; }
+    dash_plat_buffer_free(t);
+}
+
+/* At exit: the threads run code of the program; each one is waited for (image_decode_start's have been told to stop
+   before: _dash_imgdec_stop). What one leaves that the program never took (a decoded image), freed by its drop */
+static void _dash_task_cleanup(void) {
+    while (_dash_tasks) {
+        struct _DashTask *t = _dash_tasks;
+        _dash_task_wait(t);
+        if (t->drop) t->drop(t->result, t->arg);
+        _dash_task_free((LONG)(_DashP)t);
+    }
+#ifdef DASH_AMIGA_GUI_H
+    if (_dash_task_sigbit >= 0) FreeSignal(_dash_task_sigbit);
+#endif
+    _dash_task_sigbit = -1;
+    _dash_task_sigmask = 0;
+}
 """
 
     # GL_RUNTIME on a desktop (Dash 3.0, E5): the gl_* in runtime/anfitrion/amiga/amiga_gl.c, over the system's OpenGL
