@@ -19,6 +19,9 @@ idioma (el castellano de serie). En DashOS los textos son UTF-8 (en el Amiga, La
 línea "# dashos-line N: texto" cambia la línea N de la salida esperada, y "# dashos-skip: motivo" deja fuera el test;
 con --anfitrion, "# anfitrion-line N: texto" y "# anfitrion-skip: motivo" (el escritorio no tiene chip RAM...).
 "# anfitrion-only: motivo" lo deja solo para el escritorio (las librerías del sistema...).
+"# anfitrion-env: VAR=valor" pone esa variable al ejecutarlo en el escritorio ({dir}: su cajón), p. ej.
+DASH_EVENTS="close@500" o DASH_SHOT={dir}/foto.png para las ventanas (runtime/anfitrion/amiga/amiga_gui.c, sin
+pantalla: SDL_VIDEO_DRIVER=offscreen).
 Los de tests/dashos/ son solo de DashOS. Los que usan ventanas (mui_*) necesitan libkit_c.a de DashOS
 (tools/dashos_run.py: $DASH_KIT_C o $DASHOS_DIR); sin ella salen como "sin-kit-c" y no cuentan como fallo."""
 import argparse
@@ -76,7 +79,8 @@ def with_imports(f, seen=None):
 
 def one(f, tmp):
     k, m = _one(f, tmp)
-    if HOST and k in ("rc", "salida", "timeout") and POSTERIOR.search(with_imports(f.resolve())):
+    if (HOST and k in ("rc", "salida", "timeout") and POSTERIOR.search(with_imports(f.resolve()))
+            and "# anfitrion-only:" not in f.read_text(encoding="utf-8", errors="replace")):
         return "posterior", m                        # (compila, pero lo que prueba es de una fase posterior)
     return k, m
 
@@ -134,6 +138,11 @@ def _one(f, tmp):
         if HOST:      # ("# emu-args:", los argumentos del programa, como en el Shell; en inglés, como el Amiga emulado)
             import shlex
             env = {"LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8", "LANGUAGE": "", **env}
+            # (ventanas sin pantalla: las de SDL3 de runtime/anfitrion/amiga/amiga_gui.c, fase E4; DASH_EVENTS...)
+            env = {"SDL_VIDEO_DRIVER": "offscreen", **env}
+            for m in marks(text, "# anfitrion-env:"):
+                k, _, v = m.partition("=")
+                env[k.strip()] = v.strip().replace("{dir}", str(cwd))
             rc, out, err = anfitrion.run(exe, timeout=30, cwd=cwd, env=env,
                                          args=shlex.split((marks(text, "# emu-args:") or [""])[0]))
         else:

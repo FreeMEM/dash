@@ -107,7 +107,8 @@ def library(name, sistema="linux", cpu="x64"):
             objs = []
             for s in sources:
                 o = Path(tmp) / (s.stem + ".o")
-                subprocess.run([cc(sistema, cpu), *flags, "-w", "-c", str(s), "-o", str(o)], check=True)
+                subprocess.run([cc(sistema, cpu), *flags, "-w", "-c", str(s), "-o", str(o)], check=True,
+                               capture_output=True, text=True)
                 objs.append(str(o))
             part = Path(tmp) / lib.name
             subprocess.run(["llvm-ar", "rcs", str(part), *objs], check=True)

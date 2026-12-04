@@ -1,0 +1,38 @@
+# Los eventos de una ventana en el escritorio (Dash 3.0, E4: runtime/anfitrion/amiga/amiga_gui.c, sin
+# pantalla): DASH_EVENTS mete una tecla, un clic (en el interior de la ventana) y el cierre, como si
+# vinieran de SDL; On Timer va con el timer.device imitado. La "a" es la tecla 0x20 del Amiga.
+# anfitrion-only: ventanas de SDL3, solo en el escritorio
+# anfitrion-env: DASH_EVENTS=key@150:a,click@250:15,25,close@600
+# expect-out: tecla a 32
+# expect-out: clic 15 25 3
+# expect-out: reloj true
+# expect-out: cerrada
+
+Window W
+    title "Eventos"
+    width 200
+    height 100
+end
+
+Main
+    W.open
+    gfx_pen(3)
+    gfx_rect(10, 20, 20, 30)
+    ticks = 0
+    EventLoop
+        On Key
+            Print "tecla #{key_text(key_raw())} #{key_raw()}"
+        end
+        On Click
+            Print "clic #{click_x()} #{click_y()} #{gfx_pixel_read(click_x(), click_y())}"
+        end
+        On Timer 100
+            ticks = ticks + 1
+        end
+        On Close
+            Print "reloj #{ticks >= 3}"
+            Print "cerrada"
+            Stop
+        end
+    end
+end

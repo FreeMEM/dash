@@ -31622,7 +31622,66 @@ static LONG _dash_event_window_handle(void) {{
         # The clock (time_ms, A7): the system counter of the CPU instead of timer.device
         if CTemplates.TIME_RUNTIME in program:
             program = program.replace(CTemplates.TIME_RUNTIME, self.DASHOS_TIME_RUNTIME, 1)
+        if self.host and re.search(r"\bstruct (?:Window|Screen|RastPort|BitMap|IntuiMessage)\b", program):
+            program = self._host_gui(program)
         return program
+
+    # The headers of the NDK that the runtimes of windows and graphics include; on a desktop, amiga_gui.h has it all
+    _HOST_GUI_INCLUDE = re.compile(r"^#include <(?:proto|clib|exec|graphics|intuition|devices|hardware|libraries|"
+                                   r"datatypes|cybergraphx|utility|diskfont)/[\w/]+\.h>.*\n", re.M)
+    # A line of the C with the name of a tag (WA_Title, SA_Depth, BMA_FLAGS, TAG_DONE...)
+    _HOST_TAG_LINE = re.compile(r"\b(?:[A-Z]*A|BIDTAG|GSTAG|OBP|TAG)_[A-Za-z]")
+
+    def _host_gui(self, program: str) -> str:
+        """A program with windows or graphics on a desktop (Dash 3.0, E4): intuition and graphics from
+        runtime/anfitrion/amiga/amiga_gui.h (over SDL3) instead of the NDK's headers. The tags go as IPTR, not ULONG:
+        a pointer (WA_Title, (ULONG)title) does not fit in 32 bits. IntuitionBase is an APTR in dash_dashos.h. The
+        calls to Picasso96 in 68k asm cannot run here (OpenLibrary does not give it): a trap."""
+        program = self._HOST_GUI_INCLUDE.sub("", program)
+        program = program.replace('#include "dash_dashos.h"\n',
+                                  '#include "dash_dashos.h"\n#include "amiga/amiga_gui.h"\n', 1)
+        program = "\n".join(l.replace("(ULONG)", "(IPTR)") if self._HOST_TAG_LINE.search(l) else l
+                            for l in program.split("\n"))
+        program = program.replace("IntuitionBase->", "((struct IntuitionBase *)IntuitionBase)->")
+        program = re.sub(r' __asm\("[ad][0-7]"\)', "", program)
+        program = re.sub(r'__asm volatile \("jsr a6@\(-?\d+:W\)".*?\);', "__builtin_trap();", program, flags=re.S)
+        # The chipset code (copper lists, sprite multiplexer, blitter, joystick registers) keeps chip addresses in
+        # ULONG. It never runs here (no chip memory, no custom screens), but it has to compile in 64 bits
+        program = self._HOST_CHIPSET_FN.sub(self._host_chipset_body, program)
+        program = program.replace("(ULONG)&", "(ULONG)(_DashP)&")    # (an address as a seed)
+        # Fonts, images and RGB buffers travel as an Int (32 bits): their memory is under 2 GB here, like a
+        # buffer_alloc (amiga_gui.c gives its font from there; an image comes from dash_plat_buffer_alloc)
+        program = self._HOST_HANDLE_FN.sub(self._host_handle_body, program)
+        program = re.sub(r"(\b_dash_(?:font|img|image|gfx_pens|rgb_draw|pens_rgb)\w*\()\(APTR\)", r"\1(APTR)(_DashP)",
+                         program)
+        return program
+
+    _HOST_HANDLE_FN = re.compile(r"^(?:static |)[^\n;{}()]*\b_dash_(?:font|img|image|gfx_pens|rgb_draw|pens_rgb|"
+                                 r"window_find|window_found|wm)\w*\([^;{}]*\)\s*\{(?:[^\n]*\}\n|\n.*?^\}\n)",
+                                 re.M | re.S)
+
+    @staticmethod
+    def _host_handle_body(m) -> str:
+        body = m.group(0)
+        body = body.replace("(_DashImg *)AllocVec(sizeof(_DashImg), MEMF_CLEAR)",
+                            "(_DashImg *)dash_plat_buffer_alloc(sizeof(_DashImg))")
+        body = body.replace("FreeVec(img)", "dash_plat_buffer_free(img)")
+        body = re.sub(r"_dash_pens_rgb_buf = \(UBYTE \*\)AllocVec\(([^,]+), MEMF_ANY\)",
+                      r"_dash_pens_rgb_buf = (UBYTE *)dash_plat_buffer_alloc(\1)", body)
+        body = body.replace("FreeVec(_dash_pens_rgb_buf)", "dash_plat_buffer_free(_dash_pens_rgb_buf)")
+        body = re.sub(r"(?<!sizeof)\((U?LONG|APTR)\)", r"(\1)(_DashP)", body)
+        return re.sub(r"(\((?:const )?(?:struct )?\w+ \*\))(?=\w)", r"\1(_DashP)", body)
+
+    _HOST_CHIPSET_FN = re.compile(r"^(?:static |)[^\n;{}()]*\b_dash_(?:cfx|scr_ucl|mux|sprite|joy|bar|scroll|"
+                                  r"screen_flip|blit|bline|bfx|scop|cop)\w*\([^;{}]*\)\s*\{\n.*?^\}\n", re.M | re.S)
+
+    @staticmethod
+    def _host_chipset_body(m) -> str:
+        body = m.group(0)
+        for a, b in (("(ULONG)", "(ULONG)(_DashP)"), ("(LONG)", "(LONG)(_DashP)"), ("(APTR)(", "(APTR)(_DashP)("),
+                     ("(volatile UWORD *)(", "(volatile UWORD *)(_DashP)(")):
+            body = body.replace(a, b)
+        return body
 
     @staticmethod
     def _dashos_catalog() -> str:

@@ -192,3 +192,13 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
 - 2026-12-04, E6 (2): la batería en el Windows 11 emulado, sin wine: `DASH_WINDOWS_SSH="-F
   ~/.cache/dash-emu/win11/ssh_config win11" tests/dashos_tests.py --windows` (cmd por ssh; cada test en un cajón
   del usuario). 163 bien, 0 fallos, como con wine.
+- 2026-12-04, E4 (1): intuition y graphics imitadas sobre SDL3 (`runtime/anfitrion/amiga/`: `amiga_gui.h` declara lo
+  que usan los runtimes; lo que no hay responde como un Amiga sin ello: `OpenScreen` da NULL, sin sprites ni
+  datatypes). Ventanas con bordes del Amiga, eventos (cierre, teclas con sus códigos, ratón, INTUITICKS, tamaño),
+  `On Timer`, `WaitTOF`, dibujo, texto con fuente 8x8, bitmaps de planos y lápices; los registros de la CIA y del
+  chipset que leen `mouse_wait`, `joy_*` y `key_down`, en una página en su dirección. Por C en Linux; sin pantalla,
+  `DASH_EVENTS` mete eventos y `DASH_SHOT` guarda un PNG; marca de test `# anfitrion-env:`. Linux por C: 192 bien
+  (antes 165); 55 de 79 tests de ventanas compilan. El C del Amiga, idéntico. Pendiente: gadgets, menús y GadTools
+  (E8), interrupciones, copper, pantallas propias y de 24 bits, el directo. Decisión pendiente: las plantillas
+  guardan punteros en LONG y etiquetas en `(ULONG)`; hoy se reescriben con expresiones regulares en el C del
+  escritorio (`_host_gui`): lo sano es `_DashP`/`IPTR` en las plantillas (mismo binario de Amiga, otro texto de C).
