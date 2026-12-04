@@ -7,7 +7,13 @@
    - DASH_EVENTS="click@500:120,40,move@600:10,10,key@700:a,text@800:hola,close@900": eventos en la primera ventana,
      en ms desde que se abrió (coordenadas del interior);
    - DASH_SHOT=fichero.png: lo que enseña la primera ventana, en PNG, al cerrarla (o con DASH_SHOT_MS=n, la primera vez
-     que se pinta pasados n ms). */
+     que se pinta pasados n ms);
+   - DASH_TEMA=color[,oscuro|,claro]: el tema, en vez del del escritorio (color en hex: 6750a4 es el de Material 3).
+
+   El tema (dash_kit_tema): el color de acento y el modo oscuro del escritorio. En Linux, del portal de escritorio
+   (org.freedesktop.appearance: accent-color y color-scheme, por D-Bus con libdbus cargada al vuelo, la que usa SDL);
+   en Windows, del registro (el acento de DWM); si no, el de Material 3 y el modo de SDL_GetSystemTheme. Si el
+   escritorio cambia de modo, EV_TEMA (SDL_EVENT_SYSTEM_THEME_CHANGED) y el compositor lo reparte. */
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,9 +24,10 @@
 #else
 #include <sys/mman.h>
 #include <unistd.h>
+#include <dlfcn.h>
 #endif
 
-enum { EV_MUEVE = 1, EV_BOTON, EV_RUEDA, EV_TECLA, EV_CERRAR, EV_FOCO, EV_SALE, EV_TAMANO };
+enum { EV_MUEVE = 1, EV_BOTON, EV_RUEDA, EV_TECLA, EV_CERRAR, EV_FOCO, EV_SALE, EV_TAMANO, EV_TEMA };
 
 typedef struct Kv {
     unsigned id;
@@ -295,6 +302,109 @@ static void iniciar(void)
     if ((e = getenv("DASH_SHOT_MS")) && *e) foto_ms = strtol(e, NULL, 10);
 }
 
+/* ---- el tema del escritorio ---- */
+
+void dash_kit_tema(unsigned *color, int *oscuro);
+
+#ifndef _WIN32
+/* lo poco de libdbus que hace falta, cargado al vuelo (sin cabeceras: sus tipos son opacos o de tamaño fijo) */
+typedef struct { const char *name, *message; unsigned dummy; void *padding; } DbErr;
+typedef struct { void *a[16]; } DbIter;                /* (DBusMessageIter mide 72 en 64 bits) */
+static struct {
+    int listo;
+    void (*error_init)(DbErr *);
+    void (*error_free)(DbErr *);
+    void *(*bus_get)(int, DbErr *);
+    void *(*new_call)(const char *, const char *, const char *, const char *);
+    int (*append)(void *, int, ...);
+    void *(*send_block)(void *, void *, int, DbErr *);
+    int (*iter_init)(void *, DbIter *);
+    int (*iter_type)(DbIter *);
+    void (*iter_recurse)(DbIter *, DbIter *);
+    void (*iter_basic)(DbIter *, void *);
+    int (*iter_next)(DbIter *);
+    void (*unref)(void *);
+} db;
+
+static int db_cargar(void)
+{
+    void *h;
+    if (db.listo) return db.listo > 0;
+    db.listo = -1;
+    if (!(h = dlopen("libdbus-1.so.3", RTLD_NOW | RTLD_LOCAL))) return 0;
+#define F(campo, nombre) if (!(*(void **)&db.campo = dlsym(h, nombre))) return 0;
+    F(error_init, "dbus_error_init") F(error_free, "dbus_error_free") F(bus_get, "dbus_bus_get")
+    F(new_call, "dbus_message_new_method_call") F(append, "dbus_message_append_args")
+    F(send_block, "dbus_connection_send_with_reply_and_block") F(iter_init, "dbus_message_iter_init")
+    F(iter_type, "dbus_message_iter_get_arg_type") F(iter_recurse, "dbus_message_iter_recurse")
+    F(iter_basic, "dbus_message_iter_get_basic") F(iter_next, "dbus_message_iter_next") F(unref, "dbus_message_unref")
+#undef F
+    db.listo = 1;
+    return 1;
+}
+
+/* un ajuste del portal (org.freedesktop.portal.Settings.ReadOne): un número (tipo 'u') o tres doubles (ddd) */
+static int portal_leer(const char *clave, unsigned *u, double *d)
+{
+    static void *con;
+    DbErr err;
+    DbIter it, sub;
+    void *m, *r;
+    const char *ns = "org.freedesktop.appearance";
+    int t, ok = 0, k;
+    if (!db_cargar()) return 0;
+    db.error_init(&err);
+    if (!con && !(con = db.bus_get(0, &err))) { db.error_free(&err); return 0; }
+    if (!(m = db.new_call("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+                          "org.freedesktop.portal.Settings", "ReadOne"))) return 0;
+    db.append(m, 's', &ns, 's', &clave, 0);
+    r = db.send_block(con, m, 300, &err);
+    db.unref(m);
+    if (!r) { db.error_free(&err); return 0; }
+    if (db.iter_init(r, &it)) {
+        while ((t = db.iter_type(&it)) == 'v') { db.iter_recurse(&it, &sub); it = sub; }
+        if (t == 'u' && u) { db.iter_basic(&it, u); ok = 1; }
+        else if (t == 'r' && d) {
+            db.iter_recurse(&it, &sub);
+            for (k = 0; k < 3 && db.iter_type(&sub) == 'd'; k++) { db.iter_basic(&sub, &d[k]); db.iter_next(&sub); }
+            ok = k == 3;
+        }
+    }
+    db.unref(r);
+    return ok;
+}
+#endif
+
+void dash_kit_tema(unsigned *color, int *oscuro)
+{
+    const char *e = getenv("DASH_TEMA");
+    *color = 0xff6750a4;
+    iniciar();
+    *oscuro = con_sdl && SDL_GetSystemTheme() == SDL_SYSTEM_THEME_DARK;
+    if (e && *e) {
+        *color = 0xff000000 | (unsigned)strtoul(e, NULL, 16);
+        if (strstr(e, "oscuro")) *oscuro = 1;
+        if (strstr(e, "claro")) *oscuro = 0;
+        return;
+    }
+#ifdef _WIN32
+    {
+        DWORD v = 0, n = sizeof v;
+        /* (AccentColor de DWM va en ABGR) */
+        if (RegGetValueA(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\DWM", "AccentColor", RRF_RT_REG_DWORD, NULL, &v, &n) == ERROR_SUCCESS)
+            *color = 0xff000000 | (v & 0xff) << 16 | (v & 0xff00) | (v >> 16 & 0xff);
+    }
+#else
+    {
+        unsigned esquema;
+        double d[3];
+        if (portal_leer("color-scheme", &esquema, NULL) && esquema) *oscuro = esquema == 1;
+        if (portal_leer("accent-color", NULL, d) && d[0] >= 0 && d[0] <= 1 && d[1] >= 0 && d[1] <= 1 && d[2] >= 0 && d[2] <= 1)
+            *color = 0xff000000 | (unsigned)(d[0] * 255 + .5) << 16 | (unsigned)(d[1] * 255 + .5) << 8 | (unsigned)(d[2] * 255 + .5);
+    }
+#endif
+}
+
 static Kv *de(unsigned id)
 {
     Kv *v;
@@ -427,6 +537,13 @@ static void de_sdl_evento(const SDL_Event *e)
         if ((v = de_sdl(e->window.windowID)) && (e->window.data1 != v->w || e->window.data2 != v->h))
             meter(EV_TAMANO, v->id, e->window.data1, e->window.data2, 0);
         break;
+    case SDL_EVENT_SYSTEM_THEME_CHANGED: {
+        unsigned color;
+        int oscuro;
+        dash_kit_tema(&color, &oscuro);
+        meter(EV_TEMA, 0, (int)color, oscuro, 0);
+        break;
+    }
     }
 }
 

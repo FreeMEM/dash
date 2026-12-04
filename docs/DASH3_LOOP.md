@@ -333,3 +333,10 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   DashOS en QEMU). Test nuevo: `tests/dashos/test_anfitrion_kit.dash`. Linux por C: 225 bien (antes 220), 0
   fallos. Pendiente: Windows (target gnullvm de Rust), el directo, los 38 `mui_` que usa Tachyon y faltan en
   kit-c, y el tema del escritorio (colores y modo oscuro).
+- 2026-12-04, E12a (2): el kit con el tema del escritorio (lo pidió el usuario). El compositor pequeño anuncia
+  `dashos_tema_v1` y manda su evento `tema`: color de acento y modo oscuro. kit-c saca de ahí todos los colores
+  (Material You), como en DashOS con el color del fondo. En Linux salen del portal de escritorio
+  (`org.freedesktop.appearance`: `accent-color` y `color-scheme`, por D-Bus con libdbus cargada al vuelo); en Windows,
+  del acento de DWM en el registro; si no, el violeta de Material 3 y el modo de `SDL_GetSystemTheme`. Si el
+  escritorio cambia de modo, se reparte otra vez. `DASH_TEMA=color[,oscuro|,claro]` lo fija. Probado en niri (oscuro,
+  acento gris azulado). Pendiente: macOS (`controlAccentColor`); la letra del escritorio (el kit trae Roboto).

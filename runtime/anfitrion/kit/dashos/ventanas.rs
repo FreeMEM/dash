@@ -1,6 +1,8 @@
 //! El compositor de DashOS, en pequeño y dentro del programa: lo que kit-c le pide por Wayland (superficies, memoria
 //! compartida, xdg-shell, ratón y teclado). Cada `xdg_toplevel` es una ventana de SDL (`kit_ventanas.c`); su búfer se
 //! enseña al hacer commit. Los menús van dentro de la ventana (sin `dashos_menus_v1`), como con un compositor de antes.
+//! El tema (`dashos_tema_v1`, su evento `tema`) es el del escritorio: su color de acento y si va en oscuro
+//! (`dash_kit_tema`); kit-c saca de ahí todos los colores, como en DashOS con el color del fondo.
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -24,6 +26,8 @@ unsafe extern "C" {
     /// El siguiente evento de las ventanas, esperando como mucho `espera_us`: 0 si no hay. `ev`: tipo, ventana y datos
     /// (`EV_*`), y en `ev[5]` los ms.
     fn dash_kit_evento(espera_us: u64, ev: *mut i32) -> i32;
+    /// El tema del escritorio: color de acento (ARGB) y si es oscuro.
+    fn dash_kit_tema(color: *mut u32, oscuro: *mut i32);
 }
 
 const EV_MUEVE: i32 = 1;
@@ -34,13 +38,20 @@ const EV_CERRAR: i32 = 5;
 const EV_FOCO: i32 = 6;
 const EV_SALE: i32 = 7;
 const EV_TAMANO: i32 = 8;
+const EV_TEMA: i32 = 9;
 
-static GLOBALES: [Global; 4] = [
+static GLOBALES: [Global; 5] = [
     Global { nombre: 1, interfaz: &tablas::WL_COMPOSITOR, version: 6 },
     Global { nombre: 2, interfaz: &tablas::WL_SHM, version: 1 },
     Global { nombre: 3, interfaz: &tablas::XDG_WM_BASE, version: 6 },
     Global { nombre: 4, interfaz: &tablas::WL_SEAT, version: 7 },
+    Global { nombre: 5, interfaz: &tablas::DASHOS_TEMA_V1, version: 2 },
 ];
+
+/// El tema del escritorio, en el evento `tema` de `dashos_tema_v1` para `id`.
+fn mandar_tema(con: &mut Conexion, id: u32, color: u32, oscuro: bool) {
+    con.salida.empezar(id, wayland::tablas::dashos_tema_v1::ev::TEMA).uint(color & 0xff_ffff).uint(oscuro as u32).fin();
+}
 
 struct Bufer {
     pool: u32,
@@ -73,6 +84,8 @@ struct Estado {
     teclado: u32,
     en_raton: u32,
     en_teclado: u32,
+    /// Los `dashos_tema_v1` enlazados: a los que avisar si el escritorio cambia de tema.
+    temas: Vec<u32>,
 }
 
 struct Compositor {
@@ -207,6 +220,12 @@ impl Servicio for Estado {
                 }
             }
             4 => con.salida.empezar(id, wl_seat::ev::CAPABILITIES).uint(3).fin(),
+            5 => {
+                let (mut color, mut oscuro) = (0u32, 0i32);
+                unsafe { dash_kit_tema(&mut color, &mut oscuro) };
+                mandar_tema(con, id, color, oscuro != 0);
+                self.temas.push(id);
+            }
             _ => {}
         }
     }
@@ -224,6 +243,7 @@ impl Servicio for Estado {
         } else {
             self.pools.remove(&o);
             self.bufers.remove(&o);
+            self.temas.retain(|&t| t != o);
         }
         if self.en_raton == o {
             self.en_raton = 0;
@@ -292,6 +312,12 @@ fn atender(ev: &[i32; 8]) {
     let (con, est) = (&mut c.con, &mut c.est);
     let s = ev[1] as u32;
     let ms = ev[5] as u32;
+    if ev[0] == EV_TEMA {
+        for &t in &est.temas {
+            mandar_tema(con, t, ev[2] as u32, ev[3] != 0);
+        }
+        return;
+    }
     let Some(sup) = est.sups.get(&s) else { return };
     let top = sup.top;
     let xsup = sup.xsup;
