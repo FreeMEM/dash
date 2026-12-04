@@ -1,6 +1,6 @@
 # Dash 3.0: Linux, Windows y macOS (y después MorphOS y AmigaOS 4)
 
-Plan, sin empezar (2026-12-04). Idea del usuario: el mismo programa Dash compila para el Amiga y para los sistemas
+Plan y bitácora del /loop de Dash 3.0 (empezado el 2026-12-04, rama `dash3`, worktree `.worktrees/dash3`). Idea del usuario: el mismo programa Dash compila para el Amiga y para los sistemas
 de escritorio. Motivo: SantiDarkG está haciendo un programa de 3D para AmigaOS que hoy no se puede llevar con
 facilidad a otras plataformas.
 
@@ -122,6 +122,15 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
 1. ¿El programa de 3D de SantiDarkG está escrito en Dash? Si no, ¿en qué (C, AMOS, Blitz)?
 2. ¿Nombre del destino en la orden: `--linux`/`--windows`/`--macos` o `--target linux-x64`?
 
+## Cómo trabaja el loop
+
+- Cada vuelta: mirar el uso semanal (`~/.claude/state/uso-7d.txt`; a partir del 90 %, parar en un punto seguro y
+  apuntarlo), coger el siguiente paso pendiente, hacerlo, probarlo, apuntarlo aquí con su commit.
+- Antes de fusionar en main: `python3 tests/run_tests.py`, `make -C dashc test` y `dashc/tests/identicos.py` (el 68k
+  idéntico byte a byte). Fusionar con PR al acabar cada fase.
+- Los dos caminos en cada cambio del lenguaje. Lo de Amiga no cambia.
+- Otras sesiones tocan `dashc` y `codegen.py` (Tachyon, Dash más rápido, DashOS): fusionar `origin/main` a menudo.
+
 ## Bitácora
 
-(vacía)
+- 2026-12-04: plan, máquinas de prueba (Windows 11 por SSH, wine en pegaso, llvm-mingw). Empieza E1.
