@@ -180,3 +180,12 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
 - 2026-12-04: E1, E2 y la primera parte de E3 fusionadas en main (PR #237, 51e1836; runtime del 68000 rehecho en
   main, 76ab826). Comprobado: run_tests 860/860, `make -C dashc test` en A1200 y A500 bien, identicos 3660/3666
   (los 6, el arreglo de listas mixtas). Empieza E4 (intuition y graphics sobre SDL3).
+- 2026-12-04, E6 (1): `./dash --windows --gcc`, un .exe de Windows x86-64 por C con llvm-mingw (ucrt). Lo de
+  Win32 va en `runtime/anfitrion/win32.c` (aparte: `windows.h` choca con los tipos del Amiga); `dos.c` gana lo
+  de Windows (caminos `C:/x`, fechas con `_utime`, el comentario en el flujo NTFS `fichero:amiga.comment`, borrar
+  o fechar algo protegido contra escritura como en el Amiga). Un manifiesto pone el programa en UTF-8. RAM:, T: y
+  ENV: en `%TEMP%\dash`, ENVARC: en `%APPDATA%\dash`. Idioma, formato de fecha y prioridad, de Windows. Arnés:
+  `DASH_WINE_HOST=pegaso tests/dashos_tests.py --windows` (con wine aquí o por ssh). Windows por C: 163 bien,
+  0 fallos (Linux por C, 169; directo, 151). Wine falla en `mbsrtowcs` con UTF-8: el orden de textos decodifica
+  el UTF-8 él mismo, en todos los sistemas. Pendiente: el directo (COFF y la convención de Microsoft), un
+  `long` de 32 bits en Windows (`dash_plat_now_us` da la vuelta a los 71 minutos), probar en Windows 11 de verdad.

@@ -5,7 +5,12 @@
 
    Un búfer de Dash (buffer_alloc, file_open...) se guarda en un Int de 32 bits: va por debajo de 2 GB, como en
    DashOS. Linux y macOS de Intel dejan poner memoria ahí; macOS en ARM64 no (su __PAGEZERO ocupa los 4 GB de
-   abajo): pendiente para la fase E7. */
+   abajo): pendiente para la fase E7.
+
+   En Windows, lo mismo sobre Win32: win32.h. */
+#ifdef _WIN32
+#include "win32.h"
+#else
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -125,3 +130,4 @@ static void dash_posix_fin(void)
     Flush(1);
 }
 __attribute__((constructor)) static void dash_posix_inicio(void) { atexit(dash_posix_fin); }
+#endif   /* !_WIN32 */

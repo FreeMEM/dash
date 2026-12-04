@@ -37,6 +37,50 @@ def cflags(sistema="linux", cpu="x64"):
     return CFLAGS
 
 
+def mingw():
+    """El clang de llvm-mingw para Windows (fase E6): $DASH_MINGW, el del PATH o el de ~/.local/opt/toolchains"""
+    if os.environ.get("DASH_MINGW"):
+        return os.environ["DASH_MINGW"]
+    cc = shutil.which("x86_64-w64-mingw32-clang")
+    if cc:
+        return cc
+    found = sorted(Path.home().glob(".local/opt/toolchains/llvm-mingw-*/bin/x86_64-w64-mingw32-clang"))
+    return str(found[-1]) if found else None
+
+
+def cc(sistema="linux", cpu="x64"):
+    """El compilador de C para ese sistema"""
+    if sistema == "windows":
+        c = mingw()
+        if not c:
+            raise FileNotFoundError("falta llvm-mingw (x86_64-w64-mingw32-clang; o DASH_MINGW): docs/DASH3_LOOP.md, E6")
+        return c
+    return "clang"
+
+
+def link_flags(sistema="linux"):
+    """Las opciones del enlace (en Windows, el lld de llvm-mingw lee las librerías de #pragma comment)"""
+    return [] if sistema == "windows" else LINK
+
+
+def win_resource(cpu="x64"):
+    """El manifiesto de Windows compilado (runtime/anfitrion/win32.rc: los textos de Win32 en UTF-8), una vez"""
+    with _lib_lock:
+        rc = REPO / "runtime" / "anfitrion" / "win32.rc"
+        out = out_dir("windows", cpu) / "win32.res.o"
+        newest = max(rc.stat().st_mtime, (rc.parent / "win32.manifest").stat().st_mtime)
+        if not out.exists() or out.stat().st_mtime < newest:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            windres = str(Path(mingw()).with_name("x86_64-w64-mingw32-windres"))
+            subprocess.run([windres, rc.name, "-O", "coff", "-o", str(out)], cwd=rc.parent, check=True)
+        return out
+
+
+def plat_sources(sistema="linux"):
+    """El C de la plataforma: plat.c (y en Windows, win32.c, aparte por windows.h)"""
+    return [RT / "plat.c"] + ([REPO / "runtime" / "anfitrion" / "win32.c"] if sistema == "windows" else [])
+
+
 def out_dir(sistema="linux", cpu="x64"):
     return REPO / "build" / "anfitrion" / f"{sistema}-{cpu}"
 
@@ -63,7 +107,7 @@ def library(name, sistema="linux", cpu="x64"):
             objs = []
             for s in sources:
                 o = Path(tmp) / (s.stem + ".o")
-                subprocess.run(["clang", *flags, "-w", "-c", str(s), "-o", str(o)], check=True)
+                subprocess.run([cc(sistema, cpu), *flags, "-w", "-c", str(s), "-o", str(o)], check=True)
                 objs.append(str(o))
             part = Path(tmp) / lib.name
             subprocess.run(["llvm-ar", "rcs", str(part), *objs], check=True)
@@ -82,16 +126,28 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             return False, r.stdout + r.stderr
         text = c.read_text(encoding="latin-1")
         objs = []
-        for f, defs in ((c, ["-DDASH_MEMCHECK"] if memcheck else []), (RT / "plat.c", [])):
+        try:
+            compiler = cc(sistema, cpu)
+        except FileNotFoundError as e:
+            return False, f"{e}\n"
+        # (con ventanas o gráficos: intuition y graphics imitadas sobre SDL3, fase E4)
+        gui = '#include "amiga/amiga_gui.h"' in text
+        extra = ["-I" + str(REPO / "runtime" / "anfitrion")] if gui else []
+        sources = [*((p, []) for p in plat_sources(sistema)),
+                   *([(REPO / "runtime" / "anfitrion" / "amiga" / "amiga_gui.c", [])] if gui else [])]
+        for f, defs in ((c, ["-DDASH_MEMCHECK"] if memcheck else []), *sources):
             o = Path(tmp) / (f.stem + ".o")
-            r = subprocess.run(["clang", *cflags(sistema, cpu), *defs, "-c", str(f), "-o", str(o)],
+            r = subprocess.run([compiler, *cflags(sistema, cpu), *extra, *defs, "-c", str(f), "-o", str(o)],
                                capture_output=True, text=True)
             if r.returncode:
                 return False, r.stderr.replace(str(c), "prog.c")
             objs.append(str(o))
         from compiler.clibs import LIBRARIES, uses_library
         objs += [str(library(n, sistema, cpu)) for n in LIBRARIES if uses_library(n, text)]
-        r = subprocess.run(["clang", *LINK, *objs, "-lm", "-o", str(exe)], capture_output=True, text=True)
+        if sistema == "windows":
+            objs.append(str(win_resource(cpu)))
+        r = subprocess.run([compiler, *link_flags(sistema), *objs, "-lm", "-o", str(exe)], capture_output=True,
+                           text=True)
         if r.returncode:
             return False, r.stderr
     return True, ""
@@ -131,8 +187,44 @@ def _no_core():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
+def run_windows(exe, timeout=30, cwd=None, env=None, args=()):
+    """Un .exe con wine: el de este PC o, si no hay, el de $DASH_WINE_HOST por ssh (pegaso); (código, salida,
+    errores). Por ssh, el cajón cwd se copia allí (y vuelve) y sus rutas en env se cambian por las de allí: wine ve
+    las rutas de Unix por la unidad Z:"""
+    env = dict(env or {})
+    if shutil.which("wine"):
+        r = subprocess.run(["wine", str(Path(exe).resolve()), *args], capture_output=True, timeout=timeout,
+                           cwd=cwd, env=dict(os.environ, WINEDEBUG="-all", **env))
+    else:
+        host = os.environ.get("DASH_WINE_HOST")
+        if not host:
+            return 127, "", "falta wine (o DASH_WINE_HOST, un equipo con wine por ssh)\n"
+        import shlex
+        import uuid
+        d = f"/tmp/dash-wine-{uuid.uuid4().hex[:10]}"
+        name = Path(exe).name
+        where = d
+        subprocess.run(["ssh", host, f"mkdir -p {d}"], check=True, timeout=30)
+        subprocess.run(["scp", "-q", str(exe), f"{host}:{d}/{name}"], check=True, timeout=60)
+        if cwd:
+            where = f"{d}/{Path(cwd).name}"
+            subprocess.run(["scp", "-q", "-r", str(cwd), f"{host}:{d}/"], check=True, timeout=60)
+            env = {k: v.replace(str(cwd), where) for k, v in env.items()}
+        # (el locale de Unix lo usa wine para los nombres de fichero: uno que exista allí; el programa toma el
+        # idioma de Windows, que wine saca de él)
+        env.update({k: "C.UTF-8" for k in ("LC_ALL", "LANG") if k in env})
+        sets = " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items())
+        cmd = f"cd {where} && env WINEDEBUG=-all {sets} timeout {int(timeout)} wine {d}/{name} " + \
+              " ".join(shlex.quote(a) for a in args) + f"; rc=$?; rm -rf {d}; exit $rc"
+        r = subprocess.run(["ssh", host, cmd], capture_output=True, timeout=timeout + 30)
+    fix = lambda b: b.decode("utf-8", "replace").replace("\r\n", "\n")
+    return r.returncode, fix(r.stdout), fix(r.stderr)
+
+
 def run(exe, timeout=30, cwd=None, env=None, args=()):
     """Lo ejecuta (con esos argumentos): (código, salida, errores)"""
+    if str(exe).endswith(".exe"):
+        return run_windows(exe, timeout, cwd, env, args)
     r = subprocess.run([str(Path(exe).resolve()), *args], capture_output=True, timeout=timeout, preexec_fn=_no_core,
                        cwd=cwd, env=dict(os.environ, **(env or {})))
     return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
@@ -144,10 +236,13 @@ def main():
     ap.add_argument("-o")
     ap.add_argument("--memcheck", action="store_true")
     ap.add_argument("--directo", action="store_true", help="por el compilador directo (dashc-x64), sin C")
+    ap.add_argument("--windows", action="store_true", help="un .exe de Windows (llvm-mingw), ejecutado con wine")
     a = ap.parse_args()
+    sistema = "windows" if a.windows else "linux"
     with tempfile.TemporaryDirectory() as tmp:
-        exe = Path(a.o) if a.o else Path(tmp) / "prog"
-        ok, msg = (build_direct if a.directo else build)(Path(a.src).resolve(), exe.resolve(), memcheck=a.memcheck)
+        exe = Path(a.o) if a.o else Path(tmp) / ("prog.exe" if a.windows else "prog")
+        ok, msg = (build_direct if a.directo else build)(Path(a.src).resolve(), exe.resolve(), memcheck=a.memcheck,
+                                                         sistema=sistema)
         if not ok:
             sys.exit(msg)
         rc, out, err = run(exe)

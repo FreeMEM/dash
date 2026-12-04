@@ -31778,9 +31778,16 @@ static STRPTR _dash_arg(LONG i) {
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+const char *dash_win_language(void);            /* (runtime/anfitrion/win32.c) */
+int dash_win_open(const char *path);
+int dash_win_priority(int n);
+#define setenv(n, v, o) _putenv_s(n, v)
+#else
 #include <unistd.h>
 #include <sys/resource.h>
-#include <sys/stat.h>
+#endif
 static LONG _dash_time_unix(void) { return (LONG)time(NULL); }
 static LONG _dash_clock_days(void) { return (LONG)((time(NULL) - 252460800L) / 86400L); }   /* days since 1978 */
 static STRPTR _dash_build_date(void) {
@@ -31801,12 +31808,20 @@ static LONG _dash_run_command(STRPTR command) {
     _dash_console_flush();
     rc = system((const char *)command);
     if (rc == -1) return -1;
+#ifdef _WIN32
+    return rc;                                  /* (en Windows, el código tal cual) */
+#else
     return WIFEXITED(rc) ? WEXITSTATUS(rc) : -1;
+#endif
 }
 static void _dash_program_exit(LONG rc) { _dash_exit((int)rc); }
 /* Opens a file or folder with the program the desktop has for it */
 static BOOL _dash_wb_open(STRPTR path) {
     char cmd[1100];
+#ifdef _WIN32
+    (void)cmd;
+    return path && *path && dash_win_open((const char *)path);
+#endif
     if (!path || !*path || strlen((char *)path) > 1000 || strchr((char *)path, '\\'')) return FALSE;
 #ifdef __APPLE__
     snprintf(cmd, sizeof cmd, "open '%s' >/dev/null 2>&1", (char *)path);
@@ -31826,8 +31841,13 @@ static STRPTR _dash_locale_language(void) {
         {"it", "italiano"}, {"pt", "português"}, {"nl", "nederlands"}, {"sv", "svenska"}, {"da", "dansk"},
         {"no", "norsk"}, {"nb", "norsk"}, {"fi", "suomi"}, {"pl", "polski"}, {"cs", "czech"}, {"el", "greek"},
         {"ru", "russian"}, {"ca", "català"}, {"eu", "euskara"}, {"gl", "galego"}, {NULL, NULL} };
+#ifdef _WIN32
+    const char *l = dash_win_language();        /* (el de Windows: LANG es de otros sistemas) */
+#else
     const char *l = getenv("LC_ALL");
+#endif
     int i;
+    if (!l || !*l) l = getenv("LC_ALL");
     if (!l || !*l) l = getenv("LC_MESSAGES");
     if (!l || !*l) l = getenv("LANG");
     if (l && *l)
@@ -31844,12 +31864,16 @@ static LONG _dash_library_revision(STRPTR name) { (void)name; return -1; }
 static LONG _dash_resident_version(STRPTR name) { (void)name; return -1; }
 /* The program's priority, as on the Amiga (-128..127, higher goes first) over nice (-20..19); gives the old one */
 static LONG _dash_task_priority(LONG n) {
+#ifdef _WIN32
+    return (LONG)dash_win_priority((int)n);
+#else
     int old = getpriority(PRIO_PROCESS, 0);
     LONG nice = -n / 6;
     if (nice < -20) nice = -20;
     if (nice > 19) nice = 19;
     setpriority(PRIO_PROCESS, 0, (int)nice);
     return (LONG)(-old * 6);
+#endif
 }
 /* env_get(name): a variable of the program's environment, else of ENV: (up to its first line end); "" without it */
 static STRPTR _dash_env_read(STRPTR name, BOOL whole) {
@@ -31929,7 +31953,13 @@ static BOOL _dash_env_set(STRPTR name, STRPTR value, BOOL save) {
    the system's locale. */
 #include <time.h>
 #include <locale.h>
+#ifdef _WIN32
+void dash_win_locale(void);                     /* (runtime/anfitrion/win32.c) */
+const char *dash_win_d_fmt(void);
+#define localtime_r(t, tm) localtime_s(tm, t)
+#else
 #include <langinfo.h>
+#endif
 #include <wchar.h>
 #include <wctype.h>
 #include <stdlib.h>
@@ -31944,8 +31974,12 @@ static void _dash_host_locale(void) {
     static int done = 0;
     if (!done) {
         done = 1;
+#ifdef _WIN32
+        dash_win_locale();                      /* (con los textos en UTF-8) */
+#else
         setlocale(LC_ALL, "");
         setlocale(LC_NUMERIC, "C");
+#endif
     }
 }
 
@@ -31978,7 +32012,11 @@ static LONG _dash_locale_gmt_offset(void) {
     time_t t = time(NULL);
     struct tm tm;
     localtime_r(&t, &tm);
+#ifdef _WIN32
+    return (LONG)((_mkgmtime(&tm) - t) / 60);   /* (la hora local leída como GMT, menos la de verdad) */
+#else
     return (LONG)(tm.tm_gmtoff / 60);
+#endif
 }
 
 /* What goes before the decimals and what separates the thousands, in the user's country */
@@ -31988,7 +32026,16 @@ static STRPTR _dash_locale_sep(int group) {
     strncpy(keep, old ? old : "C", sizeof keep - 1);
     keep[sizeof keep - 1] = 0;
     _dash_host_locale();
+#ifdef _WIN32
+    {                                           /* (el del usuario en UTF-8, que ya tienen los textos) */
+        char user[64];
+        strncpy(user, setlocale(LC_CTYPE, NULL), sizeof user - 1);
+        user[sizeof user - 1] = 0;
+        setlocale(LC_NUMERIC, user);
+    }
+#else
     setlocale(LC_NUMERIC, "");
+#endif
     lc = localeconv();
     strncpy(out, group ? lc->thousands_sep : lc->decimal_point, sizeof out - 1);
     out[sizeof out - 1] = 0;
@@ -32005,7 +32052,11 @@ static STRPTR _dash_locale_date_order(void) {
     char o[4];
     LONG n = 0, i;
     _dash_host_locale();
+#ifdef _WIN32
+    f = dash_win_d_fmt();
+#else
     f = nl_langinfo(D_FMT);
+#endif
     if (!f || !*f) f = "%d-%b-%y";
     for (; *f && n < 3; f++) {
         const char *add = NULL;
@@ -32038,12 +32089,22 @@ static void _dash_date_cleanup(void) {}
 /* Two UTF-8 texts in the order of the user's language: -1, 0 or 1 (wcscoll in the system's locale; with
    ignore_case, both in lower case first). */
 static wchar_t *_dash_collate_w(STRPTR s, wchar_t *buf, size_t size, LONG ignore_case) {
-    size_t n, i;
-    mbstate_t st;
-    const char *p = s ? (const char *)s : "";
-    memset(&st, 0, sizeof st);
-    n = mbsrtowcs(buf, &p, size - 1, &st);
-    if (n == (size_t)-1) n = 0;
+    size_t n = 0, i;
+    const unsigned char *p = s ? (const unsigned char *)s : (const unsigned char *)"";
+    /* (UTF-8 a mano, como son los textos de Dash: mbsrtowcs depende del locale y el de wine no lo hace bien) */
+    while (*p && n + 2 < size) {
+        unsigned long c = *p++;
+        int k = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+        if (k) c &= 0x3F >> k;
+        for (; k && (*p & 0xC0) == 0x80; k--) c = c << 6 | (*p++ & 0x3F);
+        if (k) c = 0xFFFD;
+        if (sizeof(wchar_t) == 2 && c > 0xFFFF) {        /* (Windows: UTF-16) */
+            c -= 0x10000;
+            buf[n++] = (wchar_t)(0xD800 | c >> 10);
+            c = 0xDC00 | (c & 0x3FF);
+        }
+        buf[n++] = (wchar_t)c;
+    }
     buf[n] = 0;
     if (ignore_case)
         for (i = 0; i < n; i++) buf[i] = (wchar_t)towlower((wint_t)buf[i]);

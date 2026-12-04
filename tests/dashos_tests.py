@@ -11,6 +11,7 @@ la esperada, como en el A1200.
     python3 tests/dashos_tests.py --be         # en big-endian (la caja Amiga), en qemu-aarch64_be
     python3 tests/dashos_tests.py --anfitrion  # en este PC, por C con su libc (Dash 3.0: tools/anfitrion.py)
     python3 tests/dashos_tests.py --anfitrion --directo   # en este PC, por el directo (dashc-x64)
+    DASH_WINE_HOST=pegaso python3 tests/dashos_tests.py --windows   # .exe de Windows por C, con wine (aquí o por ssh)
 
 Un test con "# expect-rc: N" debe acabar con ese código. "# emu-catalog: lib/x.ct" compila ese catálogo en
 Catalogs/<idioma>/ de su cajón, con el idioma english; "# dashos-catalog: lib/x.ct", en UTF-8 en LOCALE:Catalogs/ y sin
@@ -44,6 +45,7 @@ DIRECT = False
 PIE = False
 BE = False
 HOST = False
+SISTEMA = "linux"
 
 
 # Con --anfitrion, lo que es de una fase posterior de Dash 3.0 (docs/DASH3_LOOP.md): gráficos, ventanas, sonido,
@@ -81,10 +83,11 @@ def one(f, tmp):
 
 def _one(f, tmp):
     text = f.read_text(encoding="utf-8", errors="replace")
-    exe = Path(tmp) / f.stem
+    exe = Path(tmp) / (f.stem + (".exe" if SISTEMA == "windows" else ""))
     memcheck = any(l.strip() == "# memcheck" for l in text.splitlines())
     if HOST:
-        ok, msg = (anfitrion.build_direct if DIRECT else anfitrion.build)(f.relative_to(REPO), exe, memcheck=memcheck)
+        ok, msg = (anfitrion.build_direct if DIRECT else anfitrion.build)(f.relative_to(REPO), exe, memcheck=memcheck,
+                                                                          sistema=SISTEMA)
     else:
         ok, msg = (dashos_run.build_direct if DIRECT else dashos_run.build)(f.relative_to(REPO), exe, memcheck=memcheck,
                                                                             pie=PIE, be=BE)   # (relativo: como en los errores del A1200)
@@ -162,9 +165,12 @@ def main():
     ap.add_argument("--pie", action="store_true", help="enlazados como PIE (qemu los carga en otra dirección)")
     ap.add_argument("--be", action="store_true", help="big-endian (la caja Amiga)")
     ap.add_argument("--anfitrion", action="store_true", help="en este PC, por C con su libc (tools/anfitrion.py)")
+    ap.add_argument("--windows", action="store_true",
+                    help="con --anfitrion: .exe de Windows (llvm-mingw), con wine o en $DASH_WINE_HOST")
     a = ap.parse_args()
-    global DIRECT, PIE, BE, HOST
-    HOST = a.anfitrion
+    global DIRECT, PIE, BE, HOST, SISTEMA
+    HOST = a.anfitrion or a.windows
+    SISTEMA = "windows" if a.windows else "linux"
     DIRECT = a.directo
     PIE = a.pie
     BE = a.be
@@ -172,7 +178,7 @@ def main():
           if a.k in f.name and "# expect-out:" in (t := f.read_text(encoding="utf-8", errors="replace"))
           and "# dashos-skip:" not in t and not (HOST and "# anfitrion-skip:" in t)
           and (HOST or "# anfitrion-only:" not in t)]
-    with tempfile.TemporaryDirectory() as tmp, cf.ThreadPoolExecutor(os.cpu_count()) as ex:
+    with tempfile.TemporaryDirectory() as tmp, cf.ThreadPoolExecutor(6 if SISTEMA == "windows" else os.cpu_count()) as ex:   # (ssh: pocas a la vez)
         res = dict(zip(fs, ex.map(lambda f: one(f, tmp), fs)))
     errs = collections.Counter()
     for f, (k, m) in res.items():

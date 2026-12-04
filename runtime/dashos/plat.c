@@ -50,7 +50,9 @@ static long _svc2(long n, long a, long b, long c, long *x1_out)
 #endif
 
 #define DASH_HEAP_BASE 0x100000000UL
+#ifndef DASH_PLAT_POSIX
 static unsigned long heap_next = DASH_HEAP_BASE;   /* (los PIE de DashOS van de 128 a 256 GB: no chocan) */
+#endif
 
 #ifdef DASH_PLAT_POSIX
 /* (las funciones de plataforma: posix.h) */
@@ -430,8 +432,8 @@ void *dash_plat_box_alloc(unsigned long bytes)
     }
     p = box_next;
     box_next += n;
-    memset((void *)p, 0, n);
-    return (void *)p;
+    memset((void *)(uintptr_t)p, 0, n);       /* (por debajo de 4 GB: cabe en un long de Windows) */
+    return (void *)(uintptr_t)p;
 }
 
 void dash_plat_box_free(void *p, unsigned long bytes) { (void)p; (void)bytes; }
@@ -474,7 +476,7 @@ void *dash_plat_buffer_alloc(unsigned long bytes)
         if (got != want) return NULL;
 #endif
     }
-    h = (BufH *)buf_next;                 /* (recién proyectado: a cero) */
+    h = (BufH *)(uintptr_t)buf_next;                 /* (recién proyectado: a cero) */
     h->size = n;
     buf_next += sizeof(BufH) + n;
     return h + 1;
