@@ -97,9 +97,14 @@ al ejecutar. Los builtins que solo tienen sentido en Amiga se marcan como los de
 
 No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
 
-- **Windows:** no hay ninguna máquina instalada. En pegaso, `~/VirtualBox VMs/windows` está vacía (sin disco). Hay
-  un ISO de Windows 11 en `~/Descargas/Win11_25H2_Spanish_x64_v2.iso`: se instala en una máquina de libvirt (x86-64).
-  ARM64 de Windows, en QEMU, más lento. Para las pruebas rápidas, wine.
+- **Windows 11** (x86-64, 25H2), listo el 2026-12-04: `~/.cache/dash-emu/win11` (no va al repo). Sale de la
+  base `win11-ntfs` de AmiCachy, copiada en un disco propio de 26 GB. `vm.py start` la arranca sin ventana (unos
+  4 min); `ssh -F ~/.cache/dash-emu/win11/ssh_config win11` entra con la llave `~/.ssh/id_dash_win` (usuario
+  `tester`, contraseña `Dash3tester`); `vm.py shot x.png` captura la pantalla, `vm.py type`/`key` teclea, `vm.py
+  stop` apaga. Probado: un `.exe` de llvm-mingw corre ahí por SSH.
+- **wine** 10 en pegaso (`ssh pegaso`), para las pruebas rápidas: probado con el mismo `.exe`.
+- **Compilador para Windows:** llvm-mingw 20261202 en `~/.local/opt/toolchains/llvm-mingw-20261202-ucrt-ubuntu-22.04-x86_64`
+  (x86-64 y ARM64; sin `sudo`). Es el `gcc` del camino por C y da las bibliotecas de importación al directo.
 - **macOS:** un colega del usuario tiene un Mac con M2 (2026-12-04). Prueba el ARM64 nativo y el x86-64 por
   Rosetta, así que no hace falta emular macOS. Las pruebas de E7 se juntan en tandas: un guion que compila nada,
   solo ejecuta los binarios ya hechos y devuelve la salida. Falta saber si da acceso por SSH o lo ejecuta él.
@@ -110,8 +115,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
 ## Preguntas abiertas
 
 1. ¿El programa de 3D de SantiDarkG está escrito en Dash? Si no, ¿en qué (C, AMOS, Blitz)?
-2. ¿Se puede instalar en este PC `wine` y `mingw-w64` (o `zig`, que trae los dos destinos)?
-3. ¿Nombre del destino en la orden: `--linux`/`--windows`/`--macos` o `--target linux-x64`?
+2. ¿Nombre del destino en la orden: `--linux`/`--windows`/`--macos` o `--target linux-x64`?
 
 ## Bitácora
 
