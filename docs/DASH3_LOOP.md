@@ -102,6 +102,19 @@ Prueba de fuego grande: Tachyon en Linux x86-64 (mirado el 2026-12-04: 278 fiche
 del anfitrión (OpenSSL en vez de AmiSSL) y su C por el compilador del sistema. De paso, Tachyon se podría
 desarrollar y probar en el PC sin emulador.
 
+- **E12. Tachyon como prueba general** (lo pidió el usuario, 2026-12-04): Tachyon compilado para Linux x86-64 y
+  para DashOS nativo en x86-64. Medido ese día por C para Linux: de 241 builtins que usa, le faltan 38, todos `mui_`
+  (lienzo, ventanas, visibilidad, temporizador...); en DashOS, esos 38 y `arg`/`arg_count`. Sus `@extern` son a su
+  propio C (QuickJS, vídeo, lienzo). Partes:
+  - E12a. MUI en el escritorio y en DashOS: los 82 `mui_` (Tachyon usa 38 que aún no hay). Por eso va antes que los
+    motores GTK y Qt de GadTools: MUI se adelanta dentro de E8.
+  - E12b. `./dash --dashos --x64`: DashOS en x86-64 (S30 de DashOS: "los builtins de DashOS en x86, sesiones de
+    Dash"). Directo con el generador `tx64`, y por C con clang; la entrada al kernel por `syscall`. Pruebas en el
+    QEMU de x86 de DashOS.
+  - E12c. El C de Tachyon (`src_c`, QuickJS): bsdsocket a los sockets del sistema y AmiSSL a OpenSSL en Linux; en
+    DashOS, su red.
+  - Meta: Tachyon abre una página en Linux x86-64 y en DashOS x86-64, con captura.
+
 Después: PPC (MorphOS y AmigaOS 4) según `docs/PPC_PLAN.md`.
 
 ## Lo que no se puede imitar
