@@ -85,6 +85,11 @@ Cada fase deja algo usable y probado. El camino de 68k sigue idéntico byte a by
 - **E11. Paquetes.** Instalador o paquete por sistema (AppImage/deb, zip o MSI, `.app`), y Forja/VS Code con el
   destino elegible.
 
+Prueba de fuego grande: Tachyon en Linux x86-64 (mirado el 2026-12-04: 278 ficheros `.dash`, 557 de C con QuickJS,
+328 usos de `mui_`, 87 `@extern` a librerías de Amiga, red con bsdsocket y AmiSSL). Necesita E2, E3, E8, red y TLS
+del anfitrión (OpenSSL en vez de AmiSSL) y su C por el compilador del sistema. De paso, Tachyon se podría
+desarrollar y probar en el PC sin emulador.
+
 Después: PPC (MorphOS y AmigaOS 4) según `docs/PPC_PLAN.md`.
 
 ## Lo que no se puede imitar
