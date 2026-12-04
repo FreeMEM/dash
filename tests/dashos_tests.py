@@ -10,6 +10,7 @@ la esperada, como en el A1200.
     python3 tests/dashos_tests.py --pie        # enlazados como PIE
     python3 tests/dashos_tests.py --be         # en big-endian (la caja Amiga), en qemu-aarch64_be
     python3 tests/dashos_tests.py --anfitrion  # en este PC, por C con su libc (Dash 3.0: tools/anfitrion.py)
+    python3 tests/dashos_tests.py --anfitrion --directo   # en este PC, por el directo (dashc-x64)
 
 Un test con "# expect-rc: N" debe acabar con ese código. "# emu-catalog: lib/x.ct" compila ese catálogo en
 Catalogs/<idioma>/ de su cajón, con el idioma english; "# dashos-catalog: lib/x.ct", en UTF-8 en LOCALE:Catalogs/ y sin
@@ -82,14 +83,14 @@ def _one(f, tmp):
     exe = Path(tmp) / f.stem
     memcheck = any(l.strip() == "# memcheck" for l in text.splitlines())
     if HOST:
-        ok, msg = anfitrion.build(f.relative_to(REPO), exe, memcheck=memcheck)
+        ok, msg = (anfitrion.build_direct if DIRECT else anfitrion.build)(f.relative_to(REPO), exe, memcheck=memcheck)
     else:
         ok, msg = (dashos_run.build_direct if DIRECT else dashos_run.build)(f.relative_to(REPO), exe, memcheck=memcheck,
                                                                             pie=PIE, be=BE)   # (relativo: como en los errores del A1200)
     if not ok:
         if msg.startswith("falta libkit_c.a"):
             return "sin-kit-c", msg                  # (no cuenta como fallo: lo dice el recuento)
-        if HOST and "is only for DashOS" in msg:
+        if HOST and ("is only for DashOS" in msg or "es solo de DashOS" in msg):
             return "solo-dashos", msg                # (canales, llaves... de DashOS: no son del escritorio)
         if HOST and POSTERIOR.search(with_imports(f.resolve())):
             return "posterior", msg

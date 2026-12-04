@@ -35058,6 +35058,9 @@ static {ret_type} {method_name}({params_str}) {{
             self.uses_float = True     # its runtime works in float (Dash's soft float without --fpu)
         if self.uses_sysinfo:
             self.uses_strings = True   # its texts come from _dash_str_dup (program_exit alone did not compile)
+        if self.uses_json:
+            self.uses_strings = True   # json_scan_error and the texts of the nodes come from _dash_str_dup (Dash 3.0:
+                                       # json_scan alone did not compile)
         # The GadTools main template also opens graphics.library (and asl.library when
         # an ASL builtin is used: _get_main_template drops it otherwise)
         if self.needs_gadtools:

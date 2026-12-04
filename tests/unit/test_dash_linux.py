@@ -1,5 +1,5 @@
 """./dash --linux (Dash 3.0, docs/DASH3_LOOP.md): un programa de consola para Linux ARM64 por los dos caminos (directo
-y --gcc), ejecutado con qemu-aarch64, y para x86-64 por C con la libc del PC; y los sistemas que aún no están hechos
+y --gcc), ejecutado con qemu-aarch64, y para x86-64 por los dos caminos con la libc del PC; y los sistemas que aún no están hechos
 dan un error claro."""
 import platform
 import os
@@ -45,9 +45,14 @@ class Linux(unittest.TestCase):
     def test_por_c(self):
         self.build_run(["--gcc", "--arm64"])
 
-    @unittest.skipUnless(platform.machine() == "x86_64", "solo en un PC x86-64")
-    def test_x64(self):
+    @unittest.skipUnless(platform.machine() == "x86_64" and os.path.exists(os.path.join(ROOT, "dashc", "dashc-x64")),
+                         "solo en un PC x86-64, con make -C dashc dashc-x64")
+    def test_x64_directo(self):
         self.build_run(["--x64"], machine=62, run=())
+
+    @unittest.skipUnless(platform.machine() == "x86_64", "solo en un PC x86-64")
+    def test_x64_por_c(self):
+        self.build_run(["--x64", "--gcc"], machine=62, run=())
 
 
 class Pendientes(unittest.TestCase):

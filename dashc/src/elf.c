@@ -150,7 +150,11 @@ void write_elf_obj(Obj *obj, const char *out)
         buf_byte(&file, 1);                            /* EV_CURRENT */
         for (i = 0; i < 9; i++) buf_byte(&file, 0);
         e16(&file, 1);                                /* ET_REL */
+#ifdef DASH_X64
+        e16(&file, 62);                               /* EM_X86_64 */
+#else
         e16(&file, 183);                              /* EM_AARCH64 */
+#endif
         e32(&file, 1);
         e64(&file, 0);                                /* e_entry */
         e64(&file, 0);                                /* e_phoff */

@@ -85,7 +85,7 @@ PROCESADORES = ("--arm64", "--x64")
 
 
 def anfitrion(args):
-    """--linux (y más adelante --windows y --macos): directo (dashc-a64) o, con --gcc, por C con clang"""
+    """--linux (y más adelante --windows y --macos): directo (dashc-a64, dashc-x64) o, con --gcc, por C con clang"""
     sistema = next(a for a in args if a in SISTEMAS)
     import platform
     cpu = "arm64" if "--arm64" in args else "x64" if "--x64" in args else \
@@ -107,10 +107,11 @@ def anfitrion(args):
         return 1
     if cpu == "x64":
         import anfitrion
-        if not por_gcc:
-            print("dash: el directo para x86-64 aún no está: se compila por C con clang", file=sys.stderr)
-        ok, msg = anfitrion.build(Path(srcs[0]).resolve(), Path(out).resolve(), memcheck="--memcheck" in opts,
-                                  sistema="linux", cpu="x64")
+        if not por_gcc and not os.path.exists(os.path.join(ROOT, "dashc", "dashc-x64")):
+            print("dash: falta el compilador para x86-64; constrúyelo con: make -C dashc dashc-x64", file=sys.stderr)
+            return 1
+        ok, msg = (anfitrion.build if por_gcc else anfitrion.build_direct)(
+            Path(srcs[0]).resolve(), Path(out).resolve(), memcheck="--memcheck" in opts, sistema="linux", cpu="x64")
         if not ok:
             sys.stderr.write(msg)
         return 0 if ok else 1

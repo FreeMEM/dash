@@ -22,6 +22,8 @@ void _dash_start(void (*main_fn)(void), const char *const *files, _DashP stack)
     _dash_quit(0);
 }
 
+/* Wait segundos (como Delay(s * 50) en el Amiga) */
+void _dash_wait(_DashP s) { if ((LONG)s > 0) dash_plat_sleep((unsigned long)(LONG)s * 1000000UL); }
 void _dash_print_str(STRPTR s) { Printf((CONST_STRPTR)"%s\n", s); }
 void _dash_print_int(_DashP v) { Printf((CONST_STRPTR)"%ld\n", (LONG)v); }
 void _dash_print_char(_DashP c) { Printf((CONST_STRPTR)"%lc\n", (LONG)(UBYTE)c); }

@@ -45,7 +45,9 @@ static struct { DbgVar *v; int n, cap; } dbg_vars;
 static struct { int *v; int n, cap; } brk_sites;   /* los NOP de Ctrl-C (brk_check), para la tabla _dl_brk_sites */
 static int prof_label = -1;   /* los nombres de las funciones, para el perfil */
 
-#ifdef DASH_A64
+#if defined(DASH_X64)
+#include "tx64_base.c"
+#elif defined(DASH_A64)
 #include "ta64_base.c"
 #else
 #include "t68k_base.c"
@@ -739,7 +741,9 @@ static int autoclose, print_flush;
 static int auto_brk;        /* Ctrl-C en cada vuelta (brk_check) de los while que no cuentan y de los bucles con llamadas */
 static int body_calls(NodeList *b);
 
-#ifdef DASH_A64
+#if defined(DASH_X64)
+#include "tx64_ops.c"
+#elif defined(DASH_A64)
 #include "ta64_ops.c"
 #else
 #include "t68k_ops.c"
@@ -967,6 +971,12 @@ static int expr_type(Node *n)
         if (n->x->type) return TY_ARR + n->x->type;          /* (el de su destino: un campo [Double]...) */
         if (!n->args.n) return TY_ARR + TY_VOID;       /* []: lo que se meta dirá qué guarda */
         ta = expr_type(n->args.v[0]);
+        if (ta == TY_INT) {
+            /* un entero entre decimales: la lista es de decimales, como en ./dash --gcc ([1, 0.5] da 1.0 0.5) */
+            int i, tb;
+            for (i = 1; i < n->args.n; i++)
+                if ((tb = expr_type(n->args.v[i])) == TY_FLOAT || tb == TY_DOUBLE || tb == TY_FIXED) return TY_ARR + tb;
+        }
         return TY_ARR + (ta == TY_NIL ? TY_INT : ta);
     case E_MCALL:
         ta = expr_type(n->a);
@@ -2448,7 +2458,9 @@ static void mark_end(MarkScope *m)
     pop_args(1);
 }
 
-#ifdef DASH_A64
+#if defined(DASH_X64)
+#include "tx64_arith.c"
+#elif defined(DASH_A64)
 #include "ta64_arith.c"
 #else
 #include "t68k_arith.c"
@@ -2524,7 +2536,9 @@ static int var_range(Node *n, long *lo, long *hi)
     return 1;
 }
 
-#ifdef DASH_A64
+#if defined(DASH_X64)
+#include "tx64_opt.c"
+#elif defined(DASH_A64)
 #include "ta64_opt.c"
 #else
 #include "t68k_opt.c"
@@ -2806,8 +2820,12 @@ static int gen_dash_builtin(Node *n)
                    n->name);
     }
     if (builtin_info[b].dashos == 1) fatal_node(n, "%s es solo de DashOS (./dash --dashos)", n->name);
+#elif defined(DASH_X64)
+    /* el escritorio (Dash 3.0): lo de DashOS no; lo que falta en el escritorio, tampoco */
+    if (builtin_info[b].dashos == 1) fatal_node(n, "%s es solo de DashOS (./dash --dashos)", n->name);
+    if (builtin_info[b].dashos == 2) fatal_node(n, "%s aún no está en el escritorio (Dash 3.0)", n->name);
 #else
-    if (builtin_info[b].dashos == 2)
+    if (builtin_info[b].dashos >= 2)
         fatal_node(n, "%s aún no está en DashOS%s", n->name,
                    strncmp(n->name, "mui_", 4) ? "" : " (de las ventanas mui_*, solo algunas)");
 #endif

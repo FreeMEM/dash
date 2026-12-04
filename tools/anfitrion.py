@@ -93,6 +93,35 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
     return True, ""
 
 
+def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
+    """Por el compilador directo (dashc-x64: fase E2), sin C: el objeto ELF del programa, enlazado con el runtime de
+    dashc para el escritorio (dashc/runtime/dashos/build.py --anfitrion) y la libc; devuelve (ok, mensajes)"""
+    sys.path.insert(0, str(REPO / "dashc" / "runtime" / "dashos"))
+    import build as rt_build
+    dashc = REPO / "dashc" / f"dashc-{cpu}"
+    if not dashc.exists():
+        return False, f"falta {dashc.name}: make -C dashc {dashc.name}\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        o = Path(tmp) / "prog.o"
+        r = subprocess.run([str(dashc), str(src), "-o", str(o), *(["--memcheck"] if memcheck else [])],
+                           cwd=REPO, capture_output=True, text=True)
+        if r.returncode:
+            return False, r.stdout + r.stderr
+        with _lib_lock:
+            rt = rt_build.build(memcheck, host=f"{sistema}-{cpu}")
+        plat = Path(tmp) / "plat.o"
+        r = subprocess.run(["clang", *cflags(sistema, cpu), "-c", str(RT / "plat.c"), "-o", str(plat)],
+                           capture_output=True, text=True)
+        if r.returncode:
+            return False, r.stderr
+        libs = [str(library(n, sistema, cpu)) for n in ("ryu", "fdlibm", "zlib")]
+        r = subprocess.run(["clang", "-Wl,-z,noexecstack", str(o), str(rt), str(plat), *libs, str(rt), "-lm",
+                            "-o", str(exe)], capture_output=True, text=True)
+        if r.returncode:
+            return False, r.stderr
+    return True, ""
+
+
 def _no_core():
     import resource
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -110,10 +139,11 @@ def main():
     ap.add_argument("src")
     ap.add_argument("-o")
     ap.add_argument("--memcheck", action="store_true")
+    ap.add_argument("--directo", action="store_true", help="por el compilador directo (dashc-x64), sin C")
     a = ap.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         exe = Path(a.o) if a.o else Path(tmp) / "prog"
-        ok, msg = build(Path(a.src).resolve(), exe.resolve(), memcheck=a.memcheck)
+        ok, msg = (build_direct if a.directo else build)(Path(a.src).resolve(), exe.resolve(), memcheck=a.memcheck)
         if not ok:
             sys.exit(msg)
         rc, out, err = run(exe)

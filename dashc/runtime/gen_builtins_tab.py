@@ -30,7 +30,8 @@ def main():
             keeps = n not in CodeGenerator._STRING_READERS and not b.reads_only
             dmask = sum(1 << i for i in double_params(n, b))
             smask = sum(1 << i for i in builtin_string_params(b))   # los parámetros String: un carácter, str_char
-            dashos = 1 if b.needs_dashos else 2 if ab.dashos_missing(n) else 0   # (2: aún no en DashOS)
+            # (2: aún no en DashOS ni en el escritorio; 3: aún no en DashOS, sí en el escritorio de Dash 3.0)
+            dashos = 1 if b.needs_dashos else (2 if ab.dashos_missing(n, "linux") else 3) if ab.dashos_missing(n) else 0
             fmask = sum(1 << i for i in builtin_float_params(b))   # los float de C (gl_*): van como Float
             rows.append(f'    {{"{n}", {len(b.params)}, {ret}, {int(keeps)}, {dmask}, {dashos}, {smask}u, {fmask}u}},\n')
     from compiler.ast_nodes import KEY_NAMES

@@ -27,7 +27,10 @@ enum { CC_T = 0, CC_F, CC_HI, CC_LS, CC_CC, CC_CS, CC_NE, CC_EQ, CC_VC, CC_VS,
 /* ... y los de ARM (después de cmp a, b: el acarreo de ARM es el contrario del préstamo del 68000) */
 static const int arm_cc[16] = { 14, 15, 8, 9, 2, 3, 1, 0, 7, 6, 5, 4, 10, 11, 12, 13 };
 
-static int frame_off(int n) { return -8 * n; }       /* (se corrige con los parámetros: ver param_off) */
+/* los huecos del marco: primero los parámetros (param_off, -8 * (i + 1)) y después las variables; el recorrido crea
+   los de los parámetros antes que ninguna variable, así que fn_nparams ya es el de la función */
+static int fn_nparams;
+static int frame_off(int n) { return -8 * (fn_nparams + n); }
 static int global_off(int i) { return 16 + 8 * i; }   /* (ver data_start) */
 
 /* ---- el código ---- */
