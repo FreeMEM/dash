@@ -447,6 +447,8 @@ static void call_method(int slot, int nargs)
     x0_dirty = 1;
 }
 
+static void c_int_result(void) { sxtw(0); wrote(0); }   /* un int de C, extendido (w0: lo de arriba, sin definir) */
+
 static void c_bool(void)                               /* un BOOL de C a 0 o 1 */
 {
     ins(0x7100001F);                                   /* cmp w0, #0 */
@@ -685,7 +687,6 @@ static void debug_nop(void) { ins(0xD503201F); }
 static void skip_stack(int bytes) { add_imm(31, 31, bytes); }
 
 /* ---- funciones: marco con x29; los parámetros llegan en x0..x7 y se guardan en el marco ---- */
-static int fn_nparams;
 static uint32_t fn_frame_at;
 static int fn_param_base(int nregs) { (void)nregs; return 0; }
 

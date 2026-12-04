@@ -1,0 +1,25 @@
+# Dash 3.0, E3: Float y Double en @extern (libm del sistema), por los dos caminos: van y vuelven en los registros
+# de coma flotante; mezclados con Int y textos.
+# anfitrion-only: es del escritorio (Linux, Windows, macOS)
+# expect-out: 1.4142135623730951
+# expect-out: 8.0
+# expect-out: 3.0
+# expect-out: 2.5
+# expect-out: 12.5
+# expect-out: 7
+@extern("m") func sqrt(x: Double) -> Double
+@extern("m") func pow(x: Double, y: Double) -> Double
+@extern("m") func cbrtf(x: Float) -> Float
+@extern("m") func fabsf(x: Float) -> Float
+@extern("m") func ldexp(x: Double, e: Int) -> Double
+@extern("c") func strtod(s: String, fin: Pointer) -> Double
+@extern("m") func lround(x: Double) -> Int
+
+Main
+    Print sqrt(2.0)
+    Print pow(2.0, 3.0)
+    Print cbrtf(27.0)
+    Print fabsf(-2.5)
+    Print ldexp(strtod("3.125", 0), 2)
+    Print lround(6.5)
+end

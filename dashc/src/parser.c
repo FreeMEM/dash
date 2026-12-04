@@ -7,6 +7,13 @@
 
 #include "dashc.h"
 
+/* Float y Double en @extern: los de 64 bits (Dash 3.0, el escritorio: SDL, GTK...); en el 68000 no */
+#ifdef DASH_A64
+#define EXTERN_FP 1
+#else
+#define EXTERN_FP 0
+#endif
+
 static Token *tk;
 static Func *cur_func;
 
@@ -984,7 +991,7 @@ static void parse_into(Program *p)
             Func f = {0};
             Token *name;
             if (accept(P_LP)) {
-                expect(T_STR);
+                f.lib = expect(T_STR)->text;
                 expect(P_RP);
             }
             expect(K_FUNC);
@@ -1002,17 +1009,20 @@ static void parse_into(Program *p)
                     pa.type = pa.untyped ? TY_INT : parse_type();
                     /* (un struct: su puntero, prestado mientras dura la llamada) */
                     if (pa.type != TY_INT && pa.type != TY_BOOL && pa.type != TY_STR &&
-                        (pa.type < TY_NAMED || pa.type >= TY_ARR))
+                        (pa.type < TY_NAMED || pa.type >= TY_ARR) && !(EXTERN_FP && (pa.type == TY_FLOAT || pa.type == TY_DOUBLE)))
                         fatal_at(name->line, name->col, "@extern %s: sus parámetros son Int, Bool, String o un struct", f.name);
                     VEC_PUSH(f.params, pa);
                 } while (accept(P_COMMA));
                 expect(P_RP);
             }
             f.ret = TY_VOID;
-            if (accept(P_ARROW)) f.ret = parse_type();
+            if (accept(P_ARROW)) {
+                f.ret_ptr = peek()->kind == T_ID && !strcmp(peek()->text, "Pointer");
+                f.ret = parse_type();
+            }
             /* (un struct: uno que el C toma de Dash, prestado: se sostiene al guardarlo, como el de una función) */
             if (f.ret != TY_VOID && f.ret != TY_INT && f.ret != TY_BOOL && f.ret != TY_STR &&
-                (f.ret < TY_NAMED || f.ret >= TY_ARR))
+                (f.ret < TY_NAMED || f.ret >= TY_ARR) && !(EXTERN_FP && (f.ret == TY_FLOAT || f.ret == TY_DOUBLE)))
                 fatal_at(name->line, name->col, "@extern %s: devuelve Int, Bool, String, un struct o nada", f.name);
             f.declared = 1;
             f.native = 2;

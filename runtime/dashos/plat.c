@@ -8,9 +8,17 @@
    - Linux (-DDASH_PLAT_LINUX), para probar en el PC con qemu-aarch64 (o qemu-aarch64_be): write = 64, exit_group = 94,
      mmap = 222, nanosleep = 101.
 
+   - Un sistema de escritorio (-DDASH_PLAT_POSIX: Linux y macOS, Dash 3.0, docs/DASH3_LOOP.md): sobre la libc del
+     sistema (runtime/anfitrion/posix.h), que pone el arranque, malloc y lo de string.h; aquí quedan la memoria con los
+     nombres de exec, la salida y los ficheros (dos.c), los mismos que en DashOS.
+
    La memoria de Dash empieza en 4 GB (DASH_HEAP_BASE): un puntero cortado a 32 bits cae fuera y el programa se
    para en el acto, en vez de seguir con datos de otro sitio. */
 #include "dash_dashos.h"
+
+#ifdef DASH_PLAT_POSIX
+#include "../anfitrion/posix.h"
+#else
 
 /* ---- llamadas al sistema ---- */
 static long _svc(long n, long a, long b, long c, long d, long e, long f)
@@ -39,11 +47,14 @@ static long _svc2(long n, long a, long b, long c, long *x1_out)
     *x1_out = x1;
     return x0;
 }
+#endif
 
 #define DASH_HEAP_BASE 0x100000000UL
 static unsigned long heap_next = DASH_HEAP_BASE;   /* (los PIE de DashOS van de 128 a 256 GB: no chocan) */
 
-#ifdef DASH_PLAT_LINUX
+#ifdef DASH_PLAT_POSIX
+/* (las funciones de plataforma: posix.h) */
+#elif defined(DASH_PLAT_LINUX)
 long dash_plat_write(const void *buf, long len) { return _svc(64, 1, (long)buf, len, 0, 0, 0); }
 void dash_plat_exit(int code) { for (;;) _svc(94, code, 0, 0, 0, 0, 0); }
 void dash_plat_sleep(unsigned long us)
@@ -405,7 +416,9 @@ void *dash_plat_box_alloc(unsigned long bytes)
     unsigned long n = (bytes + 7) & ~7UL, p;
     if (box_next + n > box_end) {
         unsigned long want = (n + 0xFFFFUL) & ~0xFFFFUL;
-#ifdef DASH_PLAT_LINUX
+#if defined(DASH_PLAT_POSIX)
+        if (!dash_posix_map(box_end, want)) return NULL;
+#elif defined(DASH_PLAT_LINUX)
         long r = _svc(222, (long)box_end, (long)want, 3, 0x02 | 0x20 | 0x100000, -1, 0);
         if (r < 0 || (unsigned long)r != box_end) return NULL;
 #else
@@ -448,7 +461,10 @@ void *dash_plat_buffer_alloc(unsigned long bytes)
     if (buf_next + sizeof(BufH) + n > buf_end) {
         unsigned long want = (buf_next + sizeof(BufH) + n - buf_end + 0xFFFFUL) & ~0xFFFFUL;
         if (buf_end + want > DASH_BUF_END) return NULL;
-#ifdef DASH_PLAT_LINUX
+#if defined(DASH_PLAT_POSIX)
+        if (!dash_posix_map(buf_end, want)) return NULL;
+        buf_end += want;
+#elif defined(DASH_PLAT_LINUX)
         long r = _svc(222, (long)buf_end, (long)want, 3, 0x02 | 0x20 | 0x100000, -1, 0);
         if (r < 0 || (unsigned long)r != buf_end) return NULL;
         buf_end += want;
@@ -473,6 +489,7 @@ void dash_plat_buffer_free(void *p)
     buf_free = h;
 }
 
+#ifndef DASH_PLAT_POSIX     /* (en un escritorio arranca la libc: posix.h) */
 /* ---- arranque ----
    Un programa PIE (./dash --dashos --pie: ET_DYN estático, sin enlazador dinámico) se reubica a sí mismo antes de nada:
    aplica las R_AARCH64_RELATIVE de su .dynamic con la dirección donde lo cargaron. Esta función no puede usar
@@ -523,6 +540,7 @@ void _dash_keys_at_start(void)
 long dash_plat_windows_key(void) { return keys_at_start == 3 ? 3 : 1; }
 void _dash_start_c(void) __attribute__((noreturn, used));
 void _dash_start_c(void) { exit(main()); }
+#endif
 
 static char out_buf[512];
 static int out_n;
@@ -538,12 +556,14 @@ LONG Flush(BPTR fh)
     return 1;
 }
 
+#ifndef DASH_PLAT_POSIX
 void exit(int code)
 {
     _dash_atexit_run();
     Flush(1);
     dash_plat_exit(code);
 }
+#endif
 
 /* ---- memoria ----
    Bloques con una cabecera de 16 bytes (su tamaño útil y, en los de un pool, el pool). Los de hasta 4 KB van por
@@ -674,6 +694,7 @@ void CopyMem(const void *src, void *dst, ULONG size) { memmove(dst, src, size); 
 /* dos: esperar tics de 1/50 s (A7) */
 void Delay(LONG ticks) { if (ticks > 0) dash_plat_sleep((unsigned long)ticks * 20000UL); }
 
+#ifndef DASH_PLAT_POSIX
 /* las de la libc, para las bibliotecas del runtime (Ryu, zlib) */
 int errno;
 void *malloc(size_t n) { return blk_alloc(n, 0); }
@@ -690,6 +711,7 @@ void *realloc(void *p, size_t n)
     }
     return q;
 }
+#endif
 
 /* ---- salida ---- */
 APTR DOSBase = (APTR)1, IntuitionBase = (APTR)1;   /* (no son NULL: el runtime pregunta si hay dos.library) */
@@ -799,6 +821,7 @@ LONG Printf(CONST_STRPTR fmt, ...)
 LONG VPrintf(CONST_STRPTR fmt, const intptr_t *args) { return fmt_out((const char *)fmt, next_arr, &args); }
 LONG PutStr(CONST_STRPTR s) { put((const char *)s, (long)strlen((const char *)s)); return 0; }
 
+#ifndef DASH_PLAT_POSIX
 /* ---- libc ---- */
 void *memcpy(void *d, const void *s, size_t n)
 {
@@ -882,6 +905,8 @@ char *strchr(const char *s, int c)
         if (!*s) return NULL;
     }
 }
+
+#endif
 
 /* ---- ficheros y cajones (lo de dos.library): dos.c ---- */
 #include "dos.c"

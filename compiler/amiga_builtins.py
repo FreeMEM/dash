@@ -6934,8 +6934,15 @@ HANDLER_FUNCTIONS = {
 DASHOS_NOT_YET = {"arg", "arg_count"}
 
 
-def dashos_missing(name: str) -> bool:
-    """A builtin of the Amiga that DashOS does not have yet (./dash --dashos: a compile error)"""
+# Dash 3.0 (docs/DASH3_LOOP.md): what a desktop (DASH_HOST: linux, windows, macos) has beyond DashOS
+HOST_HAS = {"arg", "arg_count"}
+
+
+def dashos_missing(name: str, host: str = "") -> bool:
+    """A builtin of the Amiga that DashOS (or, with host, that desktop: ./dash --linux) does not have yet: a compile
+    error"""
+    if host and name in HOST_HAS:
+        return False
     return name.startswith("mui_") and name not in DASHOS_MUI or name.startswith("gl_") or name in DASHOS_NOT_YET \
         or name in HANDLER_FUNCTIONS
 

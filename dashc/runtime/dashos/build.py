@@ -9,6 +9,11 @@ la parte alta del registro sin definir, y el código de dashc usa los 64 bits); 
 salida, Print). Se compila con clang como el resto de lo de DashOS (tools/dashos_run.py: sin FP ni SIMD).
 
     python3 runtime/dashos/build.py [--memcheck] [--be]   # (lo llama tools/dashos_run.py --directo cuando hace falta)
+    python3 runtime/dashos/build.py --anfitrion linux-x64  # el de escritorio (Dash 3.0): la libc del sistema
+
+El de escritorio (host: "linux-x64"...) sale igual, con DASH_HOST y las opciones de tools/anfitrion.py
+(DASH_PLAT_POSIX), en build/anfitrion/<host>/; lleva además el main de C, que guarda los argumentos y entra en
+_dashc_start.
 """
 import os
 import re
@@ -31,16 +36,23 @@ SKIP = {"dl_window_open", "dl_init_area", "dl_forget", "dl_window_close", "dl_ev
         "dl_prof_tick", "dl_prof_start", "dl_prof_enter", "dl_prof_leave", "dl_prof_report"}
 
 
-def portables():
-    """Los builtins que compilan para DashOS (runtime/dashos/portables.py, que se ejecuta si hace falta)"""
-    f = OUT / "portables.txt"
-    fuentes = [REPO / "compiler" / "codegen.py", REPO / "compiler" / "amiga_builtins.py"]
+def host_out(host):
+    import anfitrion
+    return anfitrion.out_dir(*host.split("-"))
+
+
+def portables(host=None):
+    """Los builtins que compilan para DashOS o para el escritorio (runtime/dashos/portables.py, que se ejecuta si
+    hace falta)"""
+    f = (host_out(host) if host else OUT) / "portables.txt"
+    fuentes = [REPO / "compiler" / "codegen.py", REPO / "compiler" / "amiga_builtins.py",
+               *(REPO / "runtime" / "dashos").glob("*.h")]
     if not f.exists() or f.stat().st_mtime < max(x.stat().st_mtime for x in fuentes):   # (unos 30 s)
-        subprocess.run([sys.executable, str(HERE / "portables.py")], check=True)
+        subprocess.run([sys.executable, str(HERE / "portables.py"), *(["--anfitrion", host] if host else [])], check=True)
     return [n for n in f.read_text().split() if n]
 
 
-def runtime_c(memcheck):
+def runtime_c(memcheck, host=None):
     """El C del runtime: el de la cocina (más una llamada a cada builtin que se puede usar) sin lo del programa"""
     sys.path.insert(0, str(DASHC / "runtime"))
     import gen_lib
@@ -48,10 +60,10 @@ def runtime_c(memcheck):
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "cocina.dash"
         src.write_text((HERE / "cocina.dash").read_text(encoding="utf-8") + "\nfunc _cocina_builtins()\n" +
-                       "".join(f"    {n}({', '.join('0' for _ in bs[n].params)})\n" for n in portables()) + "end\n",
+                       "".join(f"    {n}({', '.join('0' for _ in bs[n].params)})\n" for n in portables(host)) + "end\n",
                        encoding="utf-8")
         c = Path(tmp) / "cocina.c"
-        env = dict(os.environ, DASH_TARGET="dashos")
+        env = dict(os.environ, DASH_TARGET="dashos", **({"DASH_HOST": host.split("-")[0]} if host else {}))
         if memcheck:
             env["DASH_MEMCHECK_C"] = "1"
         r = subprocess.run([sys.executable, "-m", "compiler.main", str(src), "-o", str(c)],
@@ -106,7 +118,7 @@ def api_wrappers():
     return text
 
 
-def builtin_wrappers():
+def builtin_wrappers(host=None):
     """Cada builtin que se puede usar como db_nombre(_DashP...), como gen_lib.builtin_wrappers pero de 64 bits"""
     from string import Template
     sys.path.insert(0, str(DASHC / "runtime"))
@@ -117,7 +129,7 @@ def builtin_wrappers():
            "#pragma clang diagnostic ignored \"-Wint-conversion\"\n"
            "#pragma clang diagnostic ignored \"-Wint-to-pointer-cast\"\n"
            "#pragma clang diagnostic ignored \"-Wpointer-to-int-cast\"\n"]
-    for n in portables():
+    for n in portables(host):
         b = bs[n]
         params = ", ".join(f"_DashP _a{i}" for i in range(len(b.params))) or "void"
         dp = gen_lib.double_params(n, b)
@@ -132,24 +144,42 @@ def builtin_wrappers():
     return "".join(out)
 
 
-def build(memcheck=False, be=False):
+HOST_MAIN = """
+/* el main de C del escritorio: los argumentos (arg, arg_count) y el código de dashc */
+void _dashc_start(void);
+int main(int argc, char **argv)
+{
+%s    _dashc_start();
+    return 0;
+}
+"""
+
+
+def build(memcheck=False, be=False, host=None):
     import dashos_run
-    out = dashos_run.out_dir(be)
+    import anfitrion
+    out = host_out(host) if host else dashos_run.out_dir(be)
     out.mkdir(parents=True, exist_ok=True)
     lib = out / ("dashc_rt_mc.a" if memcheck else "dashc_rt.a")
     srcs = [HERE / "cocina.dash", HERE / "start.c", DASHC / "runtime" / "api.c", Path(__file__),
-            REPO / "compiler" / "codegen.py", REPO / "compiler" / "latin1.py", REPO / "tools" / "dashos_run.py"]
+            REPO / "compiler" / "codegen.py", REPO / "compiler" / "latin1.py", REPO / "tools" / "dashos_run.py",
+            REPO / "tools" / "anfitrion.py", REPO / "runtime" / "anfitrion" / "posix.h",
+            *(REPO / "runtime" / "dashos").glob("*.h")]
     if lib.exists() and lib.stat().st_mtime >= max(p.stat().st_mtime for p in srcs):
         return lib
     sys.path.insert(0, str(REPO))
     from compiler.latin1 import latin1_escapes_to_utf8      # (los textos de DashOS son UTF-8)
-    text = runtime_c(memcheck) + "\n/* ---- runtime/api.c ---- */\n" + \
-        latin1_escapes_to_utf8(api_wrappers() + "\n" + (HERE / "start.c").read_text(encoding="utf-8")) + builtin_wrappers()
+    text = runtime_c(memcheck, host) + "\n/* ---- runtime/api.c ---- */\n" + \
+        latin1_escapes_to_utf8(api_wrappers() + "\n" + (HERE / "start.c").read_text(encoding="utf-8")) + builtin_wrappers(host)
+    if host:
+        text += HOST_MAIN % ("    _dash_argc = argc;\n    _dash_argv = argv;\n" if "_dash_argc" in text else
+                             "    (void)argc; (void)argv;\n")
     with tempfile.TemporaryDirectory() as tmp:
         c = Path(tmp) / "dashc_rt.c"
         c.write_text(text, encoding="utf-8")
         o = Path(tmp) / "dashc_rt.o"
-        flags = [f for f in dashos_run.cflags(be) if f != "-Werror=implicit-function-declaration"]
+        flags = [f for f in (anfitrion.cflags(*host.split("-")) if host else dashos_run.cflags(be))
+                 if f != "-Werror=implicit-function-declaration"]
         r = subprocess.run(["clang", *flags, *(["-DDASH_MEMCHECK"] if memcheck else []), "-Wno-unused-function",
                             "-c", str(c), "-o", str(o)], capture_output=True, text=True)
         if r.returncode:
@@ -163,4 +193,5 @@ def build(memcheck=False, be=False):
 
 
 if __name__ == "__main__":
-    print(build("--memcheck" in sys.argv, "--be" in sys.argv))
+    print(build("--memcheck" in sys.argv, "--be" in sys.argv,
+                sys.argv[sys.argv.index("--anfitrion") + 1] if "--anfitrion" in sys.argv else None))

@@ -4,6 +4,7 @@
     ./dash programa.dash -o programa [--fpu] [--cpu 68040] [--memcheck] [--stack N] [--debug]
     ./dash --gcc programa.dash -o programa [...]
     ./dash --dashos programa.dash -o programa [--memcheck] [--gcc] [--pie] [--be]
+    ./dash --linux programa.dash -o programa [--x64 | --arm64] [--memcheck] [--gcc]
     ./dash --check programa.dash [--gcc]       solo comprueba: los errores (todos los que puede, hasta 20), sin
                                                hacer el ejecutable; vale un módulo sin Main
     ./dash --check programa.dash --texto lib/modulo.dash=T:copia   el texto sin guardar de un módulo
@@ -24,7 +25,14 @@ CPU y FPU (con o sin --gcc):
 Con --dashos, el programa es para DashOS (AArch64 little-endian, ELF), también directo y enlazado con ld.lld; con
 --dashos --gcc, por C con clang (docs/AARCH64_LOOP.md). Con --pie, el ejecutable funciona cargado en cualquier
 dirección (si no, va fijo en 0x400000). Con --be, big-endian: las bibliotecas de la caja Amiga.
-tools/dashos_run.py lo ejecuta en el PC con qemu-aarch64 (o qemu-aarch64_be)."""
+tools/dashos_run.py lo ejecuta en el PC con qemu-aarch64 (o qemu-aarch64_be).
+
+Con --linux, el programa es para Linux (Dash 3.0, docs/DASH3_LOOP.md), de momento solo de consola. Sin --x64 ni
+--arm64, para el procesador de este PC.
+  --x64     un PC: un ejecutable normal de Linux, con la libc del sistema. Por ahora siempre por C (con clang).
+  --arm64   Raspberry Pi y otros ARM con Linux de 64 bits: un ELF estático que no necesita nada instalado; en un PC
+            se ejecuta con qemu-aarch64.
+--windows y --macos llegarán después."""
 import os
 import re
 import subprocess
@@ -72,8 +80,55 @@ def dashos(args):
     return 0 if ok else 1
 
 
+SISTEMAS = ("--linux", "--windows", "--macos")
+PROCESADORES = ("--arm64", "--x64")
+
+
+def anfitrion(args):
+    """--linux (y más adelante --windows y --macos): directo (dashc-a64, dashc-x64) o, con --gcc, por C con clang"""
+    sistema = next(a for a in args if a in SISTEMAS)
+    import platform
+    cpu = "arm64" if "--arm64" in args else "x64" if "--x64" in args else \
+        "arm64" if platform.machine() in ("aarch64", "arm64") else "x64"
+    if sistema != "--linux":
+        print(f"dash: {sistema} aún no está hecho (Dash 3.0, docs/DASH3_LOOP.md); hoy: --linux", file=sys.stderr)
+        return 1
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import dashos_run
+    from pathlib import Path
+    por_gcc = "--gcc" in args
+    opts = [a for a in args if a not in ("--gcc", sistema, *PROCESADORES)]
+    out = opts[opts.index("-o") + 1] if "-o" in opts else None
+    srcs = [a for a in opts if a.endswith(".dash")]
+    otras = [a for a in opts if a.startswith("-") and a not in ("-o", "--memcheck")]
+    if not out or len(srcs) != 1 or otras:
+        print("uso: dash --linux programa.dash -o programa [--x64 | --arm64] [--memcheck] [--gcc]" +
+              (f" (Linux aún no admite {' '.join(otras)})" if otras else ""), file=sys.stderr)
+        return 1
+    if cpu == "x64":
+        import anfitrion
+        if not por_gcc and not os.path.exists(os.path.join(ROOT, "dashc", "dashc-x64")):
+            print("dash: falta el compilador para x86-64; constrúyelo con: make -C dashc dashc-x64", file=sys.stderr)
+            return 1
+        ok, msg = (anfitrion.build if por_gcc else anfitrion.build_direct)(
+            Path(srcs[0]).resolve(), Path(out).resolve(), memcheck="--memcheck" in opts, sistema="linux", cpu="x64")
+        if not ok:
+            sys.stderr.write(msg)
+        return 0 if ok else 1
+    if not por_gcc and not os.path.exists(os.path.join(ROOT, "dashc", "dashc-a64")):
+        print("dash: falta el compilador para ARM64; constrúyelo con: make -C dashc dashc-a64", file=sys.stderr)
+        return 1
+    ok, msg = (dashos_run.build if por_gcc else dashos_run.build_direct)(
+        Path(srcs[0]).resolve(), Path(out).resolve(), linux=True, memcheck="--memcheck" in opts)
+    if not ok:
+        sys.stderr.write(msg)
+    return 0 if ok else 1
+
+
 def main():
     args = sys.argv[1:]
+    if any(a in SISTEMAS for a in args):
+        return anfitrion(args)
     if "--dashos" in args:
         return dashos(args)
     if "--gcc" in args:

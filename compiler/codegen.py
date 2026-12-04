@@ -19713,7 +19713,9 @@ static BOOL _dash_file_set_protection(STRPTR path, LONG bits) { return path && S
 /* The free space in KB of the volume a path is on, also through an assign (a package manager: not starting an install that
    does not fit). Lock and Info, with no "insert volume" requester; -1 if it cannot be locked or read */
 static LONG _dash_path_free_kb(STRPTR path) {
-#ifdef _DASH_DASHOS
+#if defined(DASH_PLAT_POSIX)
+    return path ? (LONG)dash_plat_path_free_kb((const char *)path) : -1;   /* (a desktop: statvfs) */
+#elif defined(_DASH_DASHOS)
     (void)path;                                           /* (DashOS: its files service does not tell the free space) */
     return -1;
 #else
@@ -30738,6 +30740,9 @@ class CodeGenerator(ASTVisitor):
         # ./dash --dashos (DASH_TARGET=dashos, docs/AARCH64_LOOP.md): C for DashOS (AArch64 big-endian), on
         # runtime/dashos instead of AmigaOS
         self.target = os.environ.get("DASH_TARGET") or "amiga"
+        # Dash 3.0 (docs/DASH3_LOOP.md): with DASH_TARGET=dashos, DASH_HOST says the C is for a desktop (linux, windows,
+        # macos), over its libc (runtime/anfitrion), not for DashOS
+        self.host = os.environ.get("DASH_HOST", "") if self.target == "dashos" else ""
         self.auto_break = False      # Ctrl-C in loops (BREAK_RUNTIME): decided in generate()
         self.cur_where = 0       # file << 16 | line of the statement being generated (for _DASH_NN)
         self.src_files: List[str] = []   # the files of cur_where (_dash_srcfiles)
@@ -31584,7 +31589,8 @@ static LONG _dash_event_window_handle(void) {{
         head = "#include <proto/exec.h>\n#include <proto/intuition.h>\n#include <proto/dos.h>\n" \
                "#include <string.h>\n#include <stdlib.h>\n#include <stabs.h>\n"
         assert program.count(head) == 1, "dashos: the program header changed"
-        program = program.replace(head, '#include "dash_dashos.h"\n', 1)
+        program = program.replace(head, '#include "dash_dashos.h"\n' +
+                                  ("#include <stdio.h>\n#include <stdlib.h>\n" if self.host else ""), 1)
         program = program.replace("ADD2EXIT(_dash_atexit_run, 0);\n", "", 1)
         stack = program.index("/* Stack: at least DASH_STACK")
         program = program[:stack] + program[program.index("#endif\n", stack) + 7:]
@@ -31602,6 +31608,17 @@ static LONG _dash_event_window_handle(void) {{
         # Catalogs (tr, @catalog): the file through the platform (runtime/dashos/plat.c) and the user's languages
         if CTemplates.CATALOG_RUNTIME in program:
             program = program.replace(CTemplates.CATALOG_RUNTIME, self._dashos_catalog(), 1)
+        # The system runtime on a desktop (Dash 3.0): time_unix, run_command, env_get... over its libc
+        if self.host and CTemplates.SYSINFO_RUNTIME in program:
+            program = program.replace(CTemplates.SYSINFO_RUNTIME, self.HOST_SYSINFO_RUNTIME, 1)
+        # Dates and the user's language on a desktop (Dash 3.0)
+        if self.host and CTemplates.DATE_RUNTIME in program:
+            program = program.replace(CTemplates.DATE_RUNTIME, self.HOST_DATE_RUNTIME, 1)
+        if self.host and CTemplates.COLLATE_RUNTIME in program:
+            program = program.replace(CTemplates.COLLATE_RUNTIME, self.HOST_COLLATE_RUNTIME, 1)
+        # The program's arguments on a desktop (Dash 3.0): argc and argv of main, no Workbench
+        if self.host and CTemplates.ARGS_RUNTIME in program:
+            program = program.replace(CTemplates.ARGS_RUNTIME, self.HOST_ARGS_RUNTIME, 1)
         # The clock (time_ms, A7): the system counter of the CPU instead of timer.device
         if CTemplates.TIME_RUNTIME in program:
             program = program.replace(CTemplates.TIME_RUNTIME, self.DASHOS_TIME_RUNTIME, 1)
@@ -31738,14 +31755,324 @@ static LONG _dash_dashos_languages(char langs[10][32]) {
 
     # time_ms on DashOS (docs/AARCH64_LOOP.md, A7): milliseconds since the program started, from the generic timer
     # of the CPU (CNTVCT_EL0, readable from EL0 in DashOS and in Linux under qemu-aarch64)
+    # arg and arg_count on a desktop (Dash 3.0): main's argc and argv
+    HOST_ARGS_RUNTIME = """\
+/* Dash Args Runtime (desktop) */
+static int _dash_argc = 0;
+static char **_dash_argv = NULL;
+
+static LONG _dash_arg_count(void) { return _dash_argc > 1 ? _dash_argc - 1 : 0; }
+
+/* Argument i (from 0, the program name not counted); "" if there is no such one */
+static STRPTR _dash_arg(LONG i) {
+    if (i < 0 || i + 1 >= _dash_argc) return (STRPTR)"";
+    return _dash_str_dup((STRPTR)_dash_argv[i + 1], TRUE);
+}
+
+"""
+
+    # SYSINFO_RUNTIME on a desktop (Dash 3.0): the same functions over the system's libc. What only an Amiga has
+    # (cpu_model, chipset_model, library_version...) answers "not here": 0, "" or -1
+    HOST_SYSINFO_RUNTIME = """\
+/* Dash system runtime (desktop) */
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include <unistd.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+static LONG _dash_time_unix(void) { return (LONG)time(NULL); }
+static LONG _dash_clock_days(void) { return (LONG)((time(NULL) - 252460800L) / 86400L); }   /* days since 1978 */
+static STRPTR _dash_build_date(void) {
+    static const char months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    static char d[11];
+    const char *s = __DATE__;          /* "Oct 28 2026" */
+    int i, m = 1;
+    for (i = 0; i < 12; i++)
+        if (!strncmp(months + 3 * i, s, 3)) m = i + 1;
+    snprintf(d, sizeof d, "%.4s-%02d-%c%c", s + 7, m, s[4] == ' ' ? '0' : s[4], s[5]);
+    return (STRPTR)d;
+}
+static void _dash_console_flush(void) { Flush(Output()); }
+/* A command line of the system's shell, waiting for it: its return code, -1 if it could not start */
+static LONG _dash_run_command(STRPTR command) {
+    int rc;
+    if (!command || !*command) return -1;
+    _dash_console_flush();
+    rc = system((const char *)command);
+    if (rc == -1) return -1;
+    return WIFEXITED(rc) ? WEXITSTATUS(rc) : -1;
+}
+static void _dash_program_exit(LONG rc) { _dash_exit((int)rc); }
+/* Opens a file or folder with the program the desktop has for it */
+static BOOL _dash_wb_open(STRPTR path) {
+    char cmd[1100];
+    if (!path || !*path || strlen((char *)path) > 1000 || strchr((char *)path, '\\'')) return FALSE;
+#ifdef __APPLE__
+    snprintf(cmd, sizeof cmd, "open '%s' >/dev/null 2>&1", (char *)path);
+#else
+    snprintf(cmd, sizeof cmd, "xdg-open '%s' >/dev/null 2>&1 &", (char *)path);
+#endif
+    return system(cmd) == 0;
+}
+static STRPTR _dash_program_path(void) {
+    char p[4096];
+    long n = dash_plat_program_path(p, sizeof p);
+    return _dash_str_dup((STRPTR)(n > 0 ? p : ""), TRUE);
+}
+/* The user's language as the Amiga names it ("español", "english"...), from $LANG; "" if it does not say */
+static STRPTR _dash_locale_language(void) {
+    static const char *names[][2] = { {"es", "español"}, {"en", "english"}, {"de", "deutsch"}, {"fr", "français"},
+        {"it", "italiano"}, {"pt", "português"}, {"nl", "nederlands"}, {"sv", "svenska"}, {"da", "dansk"},
+        {"no", "norsk"}, {"nb", "norsk"}, {"fi", "suomi"}, {"pl", "polski"}, {"cs", "czech"}, {"el", "greek"},
+        {"ru", "russian"}, {"ca", "català"}, {"eu", "euskara"}, {"gl", "galego"}, {NULL, NULL} };
+    const char *l = getenv("LC_ALL");
+    int i;
+    if (!l || !*l) l = getenv("LC_MESSAGES");
+    if (!l || !*l) l = getenv("LANG");
+    if (l && *l)
+        for (i = 0; names[i][0]; i++)
+            if (!strncmp(l, names[i][0], 2) && (l[2] == '_' || l[2] == '.' || !l[2]))
+                return _dash_str_dup((STRPTR)names[i][1], TRUE);
+    return _dash_str_dup((STRPTR)"", TRUE);
+}
+static LONG _dash_cpu_model(void) { return 0; }
+static LONG _dash_fpu_model(void) { return 0; }
+static STRPTR _dash_chipset_model(void) { return _dash_str_dup((STRPTR)"", TRUE); }
+static LONG _dash_library_version(STRPTR name) { (void)name; return -1; }
+static LONG _dash_library_revision(STRPTR name) { (void)name; return -1; }
+static LONG _dash_resident_version(STRPTR name) { (void)name; return -1; }
+/* The program's priority, as on the Amiga (-128..127, higher goes first) over nice (-20..19); gives the old one */
+static LONG _dash_task_priority(LONG n) {
+    int old = getpriority(PRIO_PROCESS, 0);
+    LONG nice = -n / 6;
+    if (nice < -20) nice = -20;
+    if (nice > 19) nice = 19;
+    setpriority(PRIO_PROCESS, 0, (int)nice);
+    return (LONG)(-old * 6);
+}
+/* env_get(name): a variable of the program's environment, else of ENV: (up to its first line end); "" without it */
+static STRPTR _dash_env_read(STRPTR name, BOOL whole) {
+    char path[600];
+    const char *e;
+    BPTR f;
+    LONG n = 0, size;
+    STRPTR buf, r;
+    if (!name || !*name) return _dash_str_dup((STRPTR)"", TRUE);
+    if ((e = getenv((const char *)name))) {
+        if (whole) return _dash_str_dup((STRPTR)e, TRUE);
+        n = 0;
+        while (e[n] && e[n] != '\\n') n++;
+        r = _dash_str_alloc(n, TRUE);
+        if (!r) return _dash_str_dup((STRPTR)"", TRUE);
+        memcpy(r, e, n);
+        r[n] = 0;
+        return r;
+    }
+    if (strlen((char *)name) > 500) return _dash_str_dup((STRPTR)"", TRUE);
+    snprintf(path, sizeof path, "ENV:%s", (char *)name);
+    if (!(f = Open((CONST_STRPTR)path, MODE_OLDFILE))) return _dash_str_dup((STRPTR)"", TRUE);
+    Seek(f, 0, OFFSET_END);
+    size = Seek(f, 0, OFFSET_BEGINNING);
+    if (size < 0 || size > 4194304 || !(buf = (STRPTR)AllocVec(size + 1, MEMF_ANY))) {
+        Close(f);
+        return _dash_str_dup((STRPTR)"", TRUE);
+    }
+    n = Read(f, buf, size);
+    Close(f);
+    if (n < 0) n = 0;
+    if (whole) { if (n > 0 && buf[n - 1] == '\\n') n--; }
+    else { LONG i; for (i = 0; i < n && buf[i] != '\\n'; i++) ; n = i; }
+    buf[n] = 0;
+    r = _dash_str_dup(buf, TRUE);
+    FreeVec(buf);
+    return r;
+}
+static STRPTR _dash_env_get(STRPTR name) { return _dash_env_read(name, FALSE); }
+/* The whole variable, all its lines, without the line end of the last one */
+static STRPTR _dash_env_get_text(STRPTR name) { return _dash_env_read(name, TRUE); }
+/* The file of a variable (its drawers made if missing: "Prog/var") */
+static BOOL _dash_env_file(const char *vol, STRPTR name, STRPTR value, LONG len) {
+    char path[600];
+    BPTR f;
+    BOOL ok;
+    LONG i;
+    if (strlen((char *)name) > 500) return FALSE;
+    snprintf(path, sizeof path, "%s%s", vol, (char *)name);
+    for (i = (LONG)strlen(vol); path[i]; i++)
+        if (path[i] == '/') {
+            BPTR l;
+            path[i] = 0;
+            if ((l = CreateDir((CONST_STRPTR)path))) UnLock(l);
+            path[i] = '/';
+        }
+    if (!(f = Open((CONST_STRPTR)path, MODE_NEWFILE))) return FALSE;
+    ok = Write(f, value, len) == len;
+    Close(f);
+    return ok;
+}
+/* env_set(name, value, save): in ENV:, and with save also in ENVARC: (so it stays); the program's environment too */
+static BOOL _dash_env_set(STRPTR name, STRPTR value, BOOL save) {
+    LONG len;
+    if (!name || !*name) return FALSE;
+    if (!value) value = (STRPTR)"";
+    len = strlen((char *)value);
+    if (getenv((const char *)name)) setenv((const char *)name, (const char *)value, 1);
+    return _dash_env_file("ENV:", name, value, len) && (!save || _dash_env_file("ENVARC:", name, value, len));
+}
+"""
+
+    # DATE_RUNTIME and COLLATE_RUNTIME on a desktop (Dash 3.0): localtime, strftime and wcscoll in the user's locale
+    HOST_DATE_RUNTIME = """\
+/* Dash date runtime (desktop): clock_read and its parts from localtime, date_text with strftime in the user's
+   language (its codes are the ones of FormatDate), the GMT offset, the separators and the order of the date from
+   the system's locale. */
+#include <time.h>
+#include <locale.h>
+#include <langinfo.h>
+#include <wchar.h>
+#include <wctype.h>
+#include <stdlib.h>
+#ifndef _DASH_LOCALE_BASE
+#define _DASH_LOCALE_BASE
+static void _dash_locale_close(void) {}
+#endif
+static LONG _dash_clock[7] = { 1978, 1, 1, 0, 0, 0, 0 };     /* year, month, day, weekday, h, m, s */
+
+/* The user's locale (LANG...) for one category, once; LC_NUMERIC goes back to "C" (Dash writes its numbers) */
+static void _dash_host_locale(void) {
+    static int done = 0;
+    if (!done) {
+        done = 1;
+        setlocale(LC_ALL, "");
+        setlocale(LC_NUMERIC, "C");
+    }
+}
+
+static void _dash_clock_read(void) {
+    time_t t = time(NULL);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    _dash_clock[0] = tm.tm_year + 1900; _dash_clock[1] = tm.tm_mon + 1; _dash_clock[2] = tm.tm_mday;
+    _dash_clock[3] = tm.tm_wday; _dash_clock[4] = tm.tm_hour; _dash_clock[5] = tm.tm_min; _dash_clock[6] = tm.tm_sec;
+}
+
+static LONG _dash_clock_part(LONG i) { return _dash_clock[i]; }
+
+/* The date and time now as format says (FormatDate's codes, the same as strftime's), in the user's language */
+static STRPTR _dash_date_text(STRPTR format) {
+    char buf[256];
+    time_t t = time(NULL);
+    struct tm tm;
+    size_t n;
+    _dash_host_locale();
+    localtime_r(&t, &tm);
+    if (!format || !*format) return _dash_str_dup((STRPTR)"", TRUE);
+    n = strftime(buf, sizeof buf, (const char *)format, &tm);
+    buf[n < sizeof buf ? n : sizeof buf - 1] = 0;
+    return _dash_str_dup((STRPTR)buf, TRUE);
+}
+
+/* How many minutes the clock is ahead of GMT (60 in Spain in winter) */
+static LONG _dash_locale_gmt_offset(void) {
+    time_t t = time(NULL);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    return (LONG)(tm.tm_gmtoff / 60);
+}
+
+/* What goes before the decimals and what separates the thousands, in the user's country */
+static STRPTR _dash_locale_sep(int group) {
+    char *old = setlocale(LC_NUMERIC, NULL), keep[64], out[8];
+    struct lconv *lc;
+    strncpy(keep, old ? old : "C", sizeof keep - 1);
+    keep[sizeof keep - 1] = 0;
+    _dash_host_locale();
+    setlocale(LC_NUMERIC, "");
+    lc = localeconv();
+    strncpy(out, group ? lc->thousands_sep : lc->decimal_point, sizeof out - 1);
+    out[sizeof out - 1] = 0;
+    setlocale(LC_NUMERIC, keep);
+    if (!group && !out[0]) strcpy(out, ".");
+    return _dash_str_dup((STRPTR)out, TRUE);
+}
+static STRPTR _dash_locale_decimal_point(void) { return _dash_locale_sep(0); }
+static STRPTR _dash_locale_group_separator(void) { return _dash_locale_sep(1); }
+
+/* The order of day, month and year in the short date: "DMY", "MDY" or "YMD" (from the locale's D_FMT) */
+static STRPTR _dash_locale_date_order(void) {
+    const char *f, *all = "DMY";
+    char o[4];
+    LONG n = 0, i;
+    _dash_host_locale();
+    f = nl_langinfo(D_FMT);
+    if (!f || !*f) f = "%d-%b-%y";
+    for (; *f && n < 3; f++) {
+        const char *add = NULL;
+        if (*f != '%' || !f[1]) continue;
+        switch (*++f) {
+        case 'd': case 'e': add = "D"; break;
+        case 'm': case 'b': case 'h': case 'B': add = "M"; break;
+        case 'y': case 'Y': add = "Y"; break;
+        case 'D': add = "MDY"; break;
+        case 'F': add = "YMD"; break;
+        }
+        for (; add && *add && n < 3; add++) {
+            for (i = 0; i < n && o[i] != *add; i++) ;
+            if (i == n) o[n++] = *add;
+        }
+    }
+    for (; *all && n < 3; all++) {
+        for (i = 0; i < n && o[i] != *all; i++) ;
+        if (i == n) o[n++] = *all;
+    }
+    o[n] = 0;
+    return _dash_str_dup((STRPTR)o, TRUE);
+}
+
+static void _dash_date_cleanup(void) {}
+
+"""
+
+    HOST_COLLATE_RUNTIME = """\
+/* Two UTF-8 texts in the order of the user's language: -1, 0 or 1 (wcscoll in the system's locale; with
+   ignore_case, both in lower case first). */
+static wchar_t *_dash_collate_w(STRPTR s, wchar_t *buf, size_t size, LONG ignore_case) {
+    size_t n, i;
+    mbstate_t st;
+    const char *p = s ? (const char *)s : "";
+    memset(&st, 0, sizeof st);
+    n = mbsrtowcs(buf, &p, size - 1, &st);
+    if (n == (size_t)-1) n = 0;
+    buf[n] = 0;
+    if (ignore_case)
+        for (i = 0; i < n; i++) buf[i] = (wchar_t)towlower((wint_t)buf[i]);
+    return buf;
+}
+
+static LONG _dash_str_compare_locale(STRPTR a, STRPTR b, LONG ignore_case) {
+    wchar_t wa[512], wb[512];
+    int r;
+    _dash_host_locale();
+    r = wcscoll(_dash_collate_w(a, wa, 512, ignore_case), _dash_collate_w(b, wb, 512, ignore_case));
+    if (!r && !ignore_case) r = strcmp(a ? (const char *)a : "", b ? (const char *)b : "");
+    return r < 0 ? -1 : r > 0;
+}
+
+"""
+
     DASHOS_TIME_RUNTIME = """\
 /* Dash Time Runtime (DashOS: the system counter) */
 static unsigned long _dash_time_c0 = 0;
 
 static unsigned long _dash_time_count(void) {
+#ifdef DASH_PLAT_POSIX
+    return dash_plat_now_us();
+#else
     unsigned long c;
     __asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(c));
     return c;
+#endif
 }
 
 static void _dash_time_init(void) {
@@ -31756,7 +32083,11 @@ static void _dash_time_init(void) {
 static LONG _dash_time_ms(void) {
     unsigned long f;
     _dash_time_init();
+#ifdef DASH_PLAT_POSIX
+    f = 1000000;
+#else
     __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
+#endif
     return f ? (LONG)((_dash_time_count() - _dash_time_c0) * 1000UL / f) : 0;
 }
 
@@ -32220,6 +32551,19 @@ static LONG _dash_mui_wait_event(void) { return dash_ui_wait_event ? dash_ui_wai
         params_str = ", ".join(params) if params else "void"
 
         proto = f"extern {ret_type} {extern.name}({params_str});"
+        if self.host:
+            # a desktop: the system's headers may declare it with other types (atoi, getenv...): its own name in
+            # C, bound to the real symbol (with the platform's prefix: _ on macOS)
+            if not any(x.startswith("#define _DASH_EXT_STR2") for x in self.extern_protos):
+                self.extern_protos.append("#define _DASH_EXT_STR2(x) #x\n#define _DASH_EXT_STR(x) _DASH_EXT_STR2(x)\n"
+                                          "#define _DASH_EXT_NAME(n) __asm__(_DASH_EXT_STR(__USER_LABEL_PREFIX__) n)")
+            proto = (f'extern {ret_type} _dash_ext_{extern.name}({params_str}) _DASH_EXT_NAME("{extern.name}");\n'
+                     f"#define {extern.name} _dash_ext_{extern.name}")
+        lib = extern.library or ""
+        if self.host and lib and not lib.endswith(".library") and \
+                f'#pragma comment(lib, "{lib}")' not in self.extern_protos:
+            # a desktop (Dash 3.0, E3): the system library, for the linker (lld: .deplibs, as -l<lib>)
+            self.extern_protos.append(f'#pragma comment(lib, "{lib}")')
         self.extern_protos.append(proto)
 
     def _generate_native_func(self, native: NativeFunc):
@@ -34161,6 +34505,10 @@ static {ret_type} {method_name}({params_str}) {{
             untyped = param is not None and not (isinstance(param, FunctionParam) and param.param_type)
             if untyped and self._infer_c_type(arg) not in ("LONG", "BOOL", "char"):
                 code = f"(_DashP){code}"
+            elif (self.target == "dashos" and isinstance(param, FunctionParam) and param.param_type == "Pointer"
+                  and self._infer_c_type(arg) in ("LONG", "ULONG", "BOOL", "char")):
+                # DashOS and the desktops (64 bits): an Int with an address (buffer_alloc) to a Pointer parameter
+                code = f"(APTR)(_DashP)({code})"
             args.append(code)
         return ", ".join(args)
 
@@ -34723,6 +35071,9 @@ static {ret_type} {method_name}({params_str}) {{
             self.uses_float = True     # its runtime works in float (Dash's soft float without --fpu)
         if self.uses_sysinfo:
             self.uses_strings = True   # its texts come from _dash_str_dup (program_exit alone did not compile)
+        if self.uses_json:
+            self.uses_strings = True   # json_scan_error and the texts of the nodes come from _dash_str_dup (Dash 3.0:
+                                       # json_scan alone did not compile)
         # The GadTools main template also opens graphics.library (and asl.library when
         # an ASL builtin is used: _get_main_template drops it otherwise)
         if self.needs_gadtools:

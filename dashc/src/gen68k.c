@@ -45,7 +45,9 @@ static struct { DbgVar *v; int n, cap; } dbg_vars;
 static struct { int *v; int n, cap; } brk_sites;   /* los NOP de Ctrl-C (brk_check), para la tabla _dl_brk_sites */
 static int prof_label = -1;   /* los nombres de las funciones, para el perfil */
 
-#ifdef DASH_A64
+#if defined(DASH_X64)
+#include "tx64_base.c"
+#elif defined(DASH_A64)
 #include "ta64_base.c"
 #else
 #include "t68k_base.c"
@@ -739,7 +741,9 @@ static int autoclose, print_flush;
 static int auto_brk;        /* Ctrl-C en cada vuelta (brk_check) de los while que no cuentan y de los bucles con llamadas */
 static int body_calls(NodeList *b);
 
-#ifdef DASH_A64
+#if defined(DASH_X64)
+#include "tx64_ops.c"
+#elif defined(DASH_A64)
 #include "ta64_ops.c"
 #else
 #include "t68k_ops.c"
@@ -967,6 +971,12 @@ static int expr_type(Node *n)
         if (n->x->type) return TY_ARR + n->x->type;          /* (el de su destino: un campo [Double]...) */
         if (!n->args.n) return TY_ARR + TY_VOID;       /* []: lo que se meta dirá qué guarda */
         ta = expr_type(n->args.v[0]);
+        if (ta == TY_INT) {
+            /* un entero entre decimales: la lista es de decimales, como en ./dash --gcc ([1, 0.5] da 1.0 0.5) */
+            int i, tb;
+            for (i = 1; i < n->args.n; i++)
+                if ((tb = expr_type(n->args.v[i])) == TY_FLOAT || tb == TY_DOUBLE || tb == TY_FIXED) return TY_ARR + tb;
+        }
         return TY_ARR + (ta == TY_NIL ? TY_INT : ta);
     case E_MCALL:
         ta = expr_type(n->a);
@@ -2448,7 +2458,9 @@ static void mark_end(MarkScope *m)
     pop_args(1);
 }
 
-#ifdef DASH_A64
+#if defined(DASH_X64)
+#include "tx64_arith.c"
+#elif defined(DASH_A64)
 #include "ta64_arith.c"
 #else
 #include "t68k_arith.c"
@@ -2524,7 +2536,9 @@ static int var_range(Node *n, long *lo, long *hi)
     return 1;
 }
 
-#ifdef DASH_A64
+#if defined(DASH_X64)
+#include "tx64_opt.c"
+#elif defined(DASH_A64)
 #include "ta64_opt.c"
 #else
 #include "t68k_opt.c"
@@ -2806,8 +2820,12 @@ static int gen_dash_builtin(Node *n)
                    n->name);
     }
     if (builtin_info[b].dashos == 1) fatal_node(n, "%s es solo de DashOS (./dash --dashos)", n->name);
+#elif defined(DASH_X64)
+    /* el escritorio (Dash 3.0): lo de DashOS no; lo que falta en el escritorio, tampoco */
+    if (builtin_info[b].dashos == 1) fatal_node(n, "%s es solo de DashOS (./dash --dashos)", n->name);
+    if (builtin_info[b].dashos == 2) fatal_node(n, "%s aún no está en el escritorio (Dash 3.0)", n->name);
 #else
-    if (builtin_info[b].dashos == 2)
+    if (builtin_info[b].dashos >= 2)
         fatal_node(n, "%s aún no está en DashOS%s", n->name,
                    strncmp(n->name, "mui_", 4) ? "" : " (de las ventanas mui_*, solo algunas)");
 #endif
@@ -3663,13 +3681,42 @@ static int gen_call(Node *n)
         /* @extern: la función de C de lo de @link, como una del runtime (los argumentos en la pila, de
            derecha a izquierda; lo devuelto en d0); un texto que devuelve se copia a un temporal de Dash */
         char *sym = c_symbol(f->name);
+#ifdef DASH_A64
+        /* (64 bits: un Float o un Double va en los registros de coma flotante; un Double, con sus bits) */
+        unsigned fmask = 0;
+        for (i = n->args.n - 1; i >= 0; i--) {
+            int pt = f->params.v[i].type;
+            if (pt == TY_FLOAT) {
+                float_value(n->args.v[i]);
+                push_d0();
+                fmask |= 1u << i;
+            } else if (pt == TY_DOUBLE) {
+                dbl_value(n->args.v[i]);
+                push_d0();
+                rt_call("_dl_dbits", 1, 0);
+                push_d0();
+                fmask |= 1u << i;
+            } else push_value(n->args.v[i]);
+        }
+        call_ffi(sym, n->args.n, fmask);
+        pop_args(n->args.n);
+        if (f->ret == TY_FLOAT) ffi_ret_float();
+        else if (f->ret == TY_DOUBLE) {
+            ffi_ret_double();
+            push_d0();
+            rt_call("_dl_dfrombits", 1, 1);
+        }
+#else
         for (i = n->args.n - 1; i >= 0; i--) push_value(n->args.v[i]);
         rt_call(sym, n->args.n, 0);
+#endif
         if (f->ret == TY_STR) {
             push_d0();
             rt_call("_dl_str_tmpcopy_c", 1, 1);
         } else if (f->ret == TY_BOOL) {
             c_bool();
+        } else if (f->ret == TY_INT && !f->ret_ptr) {
+            c_int_result();                            /* (un int de C: en 64 bits, los 32 de arriba sin definir) */
         }
         forget_d0();
         return f->ret;
@@ -7450,6 +7497,20 @@ void gen_program(Program *p, Obj *o)
             e.off = (uint32_t)labels.v[func_label[i]];
             VEC_PUSH(obj->exports, e);
         }
+#ifdef DASH_X64
+    /* el escritorio (Dash 3.0, E3): las librerías del sistema de @extern("nombre"), para el enlazador (.deplibs,
+       como -lnombre); las de Amiga (.library) y "" no */
+    for (i = 0; i < p->funcs.n; i++) {
+        const char *lib = p->funcs.v[i].lib;
+        size_t ln;
+        int j;
+        if (p->funcs.v[i].native != 2 || !lib || !*lib) continue;
+        ln = strlen(lib);
+        if (ln > 8 && !strcmp(lib + ln - 8, ".library")) continue;
+        for (j = 0; j < obj->deplibs.n && strcmp(obj->deplibs.v[j], lib); j++) ;
+        if (j == obj->deplibs.n) VEC_PUSH(obj->deplibs, lib);
+    }
+#endif
 #ifndef DASH_A64
     labels_free();
 #endif

@@ -79,6 +79,9 @@ def type_is_known(type_name: str, known) -> bool:
 # A file without Main: a program that does nothing, or a module to import (the language server does not show it)
 NO_MAIN = "el programa no tiene Main: no hace nada (un módulo para importar no lo necesita)"
 
+# Dash 3.0: the desktop systems by their names in messages (DASH_HOST)
+HOST_NAMES = {"linux": "Linux", "windows": "Windows", "macos": "macOS"}
+
 class SymbolType(Enum):
     """Types of symbols in the symbol table."""
     WINDOW = auto()
@@ -1027,13 +1030,17 @@ class SemanticAnalyzer(ASTVisitor):
             if node.name in unimplemented_builtins():
                 self.error(f"Builtin '{node.name}' is declared but not implemented yet "
                            f"(no C runtime for it)", node)
-            if builtin.needs_dashos and os.environ.get("DASH_TARGET") != "dashos":
+            if builtin.needs_dashos and (os.environ.get("DASH_TARGET") != "dashos" or os.environ.get("DASH_HOST")):
                 self.error(f"'{node.name}' is only for DashOS (./dash --dashos)", node)
             from compiler.amiga_builtins import dashos_missing
-            if os.environ.get("DASH_TARGET") == "dashos" and dashos_missing(node.name):
-                self.error(f"'{node.name}' is not in DashOS yet" +
-                           (" (./dash --dashos has mui_* windows, not all)" if node.name.startswith("mui_") else ""),
-                           node)
+            host = os.environ.get("DASH_HOST", "")
+            if os.environ.get("DASH_TARGET") == "dashos" and dashos_missing(node.name, host):
+                if host:
+                    self.error(f"'{node.name}' is not in {HOST_NAMES.get(host, host)} yet (Dash 3.0)", node)
+                else:
+                    self.error(f"'{node.name}' is not in DashOS yet" +
+                               (" (./dash --dashos has mui_* windows, not all)" if node.name.startswith("mui_") else ""),
+                               node)
             # Validate argument count for builtin
             expected = len(builtin.params)
             actual = len(node.arguments)

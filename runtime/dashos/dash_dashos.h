@@ -39,6 +39,8 @@ typedef uintptr_t _DashUP;  /* sin signo (ULONG) */
 #define MEMF_CHIP (1UL << 1)
 #define MEMF_FAST (1UL << 2)
 #define MEMF_CLEAR (1UL << 16)
+#define MEMF_LARGEST (1UL << 17)
+#define MEMF_TOTAL (1UL << 19)
 
 /* exec */
 APTR CreatePool(ULONG flags, ULONG puddle, ULONG threshold);
@@ -156,6 +158,17 @@ long dash_plat_choose(int save);
 const char *dash_plat_getenv(const char *name);
 /* la llave del compositor ("ventanas"), según las que traía el programa al nacer: 3 si las tenía, si no 1 */
 long dash_plat_windows_key(void);
+/* un escritorio (DASH_PLAT_POSIX): microsegundos de un reloj que no vuelve atrás (time_ms) */
+unsigned long dash_plat_now_us(void);
+/* la ruta entera del ejecutable en out (cap bytes); su largo, o 0 si no se sabe */
+long dash_plat_program_path(char *out, long cap);
+/* la memoria libre (o con MEMF_TOTAL, toda) del sistema, como AvailMem: sin chip (MEMF_CHIP da 0); como mucho 2 GB - 1,
+   porque Dash la da en un Int. Solo en el escritorio: en DashOS los builtins mem_* siguen sin estar */
+#ifdef DASH_PLAT_POSIX
+ULONG AvailMem(ULONG flags);
+#endif
+/* el espacio libre en KB del volumen de un camino del Amiga o del sistema; -1 si no se sabe (runtime/dashos/dos.c) */
+long dash_plat_path_free_kb(const char *name);
 #define _DASH_AMIGA_ALLOC(n) ((_DashP)dash_plat_box_alloc((unsigned long)(n)))
 #define _DASH_AMIGA_FREE(p, n) dash_plat_box_free((void *)(_DashP)(p), (unsigned long)(n))
 

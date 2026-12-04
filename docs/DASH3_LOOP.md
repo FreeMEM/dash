@@ -69,6 +69,15 @@ Cada fase deja algo usable y probado. El camino de 68k sigue idéntico byte a by
 - **E4. API de Amiga en el escritorio, nivel 1.** Builtins de ventanas, gráficos 2D, entrada, sonido, tiempo y
   ficheros (dos) sobre una capa común (SDL3: los tres sistemas). Rutas de Amiga (`RAM:`, `PROGDIR:`, `T:`) a rutas
   del anfitrión.
+  Cómo (decidido al empezarla, 2026-12-04): por C, el programa con ventana ya genera en Linux el mismo C que en el
+  Amiga; solo faltan intuition y graphics. Se imitan en `runtime/anfitrion/amiga/` sobre SDL3: cabeceras propias
+  de 64 bits con lo que tocan los runtimes (Window, Screen, RastPort, BitMap, IntuiMessage, ViewPort...) y las
+  funciones (OpenWindowTags, GetMsg/ReplyMsg/WaitPort, SetAPen, Move/Draw, RectFill, WritePixel, Text,
+  SetRGB4/SetRGB32, BltBitMapRastPort...). Cada ventana dibuja en un búfer de 8 bits con su paleta, como el
+  Amiga, que SDL presenta. Así los runtimes de Window, EventLoop y gfx_* valen sin tocarlos, y el directo los
+  enlaza igual. Orden: ventana y eventos (cerrar, teclas, ratón), dibujo básico y texto (topaz 8), paleta, bitmaps
+  y blits; después pantallas, menús y sonido. Pruebas sin ventana: SDL con el vídeo "offscreen" y una captura PNG
+  del búfer.
 - **E5. 3D.** `gl_*` (MiniGL, que ya imita OpenGL) a OpenGL del anfitrión (o Vulkan/Metal por debajo más
   adelante). Prueba de fuego: el programa de SantiDarkG, si está en Dash (preguntar).
 - **E6. Windows.** PE/COFF con tabla de importaciones y la convención de Microsoft; x86-64 y ARM64. Por C,
@@ -119,6 +128,10 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
 
 ## Preguntas abiertas
 
+- Vulkan (lo preguntó el usuario, 2026-12-04): con E3 se llama a `libvulkan`/`vulkan-1.dll` como a cualquier
+  librería de C (en macOS, MoltenVK sobre Metal); en E5 los `gl_*` van a OpenGL y más adelante a Vulkan/Metal por
+  debajo, sin cambiar el programa. ¿Builtins `vk_*` propios de Dash? Sería una fase aparte: por decidir.
+
 1. ¿El programa de 3D de SantiDarkG está escrito en Dash? Si no, ¿en qué (C, AMOS, Blitz)?
 2. ¿Nombre del destino en la orden: `--linux`/`--windows`/`--macos` o `--target linux-x64`?
 
@@ -134,3 +147,33 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
 ## Bitácora
 
 - 2026-12-04: plan, máquinas de prueba (Windows 11 por SSH, wine en pegaso, llvm-mingw). Empieza E1.
+- 2026-12-04, E1 (997113d): `./dash --linux` para ARM64 por los dos caminos (qemu-aarch64). Decisión: en el
+  escritorio el runtime va sobre la libc del sistema (glibc, libSystem, ucrt), no con llamadas directas: macOS y
+  Windows lo exigen y GTK/SDL la necesitan. `runtime/anfitrion/posix.h` (`DASH_PLAT_POSIX`) da las funciones de
+  plataforma; `dos.c` gana una parte POSIX con los volúmenes del Amiga en carpetas del PC (RAM:, T:, ENV: en
+  `$TMPDIR/dash-UID`, ENVARC: en `~/.config/dash`, PROGDIR: la del ejecutable; `$DASH_X_DIR` manda).
+- 2026-12-04, E1: `DASH_HOST` (linux, windows, macos) junto a `DASH_TARGET=dashos`: fecha y orden de textos con
+  el locale del sistema (strftime, wcscoll), variables de entorno, memoria libre, espacio en disco, `system()`.
+  `./dash --linux` en un PC x86-64 compila por C con clang (el directo x86-64 es E2). Arnés:
+  `tests/dashos_tests.py --anfitrion`, con `# anfitrion-line` y `# anfitrion-skip`; lo de fases posteriores
+  (ventanas, red, tareas, MUI, @extern...) cuenta aparte. Linux x86-64 por C: 163 bien, 327 de fases
+  posteriores, 0 fallos. DashOS sin cambios por los dos caminos.
+- 2026-12-04, E2: `dashc-x64`, el directo para x86-64 (`dashc/src/tx64_*.c`, calcado de ARM64: d0 = rax, d1 = rcx,
+  variables en rbx y r12-r14, llamadas de System V, Float con SSE). El objeto ELF se enlaza con clang y la libc;
+  el runtime directo de escritorio sale de `dashc/runtime/dashos/build.py --anfitrion linux-x64`. `./dash --linux`
+  en x86-64 ya va directo (`--gcc`, por C). Tests de consola: 149 bien y ningún fallo (por C, 163; la diferencia son huecos del
+  directo, que también tiene ARM64). Velocidad: entre 1,4 y 2 veces más lento que clang -O2.
+- 2026-12-04, E2, arreglos de paso (sirven también a ARM64 y al Amiga): una variable local pisaba el hueco del
+  primer parámetro en funciones con muchas variables (`test_inflate_auto` de ARM64 ya pasa); `[1, 0.5]` da una
+  lista de decimales en el directo, como por C; `json_scan` solo, sin más textos, no compilaba; `Wait` en el
+  directo de DashOS y escritorio.
+- 2026-12-04, E3 (1): `@extern("nombre")` en el escritorio llama a la librería del sistema `libnombre`, por los dos
+  caminos. El directo escribe sus nombres en `.deplibs` del objeto; por C, `#pragma comment(lib)`. Los dos los lee
+  lld como `-lnombre` (Windows y macOS tienen lo mismo: `.drectve` y `LC_LINKER_OPTION`). Un `int` de C se extiende
+  a 64 bits; `-> Pointer` vuelve entero. Por C, cada `@extern` lleva nombre propio atado al símbolo, para no chocar
+  con las cabeceras de la libc. Test: `tests/dashos/test_anfitrion_extern.dash` (libc y zlib).
+  Pendiente: por C, una `@extern` con el nombre de un builtin (`abs`, `adler32`) llama al builtin (el directo, a la
+  de C); funciones de Dash como callbacks de C con `Int` (un negativo llega sin signo: un `Pointer` es `Int` en el
+  directo y no se puede extender); structs por valor.
+- 2026-12-04, E3 (2): `Float` y `Double` en `@extern` en el escritorio, por los dos caminos (x86-64 y ARM64: van
+  en xmm/d; `al` con cuántos, para las variádicas). Test con la libm: `test_anfitrion_extern_fp.dash`.

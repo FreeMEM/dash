@@ -3,6 +3,7 @@
 # (the client does not hang), and the next access loads a new copy of the handler (dn_SegList to 0).
 # emu-handler: tests/lib/handler_falla.dash
 # emu-needs: C/Mount
+# anfitrion-skip: un handler de DOS es cosa del Amiga
 # expect-out: mount: 0
 # expect-out: bien: false
 # expect-out: falla: false

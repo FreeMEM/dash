@@ -250,6 +250,8 @@ typedef struct {
     int native;      /* 1, @native: su C va en la librería de dashc (solo los de lib/amiga); 2, @extern: de @link */
     int boolret;     /* una lambda "fn(a, b) -> a < b": da un Bool (sort: si a va antes que b) */
     int exported;    /* @export: va siempre, con su nombre de C (_nombre), para el C de @link */
+    int ret_ptr;     /* @extern ... -> Pointer: lo devuelto es una dirección (64 bits en el escritorio, sin cortar) */
+    const char *lib; /* @extern("lib"): la librería (en el escritorio, la del sistema: libSDL3...) */
     NodeList body;
 } Func;
 
@@ -395,6 +397,7 @@ typedef struct {
     uint32_t bss, chipbss;                       /* y el tamaño de su bss y su bss de chip */
     struct { SecReloc *v; int n, cap; } srelocs;
     struct { Export *v; int n, cap; } exports;   /* las funciones @export */
+    struct { const char **v; int n, cap; } deplibs;   /* las librerías del sistema de @extern (el escritorio: .deplibs) */
 } Obj;
 
 void gen_program(Program *prog, Obj *obj);
@@ -411,7 +414,7 @@ extern int fpu881;     /* --fpu: la FPU en los bloques asm */
 /* builtins (build/builtins_tab.c): ret 0 nada, 1 Int, 2 Bool, 3 String, 4 [String]; keeps: guarda lo
    que recibe (un texto o un objeto pasa escapado) */
 /* ret: 0 nada, 1 Int, 2 Bool, 3 String, 4 [String], 5 Double; dparams: los parámetros Double (bits) */
-typedef struct { const char *name; unsigned char nparams, ret, keeps, dparams, dashos; unsigned smask, fmask; } BuiltinInfo;  /* dashos: 1 solo de DashOS (A7), 2 aún no en DashOS; smask: los parámetros String (un carácter va con str_char); fmask: los float de C (gl_*: van como Float) */
+typedef struct { const char *name; unsigned char nparams, ret, keeps, dparams, dashos; unsigned smask, fmask; } BuiltinInfo;  /* dashos: 1 solo de DashOS (A7), 2 aún no en DashOS (ni en el escritorio), 3 aún no en DashOS pero sí en el escritorio (Dash 3.0); smask: los parámetros String (un carácter va con str_char); fmask: los float de C (gl_*: van como Float) */
 extern const BuiltinInfo builtin_info[];
 extern const int builtin_count;
 typedef struct { const char *name; int code; } KeyName;
