@@ -93,13 +93,26 @@ Lo que toca el hardware del Amiga por direcciones (`peek`/`poke` a `$DFF000`, en
 con código de Amiga) no funciona en el escritorio. El compilador debe decirlo al compilar, con la línea, no fallar
 al ejecutar. Los builtins que solo tienen sentido en Amiga se marcan como los de DashOS (`needs_dashos`).
 
+## Máquinas de prueba (todo emulado; mirado el 2026-12-04)
+
+No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
+
+- **Windows:** no hay ninguna máquina instalada. En pegaso, `~/VirtualBox VMs/windows` está vacía (sin disco). Hay
+  un ISO de Windows 11 en `~/Descargas/Win11_25H2_Spanish_x64_v2.iso`: se instala en una máquina de libvirt (x86-64).
+  ARM64 de Windows, en QEMU, más lento. Para las pruebas rápidas, wine.
+- **macOS:** en pegaso se arrancó Ventura con quickemu (`quickget macos ventura`, marzo de 2025), pero el disco ya
+  no está. Se rehace con `quickget`. Solo da macOS de Intel (x86-64): el ARM64 de Apple no se puede emular, así
+  que el Mach-O de ARM64 queda sin probar hasta tener un Mac. Ojo: la licencia de Apple solo permite macOS en
+  hardware de Apple.
+- **AmigaOS 4:** `~/.cache/dashos-ppc` (QEMU pegasos2, `arrancar_os4.py`, de Jaime Cagigal) y
+  `~/Amiberry/HardDrives/AmigaOS4P2_HD.img`.
+- **MorphOS:** `~/Documentos/Documentos_freemem/morphos-3.14.iso`. Falta instalarlo en un disco de QEMU.
+
 ## Preguntas abiertas
 
-1. ¿Hay un Mac para probar? Sin él, macOS se hace a ciegas.
-2. ¿Un Windows de verdad para la prueba final, o basta con wine?
-3. ¿El programa de 3D de SantiDarkG está escrito en Dash? Si no, ¿en qué (C, AMOS, Blitz)?
-4. ¿Se puede instalar en este PC `wine` y `mingw-w64` (o `zig`, que trae los dos destinos)?
-5. ¿Nombre del destino en la orden: `--linux`/`--windows`/`--macos` o `--target linux-x64`?
+1. ¿El programa de 3D de SantiDarkG está escrito en Dash? Si no, ¿en qué (C, AMOS, Blitz)?
+2. ¿Se puede instalar en este PC `wine` y `mingw-w64` (o `zig`, que trae los dos destinos)?
+3. ¿Nombre del destino en la orden: `--linux`/`--windows`/`--macos` o `--target linux-x64`?
 
 ## Bitácora
 
