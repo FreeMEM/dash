@@ -253,3 +253,16 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   `test_anfitrion_tareas.dash`. Linux y Windows 11: por C 207 bien (antes 198), directo 187 (antes 179), 0 fallos.
   Pendiente: `test_task` (en un PC la tarea acaba antes de la segunda vuelta), `test_task_signal` y los de `@native`
   con exec (SetSignal, Delay), `test_image_decode_salida` (mide con `mem_total`), `test_doc_gl` (el píxel central).
+- 2026-12-04, E3 (3, 9244b6d): lo pendiente de E3, por los dos caminos. Callbacks: una función de Dash que va como
+  valor extiende al entrar sus parámetros escritos `Int` o `Bool` (directo x86-64 y ARM64; un `Pointer` o uno sin
+  tipo, no); un int negativo de C llega con su signo. `@extern("lib", byval)`: sus structs van y vuelven por valor,
+  de 1 a 4 campos `Int` (hasta 16 bytes de int de C). Por C, un envoltorio con un struct de C; por el directo, en
+  una o dos palabras (System V y ARM64), o en Windows hasta 8 bytes en un registro y más por una copia (y lo
+  devuelto, por una dirección delante). En el directo del Amiga da un error. Por C, una `@extern` con el nombre de
+  un builtin (`abs`, `adler32`) llama a la de C. `@link` en el escritorio: un `.c` se compila con el clang del
+  sistema, un `.o` o un `.a` va tal cual; el directo pasa las rutas con `dashc --enlaces`; sus funciones, con
+  `@extern("")`. Tests: `test_anfitrion_link.dash`, `test_anfitrion_byval.dash` (C en `tests/dashos/c/`). Linux y
+  Windows 11: por C 210 bien (antes 207; entra también `test_c_link`), directo 189 (antes 187), 0 fallos. DashOS
+  sin cambios. Pendiente: structs con campos que no son `Int` (Float, Pointer, Byte: el `Color` de raylib) o de más
+  de 16 bytes; uno de 16 bytes que no cabe entero en los registros (error); Float o Double como parámetros de un
+  callback; `@link` en Linux ARM64 (`--arm64`) y en DashOS.
