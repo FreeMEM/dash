@@ -177,3 +177,6 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   directo y no se puede extender); structs por valor.
 - 2026-12-04, E3 (2): `Float` y `Double` en `@extern` en el escritorio, por los dos caminos (x86-64 y ARM64: van
   en xmm/d; `al` con cuántos, para las variádicas). Test con la libm: `test_anfitrion_extern_fp.dash`.
+- 2026-12-04: E1, E2 y la primera parte de E3 fusionadas en main (PR #237, 51e1836; runtime del 68000 rehecho en
+  main, 76ab826). Comprobado: run_tests 860/860, `make -C dashc test` en A1200 y A500 bien, identicos 3660/3666
+  (los 6, el arreglo de listas mixtas). Empieza E4 (intuition y graphics sobre SDL3).
