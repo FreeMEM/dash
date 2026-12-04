@@ -151,6 +151,18 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   librería de C (en macOS, MoltenVK sobre Metal); en E5 los `gl_*` van a OpenGL y más adelante a Vulkan/Metal por
   debajo, sin cambiar el programa. ¿Builtins `vk_*` propios de Dash? Sería una fase aparte: por decidir.
 
+- GTK y Qt en el Amiga (lo preguntó el usuario, 2026-12-04; estudio): un programa de Dash con GTK o Qt directos
+  (E10) hoy no compilaría para AmigaOS, MorphOS ni DashOS nativo. Lo que hay fuera: Qt 6.2 para AmigaOS 4.1
+  (alfkil/amiga-qt6, LGPL, PPC, C++, sin WebEngine); de Qt en MorphOS solo una recompensa (Qt 5.4) sin fecha de
+  final; para 68k, nada. GTK-MUI (GTK 1.2/2 sobre MUI, LGPL) sin mantener para AmigaOS y MorphOS, y su API no es la
+  de GTK 4. Propuesta: el mismo truco que E8 al revés. Desde Dash, GTK y Qt se usan por una capa de Dash (los
+  enlaces generados de GTK y el puente C++ de Qt); en el Amiga esa capa se escribe sobre MUI: ventana, cajas y
+  rejilla (grupos de MUI), botón, casilla, campo, lista, deslizador, menús, señales (notificaciones de MUI) y
+  dibujo básico (RastPort). En DashOS nativo, sobre su kit; o el programa de Linux en la caja Linux, sin tocar.
+  Un subconjunto, no todo GTK: fuera CSS, Cairo completo, GtkWebView, QML y WebEngine; el compilador avisa de lo
+  que no está en el Amiga, como ya hace con lo que no está en Linux. En AmigaOS 4, más adelante, el Qt 6 de verdad
+  por el puente. Va después de E10. Pendiente de que el usuario lo decida.
+
 1. ¿El programa de 3D de SantiDarkG está escrito en Dash? Si no, ¿en qué (C, AMOS, Blitz)?
 2. ¿Nombre del destino en la orden: `--linux`/`--windows`/`--macos` o `--target linux-x64`?
 
