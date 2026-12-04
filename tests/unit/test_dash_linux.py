@@ -1,7 +1,7 @@
 """./dash --linux (Dash 3.0, docs/DASH3_LOOP.md): un programa de consola para Linux ARM64 por los dos caminos (directo
 y --gcc), ejecutado con qemu-aarch64, y para x86-64 por los dos caminos con la libc del PC; --windows --gcc, un .exe
-(PE de x86-64) que se ejecuta con wine si lo hay (aquí o en $DASH_WINE_HOST); y lo que aún no está hecho da un error
-claro."""
+(PE de x86-64) por los dos caminos, que se ejecuta con wine si lo hay (aquí o en $DASH_WINE_HOST) o en un Windows
+por ssh ($DASH_WINDOWS_SSH); y lo que aún no está hecho da un error claro."""
 import platform
 import os
 import shutil
@@ -63,28 +63,34 @@ import anfitrion  # noqa: E402
 @unittest.skipUnless(anfitrion.mingw(), "falta llvm-mingw (x86_64-w64-mingw32-clang o DASH_MINGW)")
 class Windows(unittest.TestCase):
     def test_por_c(self):
+        self.build_run(["--gcc"])
+
+    @unittest.skipUnless(os.path.exists(os.path.join(ROOT, "dashc", "dashc-x64")), "falta make -C dashc dashc-x64")
+    def test_directo(self):
+        self.build_run([])
+
+    def build_run(self, extra):
         with tempfile.TemporaryDirectory() as tmp:
             src, exe = os.path.join(tmp, "hola.dash"), os.path.join(tmp, "hola")
             with open(src, "w") as f:
                 f.write(PROG)
-            r = subprocess.run([*DASH, "--windows", "--gcc", src, "-o", exe], capture_output=True, text=True)
+            r = subprocess.run([*DASH, "--windows", *extra, src, "-o", exe], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             with open(exe + ".exe", "rb") as f:       # (le pone .exe)
                 head = f.read(0x200)
             pe = int.from_bytes(head[0x3C:0x40], "little")
             self.assertEqual((head[:2], head[pe:pe + 4]), (b"MZ", b"PE\0\0"))
             self.assertEqual(int.from_bytes(head[pe + 4:pe + 6], "little"), 0x8664)      # IMAGE_FILE_MACHINE_AMD64
-            if shutil.which("wine") or os.environ.get("DASH_WINE_HOST"):
+            if shutil.which("wine") or os.environ.get("DASH_WINE_HOST") or os.environ.get("DASH_WINDOWS_SSH"):
                 rc, out, err = anfitrion.run(exe + ".exe", timeout=60)
                 self.assertEqual((rc, out), (0, "Hola desde Linux: 55\n"), err)
 
 
 class Pendientes(unittest.TestCase):
     def test_sin_hacer(self):
-        for extra, texto in ((["--macos"], "aún no está hecho"), (["--windows"], "aún no tiene el camino directo")):
-            r = subprocess.run([*DASH, *extra, "x.dash", "-o", "x"], capture_output=True, text=True)
-            self.assertEqual(r.returncode, 1)
-            self.assertIn(texto, r.stderr)
+        r = subprocess.run([*DASH, "--macos", "x.dash", "-o", "x"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("aún no está hecho", r.stderr)
 
 
 if __name__ == "__main__":
