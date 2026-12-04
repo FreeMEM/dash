@@ -13,6 +13,9 @@ facilidad a otras plataformas.
   escritorio sin cambios (ventanas, gráficos, sonido, entrada, GadTools, ReAction, MUI, 3D).
 - **Y además lo del sistema anfitrión:** el programa puede usar GTK, Qt, Cocoa, Win32/WinUI y cualquier otra
   biblioteca del sistema (FFI).
+- **Qt, obligatorio** (lo dijo el usuario el 2026-12-04): dos usos. Como motor nativo de GadTools, ReAction y
+  MUI (E8), junto al de Win32 y el de GTK 4: en Linux con KDE el programa se ve como el resto. Y como toolkit
+  que el programa usa directamente (E10). Va por una biblioteca puente en C++ con API en C.
 
 ## Punto de partida
 
@@ -51,7 +54,7 @@ facilidad a otras plataformas.
   de funciones, pero es mucho trabajo. Más adelante.
 - **Windows Forms:** es .NET. Habría que arrancar el runtime de .NET dentro del programa. No compensa: fuera,
   salvo que el usuario diga lo contrario.
-- **Qt:** es C++, sin API en C. Necesita una pequeña biblioteca puente en C++ (compilada aparte, o por el camino
+- **Qt (obligatorio):** es C++, sin API en C. Necesita una pequeña biblioteca puente en C++ (compilada aparte, o por el camino
   de C). Viable, con ese coste.
 
 ## Fases
