@@ -26,7 +26,9 @@
 #include <string.h>
 #include <stdarg.h>
 #include <time.h>
+#ifndef _WIN32
 #include <sys/mman.h>
+#endif
 #include "amiga_gui.h"
 #include "fuente8.h"
 
@@ -399,7 +401,7 @@ void SendIO(struct IORequest *io)
         io->io_Error = -1;
     } else if (io->io_Device == &dispositivo_timer && io->io_Command == TR_GETSYSTIME) {
         struct timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
+        timespec_get(&ts, TIME_UTC);                  /* (C11: también en la ucrt) */
         tr->tr_time.tv_secs = (ULONG)(ts.tv_sec - 252460800L);   /* (desde 1978, como el Amiga) */
         tr->tr_time.tv_micro = (ULONG)(ts.tv_nsec / 1000);
     } else if (io->io_Device == &dispositivo_teclado && io->io_Command == KBD_READMATRIX) {
@@ -1514,6 +1516,21 @@ static int hw_ok = 0;
 static UWORD qual_raton, qual_teclas;
 static int tecla_abajo = -1;
 
+#ifdef _WIN32
+/* Windows reserva de 64 KB en 64 KB: el bloque que la contiene (win32.c), una vez */
+int dash_posix_map(unsigned long at, unsigned long bytes);
+static int hw_pagina(unsigned long at)
+{
+    static unsigned long hechos[8];
+    unsigned long b = at & ~0xFFFFUL;
+    int i;
+    for (i = 0; i < 8 && hechos[i]; i++)
+        if (hechos[i] == b) return 1;
+    if (i == 8 || !dash_posix_map(b, 0x10000)) return 0;
+    hechos[i] = b;
+    return 1;
+}
+#else
 static int hw_pagina(unsigned long at)
 {
 #ifdef MAP_FIXED_NOREPLACE
@@ -1525,6 +1542,7 @@ static int hw_pagina(unsigned long at)
     if ((unsigned long)p != at) { munmap(p, 4096); return 0; }
     return 1;
 }
+#endif
 
 static void hw_al_dia(void)
 {
@@ -2557,7 +2575,7 @@ void UnlockIBase(ULONG x) { (void)x; }
 void CurrentTime(ULONG *s, ULONG *m)
 {
     struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
+    timespec_get(&ts, TIME_UTC);
     if (s) *s = (ULONG)(ts.tv_sec - 252460800L);
     if (m) *m = (ULONG)(ts.tv_nsec / 1000);
 }

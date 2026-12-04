@@ -33,8 +33,28 @@ LINK = ["-fuse-ld=lld", "-Wl,-z,noexecstack"]
 
 
 def cflags(sistema="linux", cpu="x64"):
-    """Las opciones de clang para ese sistema y procesador (hoy, el del PC)"""
-    return CFLAGS
+    """Las opciones de clang para ese sistema y procesador (hoy, el del PC); en Windows, con las cabeceras de SDL3"""
+    sdl = sdl3_mingw() if sistema == "windows" else None
+    return CFLAGS + ([f"-I{sdl / 'include'}"] if sdl else [])
+
+
+def sdl3_mingw():
+    """SDL3 para mingw (el paquete SDL3-devel-X-mingw de libsdl.org): $DASH_SDL3_MINGW o el más nuevo de
+    ~/.local/opt/sdl3-mingw; su cajón x86_64-w64-mingw32 (include, lib, bin/SDL3.dll), o None"""
+    if os.environ.get("DASH_SDL3_MINGW"):
+        return Path(os.environ["DASH_SDL3_MINGW"])
+    found = sorted(Path.home().glob(".local/opt/sdl3-mingw/*/SDL3-*/x86_64-w64-mingw32"))
+    return found[-1] if found else None
+
+
+def sdl3_windows_link(exe):
+    """Windows con ventanas: -lSDL3 y SDL3.dll junto al .exe (no viene con el sistema)"""
+    sdl = sdl3_mingw()
+    if not sdl:
+        raise FileNotFoundError("falta SDL3 para mingw (SDL3-devel-X-mingw de libsdl.org en ~/.local/opt/sdl3-mingw, "
+                                "o DASH_SDL3_MINGW)")
+    shutil.copy(sdl / "bin" / "SDL3.dll", Path(exe).parent / "SDL3.dll")
+    return [f"-L{sdl / 'lib'}", "-lSDL3"]
 
 
 def mingw():
@@ -178,6 +198,11 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             # (clang con mingw no hace caso de #pragma comment(lib): las librerías de @extern, a mano)
             libs = sorted({f"-l{m}" for m in re.findall(r'^#pragma comment\(lib, "([^"]+)"\)', text, re.M)
                            if m != "c"}) + [f"-L{win_libz(cpu)}"]      # (la libc es la ucrt; zlib, la de Dash)
+            if gui:
+                try:
+                    libs += sdl3_windows_link(exe)
+                except FileNotFoundError as e:
+                    return False, f"{e}\n"
         r = subprocess.run([compiler, *link_flags(sistema), *objs, *libs, "-lm", "-o", str(exe)], capture_output=True,
                            text=True)
         if r.returncode:
@@ -223,6 +248,11 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             plats.append(str(po))
         libs = [str(library(n, sistema, cpu)) for n in ("ryu", "fdlibm", "zlib")]
         extra = [str(win_resource(cpu)), f"-L{win_libz(cpu)}"] if sistema == "windows" else []
+        if sistema == "windows" and gui:
+            try:
+                extra += sdl3_windows_link(exe)
+            except FileNotFoundError as e:
+                return False, f"{e}\n"
         r = subprocess.run([compiler, *link_flags(sistema), str(o), str(rt), *plats, *libs, str(rt), *extra, "-lm",
                             "-o", str(exe)], capture_output=True, text=True)
         if r.returncode:
@@ -247,6 +277,11 @@ def _no_core():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
+def _dlls(exe):
+    """Las DLL junto al .exe (SDL3.dll de los programas con ventanas): van con él"""
+    return sorted(Path(exe).parent.glob("*.dll"))
+
+
 def run_windows(exe, timeout=30, cwd=None, env=None, args=()):
     """Un .exe con wine: el de este PC o, si no hay, el de $DASH_WINE_HOST por ssh (pegaso); (código, salida,
     errores). Por ssh, el cajón cwd se copia allí (y vuelve) y sus rutas en env se cambian por las de allí: wine ve
@@ -267,7 +302,7 @@ def run_windows(exe, timeout=30, cwd=None, env=None, args=()):
         name = Path(exe).name
         where = d
         subprocess.run(["ssh", host, f"mkdir -p {d}"], check=True, timeout=30)
-        subprocess.run(["scp", "-q", str(exe), f"{host}:{d}/{name}"], check=True, timeout=60)
+        subprocess.run(["scp", "-q", str(exe), *map(str, _dlls(exe)), f"{host}:{d}/"], check=True, timeout=60)
         if cwd:
             where = f"{d}/{Path(cwd).name}"
             subprocess.run(["scp", "-q", "-r", str(cwd), f"{host}:{d}/"], check=True, timeout=60)
@@ -294,7 +329,7 @@ def run_windows_ssh(exe, timeout, cwd, env, args):
     d = f"dash-{uuid.uuid4().hex[:10]}"
     name = Path(exe).name
     subprocess.run(["ssh", *opts, host, f"mkdir {d}"], check=True, timeout=30, capture_output=True)
-    subprocess.run(["scp", "-q", *opts, str(exe), f"{host}:{d}/{name}"], check=True, timeout=60)
+    subprocess.run(["scp", "-q", *opts, str(exe), *map(str, _dlls(exe)), f"{host}:{d}/"], check=True, timeout=60)
     where = d
     if cwd:
         where = f"{d}\\{Path(cwd).name}"

@@ -212,10 +212,15 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   igual que antes. `test_path_free_kb` ya fallaba en el directo de DashOS en main (no es de esto).
 - 2026-12-04, E6 (4, ad560fe): `dash_plat_now_us` en 64 bits (`long long`): en Windows un `long` es de 32 bits y el reloj
   de `time_ms` y del timer.device imitado daba la vuelta a los 71 minutos.
-- 2026-12-04, E4 (2): ventanas y gráficos por el directo en Linux. El runtime directo tiene dos variantes: la de
+- 2026-12-04, E4 (2, 550665e): ventanas y gráficos por el directo en Linux. El runtime directo tiene dos variantes: la de
   consola de siempre y la gráfica (`build.py --gui`, `dashc_rt_gui.a`), con los 219 builtins que solo compilan
   con `amiga_gui.h` (`portables_gui.txt`), la parte de ventanas y EventLoop de `api.c` y la ventana de la cocina
   del 68000. `build_direct` mira los símbolos que pide el objeto (`llvm-nm -u`) y elige; solo la gráfica enlaza
   `amiga_gui.c` y SDL3. Lo que el escritorio aún no imita y nombran las plantillas de pantallas, copper e
   interrupciones va débil en `amiga_faltan.c` (NULL, nada). GadTools y menús, fuera hasta E8. Linux directo: 172
   bien (antes 151), 0 fallos.
+- 2026-12-04, E4 y E6 (5): ventanas en Windows por los dos caminos, con SDL3 3.4.22 para mingw (el paquete
+  SDL3-devel-mingw de libsdl.org en `~/.local/opt/sdl3-mingw`, o `DASH_SDL3_MINGW`; no va al repo). `SDL3.dll` se
+  copia junto al `.exe`, y los ejecutores la llevan con él. La página de los registros del Amiga se pide por su
+  bloque de 64 KB (lo que reserva Windows); `timespec_get` en vez de `clock_gettime`. Windows 11: por C 192 bien,
+  directo 172, 0 fallos (como Linux).
