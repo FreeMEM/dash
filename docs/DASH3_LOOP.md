@@ -69,6 +69,15 @@ Cada fase deja algo usable y probado. El camino de 68k sigue idéntico byte a by
 - **E4. API de Amiga en el escritorio, nivel 1.** Builtins de ventanas, gráficos 2D, entrada, sonido, tiempo y
   ficheros (dos) sobre una capa común (SDL3: los tres sistemas). Rutas de Amiga (`RAM:`, `PROGDIR:`, `T:`) a rutas
   del anfitrión.
+  Cómo (decidido al empezarla, 2026-12-04): por C, el programa con ventana ya genera en Linux el mismo C que en el
+  Amiga; solo faltan intuition y graphics. Se imitan en `runtime/anfitrion/amiga/` sobre SDL3: cabeceras propias
+  de 64 bits con lo que tocan los runtimes (Window, Screen, RastPort, BitMap, IntuiMessage, ViewPort...) y las
+  funciones (OpenWindowTags, GetMsg/ReplyMsg/WaitPort, SetAPen, Move/Draw, RectFill, WritePixel, Text,
+  SetRGB4/SetRGB32, BltBitMapRastPort...). Cada ventana dibuja en un búfer de 8 bits con su paleta, como el
+  Amiga, que SDL presenta. Así los runtimes de Window, EventLoop y gfx_* valen sin tocarlos, y el directo los
+  enlaza igual. Orden: ventana y eventos (cerrar, teclas, ratón), dibujo básico y texto (topaz 8), paleta, bitmaps
+  y blits; después pantallas, menús y sonido. Pruebas sin ventana: SDL con el vídeo "offscreen" y una captura PNG
+  del búfer.
 - **E5. 3D.** `gl_*` (MiniGL, que ya imita OpenGL) a OpenGL del anfitrión (o Vulkan/Metal por debajo más
   adelante). Prueba de fuego: el programa de SantiDarkG, si está en Dash (preguntar).
 - **E6. Windows.** PE/COFF con tabla de importaciones y la convención de Microsoft; x86-64 y ARM64. Por C,
