@@ -119,6 +119,10 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
 
 ## Preguntas abiertas
 
+- Vulkan (lo preguntó el usuario, 2026-12-04): con E3 se llama a `libvulkan`/`vulkan-1.dll` como a cualquier
+  librería de C (en macOS, MoltenVK sobre Metal); en E5 los `gl_*` van a OpenGL y más adelante a Vulkan/Metal por
+  debajo, sin cambiar el programa. ¿Builtins `vk_*` propios de Dash? Sería una fase aparte: por decidir.
+
 1. ¿El programa de 3D de SantiDarkG está escrito en Dash? Si no, ¿en qué (C, AMOS, Blitz)?
 2. ¿Nombre del destino en la orden: `--linux`/`--windows`/`--macos` o `--target linux-x64`?
 
