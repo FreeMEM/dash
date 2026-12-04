@@ -1,0 +1,290 @@
+# 3D en el escritorio (Dash 3.0, E5): los gl_* sobre el OpenGL del sistema (runtime/anfitrion/amiga/amiga_gl.c), en
+# una ventana de SDL3 sin pantalla (SDL_VIDEO_DRIVER=offscreen: EGL de Mesa). Lo de test_gl.dash que no pide
+# image_decode (gl_texture aún no está en el escritorio), con lo que Wazp3D no hace (la niebla de verdad), más
+# gl_look_at, gl_viewport, gl_rotate, gl_scale y el búfer Z. Al final, un cubo con luz y un triángulo de colores:
+# DASH_SHOT deja la foto del último gl_swap al cerrar.
+# anfitrion-only: el OpenGL del sistema, solo en el escritorio
+# anfitrion-env: DASH_SHOT={dir}/RAM/gl.png
+# expect-out: sin contexto: -1 0 false 0
+# expect-out: abierto
+# expect-out: triángulo: rojo fondo
+# expect-out: cuadrado: verde
+# expect-out: mezcla: azul a medias
+# expect-out: luz: más clara de frente
+# expect-out: niebla: gris
+# expect-out: caras: la de delante sí, la de detrás no
+# expect-out: búfer Z: verde
+# expect-out: cámara: rojo
+# expect-out: vista: rojo fondo
+# expect-out: girado y escalado: fondo rojo
+# expect-out: búferes: rojo azul
+# expect-out: error: 0
+# expect-out: ventana: false 0
+# expect-out: foto: true 80 78 71
+# expect-out: otra vez: true true
+# expect-out: fin
+import "lib/amiga/gl.dash"
+
+# the color of a pixel by its strongest part
+func color(c: Int) -> String
+    r = (c >> 16) & 255
+    g = (c >> 8) & 255
+    b = c & 255
+    if r > 160 and g < 90 and b < 90
+        return "rojo"
+    end
+    if g > 160 and r < 90 and b < 90
+        return "verde"
+    end
+    if b > 160 and r < 90 and g < 90
+        return "azul"
+    end
+    if r < 40 and g < 40 and b < 40
+        return "fondo"
+    end
+    if r > 100 and r < 160 and g > 100 and g < 160 and b > 100 and b < 160
+        return "gris"
+    end
+    return "#{r},#{g},#{b}"
+end
+
+# a square from -1 to 1 at depth z, counterclockwise (its front to the eye)
+func cuadrado(z: Float)
+    gl_begin(GL_QUADS)
+    gl_vertex(-1, 1, z)
+    gl_vertex(-1, -1, z)
+    gl_vertex(1, -1, z)
+    gl_vertex(1, 1, z)
+    gl_end()
+end
+
+# the brightness of the middle of a grey square lit by light 0 from (x, y, z)
+func luz(x: Float, y: Float, z: Float) -> Int
+    gl_clear()
+    gl_light(0, x, y, z)
+    gl_normal(0, 0, 1)
+    gl_color(0.8, 0.8, 0.8)
+    cuadrado(0)
+    v = (gl_read_pixel(40, 40) >> 8) & 255
+    gl_disable(GL_LIGHTING)
+    return v
+end
+
+func proyeccion(ortho: Bool)
+    gl_matrix_mode(GL_PROJECTION)
+    gl_load_identity()
+    if ortho
+        gl_ortho(-1, 1, -1, 1, -1, 1)
+    else
+        gl_perspective(60, 1, 0.5, 100)
+    end
+    gl_matrix_mode(GL_MODELVIEW)
+    gl_load_identity()
+end
+
+# a face of the cube: its normal and 4 corners
+func cara(nx: Float, ny: Float, nz: Float, a: Array, r: Float, g: Float, b: Float)
+    gl_color(r, g, b)
+    gl_normal(nx, ny, nz)
+    i = 0
+    while i < 12
+        gl_vertex(a[i], a[i + 1], a[i + 2])
+        i = i + 3
+    end
+end
+
+Main
+    gl_vertex(0, 0, 0)
+    Print "sin contexto: #{gl_read_pixel(0, 0)} #{gl_error()} #{gl_closed()} #{gl_key()}"
+    if not gl_open(80, 80)
+        Print "sin OpenGL"
+        program_exit(5)
+    end
+    Print "abierto"
+    gl_vsync(false)
+    gl_clear_color(0, 0, 0)
+    gl_clear()
+    # the perspective of gl_open: a red triangle at z -3, wide at the bottom
+    gl_translate(0, 0, -3)
+    gl_begin(GL_TRIANGLES)
+    gl_color(1, 0, 0)
+    gl_vertex(0, 1, 0)
+    gl_vertex(-1, -1, 0)
+    gl_vertex(1, -1, 0)
+    gl_end()
+    Print "triángulo: #{color(gl_read_pixel(40, 50))} #{color(gl_read_pixel(5, 5))}"
+    gl_swap()
+
+    proyeccion(true)
+    gl_clear()
+    gl_color(0, 1, 0)
+    cuadrado(0)
+    Print "cuadrado: #{color(gl_read_pixel(40, 40))}"
+
+    # half-transparent blue over red
+    gl_clear()
+    gl_color(1, 0, 0)
+    cuadrado(0)
+    gl_enable(GL_BLEND)
+    gl_blend_func(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+    gl_color_alpha(0, 0, 1, 0.5)
+    cuadrado(0.5)
+    gl_disable(GL_BLEND)
+    c = gl_read_pixel(40, 40)
+    if (c & 255) > 90 and (c & 255) < 170 and (c >> 16) > 90 and (c >> 16) < 170
+        Print "mezcla: azul a medias"
+    else
+        Print "mezcla: #{color(c)}"
+    end
+
+    gl_ambient(0.1, 0.1, 0.1)
+    de_frente = luz(0, 0, 1)
+    de_lado = luz(1, 0, 0.2)
+    if de_frente > de_lado + 40
+        Print "luz: más clara de frente"
+    else
+        Print "luz: #{de_frente} #{de_lado}"
+    end
+
+    # fog: a black square at 2, in grey fog from 0 to 0.1: all fog
+    proyeccion(false)
+    gl_clear()
+    gl_fog(0, 0.1, 0.5, 0.5, 0.5)
+    gl_color(0, 0, 0)
+    gl_translate(0, 0, -2)
+    cuadrado(0)
+    Print "niebla: #{color(gl_read_pixel(40, 40))}"
+    gl_disable(GL_FOG)
+
+    # GL_CULL_FACE leaves out the clockwise (back) faces
+    gl_enable(GL_CULL_FACE)
+    gl_clear()
+    gl_color(1, 0, 0)
+    cuadrado(0)
+    delante = color(gl_read_pixel(40, 40))
+    gl_clear()
+    gl_begin(GL_QUADS)
+    gl_vertex(-1, 1, 0)
+    gl_vertex(1, 1, 0)
+    gl_vertex(1, -1, 0)
+    gl_vertex(-1, -1, 0)
+    gl_end()
+    detras = color(gl_read_pixel(40, 40))
+    gl_disable(GL_CULL_FACE)
+    if delante == "rojo" and detras == "fondo"
+        Print "caras: la de delante sí, la de detrás no"
+    else
+        Print "caras: #{delante} #{detras}"
+    end
+
+    # the Z buffer: a green square in front, then a red one behind it
+    gl_enable(GL_DEPTH_TEST)
+    gl_clear()
+    gl_color(0, 1, 0)
+    cuadrado(0.5)
+    gl_color(1, 0, 0)
+    cuadrado(-0.5)
+    Print "búfer Z: #{color(gl_read_pixel(40, 40))}"
+    gl_disable(GL_DEPTH_TEST)
+
+    # a camera at x 10 looking at a red square there
+    gl_load_identity()
+    gl_look_at(10, 0, 3, 10, 0, 0, 0, 1, 0)
+    gl_clear()
+    gl_color(1, 0, 0)
+    gl_translate(10, 0, 0)
+    cuadrado(0)
+    Print "cámara: #{color(gl_read_pixel(40, 40))}"
+
+    # only the left half of the window
+    gl_clear()
+    gl_viewport(0, 0, 40, 80)
+    proyeccion(true)
+    gl_color(1, 0, 0)
+    cuadrado(0)
+    Print "vista: #{color(gl_read_pixel(20, 40))} #{color(gl_read_pixel(60, 40))}"
+    gl_viewport(0, 0, 80, 80)
+
+    # half as big and turned 90 degrees, kept with push and pop
+    gl_clear()
+    gl_push_matrix()
+    gl_rotate(90, 0, 0, 1)
+    gl_scale(0.5, 0.5, 1)
+    gl_begin(GL_TRIANGLES)
+    gl_vertex(0, 0, 0)
+    gl_vertex(1, 0, 0)
+    gl_vertex(0, 1, 0)
+    gl_end()
+    gl_pop_matrix()
+    # (now up and to the left of the middle: x from -0.5 to 0, y from 0 to 0.5)
+    Print "girado y escalado: #{color(gl_read_pixel(50, 30))} #{color(gl_read_pixel(35, 35))}"
+
+    # from buffers: red and blue triangles, by their numbers (2 bytes each, the high one first)
+    v = buffer_alloc(6 * 12)
+    k = buffer_alloc(6 * 4)
+    xs = [-1.0, 0.0, -1.0, -1.0, 1.0, 0.0]
+    ys = [-1.0, 0.0, 1.0, -1.0, -1.0, 0.0]
+    i = 0
+    while i < 6
+        buffer_set_float(v, i * 12, xs[i])
+        buffer_set_float(v, i * 12 + 4, ys[i])
+        buffer_set_float(v, i * 12 + 8, 0.0)
+        buffer_set_byte(k, i * 4, 255 * (i < 3))
+        buffer_set_byte(k, i * 4 + 2, 255 * (i >= 3))
+        buffer_set_byte(k, i * 4 + 3, 255)
+        i = i + 1
+    end
+    ix = buffer_alloc(6)
+    buffer_set_word(ix, 0, 3)
+    buffer_set_word(ix, 2, 4)
+    buffer_set_word(ix, 4, 5)
+    gl_clear()
+    gl_draw_arrays(GL_TRIANGLES, v, k, 0, 3)
+    gl_draw_elements(GL_TRIANGLES, v, k, 4, ix, 3)
+    Print "búferes: #{color(gl_read_pixel(15, 40))} #{color(gl_read_pixel(40, 70))}"
+    buffer_free(v)
+    buffer_free(k)
+    buffer_free(ix)
+    Print "error: #{gl_error()}"
+    Print "ventana: #{gl_closed()} #{gl_key()}"
+
+    # for the picture: a lit cube with the Z buffer and a triangle of colors
+    gl_clear_color(0.1, 0.1, 0.25)
+    gl_clear()
+    proyeccion(false)
+    gl_enable(GL_DEPTH_TEST)
+    gl_push_matrix()
+    gl_translate(-0.6, 0.3, -4)
+    gl_rotate(30, 1, 0, 0)
+    gl_rotate(40, 0, 1, 0)
+    gl_scale(0.8, 0.8, 0.8)
+    gl_light(0, 0.3, 0.5, 1)
+    gl_begin(GL_QUADS)
+    cara(0, 0, 1, [-1, -1, 1, 1, -1, 1, 1, 1, 1, -1, 1, 1], 1, 0.2, 0.2)
+    cara(0, 0, -1, [-1, -1, -1, -1, 1, -1, 1, 1, -1, 1, -1, -1], 1, 0.2, 0.2)
+    cara(1, 0, 0, [1, -1, -1, 1, 1, -1, 1, 1, 1, 1, -1, 1], 0.2, 1, 0.2)
+    cara(-1, 0, 0, [-1, -1, -1, -1, -1, 1, -1, 1, 1, -1, 1, -1], 0.2, 1, 0.2)
+    cara(0, 1, 0, [-1, 1, -1, -1, 1, 1, 1, 1, 1, 1, 1, -1], 0.3, 0.4, 1)
+    cara(0, -1, 0, [-1, -1, -1, 1, -1, -1, 1, -1, 1, -1, -1, 1], 0.3, 0.4, 1)
+    gl_end()
+    gl_disable(GL_LIGHTING)
+    gl_pop_matrix()
+    gl_translate(0.9, -0.5, -3)
+    gl_begin(GL_TRIANGLES)
+    gl_color(1, 0, 0)
+    gl_vertex(0, 0.8, 0)
+    gl_color(0, 1, 0)
+    gl_vertex(-0.8, -0.6, 0)
+    gl_color(0, 0, 1)
+    gl_vertex(0.8, -0.6, 0)
+    gl_end()
+    gl_swap()
+    gl_close()
+    b = buffer_alloc(100000)
+    file_load("RAM:gl.png", b, 100000)
+    Print "foto: #{file_exists("RAM:gl.png")} #{buffer_get_byte(b, 1)} #{buffer_get_byte(b, 2)} #{buffer_get_byte(b, 3)}"
+    buffer_free(b)
+    Print "otra vez: #{gl_open(64, 48)} #{gl_open_screen(64, 48)}"
+    gl_close()
+    Print "fin"
+end

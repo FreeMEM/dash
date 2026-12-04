@@ -31622,6 +31622,9 @@ static LONG _dash_event_window_handle(void) {{
         # The clock (time_ms, A7): the system counter of the CPU instead of timer.device
         if CTemplates.TIME_RUNTIME in program:
             program = program.replace(CTemplates.TIME_RUNTIME, self.DASHOS_TIME_RUNTIME, 1)
+        # 3D on a desktop (Dash 3.0, E5): gl_* over the system's OpenGL (runtime/anfitrion/amiga/amiga_gl.c), not MiniGL
+        if self.host and CTemplates.GL_RUNTIME in program:
+            program = program.replace(CTemplates.GL_RUNTIME, self.HOST_GL_RUNTIME, 1)
         if self.host and re.search(r"\bstruct (?:Window|Screen|RastPort|BitMap|IntuiMessage)\b", program):
             program = self._host_gui(program)
         return program
@@ -31827,6 +31830,14 @@ static STRPTR _dash_arg(LONG i) {
     if (i < 0 || i + 1 >= _dash_argc) return (STRPTR)"";
     return _dash_str_dup((STRPTR)_dash_argv[i + 1], TRUE);
 }
+
+"""
+
+    # GL_RUNTIME on a desktop (Dash 3.0, E5): the gl_* in runtime/anfitrion/amiga/amiga_gl.c, over the system's OpenGL
+    # in a window of SDL3 (tools/anfitrion.py adds amiga_gl.c when the C includes its header)
+    HOST_GL_RUNTIME = """\
+/* Dash MiniGL Runtime on a desktop: the gl_* builtins over the system's OpenGL (runtime/anfitrion/amiga/amiga_gl.c) */
+#include "amiga/amiga_gl.h"
 
 """
 

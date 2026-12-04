@@ -177,9 +177,11 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             return False, f"{e}\n"
         # (con ventanas o gráficos: intuition y graphics imitadas sobre SDL3, fase E4)
         gui = '#include "amiga/amiga_gui.h"' in text
-        extra = ["-I" + str(REPO / "runtime" / "anfitrion")] if gui else []
+        gl = '#include "amiga/amiga_gl.h"' in text      # (gl_*: el OpenGL del sistema, fase E5)
+        extra = ["-I" + str(REPO / "runtime" / "anfitrion")] if gui or gl else []
         sources = [*((p, []) for p in plat_sources(sistema)),
-                   *([(REPO / "runtime" / "anfitrion" / "amiga" / "amiga_gui.c", [])] if gui else [])]
+                   *([(REPO / "runtime" / "anfitrion" / "amiga" / "amiga_gui.c", [])] if gui else []),
+                   *([(REPO / "runtime" / "anfitrion" / "amiga" / "amiga_gl.c", [])] if gl else [])]
         for f, defs in ((c, ["-DDASH_MEMCHECK"] if memcheck else []), *sources):
             o = Path(tmp) / (f.stem + ".o")
             r = subprocess.run([compiler, *cflags(sistema, cpu), *extra, *defs, "-c", str(f), "-o", str(o)],
@@ -198,7 +200,7 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             # (clang con mingw no hace caso de #pragma comment(lib): las librerías de @extern, a mano)
             libs = sorted({f"-l{m}" for m in re.findall(r'^#pragma comment\(lib, "([^"]+)"\)', text, re.M)
                            if m != "c"}) + [f"-L{win_libz(cpu)}"]      # (la libc es la ucrt; zlib, la de Dash)
-            if gui:
+            if gui or gl:
                 try:
                     libs += sdl3_windows_link(exe)
                 except FileNotFoundError as e:

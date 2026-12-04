@@ -224,3 +224,14 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   copia junto al `.exe`, y los ejecutores la llevan con él. La página de los registros del Amiga se pide por su
   bloque de 64 KB (lo que reserva Windows); `timespec_get` en vez de `clock_gettime`. Windows 11: por C 192 bien,
   directo 172, 0 fallos (como Linux).
+- 2026-12-04, E5 (1): `gl_*` por C en el escritorio sobre el OpenGL del sistema (`runtime/anfitrion/amiga/amiga_gl.c`):
+  una ventana de SDL3 con contexto de compatibilidad (OpenGL 1.x); las funciones se piden a SDL
+  (`SDL_GL_GetProcAddress`), sin enlazar libGL. `HOST_GL_RUNTIME` cambia `GL_RUNTIME` en `_dashos_port`; solo por C
+  (`HOST_HAS_BY_C`: la tabla del directo sigue sin ellos). Sin pantalla, `SDL_VIDEO_DRIVER=offscreen` da EGL de Mesa
+  (la tarjeta o llvmpipe, igual resultado); sin OpenGL (`dummy`), `gl_open` da false como un Amiga sin MiniGL.
+  `DASH_SHOT` guarda el último `gl_swap` al cerrar (`DASH_SHOT_MS`, el primero pasados n ms). Los números de
+  `gl_draw_elements` se leen con el alto delante, como los escribe `buffer_set_word`. `gl_open_screen` abre una
+  ventana. Linux por C: 198 bien (antes 192): `test_gl_arrays` (4) y `tests/dashos/test_anfitrion_gl*.dash`.
+  Pendiente: `gl_texture` pide `image_decode`, que aún no está en el escritorio (tareas y `runtime/imgdec`): por eso
+  no compilan `test_gl` (4) ni `test_gl_sin` (2); `test_doc_gl` lee el rojo del píxel central (126 en OpenGL, más de
+  128 en MiniGL: el centro de píxel cae medio píxel por debajo). El directo.

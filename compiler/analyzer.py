@@ -1034,7 +1034,7 @@ class SemanticAnalyzer(ASTVisitor):
                 self.error(f"'{node.name}' is only for DashOS (./dash --dashos)", node)
             from compiler.amiga_builtins import dashos_missing
             host = os.environ.get("DASH_HOST", "")
-            if os.environ.get("DASH_TARGET") == "dashos" and dashos_missing(node.name, host):
+            if os.environ.get("DASH_TARGET") == "dashos" and dashos_missing(node.name, host, by_c=True):
                 if host:
                     self.error(f"'{node.name}' is not in {HOST_NAMES.get(host, host)} yet (Dash 3.0)", node)
                 else:
