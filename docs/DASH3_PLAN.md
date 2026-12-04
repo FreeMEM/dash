@@ -100,10 +100,9 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
 - **Windows:** no hay ninguna máquina instalada. En pegaso, `~/VirtualBox VMs/windows` está vacía (sin disco). Hay
   un ISO de Windows 11 en `~/Descargas/Win11_25H2_Spanish_x64_v2.iso`: se instala en una máquina de libvirt (x86-64).
   ARM64 de Windows, en QEMU, más lento. Para las pruebas rápidas, wine.
-- **macOS:** en pegaso se arrancó Ventura con quickemu (`quickget macos ventura`, marzo de 2025), pero el disco ya
-  no está. Se rehace con `quickget`. Solo da macOS de Intel (x86-64): el ARM64 de Apple no se puede emular, así
-  que el Mach-O de ARM64 queda sin probar hasta tener un Mac. Ojo: la licencia de Apple solo permite macOS en
-  hardware de Apple.
+- **macOS:** un colega del usuario tiene un Mac con M2 (2026-12-04). Prueba el ARM64 nativo y el x86-64 por
+  Rosetta, así que no hace falta emular macOS. Las pruebas de E7 se juntan en tandas: un guion que compila nada,
+  solo ejecuta los binarios ya hechos y devuelve la salida. Falta saber si da acceso por SSH o lo ejecuta él.
 - **AmigaOS 4:** `~/.cache/dashos-ppc` (QEMU pegasos2, `arrancar_os4.py`, de Jaime Cagigal) y
   `~/Amiberry/HardDrives/AmigaOS4P2_HD.img`.
 - **MorphOS:** `~/Documentos/Documentos_freemem/morphos-3.14.iso`. Falta instalarlo en un disco de QEMU.
