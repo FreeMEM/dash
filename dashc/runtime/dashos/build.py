@@ -34,7 +34,8 @@ SKIP = {"dl_window_open", "dl_init_area", "dl_forget", "dl_window_close", "dl_ev
 def portables():
     """Los builtins que compilan para DashOS (runtime/dashos/portables.py, que se ejecuta si hace falta)"""
     f = OUT / "portables.txt"
-    fuentes = [REPO / "compiler" / "codegen.py", REPO / "compiler" / "amiga_builtins.py"]
+    fuentes = [REPO / "compiler" / "codegen.py", REPO / "compiler" / "amiga_builtins.py",
+               *(REPO / "runtime" / "dashos").glob("*.h")]
     if not f.exists() or f.stat().st_mtime < max(x.stat().st_mtime for x in fuentes):   # (unos 30 s)
         subprocess.run([sys.executable, str(HERE / "portables.py")], check=True)
     return [n for n in f.read_text().split() if n]
@@ -138,7 +139,8 @@ def build(memcheck=False, be=False):
     out.mkdir(parents=True, exist_ok=True)
     lib = out / ("dashc_rt_mc.a" if memcheck else "dashc_rt.a")
     srcs = [HERE / "cocina.dash", HERE / "start.c", DASHC / "runtime" / "api.c", Path(__file__),
-            REPO / "compiler" / "codegen.py", REPO / "compiler" / "latin1.py", REPO / "tools" / "dashos_run.py"]
+            REPO / "compiler" / "codegen.py", REPO / "compiler" / "latin1.py", REPO / "tools" / "dashos_run.py",
+            *(REPO / "runtime" / "dashos").glob("*.h")]
     if lib.exists() and lib.stat().st_mtime >= max(p.stat().st_mtime for p in srcs):
         return lib
     sys.path.insert(0, str(REPO))

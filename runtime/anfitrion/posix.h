@@ -7,6 +7,7 @@
    DashOS. Linux y macOS de Intel dejan poner memoria ahí; macOS en ARM64 no (su __PAGEZERO ocupa los 4 GB de
    abajo): pendiente para la fase E7. */
 #include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -81,6 +82,31 @@ long dash_plat_program_path(char *out, long cap)
     (void)out; (void)cap;
     return 0;                                     /* (macOS: _NSGetExecutablePath, en E7) */
 #endif
+}
+
+ULONG AvailMem(ULONG flags)
+{
+    unsigned long long n = 0;
+    if (flags & MEMF_CHIP) return 0;
+#ifdef __linux__
+    {
+        /* /proc/meminfo: MemTotal o MemAvailable, en kB */
+        const char *clave = flags & MEMF_TOTAL ? "MemTotal:" : "MemAvailable:";
+        char linea[128];
+        FILE *f = fopen("/proc/meminfo", "r");
+        if (f) {
+            while (fgets(linea, sizeof linea, f))
+                if (!strncmp(linea, clave, strlen(clave))) { n = strtoull(linea + strlen(clave), NULL, 10) * 1024ULL; break; }
+            fclose(f);
+        }
+    }
+#else
+    {
+        long pag = sysconf(_SC_PAGESIZE), total = sysconf(_SC_PHYS_PAGES);
+        if (pag > 0 && total > 0) n = (unsigned long long)pag * (unsigned long long)total / (flags & MEMF_TOTAL ? 1 : 2);
+    }
+#endif
+    return n > 0x7FFFFFFFULL ? 0x7FFFFFFFUL : (ULONG)n;
 }
 
 unsigned long dash_plat_now_us(void)

@@ -3,6 +3,7 @@
 # expect-out: chip: true
 # expect-out: fast: true
 # expect-out: suma: true
+# anfitrion-line 1: chip: false
 
 Main
     c = mem_chip_total()

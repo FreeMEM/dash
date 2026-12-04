@@ -7,6 +7,7 @@
 # emu-handler: tests/lib/handler_bloques.dash
 # emu-hardfile
 # emu-needs: C/Mount
+# anfitrion-skip: un handler de DOS es cosa del Amiga
 # expect-out: mount: 0
 # expect-out: primero: BLOQ0032
 # expect-out: ultimo: BLOQ0255

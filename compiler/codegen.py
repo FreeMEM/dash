@@ -19713,7 +19713,9 @@ static BOOL _dash_file_set_protection(STRPTR path, LONG bits) { return path && S
 /* The free space in KB of the volume a path is on, also through an assign (a package manager: not starting an install that
    does not fit). Lock and Info, with no "insert volume" requester; -1 if it cannot be locked or read */
 static LONG _dash_path_free_kb(STRPTR path) {
-#ifdef _DASH_DASHOS
+#if defined(DASH_PLAT_POSIX)
+    return path ? (LONG)dash_plat_path_free_kb((const char *)path) : -1;   /* (a desktop: statvfs) */
+#elif defined(_DASH_DASHOS)
     (void)path;                                           /* (DashOS: its files service does not tell the free space) */
     return -1;
 #else
@@ -31587,7 +31589,8 @@ static LONG _dash_event_window_handle(void) {{
         head = "#include <proto/exec.h>\n#include <proto/intuition.h>\n#include <proto/dos.h>\n" \
                "#include <string.h>\n#include <stdlib.h>\n#include <stabs.h>\n"
         assert program.count(head) == 1, "dashos: the program header changed"
-        program = program.replace(head, '#include "dash_dashos.h"\n', 1)
+        program = program.replace(head, '#include "dash_dashos.h"\n' +
+                                  ("#include <stdio.h>\n#include <stdlib.h>\n" if self.host else ""), 1)
         program = program.replace("ADD2EXIT(_dash_atexit_run, 0);\n", "", 1)
         stack = program.index("/* Stack: at least DASH_STACK")
         program = program[:stack] + program[program.index("#endif\n", stack) + 7:]
@@ -31608,6 +31611,11 @@ static LONG _dash_event_window_handle(void) {{
         # The system runtime on a desktop (Dash 3.0): time_unix, run_command, env_get... over its libc
         if self.host and CTemplates.SYSINFO_RUNTIME in program:
             program = program.replace(CTemplates.SYSINFO_RUNTIME, self.HOST_SYSINFO_RUNTIME, 1)
+        # Dates and the user's language on a desktop (Dash 3.0)
+        if self.host and CTemplates.DATE_RUNTIME in program:
+            program = program.replace(CTemplates.DATE_RUNTIME, self.HOST_DATE_RUNTIME, 1)
+        if self.host and CTemplates.COLLATE_RUNTIME in program:
+            program = program.replace(CTemplates.COLLATE_RUNTIME, self.HOST_COLLATE_RUNTIME, 1)
         # The program's arguments on a desktop (Dash 3.0): argc and argv of main, no Workbench
         if self.host and CTemplates.ARGS_RUNTIME in program:
             program = program.replace(CTemplates.ARGS_RUNTIME, self.HOST_ARGS_RUNTIME, 1)
@@ -31912,6 +31920,145 @@ static BOOL _dash_env_set(STRPTR name, STRPTR value, BOOL save) {
     if (getenv((const char *)name)) setenv((const char *)name, (const char *)value, 1);
     return _dash_env_file("ENV:", name, value, len) && (!save || _dash_env_file("ENVARC:", name, value, len));
 }
+"""
+
+    # DATE_RUNTIME and COLLATE_RUNTIME on a desktop (Dash 3.0): localtime, strftime and wcscoll in the user's locale
+    HOST_DATE_RUNTIME = """\
+/* Dash date runtime (desktop): clock_read and its parts from localtime, date_text with strftime in the user's
+   language (its codes are the ones of FormatDate), the GMT offset, the separators and the order of the date from
+   the system's locale. */
+#include <time.h>
+#include <locale.h>
+#include <langinfo.h>
+#include <wchar.h>
+#include <wctype.h>
+#include <stdlib.h>
+#ifndef _DASH_LOCALE_BASE
+#define _DASH_LOCALE_BASE
+static void _dash_locale_close(void) {}
+#endif
+static LONG _dash_clock[7] = { 1978, 1, 1, 0, 0, 0, 0 };     /* year, month, day, weekday, h, m, s */
+
+/* The user's locale (LANG...) for one category, once; LC_NUMERIC goes back to "C" (Dash writes its numbers) */
+static void _dash_host_locale(void) {
+    static int done = 0;
+    if (!done) {
+        done = 1;
+        setlocale(LC_ALL, "");
+        setlocale(LC_NUMERIC, "C");
+    }
+}
+
+static void _dash_clock_read(void) {
+    time_t t = time(NULL);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    _dash_clock[0] = tm.tm_year + 1900; _dash_clock[1] = tm.tm_mon + 1; _dash_clock[2] = tm.tm_mday;
+    _dash_clock[3] = tm.tm_wday; _dash_clock[4] = tm.tm_hour; _dash_clock[5] = tm.tm_min; _dash_clock[6] = tm.tm_sec;
+}
+
+static LONG _dash_clock_part(LONG i) { return _dash_clock[i]; }
+
+/* The date and time now as format says (FormatDate's codes, the same as strftime's), in the user's language */
+static STRPTR _dash_date_text(STRPTR format) {
+    char buf[256];
+    time_t t = time(NULL);
+    struct tm tm;
+    size_t n;
+    _dash_host_locale();
+    localtime_r(&t, &tm);
+    if (!format || !*format) return _dash_str_dup((STRPTR)"", TRUE);
+    n = strftime(buf, sizeof buf, (const char *)format, &tm);
+    buf[n < sizeof buf ? n : sizeof buf - 1] = 0;
+    return _dash_str_dup((STRPTR)buf, TRUE);
+}
+
+/* How many minutes the clock is ahead of GMT (60 in Spain in winter) */
+static LONG _dash_locale_gmt_offset(void) {
+    time_t t = time(NULL);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    return (LONG)(tm.tm_gmtoff / 60);
+}
+
+/* What goes before the decimals and what separates the thousands, in the user's country */
+static STRPTR _dash_locale_sep(int group) {
+    char *old = setlocale(LC_NUMERIC, NULL), keep[64], out[8];
+    struct lconv *lc;
+    strncpy(keep, old ? old : "C", sizeof keep - 1);
+    keep[sizeof keep - 1] = 0;
+    _dash_host_locale();
+    setlocale(LC_NUMERIC, "");
+    lc = localeconv();
+    strncpy(out, group ? lc->thousands_sep : lc->decimal_point, sizeof out - 1);
+    out[sizeof out - 1] = 0;
+    setlocale(LC_NUMERIC, keep);
+    if (!group && !out[0]) strcpy(out, ".");
+    return _dash_str_dup((STRPTR)out, TRUE);
+}
+static STRPTR _dash_locale_decimal_point(void) { return _dash_locale_sep(0); }
+static STRPTR _dash_locale_group_separator(void) { return _dash_locale_sep(1); }
+
+/* The order of day, month and year in the short date: "DMY", "MDY" or "YMD" (from the locale's D_FMT) */
+static STRPTR _dash_locale_date_order(void) {
+    const char *f, *all = "DMY";
+    char o[4];
+    LONG n = 0, i;
+    _dash_host_locale();
+    f = nl_langinfo(D_FMT);
+    if (!f || !*f) f = "%d-%b-%y";
+    for (; *f && n < 3; f++) {
+        const char *add = NULL;
+        if (*f != '%' || !f[1]) continue;
+        switch (*++f) {
+        case 'd': case 'e': add = "D"; break;
+        case 'm': case 'b': case 'h': case 'B': add = "M"; break;
+        case 'y': case 'Y': add = "Y"; break;
+        case 'D': add = "MDY"; break;
+        case 'F': add = "YMD"; break;
+        }
+        for (; add && *add && n < 3; add++) {
+            for (i = 0; i < n && o[i] != *add; i++) ;
+            if (i == n) o[n++] = *add;
+        }
+    }
+    for (; *all && n < 3; all++) {
+        for (i = 0; i < n && o[i] != *all; i++) ;
+        if (i == n) o[n++] = *all;
+    }
+    o[n] = 0;
+    return _dash_str_dup((STRPTR)o, TRUE);
+}
+
+static void _dash_date_cleanup(void) {}
+
+"""
+
+    HOST_COLLATE_RUNTIME = """\
+/* Two UTF-8 texts in the order of the user's language: -1, 0 or 1 (wcscoll in the system's locale; with
+   ignore_case, both in lower case first). */
+static wchar_t *_dash_collate_w(STRPTR s, wchar_t *buf, size_t size, LONG ignore_case) {
+    size_t n, i;
+    mbstate_t st;
+    const char *p = s ? (const char *)s : "";
+    memset(&st, 0, sizeof st);
+    n = mbsrtowcs(buf, &p, size - 1, &st);
+    if (n == (size_t)-1) n = 0;
+    buf[n] = 0;
+    if (ignore_case)
+        for (i = 0; i < n; i++) buf[i] = (wchar_t)towlower((wint_t)buf[i]);
+    return buf;
+}
+
+static LONG _dash_str_compare_locale(STRPTR a, STRPTR b, LONG ignore_case) {
+    wchar_t wa[512], wb[512];
+    int r;
+    _dash_host_locale();
+    r = wcscoll(_dash_collate_w(a, wa, 512, ignore_case), _dash_collate_w(b, wb, 512, ignore_case));
+    if (!r && !ignore_case) r = strcmp(a ? (const char *)a : "", b ? (const char *)b : "");
+    return r < 0 ? -1 : r > 0;
+}
+
 """
 
     DASHOS_TIME_RUNTIME = """\
@@ -34345,6 +34492,10 @@ static {ret_type} {method_name}({params_str}) {{
             untyped = param is not None and not (isinstance(param, FunctionParam) and param.param_type)
             if untyped and self._infer_c_type(arg) not in ("LONG", "BOOL", "char"):
                 code = f"(_DashP){code}"
+            elif (self.target == "dashos" and isinstance(param, FunctionParam) and param.param_type == "Pointer"
+                  and self._infer_c_type(arg) in ("LONG", "ULONG", "BOOL", "char")):
+                # DashOS and the desktops (64 bits): an Int with an address (buffer_alloc) to a Pointer parameter
+                code = f"(APTR)(_DashP)({code})"
             args.append(code)
         return ", ".join(args)
 

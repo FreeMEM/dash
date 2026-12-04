@@ -68,6 +68,7 @@ static const char *dos_ultimo(const char *path)
 #include <fcntl.h>
 #include <stdio.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #ifdef __linux__
 #include <sys/xattr.h>
 #endif
@@ -252,6 +253,17 @@ static int ds_nombre(const DSitio *s, char *out, long cap)
 }
 
 long dash_plat_choose(int save) { (void)save; return -1; }   /* (aún sin selector en el escritorio) */
+
+static int dos_sitio(const char *name, DSitio *s);
+long dash_plat_path_free_kb(const char *name)
+{
+    DSitio s;
+    struct statvfs v;
+    unsigned long long kb;
+    if (!dos_sitio(name, &s) || statvfs(p_camino(&s), &v) < 0) return -1;
+    kb = (unsigned long long)v.f_bavail * (unsigned long long)v.f_frsize / 1024ULL;
+    return kb > 0x7FFFFFFFULL ? 0x7FFFFFFFL : (long)kb;
+}
 
 #elif defined(DASH_PLAT_LINUX)
 /* ======== Linux ======== */

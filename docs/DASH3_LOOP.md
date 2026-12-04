@@ -134,3 +134,14 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
 ## Bitácora
 
 - 2026-12-04: plan, máquinas de prueba (Windows 11 por SSH, wine en pegaso, llvm-mingw). Empieza E1.
+- 2026-12-04, E1 (997113d): `./dash --linux` para ARM64 por los dos caminos (qemu-aarch64). Decisión: en el
+  escritorio el runtime va sobre la libc del sistema (glibc, libSystem, ucrt), no con llamadas directas: macOS y
+  Windows lo exigen y GTK/SDL la necesitan. `runtime/anfitrion/posix.h` (`DASH_PLAT_POSIX`) da las funciones de
+  plataforma; `dos.c` gana una parte POSIX con los volúmenes del Amiga en carpetas del PC (RAM:, T:, ENV: en
+  `$TMPDIR/dash-UID`, ENVARC: en `~/.config/dash`, PROGDIR: la del ejecutable; `$DASH_X_DIR` manda).
+- 2026-12-04, E1: `DASH_HOST` (linux, windows, macos) junto a `DASH_TARGET=dashos`: fecha y orden de textos con
+  el locale del sistema (strftime, wcscoll), variables de entorno, memoria libre, espacio en disco, `system()`.
+  `./dash --linux` en un PC x86-64 compila por C con clang (el directo x86-64 es E2). Arnés:
+  `tests/dashos_tests.py --anfitrion`, con `# anfitrion-line` y `# anfitrion-skip`; lo de fases posteriores
+  (ventanas, red, tareas, MUI, @extern...) cuenta aparte. Linux x86-64 por C: 163 bien, 327 de fases
+  posteriores, 0 fallos. DashOS sin cambios por los dos caminos.

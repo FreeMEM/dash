@@ -10,6 +10,7 @@
 # expect-out: 0
 # expect-out: otra vez
 # expect-out: m500
+# anfitrion-skip: mide los pools del Amiga; en el escritorio la memoria libre es la del sistema
 import "lib/amiga/memory.dash"
 
 struct Nodo

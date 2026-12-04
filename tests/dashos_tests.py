@@ -14,7 +14,8 @@ la esperada, como en el A1200.
 Un test con "# expect-rc: N" debe acabar con ese código. "# emu-catalog: lib/x.ct" compila ese catálogo en
 Catalogs/<idioma>/ de su cajón, con el idioma english; "# dashos-catalog: lib/x.ct", en UTF-8 en LOCALE:Catalogs/ y sin
 idioma (el castellano de serie). En DashOS los textos son UTF-8 (en el Amiga, Latin-1): una
-línea "# dashos-line N: texto" cambia la línea N de la salida esperada, y "# dashos-skip: motivo" deja fuera el test.
+línea "# dashos-line N: texto" cambia la línea N de la salida esperada, y "# dashos-skip: motivo" deja fuera el test;
+con --anfitrion, "# anfitrion-line N: texto" y "# anfitrion-skip: motivo" (el escritorio no tiene chip RAM...).
 Los de tests/dashos/ son solo de DashOS. Los que usan ventanas (mui_*) necesitan libkit_c.a de DashOS
 (tools/dashos_run.py: $DASH_KIT_C o $DASHOS_DIR); sin ella salen como "sin-kit-c" y no cuentan como fallo."""
 import argparse
@@ -49,12 +50,34 @@ POSTERIOR = re.compile(r"\b(?:mui|ra|gl|gfx|tilemap|wm|screen|rtg|gt|image|windo
                        r"input|menu|mouse|copper|bitmap|desktop|joy|gadget|icon|rexx|blit|key|clip|palette|textfield|"
                        r"color|tooltype|wb|soft_sprite|listview|button|checkbox|cycle|integer|radio|slider|number|"
                        r"dialog|app|check|wait|beam|vblank|tone|video|chipset|pistorm|usb|wifi|dev|handler|int_server|"
-                       r"dbg|cpu|task|tasks|ports|port|packet|resident|library|dos_requesters|event|close_window|"
+                       r"dbg|debug|cpu|task|tasks|ports|port|packet|resident|library|dos_requesters|event|close_window|"
                        r"notify|single_instance|fpu|net|tls|run)_?\w*\s*\(|^\s*(?:Window|Screen|EventLoop|asm)\b|"
-                       r"@extern|^\s*@native", re.M)
+                       r"@extern|^\s*@native|^\s*@header", re.M)
+
+
+def with_imports(f, seen=None):
+    """El texto de un test y el de los módulos que importa (sin comentarios), para POSTERIOR"""
+    seen = seen if seen is not None else set()
+    if f in seen or not f.exists():
+        return ""
+    seen.add(f)
+    text = "\n".join(l.split("#")[0] for l in f.read_text(encoding="utf-8", errors="replace").splitlines())
+    for m in re.findall(r'^\s*import\s+"([^"]+)"', text, re.M):
+        for base in (f.parent, REPO / "tests", REPO):
+            if (base / m).exists():
+                text += "\n" + with_imports((base / m).resolve(), seen)
+                break
+    return text
 
 
 def one(f, tmp):
+    k, m = _one(f, tmp)
+    if HOST and k in ("rc", "salida", "timeout") and POSTERIOR.search(with_imports(f.resolve())):
+        return "posterior", m                        # (compila, pero lo que prueba es de una fase posterior)
+    return k, m
+
+
+def _one(f, tmp):
     text = f.read_text(encoding="utf-8", errors="replace")
     exe = Path(tmp) / f.stem
     memcheck = any(l.strip() == "# memcheck" for l in text.splitlines())
@@ -66,7 +89,9 @@ def one(f, tmp):
     if not ok:
         if msg.startswith("falta libkit_c.a"):
             return "sin-kit-c", msg                  # (no cuenta como fallo: lo dice el recuento)
-        if HOST and POSTERIOR.search("\n".join(l.split("#")[0] for l in text.splitlines())):
+        if HOST and "is only for DashOS" in msg:
+            return "solo-dashos", msg                # (canales, llaves... de DashOS: no son del escritorio)
+        if HOST and POSTERIOR.search(with_imports(f.resolve())):
             return "posterior", msg
         return "build", msg
     # Cada test, en su cajón (PROGDIR:), con RAM:, T: y ENV: dentro (runtime/dashos/dos.c: $DASH_X_DIR)
@@ -75,6 +100,8 @@ def one(f, tmp):
     for v in ("RAM", "T", "ENV"):
         (cwd / v).mkdir(parents=True, exist_ok=True)
         vols[f"DASH_{v}_DIR"] = str(cwd / v)
+    if HOST:
+        vols["DASH_PROGDIR_DIR"] = str(cwd)          # (PROGDIR:, su cajón, como en Linux con qemu)
     env = dict(vols)
     # "# emu-catalog: lib/x.ct": compilado en Catalogs/<idioma>/ de su cajón (PROGDIR:), con el idioma del sistema
     # emulado del Amiga (english)
@@ -99,8 +126,9 @@ def one(f, tmp):
             (cwd / "Locale" / "Catalogs" / language / name).write_bytes(data)
         env = {**vols, "DASH_LANGUAGE": "", "DASH_LOCALE_DIR": str(cwd / "Locale")}
     try:
-        if HOST:      # ("# emu-args:", los argumentos del programa, como en el Shell)
+        if HOST:      # ("# emu-args:", los argumentos del programa, como en el Shell; en inglés, como el Amiga emulado)
             import shlex
+            env = {"LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8", "LANGUAGE": "", **env}
             rc, out, err = anfitrion.run(exe, timeout=30, cwd=cwd, env=env,
                                          args=shlex.split((marks(text, "# emu-args:") or [""])[0]))
         else:
@@ -108,7 +136,8 @@ def one(f, tmp):
     except subprocess.TimeoutExpired:
         return "timeout", ""
     want = marks(text, "# expect-out:")
-    for m in marks(text, "# dashos-line"):
+    # (los textos del escritorio son UTF-8, como los de DashOS: sus líneas valen, y encima las del escritorio)
+    for m in marks(text, "# dashos-line") + (marks(text, "# anfitrion-line") if HOST else []):
         n, line = m.split(":", 1)
         want[int(n) - 1] = line.strip()
     ignore = marks(text, "# ignore-out:")
@@ -137,9 +166,9 @@ def main():
     DIRECT = a.directo
     PIE = a.pie
     BE = a.be
-    fs = [f for f in sorted(REPO.glob("tests/test_*.dash")) + ([] if HOST else sorted(REPO.glob("tests/dashos/test_*.dash")))
+    fs = [f for f in sorted(REPO.glob("tests/test_*.dash")) + sorted(REPO.glob("tests/dashos/test_*.dash"))
           if a.k in f.name and "# expect-out:" in (t := f.read_text(encoding="utf-8", errors="replace"))
-          and "# dashos-skip:" not in t]
+          and "# dashos-skip:" not in t and not (HOST and "# anfitrion-skip:" in t)]
     with tempfile.TemporaryDirectory() as tmp, cf.ThreadPoolExecutor(os.cpu_count()) as ex:
         res = dict(zip(fs, ex.map(lambda f: one(f, tmp), fs)))
     errs = collections.Counter()
@@ -158,7 +187,7 @@ def main():
             print(f"{n:5} {e}")
     c = collections.Counter(k for k, m in res.values())
     print(" ".join(f"{k}={n}" for k, n in c.most_common()), f"de {len(fs)}")
-    sys.exit(0 if c["ok"] + c["sin-kit-c"] + c["posterior"] == len(fs) else 1)
+    sys.exit(0 if c["ok"] + c["sin-kit-c"] + c["posterior"] + c["solo-dashos"] == len(fs) else 1)
 
 
 if __name__ == "__main__":

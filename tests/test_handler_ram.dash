@@ -4,6 +4,7 @@
 # log in T:.
 # emu-handler: examples/handler_ram.dash
 # emu-needs: C/Mount
+# anfitrion-skip: un handler de DOS es cosa del Amiga
 # expect-out: mount: 0
 # expect-out: volumen: true
 # expect-out: escrito: true

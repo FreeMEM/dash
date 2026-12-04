@@ -1030,7 +1030,7 @@ class SemanticAnalyzer(ASTVisitor):
             if node.name in unimplemented_builtins():
                 self.error(f"Builtin '{node.name}' is declared but not implemented yet "
                            f"(no C runtime for it)", node)
-            if builtin.needs_dashos and os.environ.get("DASH_TARGET") != "dashos":
+            if builtin.needs_dashos and (os.environ.get("DASH_TARGET") != "dashos" or os.environ.get("DASH_HOST")):
                 self.error(f"'{node.name}' is only for DashOS (./dash --dashos)", node)
             from compiler.amiga_builtins import dashos_missing
             host = os.environ.get("DASH_HOST", "")
