@@ -224,7 +224,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   copia junto al `.exe`, y los ejecutores la llevan con él. La página de los registros del Amiga se pide por su
   bloque de 64 KB (lo que reserva Windows); `timespec_get` en vez de `clock_gettime`. Windows 11: por C 192 bien,
   directo 172, 0 fallos (como Linux).
-- 2026-12-04, E5 (1): `gl_*` por C en el escritorio sobre el OpenGL del sistema (`runtime/anfitrion/amiga/amiga_gl.c`):
+- 2026-12-04, E5 (1) (92d659f): `gl_*` por C en el escritorio sobre el OpenGL del sistema (`runtime/anfitrion/amiga/amiga_gl.c`):
   una ventana de SDL3 con contexto de compatibilidad (OpenGL 1.x); las funciones se piden a SDL
   (`SDL_GL_GetProcAddress`), sin enlazar libGL. `HOST_GL_RUNTIME` cambia `GL_RUNTIME` en `_dashos_port`; solo por C
   (`HOST_HAS_BY_C`: la tabla del directo sigue sin ellos). Sin pantalla, `SDL_VIDEO_DRIVER=offscreen` da EGL de Mesa
