@@ -161,7 +161,8 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   dibujo básico (RastPort). En DashOS nativo, sobre su kit; o el programa de Linux en la caja Linux, sin tocar.
   Un subconjunto, no todo GTK: fuera CSS, Cairo completo, GtkWebView, QML y WebEngine; el compilador avisa de lo
   que no está en el Amiga, como ya hace con lo que no está en Linux. En AmigaOS 4, más adelante, el Qt 6 de verdad
-  por el puente. Va después de E10. Pendiente de que el usuario lo decida.
+  por el puente. El usuario no lo quiere aún (2026-12-04): un GTK a medias no le convence. Tampoco entra por ahora
+  un motor "material" (Material 3 dibujado por Dash para GadTools, MUI y ReAction), que se habló ese día.
 
 1. ¿El programa de 3D de SantiDarkG está escrito en Dash? Si no, ¿en qué (C, AMOS, Blitz)?
 2. ¿Nombre del destino en la orden: `--linux`/`--windows`/`--macos` o `--target linux-x64`?
