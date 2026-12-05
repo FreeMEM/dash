@@ -347,14 +347,17 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
         # con ventanas o gráficos (lo que pide el objeto: api.c de ventanas o builtins de portables_gui.txt), el
         # runtime con intuition y graphics imitadas sobre SDL3 (fase E4)
         gui = _direct_gui(o, sistema, cpu)
+        kit = _direct_kit(o)                            # (mui_*: las ventanas del kit de DashOS, E12a)
         with _lib_lock:
             try:
                 rt = rt_build.build(memcheck, host=f"{sistema}-{cpu}", gui=gui)
             except SystemExit as e:
                 return False, f"{e}\n"
         plats = []
+        primero = []
         amiga = REPO / "runtime" / "anfitrion" / "amiga"
-        for p in plat_sources(sistema) + (gui_sources(sistema) + [amiga / "amiga_gl.c", amiga / "amiga_faltan.c"] if gui else []):
+        for p in (plat_sources(sistema) + ([REPO / "runtime" / "anfitrion" / "kit_ventanas.c"] if kit else []) +
+                  (gui_sources(sistema) + [amiga / "amiga_gl.c", amiga / "amiga_faltan.c"] if gui else [])):
             po = Path(tmp) / (p.stem + ".o")
             r = subprocess.run([compiler, *cflags(sistema, cpu), "-I" + str(REPO / "runtime" / "anfitrion"), "-c",
                                 str(p), "-o", str(po)], capture_output=True, text=True)
@@ -363,13 +366,37 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             plats.append(str(po))
         libs = [str(library(n, sistema, cpu)) for n in ("ryu", "imgdec", "fdlibm", "zlib")]   # (imgdec antes que fdlibm)
         extra = [str(win_resource(cpu)), f"-L{win_libz(cpu)}"] if sistema == "windows" else []
-        if sistema == "windows" and gui:
+        if kit:
+            # (las dash_ui_* son débiles en el runtime: sin pedirlas, el enlazador no saca nada de la biblioteca;
+            # en Windows, una -u por cada una, que lld no tiene --undefined-glob)
+            try:
+                kit_lib = kit_c(sistema, cpu)
+            except FileNotFoundError as e:
+                return False, f"{e}\n"
+            if sistema == "windows":
+                # (en el runtime son "weak externals" de COFF, y una -u no los saca de la biblioteca: un objeto que las
+                # pide de verdad, las que hay en el kit)
+                hay = subprocess.run(["llvm-nm", "--defined-only", str(kit_lib)], capture_output=True, text=True).stdout
+                names = [n for n in _dash_ui_names() if re.search(rf" T {n}$", hay, re.M)]
+                pide = Path(tmp) / "kit_pide.c"
+                pide.write_text("".join(f"extern void {n}(void);\n" for n in names) +
+                                "void *const _dash_ui_pide[] = {" + ", ".join(f"(void *){n}" for n in names) + "};\n")
+                r = subprocess.run([compiler, *cflags(sistema, cpu), "-c", str(pide), "-o", str(pide.with_suffix(".o"))],
+                                   capture_output=True, text=True)
+                if r.returncode:
+                    return False, r.stderr
+                # (y antes que el runtime: con el kit leído después de las "weak", lld ya no lo saca)
+                primero += [str(pide.with_suffix(".o")), str(kit_lib)]
+            else:
+                extra += ["-Wl,--undefined-glob=dash_ui_*", str(kit_lib)]
+            extra += ["-lSDL3"] if sistema != "windows" else ["-l:libunwind.a"]
+        if sistema == "windows" and (gui or kit):
             try:
                 extra += sdl3_windows_link(exe)
             except FileNotFoundError as e:
                 return False, f"{e}\n"
         # (--gc-sections: sin lo del runtime que el programa no usa: dashc/runtime/dashos/build.py)
-        r = subprocess.run([compiler, *link_flags(sistema), "-Wl,--gc-sections", str(o), *linked, str(rt), *plats, *libs, str(rt),
+        r = subprocess.run([compiler, *link_flags(sistema), "-Wl,--gc-sections", str(o), *primero, *linked, str(rt), *plats, *libs, str(rt),
                             *extra, "-lm",
                             "-o", str(exe)], capture_output=True, text=True)
         if r.returncode:
@@ -387,6 +414,18 @@ def _direct_gui(obj, sistema, cpu):
     names = {"db_" + n for n in gui_file.read_text().split()} | {"dl_window_open", "dl_event_next", "dl_win_member"}
     r = subprocess.run(["llvm-nm", "-u", str(obj)], capture_output=True, text=True)
     return any(ln.split()[-1] in names for ln in r.stdout.splitlines() if ln.strip())
+
+
+def _direct_kit(obj):
+    """¿El objeto de dashc usa mui_* (las ventanas del kit de DashOS)?"""
+    r = subprocess.run(["llvm-nm", "-u", str(obj)], capture_output=True, text=True)
+    return any(ln.split()[-1].startswith("db_mui_") for ln in r.stdout.splitlines() if ln.strip())
+
+
+def _dash_ui_names():
+    """Las dash_ui_* que nombra el runtime de MUI de DashOS (compiler/codegen.py)"""
+    text = (REPO / "compiler" / "codegen.py").read_text()
+    return sorted(set(re.findall(r"\bdash_ui_\w+(?=\()", text)))
 
 
 def _no_core():
