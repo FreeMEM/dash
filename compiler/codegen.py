@@ -33525,7 +33525,6 @@ static _DashP _dash_mui_submenu_begin(STRPTR title) {
     return !_dash_mui_ctx && dash_ui_menu_sub_begin ? dash_ui_menu_sub_begin(_DASH_UI_S(title)) : 0;
 }
 static void _dash_mui_submenu_end(void) { if (!_dash_mui_ctx && dash_ui_menu_sub_end) dash_ui_menu_sub_end(); }
-static void _dash_mui_on_press(APTR obj, LONG id) { dash_ui_on(_DASH_UI_H(obj), 0, id); }
 static void _dash_mui_on_change(APTR obj, LONG id) { dash_ui_on(_DASH_UI_H(obj), 1, id); }
 static void _dash_mui_on_close(APTR win, LONG id) { dash_ui_on(_DASH_UI_H(win), 2, id); }
 /* (Intro in a field of the kit is a click: E12a C4) */
@@ -33557,24 +33556,161 @@ static void _dash_mui_press(APTR obj) { if (dash_ui_press) dash_ui_press(_DASH_U
 static LONG _dash_mui_window_active(APTR win) { return dash_ui_window_active ? dash_ui_window_active(_DASH_UI_H(win)) : 1; }
 static _DashP _dash_mui_balance(void) { return dash_ui_balance ? dash_ui_balance() : 0; }
 static void _dash_mui_help(APTR obj, STRPTR text) { (void)obj; (void)text; }
-/* (the kit has no image in a button yet: the file's name without its drawer or extension, "atras" for
-   PROGDIR:iconos/atras.ilbm; nor a space that stretches: an empty label) */
-static _DashP _dash_mui_image_button(STRPTR file) {
-    char name[64];
-    STRPTR p = _DASH_UI_S(file), b = p;
-    LONG k = 0;
-    for (; *p; p++) if (*p == '/' || *p == ':' || *p == '\\\\') b = p + 1;
-    while (b[k] && b[k] != '.' && k < (LONG)sizeof name - 1) { name[k] = b[k]; k++; }
-    name[k] = 0;
-    return dash_ui_button(name);
+/* A button or an image with a picture (Dash 3.0, E12c): an ILBM (BMHD, CMAP, BODY; ByteRun1; up to 8 planes;
+   colour 0, or the holes of its mask, let the window show) in a drawing area of the kit that paints itself and, a
+   button, is pressed when the click is let go on it. Without the area or the picture: a button with the file's name
+   ("atras" for PROGDIR:iconos/atras.iff), or nothing to see. */
+extern _DASH_UI int dash_ui_canvas(int, int);
+extern _DASH_UI unsigned *dash_ui_canvas_pixels(int, int *, int *);
+extern _DASH_UI void dash_ui_canvas_show(int);
+extern _DASH_UI int dash_ui_canvas_info(int, int);
+extern _DASH_UI void dash_ui_canvas_fixed(int, int);
+void dash_ui_set_weight(int32_t obj, int32_t peso) __attribute__((weak));
+#define _DASH_KB_MAX 48
+#define _DASH_KB_ID 0x7ffd0000          /* + 2 x the picture's number: "paint it", + 1: its input */
+struct _DashKb { int h; ULONG *px; LONG w, hh, press_id; };
+static struct _DashKb _dash_kb[_DASH_KB_MAX];
+static LONG _dash_kb_n = 0;
+static LONG (*_dash_mui_kb_hook)(LONG *id) = 0;
+
+static ULONG _dash_ilbm_u(const UBYTE *p, int n) { ULONG v = 0; while (n--) v = (v << 8) | *p++; return v; }
+/* The picture of an ILBM file, 0xAARRGGBB a pixel (AllocVec, for as long as the program), with its size; NULL if
+   it is not one */
+static ULONG *_dash_ilbm_pic(UBYTE *d, LONG n, LONG *pw, LONG *ph);
+static ULONG *_dash_ilbm_read(STRPTR file, LONG *pw, LONG *ph) {
+    long n = 0;
+    UBYTE *d = (UBYTE *)dash_plat_file_load((const char *)file, &n);
+    ULONG *px;
+    if (!d) return 0;
+    px = n >= 12 ? _dash_ilbm_pic(d, (LONG)n, pw, ph) : 0;
+    FreeVec(d);
+    return px;
+}
+static ULONG *_dash_ilbm_pic(UBYTE *d, LONG n, LONG *pw, LONG *ph) {
+    UBYTE *body = 0, *cmap = 0, *row;
+    LONG i, w = 0, h = 0, planes = 0, mask = 0, comp = 0, trans = 0, ncol = 0, bodyn = 0, x, y, k, rb;
+    ULONG *px, pal[256];
+    if (memcmp(d, "FORM", 4) || memcmp(d + 8, "ILBM", 4)) return 0;
+    for (i = 12; i + 8 <= n; ) {
+        LONG len = (LONG)_dash_ilbm_u(d + i + 4, 4);
+        if (len < 0 || i + 8 + len > n) break;
+        if (!memcmp(d + i, "BMHD", 4) && len >= 20) {
+            w = _dash_ilbm_u(d + i + 8, 2); h = _dash_ilbm_u(d + i + 10, 2);
+            planes = d[i + 16]; mask = d[i + 17]; comp = d[i + 18]; trans = _dash_ilbm_u(d + i + 20, 2);
+        } else if (!memcmp(d + i, "CMAP", 4)) { cmap = d + i + 8; ncol = len / 3; }
+        else if (!memcmp(d + i, "BODY", 4)) { body = d + i + 8; bodyn = len; }
+        i += 8 + len + (len & 1);
+    }
+    if (!body || w <= 0 || h <= 0 || w > 4096 || h > 4096 || planes < 1 || planes > 8 || comp > 1) return 0;
+    for (i = 0; i < 256; i++)
+        pal[i] = i < ncol ? 0xff000000u | ((ULONG)cmap[i * 3] << 16) | ((ULONG)cmap[i * 3 + 1] << 8) | cmap[i * 3 + 2]
+                          : 0xff000000u;
+    if (mask == 2 && trans < 256) pal[trans] &= 0x00ffffffu;
+    else if (mask != 1) pal[0] &= 0x00ffffffu;           /* (no mask: colour 0 is the background, as in MUI) */
+    rb = ((w + 15) >> 4) << 1;
+    k = planes + (mask == 1);
+    if (!(row = (UBYTE *)AllocVec((ULONG)(rb * k), 0))) return 0;
+    if (!(px = (ULONG *)AllocVec((ULONG)(w * h * 4), 0))) { FreeVec(row); return 0; }
+    for (y = 0, i = 0; y < h; y++) {
+        LONG got = 0, want = rb * k;
+        if (comp == 0) { if (i + want > bodyn) break; memcpy(row, body + i, want); i += want; }
+        else while (got < want && i < bodyn) {
+            int c = (signed char)body[i++];
+            if (c >= 0) { c++; if (i + c > bodyn || got + c > want) break; memcpy(row + got, body + i, c); i += c; got += c; }
+            else if (c != -128) { c = 1 - c; if (i >= bodyn || got + c > want) break; memset(row + got, body[i++], c); got += c; }
+        }
+        for (x = 0; x < w; x++) {
+            LONG p, idx = 0, bit = 7 - (x & 7);
+            for (p = 0; p < planes; p++) idx |= ((row[p * rb + (x >> 3)] >> bit) & 1) << p;
+            px[y * w + x] = mask == 1 && !((row[planes * rb + (x >> 3)] >> bit) & 1) ? 0 : pal[idx];
+        }
+    }
+    FreeVec(row);
+    *pw = w; *ph = h;
+    return px;
+}
+
+/* (the pointer on it: where it was pressed or dragged to, without needing the pointer's moves) */
+static BOOL _dash_kb_dentro(struct _DashKb *b) {
+    LONG x = dash_ui_canvas_info(b->h, 3), y = dash_ui_canvas_info(b->h, 4);
+    return x >= 0 && y >= 0 && x < dash_ui_canvas_info(b->h, 12) && y < dash_ui_canvas_info(b->h, 13);
+}
+static void _dash_kb_pintar(struct _DashKb *b) {
+    int w = 0, h = 0, x, y, ox, oy, sx, sy;
+    unsigned *px;
+    if (!(px = dash_ui_canvas_pixels(b->h, &w, &h))) return;
+    for (x = 0; x < w * h; x++) px[x] = 0;
+    /* (centred; pressed, a pixel down and to the right, as a button that sinks) */
+    ox = (w - b->w) / 2; oy = (h - b->hh) / 2;
+    if (b->press_id && dash_ui_canvas_info(b->h, 6) && _dash_kb_dentro(b)) { ox++; oy++; }
+    for (y = 0; y < b->hh; y++) {
+        sy = y + oy;
+        if (sy < 0 || sy >= h) continue;
+        for (x = 0; x < b->w; x++) {
+            sx = x + ox;
+            if (sx >= 0 && sx < w) px[sy * w + sx] = b->px[y * b->w + x];
+        }
+    }
+    dash_ui_canvas_show(b->h);
+}
+
+static LONG _dash_kb_evento(LONG *id) {
+    struct _DashKb *b;
+    LONG k = *id - _DASH_KB_ID;
+    if (k < 0 || k >= 2 * _dash_kb_n) return 0;
+    b = &_dash_kb[k >> 1];
+    if (!(k & 1)) { _dash_kb_pintar(b); return 1; }
+    k = dash_ui_canvas_info(b->h, 0);
+    if (k == 1 || k == 2) _dash_kb_pintar(b);
+    /* (a button: letting go on it presses it; the rest, wheel or keys, is not for the program) */
+    if (k == 2 && b->press_id && _dash_kb_dentro(b)) { *id = b->press_id; return 0; }
+    return 1;
+}
+
+static struct _DashKb *_dash_kb_de(APTR obj) {
+    LONG i;
+    for (i = 0; i < _dash_kb_n; i++) if (_dash_kb[i].h == _DASH_UI_H(obj)) return &_dash_kb[i];
+    return NULL;
+}
+
+static _DashP _dash_mui_picture(STRPTR file, BOOL button) {
+    LONG w = 0, h = 0;
+    ULONG *px;
+    int o;
+    if (dash_ui_canvas && dash_ui_canvas_pixels && _dash_kb_n < _DASH_KB_MAX && (px = _dash_ilbm_read(file, &w, &h))
+            && (o = button ? dash_ui_canvas(w + 4, h + 4) : dash_ui_canvas(w, h))) {
+        struct _DashKb *b = &_dash_kb[_dash_kb_n];
+        b->h = o; b->px = px; b->w = w; b->hh = h; b->press_id = 0;
+        if (dash_ui_canvas_fixed) dash_ui_canvas_fixed(o, 1);      /* (as MUI's: its size, in the middle of its room) */
+        else if (dash_ui_set_weight) dash_ui_set_weight(o, 0);
+        dash_ui_on(o, 6, _DASH_KB_ID + 2 * _dash_kb_n);
+        if (button) dash_ui_on(o, 4, _DASH_KB_ID + 2 * _dash_kb_n + 1);
+        _dash_kb_n++;
+        _dash_mui_kb_hook = _dash_kb_evento;
+        return o;
+    }
+    if (button) {
+        char name[64];
+        STRPTR p = _DASH_UI_S(file), b = p;
+        LONG k = 0;
+        for (; *p; p++) if (*p == '/' || *p == ':' || *p == '\\\\') b = p + 1;
+        while (b[k] && b[k] != '.' && k < (LONG)sizeof name - 1) { name[k] = b[k]; k++; }
+        name[k] = 0;
+        return dash_ui_button(name);
+    }
+    return dash_ui_label("");
+}
+static _DashP _dash_mui_image_button(STRPTR file) { return _dash_mui_picture(file, TRUE); }
+static void _dash_mui_on_press(APTR obj, LONG id) {
+    struct _DashKb *b = _dash_kb_de(obj);
+    if (b) b->press_id = id;
+    else dash_ui_on(_DASH_UI_H(obj), 0, id);
 }
 static _DashP _dash_mui_space(void) { return dash_ui_label(""); }
-/* (nor an image, a bar of progress, weights or a size for a window: an empty label for the first two, and
-   nothing) */
-static _DashP _dash_mui_image(STRPTR file) { (void)file; return dash_ui_label(""); }
+static _DashP _dash_mui_image(STRPTR file) { return _dash_mui_picture(file, FALSE); }
+/* (nor a bar of progress yet: an empty label) */
 static _DashP _dash_mui_gauge(LONG max) { (void)max; return dash_ui_label(""); }
 /* (el peso, del kit de DashOS desde E12a; débil: un kit de antes no lo tiene) */
-void dash_ui_set_weight(int32_t obj, int32_t peso) __attribute__((weak));
 static void _dash_mui_weight(APTR obj, LONG weight) { if (dash_ui_set_weight) dash_ui_set_weight(_DASH_UI_H(obj), weight); }
 static void _dash_mui_window_size(APTR win, LONG w, LONG h) {
     int i;
@@ -33601,7 +33737,8 @@ static LONG (*_dash_mui_kz_hook)(LONG id) = 0;
 static LONG _dash_mui_wait_event(void) {
     LONG id;
     if (!dash_ui_wait_event) return -1;
-    do id = dash_ui_wait_event(); while (_dash_mui_kz_hook && _dash_mui_kz_hook(id));
+    do id = dash_ui_wait_event();
+    while ((_dash_mui_kb_hook && _dash_mui_kb_hook(&id)) || (_dash_mui_kz_hook && _dash_mui_kz_hook(id)));
     return id;
 }
 static LONG _dash_mui_wait_event_signals(ULONG mask) { (void)mask; return _dash_mui_wait_event(); }

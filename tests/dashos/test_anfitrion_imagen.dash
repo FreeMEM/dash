@@ -1,0 +1,73 @@
+# Botones e imágenes con dibujo en el escritorio (Dash 3.0, E12c): mui_image_button y mui_image leen un ILBM y lo
+# pintan en una zona del kit; el botón se pulsa al soltar el clic encima (como los iconos de la cabecera de Tachyon).
+# El test se escribe su ILBM (64 x 32, un plano, todo del color 1) en T: y hace clic en el botón.
+# anfitrion-only: ventanas de SDL3, solo en el escritorio
+# anfitrion-env: DASH_EVENTS=click@600:140,30,close@1100
+# expect-out: con tamaño: true
+# expect-out: pulsado
+# expect-out: fin
+
+const ID_IMAGEN = 1
+const ID_CERRAR = 2
+
+func poner(f: Int, v: Int, n: Int)
+    i = n - 1
+    while i >= 0
+        file_write_byte(f, (v >> (i * 8)) & 255)
+        i = i - 1
+    end
+end
+
+func escribir_ilbm(ruta: String)
+    f = file_open(ruta, 1006)       # MODE_NEWFILE
+    poner(f, 0x464F524D, 4)  # FORM
+    poner(f, 4 + 28 + 14 + 8 + 8 * 32, 4)
+    poner(f, 0x494C424D, 4)  # ILBM
+    poner(f, 0x424D4844, 4)  # BMHD
+    poner(f, 20, 4)
+    poner(f, 64, 2)
+    poner(f, 32, 2)
+    poner(f, 0, 4)
+    poner(f, 1, 1)           # un plano, sin máscara ni compresión
+    poner(f, 0, 3)
+    poner(f, 0, 2)
+    poner(f, 1, 1)
+    poner(f, 1, 1)
+    poner(f, 64, 2)
+    poner(f, 32, 2)
+    poner(f, 0x434D4150, 4)  # CMAP
+    poner(f, 6, 4)
+    poner(f, 0xaaaaaa, 3)
+    poner(f, 0xff0000, 3)
+    poner(f, 0x424F4459, 4)  # BODY
+    poner(f, 8 * 32, 4)
+    for i in (1..8 * 32)
+        file_write_byte(f, 255)
+    end
+    file_close(f)
+end
+
+Main
+    escribir_ilbm("T:prueba.iff")
+    mui_app_begin("Prueba", "PRUEBA")
+    win = mui_window_begin("Imagen", 0)
+        mui_vgroup_begin()
+            boton = mui_image_button("T:prueba.iff")
+            mui_image("T:prueba.iff")
+            mui_image_button("T:no_esta.iff")
+        mui_group_end()
+    mui_window_end()
+    mui_on_press(boton, ID_IMAGEN)
+    mui_on_close(win, ID_CERRAR)
+    mui_window_open(win)
+    Print "con tamaño: #{mui_width(boton) >= 64 and mui_height(boton) >= 32}"
+    ev = mui_wait_event()
+    while ev != -1 and ev != ID_CERRAR
+        if ev == ID_IMAGEN
+            Print "pulsado"
+        end
+        ev = mui_wait_event()
+    end
+    mui_app_end()
+    Print "fin"
+end

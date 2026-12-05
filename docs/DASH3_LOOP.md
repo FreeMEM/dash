@@ -524,9 +524,17 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   grupo es el menor de sus hijos, como en MUI (tomaba el mayor: la fila de estado, con una zona, se llevaba el alto
   de la página). `mui_scrollbar`, de momento una zona estrecha sin peso (crece a lo ancho, como la de MUI).
   Pruebas del kit: 114 bien; tests del escritorio con kit 19 de 19 por los dos caminos y 4 de 4 en Windows.
-- 2026-12-05, E12c (5, 3592a34): Tachyon abre https://dash.freemem.space en Linux (con sus imágenes y el Boing del canvas).
+- 2026-12-05, E12c (5, 18be9f0): Tachyon abre https://dash.freemem.space en Linux (con sus imágenes y el Boing del canvas).
   Las fuentes web (`dash_fontweb.c`) dan su TextFont con `dash_plat_buffer_alloc`, por debajo de 2 GB: Tachyon guarda
   el puntero en un Int y se truncaba (SetFont caía). El texto de la ventana (`utf8_sig`, amiga_gui.c) lee como
   Latin-1 un byte que no empieza una secuencia UTF-8 entera: el Latin-1 de Dash ("código") salía con cajas. Tests
   del escritorio con kit 19 de 19 por los dos caminos. Falta en Tachyon: iconos de la cabecera (IFF de PROGDIR:),
   `file://` con rutas de Linux, el vídeo, la barra de desplazamiento de verdad y el camino directo (su cabecera).
+- 2026-12-05, E12c (6): los botones con imagen de MUI en el escritorio y en DashOS (los iconos de la cabecera de
+  Tachyon; captura enviada al usuario). `mui_image_button` y `mui_image` leen el ILBM (BMHD, CMAP, BODY, ByteRun1,
+  hasta 8 planos; el color 0 o los huecos de la máscara, transparentes) y lo pintan en una zona del kit de tamaño fijo;
+  el botón se pulsa al soltar el clic encima y se hunde un píxel mientras se pulsa. Sin el fichero, el botón con su
+  nombre de antes. En el kit (rama `kit-c4` de DashOS, 8b6d130c y add19464): lo transparente de una zona deja ver la
+  superficie, y `dash_ui_canvas_fixed`. Test nuevo `tests/dashos/test_anfitrion_imagen.dash` (bien en Linux por los
+  dos caminos y en Windows); `test_mui_image` pasa ya en el escritorio por C. Tests del escritorio con kit 20 de 20 por
+  los dos caminos; Windows 5 de 5. Falta `mui_poll_event` en el escritorio (lo pide `test_mui_image_cambio`).
