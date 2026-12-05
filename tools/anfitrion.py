@@ -121,8 +121,9 @@ def win_libz(cpu="x64"):
 
 
 def plat_sources(sistema="linux"):
-    """El C de la plataforma: plat.c (y en Windows, win32.c, aparte por windows.h)"""
-    return [RT / "plat.c"] + ([REPO / "runtime" / "anfitrion" / "win32.c"] if sistema == "windows" else [])
+    """El C de la plataforma: plat.c, red.c (los sockets, E12c) y en Windows win32.c, aparte por windows.h"""
+    return [RT / "plat.c", REPO / "runtime" / "anfitrion" / "red.c"] + \
+        ([REPO / "runtime" / "anfitrion" / "win32.c"] if sistema == "windows" else [])
 
 
 def out_dir(sistema="linux", cpu="x64"):
@@ -304,7 +305,7 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             objs.append(str(win_resource(cpu)))
             # (clang con mingw no hace caso de #pragma comment(lib): las librerías de @extern, a mano)
             libs = sorted({f"-l{m}" for m in re.findall(r'^#pragma comment\(lib, "([^"]+)"\)', text, re.M)
-                           if m != "c"}) + [f"-L{win_libz(cpu)}"]      # (la libc es la ucrt; zlib, la de Dash)
+                           if m != "c"}) + [f"-L{win_libz(cpu)}", "-lws2_32"]      # (la libc es la ucrt; zlib, la de Dash)
             if kit:
                 libs.append("-l:libunwind.a")      # (lo pide el core de Rust del kit; sin esto, libunwind.dll al lado)
             if gui or gl or kit:
@@ -365,7 +366,7 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
                 return False, r.stderr
             plats.append(str(po))
         libs = [str(library(n, sistema, cpu)) for n in ("ryu", "imgdec", "fdlibm", "zlib")]   # (imgdec antes que fdlibm)
-        extra = [str(win_resource(cpu)), f"-L{win_libz(cpu)}"] if sistema == "windows" else []
+        extra = [str(win_resource(cpu)), f"-L{win_libz(cpu)}", "-lws2_32"] if sistema == "windows" else []
         if kit:
             # (las dash_ui_* son débiles en el runtime: sin pedirlas, el enlazador no saca nada de la biblioteca;
             # en Windows, una -u por cada una, que lld no tiene --undefined-glob)

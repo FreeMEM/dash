@@ -5040,11 +5040,11 @@ NET_FUNCTIONS = {
         description="Put text to send (the task sends it as soon as the connection is open); false without memory"),
     "net_bg_send_buffer": BuiltinFunc(
         name="net_bg_send_buffer", params=["c", "buffer", "n"], return_type="BOOL",
-        c_template="_dash_net_bg_send_buffer(${c}, (APTR)${buffer}, ${n})",
+        c_template="_dash_net_bg_send_buffer(${c}, ${buffer}, ${n})",
         description="net_bg_send of n bytes of a buffer"),
     "net_bg_recv": BuiltinFunc(
         name="net_bg_recv", params=["c", "buffer", "max"], return_type="LONG",
-        c_template="_dash_net_bg_recv(${c}, (APTR)${buffer}, ${max})",
+        c_template="_dash_net_bg_recv(${c}, ${buffer}, ${max})",
         description="Up to max bytes of what has come, to a buffer, without waiting: how many (0: nothing yet), -1 "
                     "if it is closed and nothing is left. task_signal wakes the program when something comes"),
     "net_bg_pending": BuiltinFunc(

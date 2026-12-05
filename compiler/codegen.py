@@ -31631,6 +31631,12 @@ static LONG _dash_event_window_handle(void) {{
         # 3D on a desktop (Dash 3.0, E5): gl_* over the system's OpenGL (runtime/anfitrion/amiga/amiga_gl.c), not MiniGL
         if self.host and CTemplates.GL_RUNTIME in program:
             program = program.replace(CTemplates.GL_RUNTIME, self.HOST_GL_RUNTIME, 1)
+        # The network on a desktop (E12c): the system's sockets (runtime/anfitrion/red.c)
+        if self.host and CTemplates.NET_RUNTIME in program:
+            program = program.replace(CTemplates.NET_RUNTIME, self.HOST_NET_RUNTIME, 1)
+        # net_bg_* on a desktop (E12c): the semaphore of the program and its task is a lock of the system's threads
+        if self.host and CTemplates.NETBG_RUNTIME in program:
+            program = program.replace(CTemplates.NETBG_RUNTIME, self._host_netbg(), 1)
         # The clipboard on a desktop and on DashOS (E12a, Tachyon): clipboard.device is the program's memory, and unit
         # 0's text is also the system's (SDL3, when the program has windows)
         if self.target == "dashos" and CTemplates.CLIP_RUNTIME in program:
@@ -31639,6 +31645,478 @@ static LONG _dash_event_window_handle(void) {{
         if self.target == "dashos" and re.search(r"\bstruct (?:Window|Screen|RastPort|BitMap|IntuiMessage)\b", program):
             program = self._host_gui(program)
         return program
+
+    # The network on a desktop (Dash 3.0, E12c): the system's sockets through runtime/anfitrion/red.c (POSIX or
+    # Winsock, behind a plain API: the program's C does not take the system's headers). The same functions and
+    # errors as NET_RUNTIME, which NETBG_RUNTIME and the TLS use; no owner (the sockets are the process's), no
+    # NetShutdown, and net_signal gives 0 (the program looks from time to time). Name lookups of net_connect_start
+    # in a thread of the system
+    HOST_NET_RUNTIME = """\\
+/* Dash Net Runtime (a desktop: runtime/anfitrion/red.c) */
+int dash_red_iniciar(void);
+long dash_red_socket(int udp);
+void dash_red_cerrar(long s);
+void dash_red_sin_espera(long s, int on);
+int dash_red_conectar(long s, unsigned ip, int puerto);
+int dash_red_esperar(long s, int escribir, long ms);
+int dash_red_error_pendiente(long s);
+long dash_red_enviar(long s, const void *datos, long n);
+long dash_red_recibir(long s, void *buf, long max);
+int dash_red_atar(long s, int puerto, int udp);
+int dash_red_escuchar(long s);
+long dash_red_aceptar(long s);
+int dash_red_extremo(long s, int otro, unsigned *ip, int *puerto);
+long dash_red_enviar_a(long s, unsigned ip, int puerto, const void *datos, long n);
+long dash_red_recibir_de(long s, void *buf, long max, unsigned *ip, int *puerto);
+unsigned dash_red_numero(const char *texto);
+int dash_red_buscar(const char *nombre, unsigned *ip);
+void dash_red_texto(unsigned ip, char *out);
+unsigned dash_red_difusion(void);
+
+#define _DASH_NET_RUNTIME 1
+APTR SocketBase = NULL;                 /* (not NULL once the network is up: the TLS looks at it) */
+static const char *_dash_net_err = "";
+static APTR volatile _dash_net_owner = NULL;
+static void (*_dash_net_tls_end)(void) = NULL;
+#define _DASH_NET_MINE() (SocketBase != NULL)
+#define _DASH_NET_DOWN_MASK() 0UL
+#define _dash_net_down() ((void)0)
+static void _dash_net_release(void);
+static void _dash_net_dns_wait(void);
+
+static void _dash_net_cleanup(void) {
+    _dash_net_dns_wait();
+    _dash_net_release();
+}
+
+static BOOL _dash_net_init(void) {
+    if (SocketBase) return TRUE;
+    if (dash_red_iniciar() != 0) { _dash_net_err = "no se puede usar la red del sistema"; return FALSE; }
+    SocketBase = (APTR)&_dash_net_err;
+    _dash_net_owner = SocketBase;
+    {
+        static BOOL at_exit = FALSE;
+        if (!at_exit) at_exit = _dash_atexit(_dash_net_cleanup) == 0;
+    }
+    return TRUE;
+}
+
+static LONG _dash_net_signal(void) { _dash_net_init(); return 0; }
+
+/* host name or dotted address to an IPv4 address (network order); FALSE if unknown */
+static BOOL _dash_net_lookup(STRPTR host, ULONG *addr) {
+    unsigned a;
+    if (!host || !_dash_net_init()) return FALSE;
+    if (dash_red_buscar((const char *)host, &a) != 0) { _dash_net_err = "no se encuentra el servidor"; return FALSE; }
+    *addr = a;
+    return TRUE;
+}
+
+/* Waits until the socket can be read (or written); 1 ready, 0 time out, -1 error */
+static LONG _dash_net_select(LONG sock, BOOL write, LONG ms) {
+    LONG r;
+    if (sock < 0 || !_DASH_NET_MINE()) return -1;
+    r = dash_red_esperar(sock, write, ms);
+    if (r < 0) _dash_net_err = "error de red";
+    return r;
+}
+
+static STRPTR _dash_net_resolve(STRPTR host) {
+    ULONG a;
+    char t[16];
+    if (!_dash_net_lookup(host, &a)) return NULL;
+    dash_red_texto((unsigned)a, t);
+    return _dash_str_dup((STRPTR)t, TRUE);
+}
+
+#ifdef _DASH_HAS_TLS
+extern BOOL (*_dash_weak_tls_pre)(void);   /* (TLS_RUNTIME) */
+#else
+#define _dash_weak_tls_pre ((BOOL (*)(void))0)
+#endif
+
+static void _dash_net_tls_early(LONG port) {
+    if ((port == 443 || port == 8443) && _dash_weak_tls_pre) {
+        const char *e = _dash_net_err;
+        _dash_weak_tls_pre();
+        _dash_net_err = e;
+    }
+}
+
+/* TCP connection to host:port, giving up after timeout_ms; the socket or -1 */
+static LONG _dash_net_connect(STRPTR host, LONG port, LONG timeout_ms) {
+    ULONG a;
+    LONG sock, err = 0, r;
+    _dash_net_tls_early(port);
+    if (!_dash_net_lookup(host, &a)) return -1;
+    if ((sock = dash_red_socket(0)) < 0) { _dash_net_err = "no se puede abrir un socket"; return -1; }
+    dash_red_sin_espera(sock, 1);
+    r = dash_red_conectar(sock, (unsigned)a, port);
+    if (r < 0) err = 1;
+    else if (r > 0) {
+        if (_dash_net_select(sock, TRUE, timeout_ms) != 1) err = 2;
+        else if (dash_red_error_pendiente(sock) != 0) err = 1;
+    }
+    if (err) {
+        _dash_net_err = err == 2 ? "tiempo agotado al conectar" : "conexión rechazada";
+        dash_red_cerrar(sock);
+        return -1;
+    }
+    dash_red_sin_espera(sock, 0);
+    return sock;
+}
+
+/* length bytes from data; all of them or -1 */
+static LONG _dash_net_send_buffer(LONG sock, APTR data, LONG length) {
+    LONG done = 0, n;
+    if (sock < 0 || !_DASH_NET_MINE()) return -1;
+    while (done < length) {
+        n = dash_red_enviar(sock, (UBYTE *)data + done, length - done);
+        if (n <= 0) { _dash_net_err = "error al enviar"; return -1; }
+        done += n;
+    }
+    return done;
+}
+
+static LONG _dash_net_send(LONG sock, STRPTR text) {
+    return _dash_net_send_buffer(sock, text, _dash_str_len(text));
+}
+
+/* Up to max bytes into buffer, waiting at most timeout_ms (-1: no limit):
+   the count, 0 if nothing came in time, -1 when the connection is closed or failed */
+static LONG _dash_net_recv_buffer(LONG sock, APTR buffer, LONG max, LONG timeout_ms) {
+    LONG r = _dash_net_select(sock, FALSE, timeout_ms), n;
+    if (r <= 0) return r;
+    n = dash_red_recibir(sock, buffer, max);
+    if (n <= 0) { if (n < 0) _dash_net_err = "error al recibir"; return -1; }
+    return n;
+}
+
+/* The same as text: "" if nothing came in time, nil when closed (bytes 0 become spaces) */
+static STRPTR _dash_net_recv(LONG sock, LONG max, LONG timeout_ms) {
+    STRPTR r;
+    LONG n;
+    if (max <= 0) max = 4096;
+    r = _dash_str_alloc(max, TRUE);
+    if (!r) return NULL;
+    n = _dash_net_recv_buffer(sock, r, max, timeout_ms);
+    if (n < 0) return NULL;
+    r[n] = 0;
+    _dash_str_nul_to_space(r, n);
+    _dash_str_setlen(r, n);
+    return r;
+}
+
+/* Connections that open without waiting (net_connect_start): the name looked up in a thread, the connect
+   without blocking. state: 1 done, 2 abandoned (whoever comes second frees the job) */
+struct _DashDns {
+    volatile LONG state, ok;
+    ULONG addr;
+    char host[1];
+};
+
+#define _DASH_NET_PENDING 16
+static struct {
+    LONG sock, stage, port, timeout, deadline;    /* stage 0: looking the name up, 1: connecting */
+    LONG polled;
+    struct _DashDns *dns;
+} _dash_net_pend[_DASH_NET_PENDING];
+static UBYTE _dash_net_npend = 0;
+static volatile LONG _dash_net_dns_live = 0;
+
+#define _DASH_NET_CACHE 8
+static STRPTR _dash_net_cache_host[_DASH_NET_CACHE];
+static ULONG _dash_net_cache_addr[_DASH_NET_CACHE];
+static UBYTE _dash_net_cache_next = 0;
+
+static LONG _dash_net_now(void) {
+    return (LONG)(dash_plat_now_us() / 1000);
+}
+
+static BOOL _dash_net_cached(STRPTR host, ULONG *addr) {
+    LONG i;
+    for (i = 0; i < _DASH_NET_CACHE; i++)
+        if (_dash_net_cache_host[i] && !strcmp((char *)_dash_net_cache_host[i], (char *)host)) {
+            *addr = _dash_net_cache_addr[i];
+            return TRUE;
+        }
+    return FALSE;
+}
+
+static void _dash_net_remember(STRPTR host, ULONG addr) {
+    LONG n = strlen((char *)host) + 1;
+    STRPTR copy = (STRPTR)AllocVec(n, MEMF_ANY);
+    if (!copy) return;
+    CopyMem(host, copy, n);
+    if (_dash_net_cache_host[_dash_net_cache_next]) FreeVec(_dash_net_cache_host[_dash_net_cache_next]);
+    _dash_net_cache_host[_dash_net_cache_next] = copy;
+    _dash_net_cache_addr[_dash_net_cache_next] = addr;
+    _dash_net_cache_next = (_dash_net_cache_next + 1) % _DASH_NET_CACHE;
+}
+
+static void *_dash_net_dns_thread(void *arg) {
+    struct _DashDns *d = (struct _DashDns *)arg;
+    unsigned a;
+    if (dash_red_buscar(d->host, &a) == 0) { d->addr = a; d->ok = 1; }
+    if (__atomic_fetch_or(&d->state, 1, __ATOMIC_ACQ_REL) & 2) FreeVec(d);
+    __atomic_fetch_sub(&_dash_net_dns_live, 1, __ATOMIC_ACQ_REL);
+    return NULL;
+}
+
+static struct _DashDns *_dash_net_dns_start(STRPTR host) {
+    LONG n = strlen((char *)host);
+    struct _DashDns *d = (struct _DashDns *)AllocVec(sizeof(struct _DashDns) + n, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!d) return NULL;
+    CopyMem(host, d->host, n + 1);
+    __atomic_fetch_add(&_dash_net_dns_live, 1, __ATOMIC_ACQ_REL);
+    if (!dash_plat_thread_start(_dash_net_dns_thread, d, 0)) {
+        __atomic_fetch_sub(&_dash_net_dns_live, 1, __ATOMIC_ACQ_REL);
+        FreeVec(d);
+        return NULL;
+    }
+    return d;
+}
+
+static BOOL _dash_net_dns_done(struct _DashDns *d) {
+    return (__atomic_load_n(&d->state, __ATOMIC_ACQUIRE) & 1) != 0;
+}
+
+static void _dash_net_dns_drop(struct _DashDns *d) {
+    if (d && (__atomic_fetch_or(&d->state, 2, __ATOMIC_ACQ_REL) & 1)) FreeVec(d);
+}
+
+static void _dash_net_dns_wait(void) {
+    LONG i;
+    while (__atomic_load_n(&_dash_net_dns_live, __ATOMIC_ACQUIRE) > 0) dash_plat_yield();
+    for (i = 0; i < _DASH_NET_CACHE; i++)
+        if (_dash_net_cache_host[i]) { FreeVec(_dash_net_cache_host[i]); _dash_net_cache_host[i] = NULL; }
+}
+
+static LONG _dash_net_pending(LONG sock) {
+    LONG i;
+    for (i = 0; i < _dash_net_npend; i++) if (_dash_net_pend[i].sock == sock) return i;
+    return -1;
+}
+
+static void _dash_net_unpend(LONG i) {
+    _dash_net_pend[i] = _dash_net_pend[--_dash_net_npend];
+}
+
+static BOOL _dash_net_connect_begin(LONG i, ULONG addr) {
+    dash_red_sin_espera(_dash_net_pend[i].sock, 1);
+    _dash_net_pend[i].stage = 1;
+    if (dash_red_conectar(_dash_net_pend[i].sock, (unsigned)addr, _dash_net_pend[i].port) < 0) {
+        _dash_net_err = "conexión rechazada";
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static LONG _dash_net_connect_start(STRPTR host, LONG port, LONG timeout_ms) {
+    ULONG addr;
+    LONG sock, i;
+    if (!host || !_dash_net_init()) return -1;
+    if (_dash_net_npend == _DASH_NET_PENDING) { _dash_net_err = "demasiadas conexiones a la vez"; return -1; }
+    _dash_net_tls_early(port);
+    if ((sock = dash_red_socket(0)) < 0) { _dash_net_err = "no se puede abrir un socket"; return -1; }
+    i = _dash_net_npend++;
+    _dash_net_pend[i].sock = sock;
+    _dash_net_pend[i].port = port;
+    _dash_net_pend[i].timeout = timeout_ms;
+    _dash_net_pend[i].deadline = _dash_net_now() + timeout_ms;
+    _dash_net_pend[i].polled = _dash_net_now();
+    _dash_net_pend[i].dns = NULL;
+    _dash_net_pend[i].stage = 0;
+    addr = dash_red_numero((const char *)host);
+    if (addr != 0xFFFFFFFFUL || _dash_net_cached(host, &addr)) {
+        if (!_dash_net_connect_begin(i, addr)) { _dash_net_unpend(i); dash_red_cerrar(sock); return -1; }
+        return sock;
+    }
+    if (!(_dash_net_pend[i].dns = _dash_net_dns_start(host))) {
+        _dash_net_err = "no se puede buscar el servidor";
+        _dash_net_unpend(i);
+        dash_red_cerrar(sock);
+        return -1;
+    }
+    return sock;
+}
+
+static LONG _dash_net_connect_poll(LONG sock) {
+    LONG i = _dash_net_pending(sock), r;
+    struct _DashDns *d;
+    if (!_DASH_NET_MINE()) { _dash_net_err = "la red no está abierta"; return -1; }
+    if (i < 0) return sock >= 0 ? 1 : -1;
+    {
+        LONG now = _dash_net_now(), gap = now - _dash_net_pend[i].polled;
+        if (gap > 500) _dash_net_pend[i].deadline += gap;
+        _dash_net_pend[i].polled = now;
+    }
+    if (_dash_net_pend[i].stage == 0) {
+        d = _dash_net_pend[i].dns;
+        if (!_dash_net_dns_done(d)) {
+            if (_dash_net_now() - _dash_net_pend[i].deadline < 0) return 0;
+            _dash_net_err = "tiempo agotado buscando el servidor";
+            _dash_net_dns_drop(d);
+            goto failed;
+        }
+        _dash_net_pend[i].dns = NULL;
+        if (!d->ok) { FreeVec(d); _dash_net_err = "no se encuentra el servidor"; goto failed; }
+        _dash_net_remember((STRPTR)d->host, d->addr);
+        _dash_net_pend[i].deadline = _dash_net_now() + _dash_net_pend[i].timeout;
+        if (!_dash_net_connect_begin(i, d->addr)) { FreeVec(d); goto failed; }
+        FreeVec(d);
+    }
+    r = _dash_net_select(sock, TRUE, 0);
+    if (r == 0) {
+        if (_dash_net_now() - _dash_net_pend[i].deadline < 0) return 0;
+        _dash_net_err = "tiempo agotado al conectar";
+        goto failed;
+    }
+    if (r < 0 || dash_red_error_pendiente(sock) != 0) {
+        _dash_net_err = "conexión rechazada";
+        goto failed;
+    }
+    dash_red_sin_espera(sock, 0);
+    _dash_net_unpend(i);
+    return 1;
+failed:
+    _dash_net_unpend(i);
+    dash_red_cerrar(sock);
+    return -1;
+}
+
+static LONG _dash_net_connect_stage(LONG sock) {
+    LONG i = _dash_net_pending(sock);
+    return i < 0 ? 2 : _dash_net_pend[i].stage;
+}
+
+/* (a desktop always has its network) */
+static BOOL _dash_net_stack_running(void) { return dash_red_iniciar() == 0; }
+
+/* The lookups waited for, the TLS closed and the connections still opening forgotten; the next net_ call opens it
+   again (the sockets of the program stay: they are the process's) */
+static void _dash_net_release(void) {
+    if (!SocketBase) return;
+    _dash_net_dns_wait();
+    if (_dash_net_tls_end) _dash_net_tls_end();
+    while (_dash_net_npend) {
+        _dash_net_dns_drop(_dash_net_pend[0].dns);
+        dash_red_cerrar(_dash_net_pend[0].sock);
+        _dash_net_unpend(0);
+    }
+    SocketBase = NULL;
+    _dash_net_owner = NULL;
+}
+
+static void _dash_net_close(LONG sock) {
+    LONG i;
+    if (!_DASH_NET_MINE()) return;
+    i = _dash_net_pending(sock);
+    if (i >= 0) {
+        _dash_net_dns_drop(_dash_net_pend[i].dns);
+        _dash_net_unpend(i);
+    }
+    if (sock >= 0) dash_red_cerrar(sock);
+}
+
+static STRPTR _dash_net_error(void) {
+    return (STRPTR)_dash_net_err;
+}
+
+static char _dash_net_from[16];
+static LONG _dash_net_from_port = 0;
+
+static LONG _dash_net_bound(LONG udp, LONG port) {
+    LONG sock;
+    if (!_dash_net_init()) return -1;
+    if ((sock = dash_red_socket(udp)) < 0) { _dash_net_err = "no se puede abrir un socket"; return -1; }
+    if (dash_red_atar(sock, port, udp) < 0) {
+        _dash_net_err = "ese puerto está ocupado";
+        dash_red_cerrar(sock);
+        return -1;
+    }
+    return sock;
+}
+
+static LONG _dash_net_listen(LONG port) {
+    LONG sock = _dash_net_bound(0, port);
+    if (sock >= 0 && dash_red_escuchar(sock) < 0) {
+        _dash_net_err = "no se puede escuchar en ese puerto";
+        dash_red_cerrar(sock);
+        return -1;
+    }
+    return sock;
+}
+
+static LONG _dash_net_accept(LONG sock, LONG timeout_ms) {
+    LONG c, r = _dash_net_select(sock, FALSE, timeout_ms);
+    if (r <= 0) { if (r == 0) _dash_net_err = "nadie se conectó a tiempo"; return -1; }
+    if ((c = dash_red_aceptar(sock)) < 0) { _dash_net_err = "error al aceptar"; return -1; }
+    return c;
+}
+
+static STRPTR _dash_net_peer(LONG sock) {
+    unsigned a;
+    char t[16];
+    if (sock < 0 || !_DASH_NET_MINE() || dash_red_extremo(sock, 1, &a, NULL) < 0) return NULL;
+    dash_red_texto(a, t);
+    return _dash_str_dup((STRPTR)t, TRUE);
+}
+
+static LONG _dash_net_port(LONG sock) {
+    int p;
+    if (sock < 0 || !_DASH_NET_MINE() || dash_red_extremo(sock, 0, NULL, &p) < 0) return -1;
+    return p;
+}
+
+static LONG _dash_net_udp_open(LONG port) {
+    return _dash_net_bound(1, port);
+}
+
+static LONG _dash_net_udp_send_buffer(LONG sock, STRPTR host, LONG port, APTR data, LONG length) {
+    ULONG a;
+    LONG n;
+    if (sock < 0 || !_DASH_NET_MINE()) return -1;
+    if (host && !strcmp((char *)host, "255.255.255.255")) a = dash_red_difusion();
+    else if (!_dash_net_lookup(host, &a)) return -1;
+    n = dash_red_enviar_a(sock, (unsigned)a, port, data, length);
+    if (n < 0) _dash_net_err = "error al enviar";
+    return n;
+}
+
+static LONG _dash_net_udp_send(LONG sock, STRPTR host, LONG port, STRPTR text) {
+    return _dash_net_udp_send_buffer(sock, host, port, text, _dash_str_len(text));
+}
+
+static LONG _dash_net_udp_recv_buffer(LONG sock, APTR buffer, LONG max, LONG timeout_ms) {
+    unsigned a;
+    int p;
+    LONG n, r = _dash_net_select(sock, FALSE, timeout_ms);
+    if (r <= 0) return r;
+    n = dash_red_recibir_de(sock, buffer, max, &a, &p);
+    if (n < 0) { _dash_net_err = "error al recibir"; return -1; }
+    dash_red_texto(a, _dash_net_from);
+    _dash_net_from_port = p;
+    return n;
+}
+
+static STRPTR _dash_net_udp_recv(LONG sock, LONG max, LONG timeout_ms) {
+    STRPTR r;
+    LONG n;
+    if (max <= 0) max = 1500;
+    if (!(r = _dash_str_alloc(max, TRUE))) return NULL;
+    n = _dash_net_udp_recv_buffer(sock, r, max, timeout_ms);
+    if (n < 0) return NULL;
+    r[n] = 0;
+    _dash_str_nul_to_space(r, n);
+    _dash_str_setlen(r, n);
+    return r;
+}
+
+static STRPTR _dash_net_udp_from(void) { return _dash_str_dup((STRPTR)_dash_net_from, TRUE); }
+static LONG _dash_net_udp_from_port(void) { return _dash_net_from_port; }
+
+"""
 
     HOST_CLIP_IO = """\
 /* (a desktop and DashOS: no clipboard.device. Each unit is a block of the program's memory; unit 0's text is also
@@ -31757,6 +32235,56 @@ static BYTE _dash_clip_io(struct IOClipReq *io) {
     return 0;
 }
 """
+
+    HOST_NBG_LOCK = """\
+/* (a desktop: the program and the task of net_bg_* are threads of the system; this lock is recursive, like
+   ObtainSemaphore: whoever holds it is told by the address of a variable of its own thread) */
+static __thread char _dash_nbg_me;
+static struct { void *volatile owner; LONG depth; } _dash_nbg_sem;
+static void _dash_nbg_lock(void) {
+    void *me = &_dash_nbg_me, *free_ = NULL;
+    if (__atomic_load_n(&_dash_nbg_sem.owner, __ATOMIC_ACQUIRE) == me) { _dash_nbg_sem.depth++; return; }
+    while (!__atomic_compare_exchange_n(&_dash_nbg_sem.owner, &free_, me, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+        free_ = NULL;
+        dash_plat_yield();
+    }
+    _dash_nbg_sem.depth = 1;
+}
+static void _dash_nbg_unlock(void) {
+    if (--_dash_nbg_sem.depth == 0) __atomic_store_n(&_dash_nbg_sem.owner, NULL, __ATOMIC_RELEASE);
+}
+"""
+
+    def _host_netbg(self) -> str:
+        """NETBG_RUNTIME with HOST_NBG_LOCK instead of exec's semaphore"""
+        rt = CTemplates.NETBG_RUNTIME
+        rt = rt.replace("#include <exec/semaphores.h>\n", "", 1)
+        rt = rt.replace("static struct SignalSemaphore _dash_nbg_sem;\n", self.HOST_NBG_LOCK, 1)
+        rt = rt.replace("ObtainSemaphore(&_dash_nbg_sem)", "_dash_nbg_lock()")
+        rt = rt.replace("ReleaseSemaphore(&_dash_nbg_sem)", "_dash_nbg_unlock()")
+        rt = rt.replace("InitSemaphore(&_dash_nbg_sem)", "(void)0")
+        rt = rt.replace("_dash_nbg_task = FindTask(NULL)", "_dash_nbg_task = (struct Task *)&_dash_nbg_me")
+        old = """                    {
+                        struct sockaddr_in sa;
+                        socklen_t sl = sizeof(sa);
+                        s->peer[0] = 0;
+                        if (getpeername(s->sock, (struct sockaddr *)&sa, &sl) == 0) {
+                            strncpy(s->peer, (char *)Inet_NtoA(sa.sin_addr.s_addr), 15);
+                            s->peer[15] = 0;
+                        }
+                    }"""
+        assert old in rt
+        rt = rt.replace("    struct DateStamp ds;\n", "", 1)
+        old_t = """        DateStamp(&ds);
+        t = ((LONG)ds.ds_Minute * 60 + ds.ds_Tick / 50) * 1000 + (ds.ds_Tick % 50) * 20;"""
+        assert old_t in rt
+        rt = rt.replace(old_t, "        t = (LONG)(dash_plat_now_us() / 1000);", 1)
+        rt = rt.replace(old, """                    {
+                        unsigned a;
+                        s->peer[0] = 0;
+                        if (dash_red_extremo(s->sock, 1, &a, NULL) == 0) dash_red_texto(a, s->peer);
+                    }""", 1)
+        return rt
 
     def _host_clip(self) -> str:
         """CLIP_RUNTIME with clipboard.device in the program's memory (HOST_CLIP_IO)"""
