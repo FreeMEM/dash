@@ -1,0 +1,51 @@
+# mui_canvas en el escritorio con el kit de DashOS (Dash 3.0, E12a, C2): una zona del kit en la que se pinta con gfx_
+# (la gráfica imitada de E4, en un bitmap del tamaño de la zona). El guion pulsa en la zona y teclea una a; al cerrar,
+# el evento de cerrar.
+# anfitrion-only: ventanas de SDL3, solo en el escritorio
+# anfitrion-env: DASH_EVENTS=click@800:30,30,key@1000:a,close@1500
+# expect-out: pintada de 160x100 o más, rojo en el centro: true
+# expect-out: clic en 18, 18, botón 1
+# expect-out: tecla 32, a
+# expect-out: fin
+
+const ID_CLIC = 10
+const ID_CERRAR = 1
+
+var veces: Int = 0
+var rojo: Int = 0
+
+func pinta(x, y, ancho, alto)
+    gfx_pen(rojo)
+    gfx_rect(x + 10, y + 10, x + ancho - 10, y + alto - 10)
+    if veces == 0
+        Print "pintada de 160x100 o más, rojo en el centro: #{gfx_pixel_read(x + ancho / 2, y + alto / 2) == rojo}"
+    end
+    veces = veces + 1
+end
+
+Main
+    if mui_app_begin("Lienzo", "LIENZO") == 0
+        Print "sin ventanas"
+        return
+    end
+    rojo = color_pen(255, 0, 0)
+    win = mui_window_begin("Lienzo", 0)
+        lienzo = mui_canvas(160, 100)
+    mui_window_end()
+    mui_canvas_on_draw(lienzo, pinta)
+    mui_canvas_on_input(lienzo, ID_CLIC)
+    mui_on_close(win, ID_CERRAR)
+    mui_window_open(win)
+    ev = mui_wait_event()
+    while ev != -1 and ev != ID_CERRAR
+        if ev == ID_CLIC and mui_canvas_key(lienzo) == -1
+            Print "clic en #{mui_canvas_mouse_x(lienzo)}, #{mui_canvas_mouse_y(lienzo)}, botón #{mui_canvas_button(lienzo)}"
+            mui_canvas_redraw(lienzo)
+        elif ev == ID_CLIC
+            Print "tecla #{mui_canvas_key(lienzo)}, #{mui_canvas_char(lienzo)}"
+        end
+        ev = mui_wait_event()
+    end
+    mui_app_end()
+    Print "fin"
+end

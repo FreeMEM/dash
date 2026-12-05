@@ -31289,7 +31289,7 @@ class CodeGenerator(ASTVisitor):
         if self.uses_mui_drop:
             parts.append(CTemplates.MUI_APPDROP_RUNTIME)
         if self.uses_mui_canvas:
-            parts.append(CTemplates.MUI_CANVAS_RUNTIME)
+            parts.append(self.DASHOS_MUI_CANVAS_RUNTIME if self.target == "dashos" else CTemplates.MUI_CANVAS_RUNTIME)
         if self.uses_mui_timer:
             parts.append(CTemplates.MUI_TIMER_RUNTIME)
 
@@ -32494,7 +32494,203 @@ static void _dash_mui_set_enabled(APTR obj, LONG enabled) { dash_ui_set_enabled(
 static LONG _dash_mui_request(APTR win, STRPTR title, STRPTR text, STRPTR buttons) {
     return dash_ui_request(_DASH_UI_H(win), _DASH_UI_S(title), _DASH_UI_S(text), _DASH_UI_S(buttons));
 }
-static LONG _dash_mui_wait_event(void) { return dash_ui_wait_event ? dash_ui_wait_event() : -1; }
+/* (the drawing areas, DASHOS_MUI_CANVAS_RUNTIME: their own events, to paint them, never reach the program) */
+static LONG (*_dash_mui_kz_hook)(LONG id) = 0;
+static LONG _dash_mui_wait_event(void) {
+    LONG id;
+    if (!dash_ui_wait_event) return -1;
+    do id = dash_ui_wait_event(); while (_dash_mui_kz_hook && _dash_mui_kz_hook(id));
+    return id;
+}
+
+"""
+
+    # mui_canvas on DashOS and on a desktop (Dash 3.0, E12a): a drawing area of the kit (kit-c: dash_ui_canvas). The
+    # program draws with gfx_ in a RastPort of the Amiga graphics imitated on the desktop (runtime/anfitrion/amiga,
+    # E4), over a bitmap of the area's size with the palette of the public screen; the bitmap goes to the area's ARGB
+    # pixels after each drawing. On DashOS itself there is no graphics.library yet (C3 of docs/DASH3_LOOP.md): the
+    # area is there, with its events, and the drawing function is not called.
+    DASHOS_MUI_CANVAS_RUNTIME = """\
+/* Dash MUI drawing area (DashOS: kit-c) */
+extern _DASH_UI int dash_ui_canvas(int, int);
+extern _DASH_UI unsigned *dash_ui_canvas_pixels(int, int *, int *);
+extern _DASH_UI void dash_ui_canvas_show(int);
+extern _DASH_UI int dash_ui_canvas_info(int, int);
+extern _DASH_UI void dash_ui_canvas_take_tab(int, int);
+
+#ifdef DASH_AMIGA_GUI_H
+struct BitMap *dash_gui_bitmap(LONG w, LONG h);          /* (runtime/anfitrion/amiga/amiga_gui.c) */
+#endif
+#define _DASH_KZ_MAX 16
+#define _DASH_KZ_ID 0x7ffe0000          /* + the area's number: "paint it" (inside kit-c's range of its own) */
+struct _DashKz {
+    int h;
+    APTR draw;
+#ifdef DASH_AMIGA_GUI_H
+    struct BitMap *bm;
+    struct RastPort rp;
+#endif
+    LONG w, hh;
+    LONG input_id;
+};
+static struct _DashKz _dash_kz[_DASH_KZ_MAX];
+static LONG _dash_kz_n = 0;
+static BOOL _dash_canvas_updating = FALSE;
+
+static struct _DashKz *_dash_kz_de(APTR obj) {
+    LONG i;
+    for (i = 0; i < _dash_kz_n; i++) if (_dash_kz[i].h == _DASH_UI_H(obj)) return &_dash_kz[i];
+    return NULL;
+}
+
+/* Draws the area with its function and shows it: the whole of it, without clearing (update) or cleared */
+static void _dash_kz_pintar(struct _DashKz *z, BOOL update) {
+    int w = 0, h = 0;
+    unsigned *px;
+    if (!dash_ui_canvas_pixels || !(px = dash_ui_canvas_pixels(z->h, &w, &h))) return;
+#ifdef DASH_AMIGA_GUI_H
+    if (z->draw) {
+        struct RastPort *antes = _dash_rp;
+        struct Screen *scr;
+        ULONG rgb[256 * 3];
+        LONG i, n = (LONG)w * h;
+        UBYTE *c;
+        ULONG tabla[256];
+        if (!z->bm || z->w != w || z->hh != h) {
+            if (z->bm) FreeBitMap(z->bm);
+            z->bm = dash_gui_bitmap(w, h);              /* (one byte a pixel, like the window's) */
+            if (!z->bm) return;
+            InitRastPort(&z->rp);
+            z->rp.BitMap = z->bm;
+            z->w = w; z->hh = h;
+            update = FALSE;
+        }
+        if (!update) SetRast(&z->rp, 0);
+        _dash_rp = &z->rp;
+        _dash_canvas_updating = update;
+        ((_DashP (*)(_DashP, _DashP, _DashP, _DashP))z->draw)(0, 0, w, h);   /* (a Func of DashOS: _func_value) */
+        _dash_canvas_updating = FALSE;
+        _dash_rp = antes;
+        /* the pens' colours: those of the public screen (color_pen takes them from it) */
+        if ((scr = LockPubScreen(NULL))) {
+            GetRGB32(scr->ViewPort.ColorMap, 0, 256, rgb);
+            UnlockPubScreen(NULL, scr);
+            for (i = 0; i < 256; i++)
+                tabla[i] = 0xff000000u | (rgb[i * 3] >> 24) << 16 | (rgb[i * 3 + 1] >> 24) << 8 | (rgb[i * 3 + 2] >> 24);
+        } else {
+            for (i = 0; i < 256; i++) tabla[i] = 0xff000000u | (ULONG)i * 0x010101u;
+        }
+        c = z->bm->Planes[0];
+        for (i = 0; i < n; i++) px[i] = tabla[c[i]];
+    }
+#else
+    (void)update;
+#endif
+    dash_ui_canvas_show(z->h);
+}
+
+static LONG _dash_kz_evento(LONG id) {
+    LONG i;
+    /* (letting go of the button is no input event of MUI's area: only clicks, the wheel and keys) */
+    for (i = 0; i < _dash_kz_n; i++)
+        if (_dash_kz[i].input_id == id && dash_ui_canvas_info(_dash_kz[i].h, 0) == 2) return 1;
+    if (id < _DASH_KZ_ID || id >= _DASH_KZ_ID + _dash_kz_n) return 0;
+    _dash_kz_pintar(&_dash_kz[id - _DASH_KZ_ID], FALSE);
+    return 1;
+}
+
+static APTR _dash_mui_canvas(LONG min_width, LONG min_height) {
+    int h;
+    if (!dash_ui_canvas || _dash_kz_n >= _DASH_KZ_MAX) return 0;
+    h = dash_ui_canvas(min_width > 0 ? min_width : 16, min_height > 0 ? min_height : 16);
+    if (!h) return 0;
+    memset(&_dash_kz[_dash_kz_n], 0, sizeof _dash_kz[0]);
+    _dash_kz[_dash_kz_n].h = h;
+    dash_ui_on(h, 6, _DASH_KZ_ID + _dash_kz_n);
+    _dash_kz_n++;
+    _dash_mui_kz_hook = _dash_kz_evento;
+    return (APTR)(_DashP)h;
+}
+
+static void _dash_mui_canvas_on_draw(APTR obj, APTR draw) {
+    struct _DashKz *z = _dash_kz_de(obj);
+    if (z) z->draw = draw;
+}
+static void _dash_mui_canvas_on_input(APTR obj, LONG id) {
+    struct _DashKz *z = _dash_kz_de(obj);
+    if (!z) return;
+    z->input_id = id;
+    dash_ui_on(z->h, 4, id);
+}
+static void _dash_mui_canvas_on_move(APTR obj, LONG id) { if (_dash_kz_de(obj)) dash_ui_on(_DASH_UI_H(obj), 5, id); }
+/* (no drags in the kit yet: a click and the pointer's moves) */
+static void _dash_mui_canvas_on_drag(APTR obj, LONG id) { (void)obj; (void)id; }
+static LONG _dash_mui_canvas_pointer(APTR obj, LONG what) {
+    if (!_dash_kz_de(obj)) return 0;
+    return dash_ui_canvas_info(_DASH_UI_H(obj), what == 2 ? 5 : what ? 4 : 3);
+}
+static void _dash_mui_canvas_set_pointer(APTR obj, LONG shape) { (void)obj; (void)shape; }
+static void _dash_mui_canvas_take_keys(APTR obj, LONG on) { (void)obj; (void)on; }
+static void _dash_mui_canvas_take_tab(APTR obj, LONG on) {
+    if (_dash_kz_de(obj) && dash_ui_canvas_take_tab) dash_ui_canvas_take_tab(_DASH_UI_H(obj), on != 0);
+}
+static void _dash_mui_canvas_redraw(APTR obj) { struct _DashKz *z = _dash_kz_de(obj); if (z) _dash_kz_pintar(z, FALSE); }
+/* (the area always has its own pixels: it is always "buffered") */
+static void _dash_mui_canvas_buffered(APTR obj, LONG on) { (void)obj; (void)on; }
+static void _dash_mui_canvas_update(APTR obj) { struct _DashKz *z = _dash_kz_de(obj); if (z) _dash_kz_pintar(z, TRUE); }
+static void _dash_mui_canvas_update_area(APTR obj, LONG x, LONG y, LONG w, LONG h) {
+    (void)x; (void)y; (void)w; (void)h;
+    _dash_mui_canvas_update(obj);
+}
+static BOOL _dash_mui_canvas_updating(void) { return _dash_canvas_updating; }
+
+/* A key of Linux (evdev) as the raw key of an Amiga (by place, as rawkey codes are): -1 if it has none */
+static LONG _dash_kz_rawkey(LONG k) {
+    static const signed char t[128] = {
+        -1, 0x45, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x41, 0x42,    /* 0-15 */
+        0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x44, 0x63, 0x20, 0x21,  /* 16-31 */
+        0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x00, 0x60, 0x2B, 0x31, 0x32, 0x33, 0x34,  /* 32-47 */
+        0x35, 0x36, 0x37, 0x38, 0x39, 0x3A, 0x61, 0x5D, 0x64, 0x40, 0x62, 0x50, 0x51, 0x52, 0x53, 0x54,  /* 48-63 */
+        0x55, 0x56, 0x57, 0x58, 0x59, -1, -1, 0x3D, 0x3E, 0x3F, 0x4A, 0x2D, 0x2E, 0x2F, 0x5E, 0x1D,      /* 64-79 */
+        0x1E, 0x1F, 0x0F, 0x3C, -1, -1, 0x30, 0x4B, 0x6F, -1, -1, -1, -1, -1, -1, -1,                    /* 80-95 */
+        0x43, 0x63, 0x5C, -1, 0x65, -1, 0x70, 0x4C, 0x48, 0x4F, 0x4E, 0x71, 0x4D, 0x49, 0x47, 0x46,      /* 96-111 */
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0x66, 0x67, -1                               /* 112-127 */
+    };
+    return k >= 0 && k < 128 ? t[k] : -1;
+}
+
+static LONG _dash_mui_canvas_input(APTR obj, LONG what) {
+    int h, que, m;
+    if (!_dash_kz_de(obj)) return 0;
+    h = _DASH_UI_H(obj);
+    que = dash_ui_canvas_info(h, 0);
+    switch (what) {
+    case 0: return dash_ui_canvas_info(h, 1);
+    case 1: return dash_ui_canvas_info(h, 2);
+    case 2: return que == 1;                                    /* a click (the left button going down) */
+    case 3: return que == 4 ? dash_ui_canvas_info(h, 7) : 0;
+    case 4: return que == 5 ? _dash_kz_rawkey(dash_ui_canvas_info(h, 8)) : -1;
+    case 5:                                                     /* 1 Shift, 2 Ctrl, 4 Alt (Amiga: none here) */
+        m = dash_ui_canvas_info(h, 11);
+        return (m & 1 ? 1 : 0) | (m & 8 ? 2 : 0) | (m & 2 ? 4 : 0);
+    }
+    return 0;
+}
+
+/* The character of the last key (Latin-1; "" if it gives none) */
+static STRPTR _dash_mui_canvas_char(APTR obj) {
+    char buf[2];
+    int c;
+    if (!_dash_kz_de(obj) || dash_ui_canvas_info(_DASH_UI_H(obj), 0) != 5) return (STRPTR)"";
+    c = dash_ui_canvas_info(_DASH_UI_H(obj), 10);
+    if (c <= 0 || c > 255) return (STRPTR)"";
+    buf[0] = (char)c; buf[1] = 0;
+    return _dash_str_dup((STRPTR)buf, TRUE);
+}
+
+/* (the kit has no scroll bar yet: an empty text in its place, and its range does nothing) */
+static APTR _dash_mui_scrollbar(LONG vertical) { (void)vertical; return (APTR)(_DashP)dash_ui_text(""); }
+static void _dash_mui_set_range(APTR obj, LONG total, LONG visible) { (void)obj; (void)total; (void)visible; }
 
 """
 
@@ -34868,7 +35064,10 @@ static {ret_type} {method_name}({params_str}) {{
             done.add(name)
             params = ", ".join(f"_DashP a{i}" for i in range(len(types))) or "void"
             args = ", ".join(f"({c})a{i}" for i, c in enumerate(types))
-            body = f"{name}({args}); return 0;" if ret == "void" else f"return (_DashP){name}({args});"
+            # (a function without a return type that returns nothing is void in C: _function_c_type says LONG)
+            void = ret == "void" or not func.return_type and func.name not in self.__dict__.get("_inferring", ()) \
+                and self._infer_function_return_type(func) == "void"
+            body = f"{name}({args}); return 0;" if void else f"return (_DashP){name}({args});"
             self.lambda_funcs.append(f"\nstatic _DashP {wrapper}({params}) {{ {body} }}\n")
         return wrapper
 

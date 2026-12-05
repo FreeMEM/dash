@@ -390,3 +390,13 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   `~/.cache/DankMaterialShell/dms-colors.json` antes que el portal; un gris (el esquema monocromo de DMS) va al
   monocromo del kit. Si DMS reescribe el fichero (otro fondo, otro esquema), EV_TEMA: cambia sin reabrir. Las 12
   pruebas de ventanas, por los dos caminos; Windows con wine, igual.
+- 2026-12-05, E12a (6): C1 y C2, la zona de dibujo. DashOS (rama `kit-zona`, a2ba2d3f y 7535a9a9): `kit::zona::Zona`,
+  un control con sus píxeles ARGB y sus eventos (clic, arrastre, rueda, teclas tal cual con modificadores, puntero
+  encima o fuera), y en kit-c `dash_ui_canvas`, `_pixels`, `_show`, `_info`, `_take_tab` y `dash_ui_on` 4, 5 y 6 (6:
+  pintarla al verse y con cada tamaño). Dash: `DASHOS_MUI_CANVAS_RUNTIME`, los `mui_canvas_*` sobre ella; la función
+  de dibujo pinta con `gfx_` en un RastPort de E4 (bitmap de 8 bits del tamaño de la zona, paleta de la pantalla
+  pública) que se pasa a ARGB; las teclas, de Linux a códigos de Amiga; soltar el botón no es evento, como en MUI. Solo
+  en el escritorio (`HOST_MUI_CANVAS`): DashOS no tiene gráficos aún (C3). Sin barras de desplazamiento ni arrastre ni
+  forma del puntero todavía. De paso: una función sin tipo de vuelta que no devuelve nada, usada como Func en 64
+  bits, ya compila (`_func_value`). Test nuevo `tests/dashos/test_anfitrion_canvas.dash`, por los dos caminos. Batería
+  del escritorio: por C 226 bien, directo 204, 0 fallos. Hace falta `DASH_DASHOS` con `kit-zona` hasta que se fusione.

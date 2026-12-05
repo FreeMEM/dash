@@ -6936,7 +6936,17 @@ DASHOS_NOT_YET = {"arg", "arg_count"}
 
 # Dash 3.0 (docs/DASH3_LOOP.md): what a desktop (DASH_HOST: linux, windows, macos) has beyond DashOS
 # (gl_*: over the system's OpenGL, E5, runtime/anfitrion/amiga/amiga_gl.c)
-HOST_HAS = {"arg", "arg_count"} | set(GL_FUNCTIONS)
+# (mui_canvas*: a drawing area of DashOS's kit, drawn with the graphics imitated on the desktop, E4; E12a. DashOS itself
+# has no graphics.library yet: C3 of docs/DASH3_LOOP.md)
+HOST_MUI_CANVAS = {
+    "mui_canvas", "mui_canvas_on_draw", "mui_canvas_on_input", "mui_canvas_on_move", "mui_canvas_on_drag",
+    "mui_canvas_redraw", "mui_canvas_buffered", "mui_canvas_update", "mui_canvas_update_area", "mui_canvas_updating",
+    "mui_canvas_pointer_x", "mui_canvas_pointer_y", "mui_canvas_pointer_inside", "mui_canvas_set_pointer",
+    "mui_canvas_take_tab", "mui_canvas_take_keys", "mui_canvas_mouse_x", "mui_canvas_mouse_y", "mui_canvas_button",
+    "mui_canvas_wheel", "mui_canvas_key", "mui_canvas_drag", "mui_canvas_qualifiers", "mui_canvas_char",
+    "mui_scrollbar", "mui_set_range",
+}
+HOST_HAS = {"arg", "arg_count"} | set(GL_FUNCTIONS) | HOST_MUI_CANVAS
 # ... and only by C (./dash --linux --gcc): nothing now
 HOST_HAS_BY_C = set()
 
