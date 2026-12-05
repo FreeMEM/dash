@@ -37330,6 +37330,9 @@ static {ret_type} {method_name}({params_str}) {{
 
         if builtin.name == "close_window":
             self.uses_close_window = True
+            # (_dash_win y _dash_before_close: sin ningún Window en el programa no estaban, y el runtime del directo
+            # del escritorio lo dejaba fuera: Titán Kaizark, E12e)
+            self.needs_gfx = True
 
         if builtin.list_of:
             self.uses_arrays = True    # it makes a list
