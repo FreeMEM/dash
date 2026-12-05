@@ -313,6 +313,8 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
                     libs += sdl3_windows_link(exe)
                 except FileNotFoundError as e:
                     return False, f"{e}\n"
+        if "SSL_CTX_new(" in text:
+            libs += tls_libs(sistema)
         r = subprocess.run([compiler, *link_flags(sistema), *objs, *libs, "-lm", "-o", str(exe)], capture_output=True,
                            text=True)
         if r.returncode:
@@ -391,6 +393,8 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             else:
                 extra += ["-Wl,--undefined-glob=dash_ui_*", str(kit_lib)]
             extra += ["-lSDL3"] if sistema != "windows" else ["-l:libunwind.a"]
+        if _direct_tls(o):
+            extra += tls_libs(sistema)
         if sistema == "windows" and (gui or kit):
             try:
                 extra += sdl3_windows_link(exe)
@@ -421,6 +425,18 @@ def _direct_kit(obj):
     """¿El objeto de dashc usa mui_* (las ventanas del kit de DashOS)?"""
     r = subprocess.run(["llvm-nm", "-u", str(obj)], capture_output=True, text=True)
     return any(ln.split()[-1].startswith("db_mui_") for ln in r.stdout.splitlines() if ln.strip())
+
+
+def _direct_tls(obj):
+    """¿El objeto de dashc usa TLS? Entonces va con el OpenSSL del sistema (E12c). (Hoy el runtime del directo del
+    escritorio no la lleva: dashc/runtime/dashos/portables.py)"""
+    r = subprocess.run(["llvm-nm", "-u", str(obj)], capture_output=True, text=True)
+    return any(ln.split()[-1].startswith(("db_tls_", "db_net_bg_open_tls")) for ln in r.stdout.splitlines() if ln.strip())
+
+
+def tls_libs(sistema="linux"):
+    """El OpenSSL del sistema para TLS (E12c): en Linux, el suyo; Windows aún no tiene"""
+    return ["-lssl", "-lcrypto"] if sistema != "windows" else []
 
 
 def _dash_ui_names():

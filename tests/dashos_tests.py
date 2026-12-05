@@ -78,6 +78,25 @@ def with_imports(f, seen=None):
     return text
 
 
+import threading  # noqa: E402
+_NET_LOCK = threading.Lock()
+
+
+def _servers(f):
+    """En Linux, los servidores de "# emu-net:" y compañía (los del Amiga emulado, tests/run_tests.py: eco, eco con TLS,
+    HTTP, certificados autofirmados) en 127.0.0.1 de este PC, para la red del escritorio (E12c); None si no lleva"""
+    sys.path.insert(0, str(REPO / "tests"))
+    import run_tests
+    port = run_tests.emu_net_port(f)
+    if port is None:
+        return None
+    certs = run_tests.emu_tls_certs(f)
+    hurry = run_tests.emu_hurry_ports([f])
+    return run_tests._EchoServer({port, *certs, *hurry}, tls_ports={port} if run_tests.emu_net_tls(f) else set(),
+                                 http_ports={port} if run_tests.emu_http(f) else set(), cert_ports=certs,
+                                 hurry_ports=hurry)
+
+
 def one(f, tmp):
     k, m = _one(f, tmp)
     if (HOST and k in ("rc", "salida", "timeout") and POSTERIOR.search(with_imports(f.resolve()))
@@ -161,8 +180,19 @@ def _one(f, tmp):
                 env.pop("DASH_EVENTS", None)
                 env["DASH_RATON"] = marks(text, "# windows-raton:")[0]
                 nativo = True
-            rc, out, err = anfitrion.run(exe, timeout=30, cwd=cwd, env=env,
-                                         args=shlex.split((marks(text, "# emu-args:") or [""])[0]))
+            args = shlex.split((marks(text, "# emu-args:") or [""])[0])
+            if SISTEMA == "linux" and "# emu-net" in text or "# emu-http:" in text:
+                # (los puertos son fijos: un test de red a la vez; la CA de las pruebas, la del Amiga emulado)
+                with _NET_LOCK:
+                    servers = _servers(f)
+                    env["SSL_CERT_FILE"] = os.path.expanduser("~/.cache/dash-amissl/testca/ca.pem")
+                    try:
+                        rc, out, err = anfitrion.run(exe, timeout=30, cwd=cwd, env=env, args=args)
+                    finally:
+                        if servers:
+                            servers.close()
+            else:
+                rc, out, err = anfitrion.run(exe, timeout=30, cwd=cwd, env=env, args=args)
         else:
             rc, out, err = dashos_run.run(exe, timeout=30, cwd=cwd, env=env)
     except subprocess.TimeoutExpired:

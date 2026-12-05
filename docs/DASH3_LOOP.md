@@ -477,3 +477,24 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   fondo), por C y directo, en Linux y con wine. Baterías: escritorio por C 237 bien y directo 215, 0 fallos;
   DashOS por C 178 y directo 160, como antes; Amiga 863 de 863. Lo siguiente de Tachyon en C: TLS (AmiSSL a
   OpenSSL).
+- 2026-12-05, E12c (2): TLS en Linux con el OpenSSL del sistema (4.1, la API de AmiSSL 6). `_host_tls` (codegen)
+  saca de TLS_RUNTIME lo del Amiga: sin AmiSSL que abrir ni semilla propia, los certificados que el sistema da por
+  buenos (`SSL_CERT_FILE` los cambia), un cerrojo de hilos en vez de Forbid (la lista de certificados aceptados la
+  lee la tarea de `net_bg_*`), los sockets de red.c, y `const` en los nombres de X509 (OpenSSL 4). Se enlaza con
+  `-lssl -lcrypto` si el programa usa TLS. `net_bg_open_tls` también. Solo por C: en el runtime del directo del
+  escritorio (un solo objeto), la tabla de limpiezas la dejaría viva en todos los programas y todos pedirían libssl
+  (en el Amiga lo evita hunk.c); `portables.py` la deja fuera (pendiente: la TLS en su propio objeto del
+  archivo, con referencias débiles). Windows aún no: no hay OpenSSL
+  para mingw (pendiente: compilarlo, con los certificados de Windows por `org.openssl.winstore://`).
+  `tests/dashos_tests.py --anfitrion` monta en Linux los servidores de `# emu-net*` y `# emu-http:` del Amiga
+  emulado (los de `tests/run_tests.py`, un test de red a la vez) con su CA de pruebas: así corren en el escritorio
+  los tests de red y TLS del Amiga. Pasan `test_net`, `_net_async`, `_net_bg`, `_net_bg_tls`,
+  `_net_bg_tls_trust`, `_net_server`, `test_tls`, `_tls_async`, `_tls_https`, `_tls_resume`, `_tls_trust` (la
+  huella y el texto del certificado, iguales que en el Amiga) y `_tls_zz_directo` por C; los de red sin TLS,
+  también por el directo. Siguen fuera los de señales del Amiga
+  (`test_net_signal`), NetShutdown y tareas con semáforos. De paso, `app_drop` y `app_window` en el escritorio y en
+  DashOS: nada soltado aún (`HOST_APPWIN_RUNTIME`). Lo que le queda a Tachyon en C: `run_program` y
+  `run_capture`, y ARexx (`rexx_port`, `rexx_get`, `rexx_reply`).
+  Baterías: escritorio por C 254 bien (antes 237: los tests de red del Amiga) y directo 219, 0 fallos; DashOS por
+  C 178 y directo 160, como antes; Amiga 863 de 863 (una pasada a la vez que las otras dio un fallo que no se
+  repite: comparten build/).

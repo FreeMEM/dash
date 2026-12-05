@@ -31,6 +31,10 @@ GL_INCLUDE = '#include "amiga/amiga_gl.h"'       # (gl_*, fase E5: van con los d
 def try_one(name, b, tmp):
     """0 si no compila; 1 si compila; 2 si compila con intuition y graphics imitadas (amiga_gui.h, fase E4 de Dash
     3.0): van en el runtime de los programas con ventanas"""
+    # (TLS en el escritorio, solo por C de momento: en un runtime de un solo objeto, la tabla de limpiezas la deja
+    # viva en todos los programas, y todos pedirían libssl; en el Amiga lo evita hunk.c. Pendiente de E12c)
+    if HOST and (name.startswith("tls_") or name == "net_bg_open_tls"):
+        return 0
     d = Path(tempfile.mkdtemp(dir=tmp))
     src = d / "p.dash"
     src.write_text("Main\n    " + f"{name}({', '.join('0' for _ in b.params)})\n" + "end\n", encoding="utf-8")

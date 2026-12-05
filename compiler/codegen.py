@@ -31634,9 +31634,21 @@ static LONG _dash_event_window_handle(void) {{
         # The network on a desktop (E12c): the system's sockets (runtime/anfitrion/red.c)
         if self.host and CTemplates.NET_RUNTIME in program:
             program = program.replace(CTemplates.NET_RUNTIME, self.HOST_NET_RUNTIME, 1)
+        # (net_bg_open_tls: the socket without waiting through red.c)
+        if self.host and CTemplates.NETBG_TLS_RUNTIME in program:
+            program = program.replace(CTemplates.NETBG_TLS_RUNTIME, CTemplates.NETBG_TLS_RUNTIME
+                                      .replace("IoctlSocket(fd, FIONBIO, (char *)&on)", "dash_red_sin_espera(fd, 1)")
+                                      .replace("IoctlSocket(fd, FIONBIO, (char *)&off)", "dash_red_sin_espera(fd, 0)"), 1)
+        # TLS on a desktop (E12c): the system's OpenSSL
+        if self.host and CTemplates.TLS_RUNTIME in program:
+            program = program.replace(CTemplates.TLS_RUNTIME, self._host_tls(), 1)
         # net_bg_* on a desktop (E12c): the semaphore of the program and its task is a lock of the system's threads
         if self.host and CTemplates.NETBG_RUNTIME in program:
             program = program.replace(CTemplates.NETBG_RUNTIME, self._host_netbg(), 1)
+        # Icons dropped on a window: not yet on a desktop or on DashOS (the kit has no dropping, E12a): no window
+        # takes them and app_drop gives nil
+        if self.target == "dashos" and CTemplates.APPWIN_RUNTIME in program:
+            program = program.replace(CTemplates.APPWIN_RUNTIME, self.HOST_APPWIN_RUNTIME, 1)
         # The clipboard on a desktop and on DashOS (E12a, Tachyon): clipboard.device is the program's memory, and unit
         # 0's text is also the system's (SDL3, when the program has windows)
         if self.target == "dashos" and CTemplates.CLIP_RUNTIME in program:
@@ -32236,6 +32248,15 @@ static BYTE _dash_clip_io(struct IOClipReq *io) {
 }
 """
 
+    HOST_APPWIN_RUNTIME = """\
+/* Dash AppWindows (a desktop and DashOS: nothing dropped yet) */
+static void _dash_appw_cleanup(void) { }
+static BOOL _dash_app_window(LONG h) { (void)h; return FALSE; }
+static STRPTR _dash_app_drop(void) { return NULL; }
+static LONG _dash_app_drop_x(void) { return 0; }
+static LONG _dash_app_drop_y(void) { return 0; }
+"""
+
     HOST_NBG_LOCK = """\
 /* (a desktop: the program and the task of net_bg_* are threads of the system; this lock is recursive, like
    ObtainSemaphore: whoever holds it is told by the address of a variable of its own thread) */
@@ -32284,6 +32305,69 @@ static void _dash_nbg_unlock(void) {
                         s->peer[0] = 0;
                         if (dash_red_extremo(s->sock, 1, &a, NULL) == 0) dash_red_texto(a, s->peer);
                     }""", 1)
+        return rt
+
+    HOST_TLS_HEAD = """\
+/* (a desktop: the system's OpenSSL, the API of AmiSSL 6; its certificates, those the system trusts) */
+#include <openssl/ssl.h>
+#include <openssl/x509v3.h>
+#include <openssl/rand.h>
+#include <openssl/err.h>
+#include <openssl/evp.h>
+static BOOL _dash_tls_v4 = TRUE;
+/* the trusted certificates and the last ones seen are shared with the task of net_bg_*: a lock of the threads */
+static __thread char _dash_tls_me;
+static struct { void *volatile owner; LONG depth; } _dash_tls_lk;
+static void _dash_tls_lock(void) {
+    void *me = &_dash_tls_me, *free_ = NULL;
+    if (__atomic_load_n(&_dash_tls_lk.owner, __ATOMIC_ACQUIRE) == me) { _dash_tls_lk.depth++; return; }
+    while (!__atomic_compare_exchange_n(&_dash_tls_lk.owner, &free_, me, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+        free_ = NULL;
+        dash_plat_yield();
+    }
+    _dash_tls_lk.depth = 1;
+}
+static void _dash_tls_unlock(void) {
+    if (--_dash_tls_lk.depth == 0) __atomic_store_n(&_dash_tls_lk.owner, NULL, __ATOMIC_RELEASE);
+}
+"""
+
+    def _host_tls(self) -> str:
+        """TLS_RUNTIME over the system's OpenSSL (Dash 3.0, E12c): no AmiSSL to open, the system's certificates and
+        random seed, the threads' lock for Forbid, the sockets of red.c"""
+        rt = CTemplates.TLS_RUNTIME
+
+        def cut(text, start, end, new):
+            i = text.index(start)
+            j = text.index(end, i) + len(end)
+            return text[:i] + new + text[j:]
+        rt = cut(rt, "#include <proto/amisslmaster.h>", "struct Library *AmiSSLMasterBase = NULL, *AmiSSLBase = NULL, "
+                 "*AmiSSLExtBase = NULL;\n", self.HOST_TLS_HEAD)
+        rt = cut(rt, "static void _dash_tls_seed(void) {", "    RAND_seed(seed, sizeof(seed));\n}\n",
+                 "static void _dash_tls_seed(void) { }   /* (the system's OpenSSL seeds itself) */\n")
+        rt = cut(rt, "    if (!AmiSSLMasterBase) AmiSSLMasterBase =", """            return FALSE;
+        }
+    }
+""", "    _dash_tls_open = TRUE;\n")
+        rt = rt.replace("""    struct sockaddr_in sa;
+    socklen_t len = sizeof(sa);
+    if (getpeername(SSL_get_fd(ssl), (struct sockaddr *)&sa, &len) != 0) return 0;
+    return (UWORD)sa.sin_port;""", """    int p;
+    if (dash_red_extremo(SSL_get_fd(ssl), 1, NULL, &p) != 0) return 0;
+    return (UWORD)p;""", 1)
+        rt = rt.replace("    if (_dash_net_owner && SysBase->ThisTask != _dash_net_owner) return;    /* (only the owner's process) */\n", "", 1)
+        rt = rt.replace("    if (_dash_tls_open) { CloseAmiSSL(); _dash_tls_open = FALSE; }\n", "    _dash_tls_open = FALSE;\n", 1)
+        rt = rt.replace("    if (AmiSSLMasterBase) { CloseLibrary(AmiSSLMasterBase); AmiSSLMasterBase = NULL; }\n", "", 1)
+        rt = rt.replace("IoctlSocket(sock, FIONBIO, (char *)&on);", "dash_red_sin_espera(sock, on);")
+        rt = rt.replace("IoctlSocket(SSL_get_fd(ssl), FIONBIO, (char *)&off);", "dash_red_sin_espera(SSL_get_fd(ssl), off);")
+        rt = rt.replace("Forbid();", "_dash_tls_lock();").replace("Permit();", "_dash_tls_unlock();")
+        # (OpenSSL 4's names and entries are const)
+        rt = rt.replace("static LONG _dash_tls_name_field(X509_NAME *nm,", "static LONG _dash_tls_name_field(const X509_NAME *nm,", 1)
+        rt = rt.replace("static void _dash_tls_name_text(X509_NAME *nm,", "static void _dash_tls_name_text(const X509_NAME *nm,", 1)
+        rt = rt.replace("    X509_NAME_ENTRY *e;\n    ASN1_STRING *d;\n", "    const X509_NAME_ENTRY *e;\n    const ASN1_STRING *d;\n", 1)
+        for bad in ("AmiSSLMasterBase", "OpenAmiSSLTags", "CloseAmiSSL", "IoctlSocket(", "getpeername(", "SysBase",
+                    "Forbid(", "Permit(", "DateStamp("):
+            assert bad not in rt, bad
         return rt
 
     def _host_clip(self) -> str:
