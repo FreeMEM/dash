@@ -1,0 +1,229 @@
+# Test: a scroll screen of 8 planes (256 colours) on AGA, for Plasma Requiem (lo pidió el usuario, para Fragua).
+# Graphics fetches its planes 64 bits at a time (FMODE 3): Dash reads from the copper list that the fetch starts 64
+# pixels before the window and moves it by whole units of 64 with up to 63 of delay (BPLCON1's high bits). In the
+# list that shows: the window where scroll_set put it (also double-buffered: the interrupt writes it), the panel of
+# scroll_bar from its first pixel (graphics gives its rows the 8-byte alignment of the 4x fetch), strips of the screen's own
+# playfield (scroll_strip_at: another band of its bitmap; scroll_strip: back to the level), colour 200 changed on a
+# line (BPLCON3's bank 6) and the sprites with colours from 240 (BPLCON4). Then 4 planes with AGA on (an A1200
+# started with SetPatch), also with the 4x fetch. The same by ./dash, without looking at the
+# lists: test_scroll8_directo.dash (tests/lib/scroll8_comun.dash).
+#
+# emu-needs: AGA
+# expect-out: abre pinta 384 100 37 5
+# expect-out: lectura: 64 64 1
+# expect-out: ventanas: 0,0 1,0 5,3 37,5 63,0 64,9 65,100 100,1 384,100
+# expect-out: doble: true 33,2 50,0
+# expect-out: barra: true true
+# expect-out: marcador: 184 bien
+# expect-out: franjas: 0:50,0 60:123,220 120:50,120
+# expect-out: color: banco 6
+# expect-out: sprites: 7 true true true
+# expect-out: base: 240
+# expect-out: 4 planos: 64 64 1 0,0 5,3 63,0 65,16 100,1
+# expect-out: fin
+
+import "lib/scroll8_comun.dash"
+
+@header "#include <graphics/gfxbase.h>"
+@header "#include <graphics/copper.h>"
+
+# graphics' list: the shown bitmap's first plane pointer, DDFSTRT and BPLCON1 before it, as the window's x,y. The
+# fetch starts 2 * (0x38 - DDFSTRT) pixels before the window of a normal low resolution screen, and BPLCON1 delays
+# the picture: x = 8 * (pointer - row) + that - delay (delay: H2-H5 and, AGA, H6-H7)
+@native func s8_ventana() -> String
+"""
+    static char out[32];
+    struct cprlist *cl = GfxBase->ActiView->LOFCprList;
+    struct BitMap *bm = _dash_screen->ViewPort.RasInfo->BitMap;
+    UWORD *c = cl->start;
+    LONG i, ddf = 0x38, d = 0, off, y, x;
+    ULONG pt = 0;
+    for (i = 0; i < cl->MaxCount - 1; i++) {
+        UWORD r = c[i * 2], v = c[i * 2 + 1];
+        if (r == 0xFFFF && v == 0xFFFE) break;
+        if (r == 0x092) ddf = v;
+        if (r == 0x102) d = (v & 15) | (((v >> 10) & 3) << 4);
+        if (r == 0x0E0 && c[i * 2 + 2] == 0x0E2) {
+            ULONG a = ((ULONG)v << 16) | c[i * 2 + 3];
+            if (a + 64 >= (ULONG)bm->Planes[0] && a < (ULONG)bm->Planes[0] + (ULONG)bm->BytesPerRow * bm->Rows) {
+                pt = a;
+                for (; i < cl->MaxCount - 1 && !(c[i * 2] & 1); i++)    /* (BPLCON1 may come after the pointers) */
+                    if (c[i * 2] == 0x102) d = (c[i * 2 + 1] & 15) | (((c[i * 2 + 1] >> 10) & 3) << 4);
+                break;
+            }
+        }
+    }
+    if (!pt) return (STRPTR)"?";
+    off = (LONG)(pt - (ULONG)bm->Planes[0]);
+    y = (off + 64) / bm->BytesPerRow;
+    x = 8 * (off - y * bm->BytesPerRow) + 2 * (0x38 - ddf) - d;
+    sprintf(out, "%ld,%ld", (long)x, (long)y);
+    return (STRPTR)out;
+"""
+end
+
+@native func s8_lectura() -> String
+"""
+    static char out[32];
+    sprintf(out, "%ld %ld %ld", (long)_dash_scop.u, (long)_dash_scop.e, (long)_dash_scop.mode);
+    return (STRPTR)out;
+"""
+end
+
+# the panel in graphics' list: the line its pointers are loaded for (from the screen's top; a wait at the end of the
+# line before) and "bien" if its first pixel shows at the window's (8 * (pointer - plane) + 2 * (0x38 - DDFSTRT) -
+# delay = 0), its pointers are 8-byte aligned and the modulos fit its rows
+@native func s8_marcador(n: Int) -> String
+"""
+    /* The panel's pointers: in the list of graphics or, with 6 to 8 planes (AGA's 4x fetch), in Dash's own, after
+       the wait of the line before it (that line without planes: the moves go while it shows, BPLCON0 first) */
+    static char out[32];
+    struct View *v = GfxBase->ActiView;
+    struct cprlist *cl = v->LOFCprList;
+    struct BitMap *bar = _dash_bitmaps[n].bm, *bm = _dash_screen->ViewPort.RasInfo->BitMap;
+    UWORD *c = cl->start, *dl = _dash_cfx_cl[_dash_cfx_cur];
+    LONG top = v->DyOffset + _dash_screen->ViewPort.DyOffset;
+    LONG i, k, ddf = 0x38, d = -1, line = -1, mod = 0, smod = 0, wl = 0, base = 0, ok = 1, found = 0, off = 0;
+    for (k = 0; k < 2 && !found; k++) {
+        UWORD *l = k ? dl : c;
+        LONG max = k ? 4096 : cl->MaxCount - 1;
+        if (!l) break;
+        wl = 0; base = 0;
+        for (i = 0; i < max; i++) {
+            UWORD r = l[i * 2], val = l[i * 2 + 1];
+            if (r == 0xFFFF && val == 0xFFFE) break;
+            if (k && r == 0xFFDF) { base = 256; continue; }
+            if (r & 1) {
+                wl = k ? base + (r >> 8) + 1 : (r >> 8) + ((r & 0xFE) >= 0x80 ? 1 : 0);
+                off = k && l[i * 2 + 2] == 0x100;
+                continue;
+            }
+            if (!k && r == 0x092) ddf = val;
+            if (!k && r == 0x108) smod = (WORD)val;
+            if (r == 0x0E0 && l[i * 2 + 2] == 0x0E2) {
+                ULONG a = ((ULONG)val << 16) | l[i * 2 + 3];
+                if (a + 64 >= (ULONG)bar->Planes[0] && a <= (ULONG)bar->Planes[0]) {
+                    found = 1;
+                    line = wl - top + (off ? 1 : 0);
+                    if (a & 7) ok = 0;
+                    for (; i < max && !(l[i * 2] & 1); i++) {
+                        if (l[i * 2] == 0x102) d = (l[i * 2 + 1] & 15) | (((l[i * 2 + 1] >> 10) & 3) << 4);
+                        if (l[i * 2] == 0x108) mod = (WORD)l[i * 2 + 1];
+                    }
+                    if (d < 0 || 8 * (LONG)((LONG)a - (LONG)bar->Planes[0]) + 2 * (0x38 - ddf) - d != 0) ok = 0;
+                    if (mod != (LONG)bar->BytesPerRow - ((LONG)bm->BytesPerRow - smod)) ok = 0;
+                    break;
+                }
+            }
+        }
+    }
+    if (!found) return (STRPTR)"ninguno";
+    sprintf(out, "%ld %s", (long)line, ok ? "bien" : "mal");
+    return (STRPTR)out;
+"""
+end
+
+# Dash's list (the effects): for each set of the screen's plane pointers, the picture's line it is for and the
+# bitmap's x,row it shows (as s8_ventana, with graphics' DDFSTRT)
+@native func s8_franjas() -> String
+"""
+    static char out[160];
+    struct View *v = GfxBase->ActiView;
+    struct BitMap *bm = _dash_screen->ViewPort.RasInfo->BitMap;
+    UWORD *g = v->LOFCprList->start, *c = _dash_cfx_cl[_dash_cfx_cur];
+    LONG i, ddf = 0x38, d = 0, top = v->DyOffset + _dash_screen->ViewPort.DyOffset - 1, base = 0, line = 0, n = 0;
+    char *o = out;
+    for (i = 0; i < v->LOFCprList->MaxCount && !(g[i * 2] == 0xFFFF && g[i * 2 + 1] == 0xFFFE); i++)
+        if (g[i * 2] == 0x092) ddf = g[i * 2 + 1];
+    *o = 0;
+    for (i = 0; i < 1024; i++) {
+        UWORD r = c[i * 2], val = c[i * 2 + 1];
+        if (r == 0xFFFF && val == 0xFFFE) break;
+        if (r == 0xFFDF) { base = 256; continue; }
+        /* (top: the line above: its end; with 8 planes the moves go after the wait of the line before, with no
+           planes in it: BPLCON0 first) */
+        if (r & 1) { line = base + (r >> 8) - top + (c[i * 2 + 2] == 0x100 ? 1 : 0); continue; }
+        if (r == 0x0E0 && c[i * 2 + 2] == 0x0E2) {
+            ULONG a = ((ULONG)val << 16) | c[i * 2 + 3];
+            LONG k, off, y, x;
+            if (a + 64 < (ULONG)bm->Planes[0] || a >= (ULONG)bm->Planes[0] + (ULONG)bm->BytesPerRow * bm->Rows) continue;
+            for (k = i; k < 1024 && !(c[k * 2] & 1); k++)
+                if (c[k * 2] == 0x102) d = (c[k * 2 + 1] & 15) | (((c[k * 2 + 1] >> 10) & 3) << 4);
+            off = (LONG)(a - (ULONG)bm->Planes[0]);
+            y = (off + 64) / bm->BytesPerRow;
+            x = 8 * (off - y * bm->BytesPerRow) + 2 * (0x38 - ddf) - d;
+            if (n++ < 6) o += sprintf(o, "%s%ld:%ld,%ld", n > 1 ? " " : "", (long)(line < 0 ? 0 : line), (long)x, (long)y);
+        }
+    }
+    return (STRPTR)out;
+"""
+end
+
+# Dash's list: colour 200 (bank 6 of BPLCON3, its register COLOR08) after a BPLCON3 with that bank
+@native func s8_color() -> String
+"""
+    UWORD *c = _dash_cfx_cl[_dash_cfx_cur];
+    LONG i;
+    for (i = 1; i < 1024; i++) {
+        if (c[i * 2] == 0xFFFF && c[i * 2 + 1] == 0xFFFE) break;
+        if (c[i * 2] == 0x190 && c[i * 2 - 2] == 0x106 && (c[i * 2 - 1] >> 13) == 6) return (STRPTR)"banco 6";
+    }
+    return (STRPTR)"no";
+"""
+end
+
+# graphics' list: BPLCON4's sprite bank (its colours from 16 times it)
+@native func s8_base() -> Int
+"""
+    struct cprlist *cl = GfxBase->ActiView->LOFCprList;
+    LONG i, b = -1;
+    for (i = 0; i < cl->MaxCount && !(cl->start[i * 2] == 0xFFFF && cl->start[i * 2 + 1] == 0xFFFE); i++)
+        if (cl->start[i * 2] == 0x10C) b = (cl->start[i * 2 + 1] & 15) * 16;
+    return b;
+"""
+end
+
+Main
+    Print s8_abre()
+    Print "lectura: #{s8_lectura()}"
+    v = "ventanas:"
+    for p in [[0, 0], [1, 0], [5, 3], [37, 5], [63, 0], [64, 9], [65, 100], [100, 1], [400, 100]]
+        scroll_set(p[0], p[1])
+        v = v + " #{s8_ventana()}"
+    end
+    Print v
+    d = screen_double_buffer()
+    scroll_set(33, 2)
+    screen_flip()
+    a = s8_ventana()
+    scroll_set(50, 0)
+    screen_flip()
+    Print "doble: #{d} #{a} #{s8_ventana()}"
+    Print "barra: #{s8_barra()}"
+    # (with 8 planes the panel goes in Dash's list, made again with the next frames)
+    screen_flip()
+    screen_flip()
+    Print "marcador: #{s8_marcador(5)}"
+    scroll_strip_at(60, 123, 220)
+    scroll_strip(120, scroll_x())
+    screen_flip()
+    screen_flip()
+    Print "franjas: #{s8_franjas()}"
+    scroll_raster(80, 200, 0xFF8000)
+    screen_flip()
+    screen_flip()
+    Print "color: #{s8_color()}"
+    Print "sprites: #{s8_sprites()}"
+    Print "base: #{s8_base()}"
+    screen_close()
+    # 4 planes with AGA on (as in an A1200 started with SetPatch): graphics fetches 64 bits at a time too
+    scroll_screen_open(320, 200, 704, 216, 4)
+    v = ""
+    for p in [[0, 0], [5, 3], [63, 0], [65, 100], [100, 1]]
+        scroll_set(p[0], p[1])
+        v = v + " #{s8_ventana()}"
+    end
+    Print "4 planos: #{s8_lectura()}#{v}"
+    screen_close()
+    Print "fin"
+end

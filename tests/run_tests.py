@@ -832,6 +832,8 @@ def emu_needs_met(test_file: Path, system: Optional[str], prefix: str = "emu") -
     needs = emu_needs(test_file)
 
     def found(name):
+        if name == "AGA":                   # (the chipset, not a file: run_emu_tests gives them their boot)
+            return True
         if not system:
             return False
         if name.endswith(".library"):
@@ -876,6 +878,14 @@ def run_emu_tests(tests: List[Path], compiled: set, machine: dict = EMU_MACHINES
     shot_tests = [t for t in shot_tests if t not in rtg_tests]
     fpu_tests = [t for t in runnable if wants_fpu(t) and t not in shot_tests]
     runnable = [t for t in runnable if t not in shot_tests and t not in fpu_tests]
+    # '# emu-needs: AGA' (8 planes...): a boot of its own, where the program turns AGA on (SetChipRev) and it stays
+    # on for the next ones (the emulated A1200 starts without SetPatch: graphics as on ECS); not on the A500
+    aga = [t for t in runnable if "AGA" in emu_needs(t)]
+    runnable = [t for t in runnable if t not in aga]
+    if aga and "A500" in machine["config"]:
+        for t in aga:
+            print(f"  {prefix}/{t.stem}: SKIP (needs AGA)")
+        aga = []
     mui = [t for t in runnable if "muimaster.library" in emu_needs(t)]
     net = [t for t in runnable if emu_net_port(t) is not None and t not in mui]
     # the DOS handlers (# emu-handler) in a boot of their own: their devices and volumes stay mounted, and the tests
@@ -885,6 +895,8 @@ def run_emu_tests(tests: List[Path], compiled: set, machine: dict = EMU_MACHINES
                            rom, os.environ.get(machine["sys_env"]), memcheck)
     if handlers:
         results += run_emu_boot(handlers, machine, rom, os.environ.get(machine["sys_env"]), memcheck)
+    if aga:
+        results += run_emu_boot(aga, machine, rom, os.environ.get(machine["sys_env"]), memcheck)
     if net:
         # AmiSSL (tls_*): a system with it installed, $<sys_env>_SSL (tools/emu_sys_amissl.sh); 68020+
         ssl_tests = [t for t in net if "amisslmaster.library" in emu_needs(t)]

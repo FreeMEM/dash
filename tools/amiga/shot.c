@@ -101,7 +101,7 @@ static void split_rows(struct Screen *s, struct BitMap *bm, UBYTE *raw, LONG rby
         }
         if (at < 0) {
             if (r == 0x108) smod = (WORD)v;
-            if (r == 0x102) sdelay = v & 15;
+            if (r == 0x102) sdelay = (v & 15) | (((v >> 10) & 3) << 4);   /* (AGA: 2 more bits) */
             if (r == 0x0E0 && c[i * 2 + 2] == 0x0E2) {
                 ULONG a = ((ULONG)v << 16) | c[i * 2 + 3];
                 if (!spt && a >= lo && a < hi) spt = a;
@@ -113,7 +113,7 @@ static void split_rows(struct Screen *s, struct BitMap *bm, UBYTE *raw, LONG rby
             pt[(r - 0x0E0) >> 2] = ((ULONG)v << 16) | c[i * 2 + 3];
             got |= 1 << ((r - 0x0E0) >> 2);
         }
-        if (r == 0x102) delay = v & 15;
+        if (r == 0x102) delay = (v & 15) | (((v >> 10) & 3) << 4);
         if (r == 0x108) m1 = (WORD)v;
         if (r == 0x10A) m2 = (WORD)v;
     }

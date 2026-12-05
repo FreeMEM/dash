@@ -7,7 +7,7 @@
 The ones marked **not implemented** are declared but have no C code:
 using them gives the error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1138 functions, 1138 implemented, 0 not implemented.
+Total: 1139 functions, 1139 implemented, 0 not implemented.
 
 <a id="index"></a>
 
@@ -23,7 +23,7 @@ Total: 1138 functions, 1138 implemented, 0 not implemented.
   - [Files (DOS)](#dos_functions) (42 functions)
 - **[Graphics](#theme_graphics)**
   - [3D with MiniGL](#gl_functions) (44 functions)
-  - [Advanced graphics](#graphics_advanced) (112 functions)
+  - [Advanced graphics](#graphics_advanced) (113 functions)
   - [Basic graphics](#graphics_basic) (30 functions)
   - [Fonts and colors](#font_functions) (10 functions)
   - [RTG (CyberGraphX / Picasso96)](#rtg_functions) (21 functions)
@@ -1917,7 +1917,8 @@ end
 | [`scroll_screen_open(width, height, total_width, total_height, depth)`](#scroll_screen_open) | Bool | Open a screen width x height (chipset, no title bar) showing part of a bitmap total_width x total_height: scroll_set moves the window over it by hardware, pixel by pixel |  |
 | [`scroll_set(x, y)`](#scroll_set) | — | Where the visible window of a scroll screen is in its bitmap (its top left corner): at once, or with screen_double_buffer in the next screen_flip |  |
 | [`scroll_shake(dx, dy)`](#scroll_shake) | — | The picture of the scroll screen moves dx, dy pixels (8 and 16 at most) without drawing it again: shake it with other values each frame; 0, 0 puts it back |  |
-| [`scroll_strip(line, x)`](#scroll_strip) | — | From that line of the screen down to the next strip, the back playfield shows from its column x (parallax: each strip at its own speed); x < 0 takes the strip away. Up to 16 |  |
+| [`scroll_strip(line, x)`](#scroll_strip) | — | From that line of the screen down to the next strip, the back playfield (with no back playfield, the screen's own) shows from its column x (parallax: each strip at its own speed); x < 0 takes the strip away. Up to 16 |  |
+| [`scroll_strip_at(line, x, y)`](#scroll_strip_at) | — | As scroll_strip, and the strip shows the bitmap from its row y at that line (a band drawn apart, under the level: a far background on a screen with one playfield); y < 0: the window's rows |  |
 | [`scroll_touch(x, w)`](#scroll_touch) | — | scroll_camera paints again the map's columns under x .. x + w - 1 (pixels of the level) when they show: after drawing over them, or changing their cells |  |
 | [`scroll_x()`](#scroll_x) | Int | The x of the visible window in the scroll screen's bitmap |  |
 | [`scroll_y()`](#scroll_y) | Int | The y of the visible window in the scroll screen's bitmap |  |
@@ -2511,7 +2512,9 @@ See also: [`scroll_raster`](#scroll_raster).
 - `width`, `height`: what shows: 320 x 256 is PAL low resolution.
 - `total_width`, `total_height`: the whole bitmap, wider (and taller for vertical scrolling); the width is rounded
   up to a multiple of 16.
-- `depth`: the depth, 1 to 8 (5 on a low resolution A500; 4 leaves the blitter more time).
+- `depth`: the depth, 1 to 8 (5 on a low resolution A500; 4 leaves the blitter more time). 6 to 8 (64 to 256
+  colours) need AGA (A1200, A4000, CD32): if the system has not turned it on (an A1200 started without SetPatch),
+  Dash does; on OCS or ECS it says so and returns `false`.
 
 Opens a screen of its own with a chipset mode (never a graphics card's), with no title bar, that shows a window of
 `width` x `height` on a bigger bitmap. `scroll_set` moves that window by hardware, pixel by pixel, copying nothing:
@@ -2556,12 +2559,27 @@ See also: [`scroll_flash`](#scroll_flash), [`scroll_camera`](#scroll_camera).
 - `line`: the screen line where the strip starts (0 at the top).
 - `x`: the column of the back bitmap shown from there; less than 0 takes the strip away.
 
-From that line down to the next strip, the back playfield shows its bitmap from column `x`: each strip at its own
-speed (parallax). The copper does it, changing the plane pointers and the fine scroll on that line, so nothing is
-copied. Call it every frame with the new `x`: stars at 1/4 of the camera, mountains at 1/2... To wrap around, draw the
-bitmap twice side by side and use `x % width`. Up to 16 strips.
+From that line down to the next strip, the back playfield (with no `scroll_back`, the screen's own) shows its bitmap
+from column `x`: each strip at its own speed (parallax). The copper does it, changing the plane pointers and the
+fine scroll on that line, so nothing is copied. Call it every frame with the new `x`: stars at 1/4 of the camera,
+mountains at 1/2... To wrap around, draw the bitmap twice side by side and use `x % width`. Up to 16 strips.
 
-See also: [`scroll_back`](#scroll_back), [`scroll_back_set`](#scroll_back_set), [`scroll_raster`](#scroll_raster).
+See also: [`scroll_back`](#scroll_back), [`scroll_back_set`](#scroll_back_set), [`scroll_strip_at`](#scroll_strip_at), [`scroll_raster`](#scroll_raster).
+
+<a id="scroll_strip_at"></a>
+
+#### [`scroll_strip_at(line, x, y)`](#graphics_advanced_table) · [index](#index)
+
+- `line`: the screen line where the strip starts (0 at the top).
+- `x`: the bitmap column shown from there; less than 0 takes the strip away.
+- `y`: the bitmap row shown at that line; less than 0, the window's rows, as `scroll_strip`.
+
+As `scroll_strip`, and the strip can also show another part of the bitmap vertically. That makes a far background on
+a screen with one playfield (one of 8 planes, say, which cannot have `scroll_back`): draw it once on rows of the
+bitmap that do not show (under the level) and a strip shows them at its own speed. Another strip further down, with
+`scroll_strip`, goes back to the level at the camera's speed. The copper does it, copying nothing.
+
+See also: [`scroll_strip`](#scroll_strip), [`scroll_camera`](#scroll_camera), [`scroll_screen_open`](#scroll_screen_open).
 
 <a id="scroll_touch"></a>
 

@@ -1829,6 +1829,8 @@ const BuiltinInfo builtin_info[] = {
     {"scroll_shake", 2, 0, 1, 0, 0, 0u, 0u},
     {"scroll_strip", 2, 0, 1, 0, 0, 0u, 0u},
     {"scroll_strip", 2, 0, 1, 0, 0, 0u, 0u},
+    {"scroll_strip_at", 3, 0, 1, 0, 0, 0u, 0u},
+    {"scroll_strip_at", 3, 0, 1, 0, 0, 0u, 0u},
     {"scroll_touch", 2, 0, 1, 0, 0, 0u, 0u},
     {"scroll_touch", 2, 0, 1, 0, 0, 0u, 0u},
     {"scroll_x", 0, 1, 1, 0, 0, 0u, 0u},
@@ -2278,7 +2280,7 @@ const BuiltinInfo builtin_info[] = {
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u},
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u},
 };
-const int builtin_count = 2276;
+const int builtin_count = 2278;
 /* On Key "NOMBRE": su código de tecla (compiler/ast_nodes.py KEY_NAMES) */
 const KeyName key_names[] = {
     {"BACKSPACE", 65},
