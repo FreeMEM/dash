@@ -1037,6 +1037,13 @@ struct TextFont *OpenDiskFont(struct TextAttr *ta);
 #endif
 extern struct Library *CyberGfxBase;
 ULONG GetCyberMapAttr(struct BitMap *bm, ULONG attr);
+#define CYBRBIDTG_Depth 0x80050000UL
+#define CYBRBIDTG_NominalWidth 0x80050001UL
+#define CYBRBIDTG_NominalHeight 0x80050002UL
+#define CYBRBIDTG_MonitorID 0x80050003UL
+#define CYBRBIDTG_BoardName 0x80050005UL
+ULONG BestCModeIDTagList(const struct TagItem *tags);
+ULONG *dash_gui_frente_rgb(LONG *w, LONG *h);   /* (screen_save_png: la ventana de delante en 0xRRGGBB; malloc) */     /* (no hay modos de pantalla: INVALID_ID, como BestModeID) */
 ULONG ReadRGBPixel(struct RastPort *rp, UWORD x, UWORD y);
 LONG WriteRGBPixel(struct RastPort *rp, UWORD x, UWORD y, ULONG argb);
 ULONG ReadPixelArray(APTR dst, UWORD dx, UWORD dy, UWORD dmod, struct RastPort *rp, UWORD sx, UWORD sy, UWORD w,

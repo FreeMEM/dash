@@ -31657,6 +31657,21 @@ static LONG _dash_event_window_handle(void) {{
         # dos_requesters on a desktop: there are no "Insert volume" requesters there, nothing to switch off
         if self.host and CTemplates.DOSREQ_RUNTIME in program:
             program = program.replace(CTemplates.DOSREQ_RUNTIME, self.HOST_DOSREQ_RUNTIME, 1)
+        # tooltype and cx_* on a desktop (E12e): the arguments and a tooltypes file, no Exchange
+        if self.host and CTemplates.CX_RUNTIME in program:
+            program = program.replace(CTemplates.CX_RUNTIME, self.HOST_CX_RUNTIME, 1)
+            if "int main() {" in program:
+                program = program.replace("int main() {", "int main(int argc, char **argv) {", 1)
+            program = program.replace("int main(int argc, char **argv) {",
+                                      "int main(int argc, char **argv) {\n    _dash_cx_argc = argc;\n    _dash_cx_argv = argv;", 1)
+        # Sound on a desktop (E12e): audio.device's four channels in runtime/anfitrion/amiga/amiga_audio.c (SDL3)
+        if self.host and CTemplates.SOUND_RUNTIME in program:
+            program = program.replace(CTemplates.SOUND_RUNTIME, self._host_sound(), 1)
+        # screen_save_png on a desktop (E12e): the window in front (amiga_gui.c)
+        if self.host and CTemplates.SHOT_RUNTIME in program:
+            program = program.replace(CTemplates.SHOT_RUNTIME, self._host_shot(), 1)
+        if self.host and CTemplates.ICONSAVE_RUNTIME in program:
+            program = program.replace(CTemplates.ICONSAVE_RUNTIME, self.HOST_ICONSAVE_RUNTIME, 1)
         # The program's arguments on a desktop (Dash 3.0): argc and argv of main, no Workbench
         if self.host and CTemplates.ARGS_RUNTIME in program:
             program = program.replace(CTemplates.ARGS_RUNTIME, self.HOST_ARGS_RUNTIME, 1)
@@ -32964,6 +32979,209 @@ static LONG _dash_dashos_languages(char langs[10][32]) {
     # time_ms on DashOS (docs/AARCH64_LOOP.md, A7): milliseconds since the program started, from the generic timer
     # of the CPU (CNTVCT_EL0, readable from EL0 in DashOS and in Linux under qemu-aarch64)
     # arg and arg_count on a desktop (Dash 3.0): main's argc and argv
+    # CX_RUNTIME on a desktop (Dash 3.0, E12e: Titán Kaizark): there is no Exchange and no icon. tooltype reads NAME=value
+    # from the program's arguments, then the program's tooltypes file (PROGDIR:<program>.tooltypes, one per line, the one
+    # icon_save writes); cx_* do nothing (no broker, no hotkeys) and cx_wait only waits
+    HOST_CX_RUNTIME = r"""
+/* Dash commodity runtime (desktop): tooltype(name, default) from the arguments (NAME=value) or the program's
+   tooltypes file, PROGDIR:<program>.tooltypes (a line per tooltype, as icon_save writes it); no Exchange: cx_* do
+   nothing and cx_wait only lets the time pass */
+static int _dash_cx_argc = 0;
+static char **_dash_cx_argv = NULL;
+static LONG _dash_cx_last_x = 0, _dash_cx_last_y = 0, _dash_cx_last_ms = 0;
+
+/* The first n letters of a and b the same, upper or lower case (Latin-1 letters too) */
+static BOOL _dash_cx_same(const char *a, const char *b, LONG n) {
+    while (n-- > 0) {
+        UBYTE x = (UBYTE)*a++, y = (UBYTE)*b++;
+        if (x >= 'a' && x <= 'z') x -= 32; else if (x >= 0xE0 && x <= 0xFE && x != 0xF7) x -= 32;
+        if (y >= 'a' && y <= 'z') y -= 32; else if (y >= 0xE0 && y <= 0xFE && y != 0xF7) y -= 32;
+        if (x != y) return FALSE;
+    }
+    return TRUE;
+}
+
+/* NAME=value (or NAME alone: "") in a line; NULL if the line is another one. "(NAME=x)" is switched off, as on the
+   Amiga (FindToolType does not see it) */
+static const char *_dash_cx_match(const char *line, STRPTR name) {
+    LONG n = strlen((char *)name);
+    if (!_dash_cx_same(line, (char *)name, n)) return NULL;
+    if (line[n] == '=') return line + n + 1;
+    if (!line[n] || line[n] == '\n' || line[n] == '\r') return line + n;
+    return NULL;
+}
+
+/* PROGDIR:<program>.tooltypes, the program's name without its folder (nor .exe on Windows) */
+static void _dash_cx_file(char *out, LONG cap) {
+    char exe[512];
+    long n = dash_plat_program_path(exe, sizeof exe);
+    char *b = exe, *q;
+    if (n <= 0 || n >= (long)sizeof exe) n = 0;
+    exe[n] = 0;
+    for (q = exe; *q; q++) if (*q == '/' || *q == '\\') b = q + 1;
+    n = strlen(b);
+    if (n > 4 && b[n - 4] == '.' && _dash_cx_same(b + n - 3, "EXE", 3)) b[n - 4] = 0;
+    snprintf(out, cap, "PROGDIR:%s.tooltypes", *b ? b : "programa");
+}
+
+static STRPTR _dash_tooltype(STRPTR name, STRPTR dflt) {
+    char path[600], text[4096];
+    const char *v;
+    BPTR fh;
+    LONG len, i;
+    int a;
+    if (!name || !*name) return _dash_str_dup(dflt ? dflt : (STRPTR)"", TRUE);
+    for (a = 1; a < _dash_cx_argc; a++)           /* (the arguments first, as from the Shell) */
+        if ((v = _dash_cx_match(_dash_cx_argv[a], name))) return _dash_str_dup((STRPTR)v, TRUE);
+    _dash_cx_file(path, sizeof path);
+    if ((fh = Open((CONST_STRPTR)path, MODE_OLDFILE))) {
+        len = Read(fh, text, sizeof(text) - 1);
+        Close(fh);
+        if (len < 0) len = 0;
+        text[len] = 0;
+        for (i = 0; i < len; ) {
+            char *line = text + i, *end = strchr(line, '\n');
+            if (end) *end = 0;
+            if (end && end > line && end[-1] == '\r') end[-1] = 0;
+            if ((v = _dash_cx_match(line, name))) return _dash_str_dup((STRPTR)v, TRUE);
+            if (!end) break;
+            i = end + 1 - text;
+        }
+    }
+    return _dash_str_dup(dflt ? dflt : (STRPTR)"", TRUE);
+}
+
+static void _dash_cx_cleanup(void) {}
+static BOOL _dash_cx_broker_new(STRPTR name, STRPTR title, STRPTR descr, LONG pri) {
+    (void)name; (void)title; (void)descr; (void)pri; return FALSE;
+}
+static BOOL _dash_cx_hotkey(STRPTR descr) { (void)descr; return FALSE; }
+static BOOL _dash_cx_key_add(STRPTR descr, LONG n) { (void)descr; (void)n; return FALSE; }
+static BOOL _dash_cx_watch_add(STRPTR descr, LONG n) { (void)descr; (void)n; return FALSE; }
+static LONG _dash_cx_event(LONG what) { return what == 0 ? _dash_cx_last_x : what == 1 ? _dash_cx_last_y : _dash_cx_last_ms; }
+static LONG _dash_cx_command(void) { return 0; }
+
+#ifndef _DASH_WAKE_EXTRA
+#define _DASH_WAKE_EXTRA
+static volatile ULONG _dash_wake_extra = 0;   /* (file_notify adds to it on the Amiga) */
+#endif
+/* ms milliseconds (no commands come on a desktop) */
+static LONG _dash_cx_wait(LONG ms) {
+    if (ms > 0) dash_plat_sleep((unsigned long)ms * 1000UL);
+    return 0;
+}
+
+"""
+
+    # ICONSAVE_RUNTIME on a desktop (E12e): no icons; the tooltypes go to path + ".tooltypes", a text file with one per
+    # line (what tooltype reads); "" keeps those of base's file. TRUE if it was written
+    HOST_ICONSAVE_RUNTIME = r"""
+/* icon_save (desktop): no icons; the tooltypes, one per line, to path + ".tooltypes" (the file tooltype reads);
+   tooltypes "" copies those of base + ".tooltypes". type and tool are only for the Amiga. TRUE if it was written. */
+static BOOL _dash_icon_save(STRPTR path, STRPTR base, LONG type, STRPTR tool, STRPTR tooltypes) {
+    char name[600], text[4096];
+    const char *t = tooltypes ? (const char *)tooltypes : "";
+    LONG len, n;
+    BPTR fh;
+    (void)tool;
+    if (!path || !*path || type < 0 || type > 5) return FALSE;
+    if (!*t && base && *base) {
+        n = strlen((char *)base);
+        snprintf(name, sizeof name, "%.*s.tooltypes", (int)(n > 5 && _dash_cx_same((char *)base + n - 5, ".info", 5) ? n - 5 : n), (char *)base);
+        if ((fh = Open((CONST_STRPTR)name, MODE_OLDFILE))) {
+            len = Read(fh, text, sizeof(text) - 1);
+            Close(fh);
+            text[len > 0 ? len : 0] = 0;
+            t = text;
+        }
+    }
+    snprintf(name, sizeof name, "%s.tooltypes", (char *)path);
+    if (!(fh = Open((CONST_STRPTR)name, MODE_NEWFILE))) return FALSE;
+    len = strlen(t);
+    n = Write(fh, t, len);
+    if (n == len && len && t[len - 1] != '\n') n = Write(fh, "\n", 1) == 1 ? len : -1;
+    Close(fh);
+    return n == len;
+}
+
+"""
+
+    def _host_sound(self) -> str:
+        """SOUND_RUNTIME on a desktop (E12e: Titán Kaizark): the same sounds, sound_fx and 8SVX, but the four channels are
+        runtime/anfitrion/amiga/amiga_audio.c (Paula over SDL3) instead of audio.device"""
+        import re
+        t = CTemplates.SOUND_RUNTIME
+        head = ("#include <devices/audio.h>\n#include <clib/alib_protos.h>   /* BeginIO (amiga.lib) */\n"
+                "#include <graphics/gfxbase.h>\n")
+        io = ("static struct MsgPort *_dash_aport = NULL;\n"
+              "static struct IOAudio *_dash_aopen = NULL;      /* the request that opened the device */\n"
+              "static struct IOAudio *_dash_aplay[4];\nstatic struct IOAudio *_dash_actl[4];\nstatic BOOL _dash_abusy[4];\n")
+        free_check = "if (_dash_abusy[c] && _dash_aplay[c]->ioa_Data == (UBYTE *)snd->data) _dash_sound_stop(c);"
+        for old in (head, io, free_check):
+            assert t.count(old) == 1, "HOST sound: SOUND_RUNTIME changed"
+        t = t.replace(head, '#include "amiga/amiga_audio.h"\n', 1)
+        t = t.replace(io, "static BYTE *_dash_adata[4];                  /* what each channel plays (sound_free stops it) */\n", 1)
+        t = t.replace(free_check, "if (_dash_adata[c] == snd->data) _dash_sound_stop(c);", 1)
+        bodies = {
+            "_dash_audio_clock": "static LONG _dash_audio_clock(void) {\n    return DASH_PAULA_RELOJ;\n}\n",
+            "_dash_audio_open": "static BOOL _dash_audio_open(void) {\n    return dash_paula_abrir() ? TRUE : FALSE;\n}\n",
+            "_dash_sound_stop": "static void _dash_sound_stop(LONG ch) {\n    if (ch < 0 || ch > 3) return;\n"
+                                "    dash_paula_parar((int)ch);\n    _dash_adata[ch] = NULL;\n}\n",
+            "_dash_sound_playing": "static BOOL _dash_sound_playing(LONG ch) {\n    if (ch < 0 || ch > 3) return FALSE;\n"
+                                   "    if (dash_paula_sonando((int)ch)) return TRUE;\n    _dash_adata[ch] = NULL;\n"
+                                   "    return FALSE;\n}\n",
+            "_dash_audio_write": "static void _dash_audio_write(LONG ch, BYTE *data, LONG length, LONG period, LONG cycles) {\n"
+                                 "    if (ch < 0 || ch > 3 || !data || length < 2 || !_dash_audio_open()) return;\n"
+                                 "    _dash_aperiod[ch] = period < 124 ? 124 : (period > 65535 ? 65535 : period);\n"
+                                 "    _dash_sfx_pri[ch] = 0x7FFFFFFF;        /* (sound_fx does not take it; it puts its own priority after) */\n"
+                                 "    _dash_adata[ch] = data;\n"
+                                 "    dash_paula_tocar((int)ch, (const signed char *)data, (long)(length & ~1), (long)_dash_aperiod[ch],\n"
+                                 "                     (long)cycles, (int)_dash_avol[ch]);\n}\n",
+            "_dash_audio_pervol": "static void _dash_audio_pervol(LONG ch) {\n    if (ch < 0 || ch > 3) return;\n"
+                                  "    dash_paula_cambiar((int)ch, (long)_dash_aperiod[ch], (int)_dash_avol[ch]);\n}\n",
+            "_dash_sound_cleanup": "static void _dash_sound_cleanup(void) {\n    LONG c, i;\n"
+                                   "    for (c = 0; c < 4; c++) _dash_sound_stop(c);\n    dash_paula_cerrar();\n"
+                                   "    for (i = 0; i < _DASH_MAX_SOUNDS; i++) _dash_sound_free(i);\n"
+                                   "    if (_dash_tone_wave) { FreeMem(_dash_tone_wave, 32); _dash_tone_wave = NULL; }\n}\n",
+        }
+        for name, body in bodies.items():
+            m = re.search(r"^static \w+ \*?" + name + r"\(.*?^}\n", t, re.M | re.S)
+            assert m, f"HOST sound: {name} not in SOUND_RUNTIME"
+            t = t[:m.start()] + body + t[m.end():]
+        return t
+
+    def _host_shot(self) -> str:
+        """SHOT_RUNTIME on a desktop (E12e): screen_save_png saves the window in front (the 3D one if there is one), from
+        dash_gui_frente_rgb (runtime/anfitrion/amiga/amiga_gui.c); the PNG is written as on the Amiga"""
+        import re
+        t = CTemplates.SHOT_RUNTIME
+        for name in ("_dash_shot_split", "_dash_shot_read"):
+            m = re.search(r"^static BOOL " + name + r"\(.*?^}\n", t, re.M | re.S)
+            assert m, f"HOST shot: {name} not in SHOT_RUNTIME"
+            t = t[:m.start()] + t[m.end():]
+        old = t[t.index("    lock = LockIBase(0);\n"):t.index("    if (ok) {\n")]
+        new = ("    {\n"
+               "        LONG x, y;\n"
+               "        ULONG *px = dash_gui_frente_rgb(&w, &h);\n"
+               "        if (!px) return FALSE;\n"
+               "        row = 1 + w * 3;\n"
+               "        n = row * h;\n"
+               "        if (!(raw = (UBYTE *)AllocVec(n, MEMF_ANY))) { free(px); return FALSE; }\n"
+               "        for (y = 0; y < h; y++) {\n"
+               "            UBYTE *d = raw + y * row;\n"
+               "            *d++ = 0;\n"
+               "            for (x = 0; x < w; x++, d += 3) {\n"
+               "                ULONG c = px[y * w + x];\n"
+               "                d[0] = (UBYTE)(c >> 16); d[1] = (UBYTE)(c >> 8); d[2] = (UBYTE)c;\n"
+               "            }\n"
+               "        }\n"
+               "        free(px);\n"
+               "        ok = TRUE;\n"
+               "    }\n")
+        t = t.replace(old, new, 1)
+        t = t.replace("    struct Screen *sc;\n    ULONG lock;\n", "", 1)
+        return t
+
     HOST_ARGS_RUNTIME = """\
 /* Dash Args Runtime (desktop) */
 static int _dash_argc = 0;

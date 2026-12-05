@@ -276,9 +276,45 @@ static int16_t abrir(int32_t w, int32_t h)
 int16_t _dash_gl_open(int32_t w, int32_t h) { return abrir(w, h); }
 int16_t _dash_gl_open_screen(int32_t w, int32_t h) { return abrir(w, h); }
 
+/* screen_save_png (SHOT_RUNTIME del escritorio, E12e): lo último que se enseñó, de arriba abajo, en 0xRRGGBB (malloc;
+   lo libera quien llama), o NULL sin ventana de 3D. Desde la primera vez, cada gl_swap guarda una copia antes de
+   enseñar (después de SDL_GL_SwapWindow el búfer de atrás ya no vale); esa primera vez lee lo que hay en él. */
+static unsigned char *copia_px = NULL;
+static int copia_w = 0, copia_h = 0, copiar_cada = 0;
+
+static void copia_leer(void)
+{
+    if (copia_w != ancho || copia_h != alto) {
+        free(copia_px);
+        copia_px = malloc((size_t)ancho * (size_t)alto * 4);
+        copia_w = copia_px ? ancho : 0;
+        copia_h = copia_px ? alto : 0;
+    }
+    if (!copia_px) return;
+    gl_PixelStorei(GL_PACK_ALIGNMENT, 1);
+    gl_ReadPixels(0, 0, copia_w, copia_h, GL_RGBA, GL_UNSIGNED_BYTE, copia_px);
+}
+
+uint32_t *dash_gl_frente_rgb(int32_t *w, int32_t *h)
+{
+    uint32_t *rgb;
+    int x, y;
+    if (!ctx || ancho <= 0 || alto <= 0) return NULL;
+    if (!copiar_cada) { copiar_cada = 1; copia_leer(); }
+    if (!copia_px || !(rgb = malloc(sizeof(uint32_t) * (size_t)copia_w * (size_t)copia_h))) return NULL;
+    for (y = 0; y < copia_h; y++) {
+        const unsigned char *p = copia_px + (size_t)(copia_h - 1 - y) * copia_w * 4;
+        for (x = 0; x < copia_w; x++, p += 4) rgb[(size_t)y * copia_w + x] = ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
+    }
+    *w = copia_w;
+    *h = copia_h;
+    return rgb;
+}
+
 void _dash_gl_swap(void)
 {
     if (!ctx) return;
+    if (copiar_cada) copia_leer();
     if (foto && !foto_hecha && (foto_ms < 0 || SDL_GetTicks() - t_abierta >= (Uint64)foto_ms)) {
         foto_leer();
         if (foto_ms >= 0) foto_guardar();
