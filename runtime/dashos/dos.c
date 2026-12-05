@@ -67,6 +67,9 @@ static const char *dos_ultimo(const char *path)
    Windows (la ucrt, fase E6) no tiene pread, lstat ni enlaces: lo de abajo los pone. */
 #include <dirent.h>
 #include <fcntl.h>
+#ifndef _WIN32
+#include <strings.h>
+#endif
 #include <stdio.h>
 #include <sys/stat.h>
 #ifdef _WIN32
@@ -157,6 +160,28 @@ static const char *p_volumen(const char *vol)
     return sitios[i];
 }
 
+#ifndef _WIN32
+/* Un volumen que no es de esos ni de $DASH_X_DIR: una carpeta de la raíz con su nombre, sin mirar mayúsculas ("tmp:x"
+   es /tmp/x, "Home:ana" /home/ana). Es lo que sale de una dirección file:///tmp/x.html en un programa del Amiga, que
+   toma el primer trozo como volumen (Tachyon, Dash 3.0 E12c). */
+static const char *p_raiz(const char *vol)
+{
+    static char sitio[DOS_CAMINO];
+    DIR *d = opendir("/");
+    struct dirent *e;
+    struct stat st;
+    const char *r = NULL;
+    if (!d) return NULL;
+    while (!r && (e = readdir(d)) != NULL)
+        if (e->d_name[0] != '.' && !strcasecmp(e->d_name, vol)) {
+            snprintf(sitio, sizeof sitio, "/%s", e->d_name);
+            if (!stat(sitio, &st) && S_ISDIR(st.st_mode)) r = sitio;
+        }
+    closedir(d);
+    return r;
+}
+#endif
+
 static int dos_volumen(const char *vol, const char *resto, DSitio *s)
 {
     char var[48];
@@ -165,7 +190,11 @@ static int dos_volumen(const char *vol, const char *resto, DSitio *s)
     strcpy(var, "DASH_");
     strcat(var, vol);
     strcat(var, "_DIR");
-    if (!(base = getenv(var)) && !(base = p_volumen(vol))) return 0;
+    if (!(base = getenv(var)) && !(base = p_volumen(vol))
+#ifndef _WIN32
+        && !(base = p_raiz(vol))
+#endif
+        ) return 0;
     s->root = 0;
     return dos_juntar(base, resto, s->path);
 }

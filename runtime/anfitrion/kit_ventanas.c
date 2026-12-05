@@ -585,6 +585,7 @@ void dash_kit_ventana_pinta(unsigned id, const unsigned *px, int w, int h, int p
         v->crece = 0;
         SDL_SetWindowSize(v->sdl, w, h);
         SDL_SetWindowPosition(v->sdl, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+        SDL_SyncWindow(v->sdl);    /* (X sin gestor de ventanas lo hace después: una carrera con el pintado) */
     }
     if (v->w != w || v->h != h || !v->copia) {
         free(v->copia);
@@ -605,7 +606,10 @@ void dash_kit_ventana_pinta(unsigned id, const unsigned *px, int w, int h, int p
     }
     SDL_UpdateTexture(v->tex, NULL, px, paso);
     SDL_RenderClear(v->ren);
-    SDL_RenderTexture(v->ren, v->tex, NULL, NULL);
+    {   /* (a su tamaño, sin estirar: si la ventana aún no tiene el del kit, se recorta o sobra, no se deforma) */
+        SDL_FRect d = { 0, 0, (float)w, (float)h };
+        SDL_RenderTexture(v->ren, v->tex, NULL, &d);
+    }
     SDL_RenderPresent(v->ren);
 }
 

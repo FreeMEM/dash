@@ -1,0 +1,14 @@
+# Un volumen del Amiga que no es de los de Dash, en el escritorio (Dash 3.0, E12c): una carpeta de la raíz con su
+# nombre, sin mirar mayúsculas. Un programa del Amiga que pasa file:///etc/hostname a ruta toma "etc" como volumen
+# (así lo hace Tachyon): ETC:passwd es /etc/passwd. Un volumen que no está sigue sin estar. En Windows no hay /etc
+# (sus carpetas van por la unidad: C:/x): allí ETC:passwd no está, como SYS:etc/passwd (SYS: es la unidad).
+# anfitrion-only: carpetas de la raíz del sistema
+# expect-out: ETC:passwd como SYS:etc/passwd: true
+# expect-out: etc:passwd como SYS:etc/passwd: true
+# expect-out: NOESTA:x false
+
+Main
+    Print "ETC:passwd como SYS:etc/passwd: #{file_exists("ETC:passwd") == file_exists("SYS:etc/passwd")}"
+    Print "etc:passwd como SYS:etc/passwd: #{file_exists("etc:passwd") == file_exists("SYS:etc/passwd")}"
+    Print "NOESTA:x #{file_exists("NOESTA:x")}"
+end

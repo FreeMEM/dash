@@ -554,8 +554,15 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   un bitmap de color directo (la pantalla imitada es de 8 bits y el camino de RTG no lo daba; los datatypes no
   están): `_host_gui`. `mui_poll_event` en el escritorio y en DashOS, con `dash_ui_poll_event` de kit-c (rama `kit-c4`,
   c26e9f9b); `test_anfitrion_imagen` lo usa. Tests del escritorio con kit 20 de 20 por los dos caminos; Windows bien.
-- 2026-12-05, E12c (8): las fuentes web a su tamaño en el escritorio (Topaz de dash.freemem.space a 100 px).
+- 2026-12-05, E12c (8, 272341c): las fuentes web a su tamaño en el escritorio (Topaz de dash.freemem.space a 100 px).
   `Text`, `TextLength`, `TextExtent` y `TextFit` de amiga_gui.c pintaban siempre la topaz de 8 aunque `rp->Font`
   fuera otra; ahora pintan cualquier TextFont del Amiga (`tf_CharData`, `tf_CharLoc`, proporcional con
   `tf_CharSpace` y `tf_CharKern`, negrita con `tf_BoldSmear`), como graphics.library. Tests del escritorio: 20 de 20
   con kit por los dos caminos; los de texto, fuentes y gráficos sin cambios.
+- 2026-12-05, E12c (9): Tachyon abre `file:///tmp/x.html` en Linux. Tachyon, como NetSurf, toma el primer trozo
+  como volumen (`tmp:x.html`); en el escritorio, un volumen que no es de Dash ni de `$DASH_X_DIR` es ahora una
+  carpeta de la raíz con su nombre, sin mirar mayúsculas (`p_raiz` en runtime/dashos/dos.c; no en Windows, que va
+  por la unidad). Test nuevo `tests/dashos/test_anfitrion_raiz.dash` (Linux por los dos caminos y Windows). Y el
+  compositor pequeño (kit_ventanas.c): tras agrandar la ventana espera a X (`SDL_SyncWindow`) y pinta a 1:1; sin
+  gestor de ventanas, la ventana se quedaba pequeña con la página encogida dentro. Tests del escritorio con kit 21
+  de 21 por los dos caminos; Windows 4 de 4.
