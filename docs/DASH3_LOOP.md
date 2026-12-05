@@ -588,7 +588,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   `_dash_mui_ks_valor`; su valor va de 0 a total - visible, como en MUI. Test nuevo
   `tests/dashos/test_anfitrion_barra.dash`. Tests del escritorio 22 de 22 por los dos caminos; Windows (wine en
   pegaso) bien. Falta en Tachyon: el vídeo y el camino directo (su cabecera).
-- 2026-12-05, E12c (11, HASH): youtube.com ya no tira Tachyon en Linux (captura enviada al usuario: el aviso de cookies). Un
+- 2026-12-05, E12c (11, 554d010): youtube.com ya no tira Tachyon en Linux (captura enviada al usuario: el aviso de cookies). Un
   fallo de Dash por C, en todos los sistemas (también el Amiga): un parámetro diccionario al que la función asigna
   otro (`r = nueva`, `_claves_con` de estilo.dash) se copiaba sin quedarse con él y nueva se liberaba al salir de su
   bloque; luego `r[k]` escribía en memoria libre. Ahora el parámetro asignado es de la función, como los structs y
