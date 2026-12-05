@@ -1,0 +1,50 @@
+# Inicio y Fin en un campo de texto de MUI (lo pidió el usuario: en la barra de direcciones de Tachyon no iban): con
+# un teclado de PC, Inicio (raw 0x70) lleva el cursor al principio y Fin (0x71) al final. El programa, arrancado otra
+# vez como "teclas", las pulsa: Inicio, X, Fin, Y.
+# emu-needs: muimaster.library
+# expect-out: Inicio y Fin: [XabcdefY]
+# expect-out: fin
+
+func teclas()
+    t = 0
+    while input_active_title() != "Teclas" and t < 200
+        time_delay(5)
+        t = t + 1
+    end
+    time_delay(25)
+    input_key(0x70, 0)
+    input_text("X")
+    input_key(0x71, 0)
+    input_text("Y")
+    time_delay(25)
+    input_key(0x44, 0)        # Return: el evento
+end
+
+Main
+    if arg(0) != ""
+        teclas()
+    elif mui_app_begin("Teclas", "DASHTECLAS") == 0
+        Print "sin MUI"
+    else
+        w = mui_window_begin("Teclas", 0)
+            s = mui_string("abcdef", 200)
+        mui_window_end()
+        mui_on_ack(s, 7)
+        mui_window_open(w)
+        mui_set_active(w, s)
+        h = run_start("\"" + program_path() + "\" teclas", 30000)
+        ev = 0
+        vueltas = 0
+        while ev != 7 and vueltas < 60
+            mui_timer(100, 1)
+            if mui_wait_event() == 7
+                ev = 7
+            end
+            vueltas = vueltas + 1
+        end
+        r = run_finish(h)
+        Print "Inicio y Fin: [" + mui_get_text(s) + "]"
+        mui_app_end()
+        Print "fin"
+    end
+end

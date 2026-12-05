@@ -7,6 +7,7 @@
 # expect-out: Amiga derecha + V: [a41.38b]
 # expect-out: Amiga izquierda + V: [41.38]
 # expect-out: Ctrl + V: [41.38]
+# expect-out: Inicio y Fin: [XabcdefY]
 # expect-out: fin
 
 const STR_LAT = 1
@@ -36,6 +37,12 @@ func teclas(paso: String, x: Int, y: Int)
         input_text("b")
     elif paso == "izquierda"
         amiga_izq(0x34)
+    elif paso == "inicio"
+        # (Inicio y Fin de un teclado de PC, lo pidió el usuario: el cursor al principio y al final)
+        input_key(0x70, 0)
+        input_text("X")
+        input_key(0x71, 0)
+        input_text("Y")
     else
         input_key(0x34, 2)
     end
@@ -44,7 +51,11 @@ func teclas(paso: String, x: Int, y: Int)
 end
 
 func probar(paso: String) -> String
-    ra_set_string(STR_LAT, "")
+    texto = ""
+    if paso == "inicio"
+        texto = "abcdef"
+    end
+    ra_set_string(STR_LAT, texto)
     x = ra_window_width() / 2
     y = 24                   # the field: at the top, under the title bar
     h = run_start("\"" + program_path() + "\" " + paso + " #{x} #{y}", 30000)
@@ -73,6 +84,7 @@ Main
         Print "Amiga derecha + V: " + probar("derecha")
         Print "Amiga izquierda + V: " + probar("izquierda")
         Print "Ctrl + V: " + probar("ctrl")
+        Print "Inicio y Fin: " + probar("inicio")
         ra_window_close()
         Print "fin"
     end

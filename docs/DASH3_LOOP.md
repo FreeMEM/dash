@@ -624,6 +624,12 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   del runtime directo (`portables.py`: fontweb no compila allí y su limpieza la pedirían todos). Pendiente: un icono
   escrito como carácter en el texto (`&#xf067;`, no en un `content:`) aún sale como cuadro. Baterías del escritorio:
   por C 268 bien, directo 232, sin fallos; `unit/test_dash_linux` bien.
+- 2026-12-05, E12c (15): Inicio y Fin en los campos de texto del Amiga (lo pidió el usuario: en la barra de direcciones
+  de Tachyon). Con un teclado de PC dan raw 0x70 y 0x71. MUI 5 ya los trata (test nuevo `tests/test_mui_inicio_fin.dash`,
+  bien en el A1200 con MUI 5 sin tocar nada); Intuition no. El gancho de edición de Dash (`EDITKEYS_RUNTIME`: GadTools,
+  ReAction y MUI 3.8) lleva el cursor al principio o al final. `tests/test_gt_paste.dash` (3.1 y 3.2, por C y por el
+  directo) y `tests/test_reaction_paste.dash` (3.2) lo prueban. Además, E12b (4): la prueba de ventanas de kit-c
+  (`dash-ventana`) enlaza otra vez en x86 tras E12c (14), y dashos-29 pasó sus 19 pasos con main de DashOS (f7b9de9f).
 - 2026-12-05, E12b (1-2): DashOS en x86-64 por los dos caminos. `./dash --dashos --x64` (y `--gcc`): plat.c con
   `syscall`, el reloj con rdtsc (la frecuencia la da el kernel en rdi al arrancar) y su `_start`; el reloj de
   `time_ms` y la raíz cuadrada de `sdl_nada.h` ya no son instrucciones de ARM en x86. El directo va con `dashc-x64

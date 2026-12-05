@@ -6964,7 +6964,7 @@ static BPTR _dash_wb_path(void) {
     EDITKEYS_RUNTIME = """\
 /* Dash text fields of GadTools and ReAction: Ctrl, left Amiga or right Amiga with V pastes the text of the
    clipboard at the cursor (its first line; in a number field, only its digits), with C copies the whole text and
-   with X cuts it. Intuition's string gadgets do none of it (right Amiga + V wrote a "v"), so they get this string
+   with X cuts it; Home and End of a PC keyboard move to the start and the end (MUI 5 does that by itself). Intuition's string gadgets do none of it (right Amiga + V wrote a "v"), so they get this string
    edit hook (GTST_EditHook, GTIN_EditHook, STRINGA_EditHook), and so do MUI 3.8's (MUIA_String_EditHook). MUI 4
    and 5 strings paste by themselves (right Amiga or Ctrl + V, and copy what is selected), and their edit hook does
    not get the keys held down: not there.
@@ -7002,6 +7002,20 @@ static ULONG _dash_edit_fn(struct Hook *hk __asm("a0"), struct SGWork *sg __asm(
     if (!ie || ie->ie_Class != IECLASS_RAWKEY || (ie->ie_Code & IECODE_UP_PREFIX)) return ~0UL;
     q = ie->ie_Qualifier;
     code = ie->ie_Code;
+    /* Home and End of a PC keyboard (raw 0x70 and 0x71; the user, in Tachyon's address bar): the cursor to the start
+       or the end, as Shift with a cursor key does. Intuition does nothing with them (and a keymap that gives them a
+       letter has just put it in: out again) */
+    if ((code == 0x70 || code == 0x71) && sg->EditOp != EO_BIGCHANGE) {
+        if (sg->EditOp == EO_INSERTCHAR && sg->BufferPos > 0) {
+            w = (UBYTE *)sg->WorkBuffer;
+            memmove(w + sg->BufferPos - 1, w + sg->BufferPos, sg->NumChars - sg->BufferPos + 1);
+            sg->NumChars--;
+        }
+        sg->BufferPos = code == 0x70 ? 0 : sg->NumChars;
+        sg->EditOp = EO_MOVECURSOR;
+        sg->Actions = (sg->Actions | SGA_USE) & ~SGA_BEEP;
+        return ~0UL;
+    }
     if (code != 0x34 && code != 0x33 && code != 0x32) return ~0UL;              /* V, C, X */
     if (!(q & (IEQUALIFIER_CONTROL | IEQUALIFIER_LCOMMAND | IEQUALIFIER_RCOMMAND)))
         return ~0UL;
