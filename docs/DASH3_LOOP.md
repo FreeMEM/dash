@@ -399,4 +399,5 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   en el escritorio (`HOST_MUI_CANVAS`): DashOS no tiene gráficos aún (C3). Sin barras de desplazamiento ni arrastre ni
   forma del puntero todavía. De paso: una función sin tipo de vuelta que no devuelve nada, usada como Func en 64
   bits, ya compila (`_func_value`). Test nuevo `tests/dashos/test_anfitrion_canvas.dash`, por los dos caminos. Batería
-  del escritorio: por C 226 bien, directo 204, 0 fallos. Hace falta `DASH_DASHOS` con `kit-zona` hasta que se fusione.
+  del escritorio: por C 226 bien, directo 204, 0 fallos. DashOS lo fusionó en main (PR #93, 6ddfdbaa) tras sus
+  baterías arranque-x86 y arranque-virt, las dos bien.
