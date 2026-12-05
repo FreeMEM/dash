@@ -14875,6 +14875,7 @@ static LONG _dash_net_udp_from_port(void) { return _dash_net_from_port; }
 #include <libraries/amisslmaster.h>
 #include <libraries/amissl.h>
 #include <amissl/amissl.h>
+#include <openssl/core_names.h>   /* (only names: the provider of _dash_ec_load) */
 static BOOL _dash_tls_v4 = FALSE;    /* AmiSSL 6 opened (its API, OpenSSL 4), not AmiSSL 5 */
 #include <dash_amissl.h>
 #include <utility/tagitem.h>
@@ -15429,13 +15430,22 @@ static LONG _dash_tls_from_now(const ASN1_TIME *t) {
    hangs up at 10). So a 68000-68030 asks for RSA only; a server without an RSA certificate (Let's Encrypt's ECDSA
    ones: hangar.freemem.space) fails, and the handshake starts again with every signature on a new connection to
    the same address, put in the same socket number (Dup2Socket), and that server is remembered with the verified
-   certificates. A 68040 or 68060 checks ECDSA fast enough. */
+   certificates. A 68040 or 68060 checks ECDSA fast enough.
+   And the ciphers of TLS 1.3: a 68000-68030 offers only ChaCha20 and AES-128 (SHA-256). Servers that choose by
+   their own order take AES-256 with SHA-384 if it is offered, and there the handshake takes 1 s more and the data
+   go 26 % slower (15 KB: 3.4 s with AES-256, 3.2 s with AES-128, 2.5 s with ChaCha20, hangar.freemem.space).
+   Every TLS 1.3 server must take AES-128; one that does not, gets the same second try with OpenSSL's defaults. */
 #define _DASH_TLS_RSA_SIGALGS "rsa_pss_rsae_sha256:rsa_pss_rsae_sha384:rsa_pss_rsae_sha512:RSA+SHA256:RSA+SHA384:RSA+SHA512"
-static BYTE _dash_tls_rsa[_DASH_TLS_MAX];                 /* 1 asked for RSA only, 2 again without it */
+#define _DASH_TLS_SLOW_SUITES "TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256"
+#define _DASH_TLS_ALL_SUITES "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256"
+static BYTE _dash_tls_rsa[_DASH_TLS_MAX];   /* 1 first try on a slow CPU (RSA, ChaCha20), 2 again with the defaults */
 static struct sockaddr_in _dash_tls_addr[_DASH_TLS_MAX];  /* the server's address, to connect again */
 
+static BOOL _dash_tls_slow(void) {
+    return !(SysBase->AttnFlags & AFF_68040);
+}
+
 static BOOL _dash_tls_rsa_first(STRPTR host) {
-    if (SysBase->AttnFlags & AFF_68040) return FALSE;
     _dash_tls_ok_load();
     return _dash_tls_ok_find(NULL, (const char *)host, 1) < 0;
 }
@@ -15462,9 +15472,11 @@ static SSL *_dash_tls_new(LONG t, LONG sock, STRPTR host, BOOL again) {
     _dash_tls_name(ssl, host);
     _dash_tls_sess_use(t, ssl, host);
     _dash_tls_rsa[t] = again ? 2 : 0;
-    if (!again && _dash_tls_rsa_first(host) && getpeername(sock, (struct sockaddr *)&_dash_tls_addr[t], &len) == 0 &&
-        SSL_set1_sigalgs_list(ssl, _DASH_TLS_RSA_SIGALGS))
+    if (again) SSL_set_ciphersuites(ssl, _DASH_TLS_ALL_SUITES);
+    else if (_dash_tls_slow() && getpeername(sock, (struct sockaddr *)&_dash_tls_addr[t], &len) == 0) {
         _dash_tls_rsa[t] = 1;
+        if (_dash_tls_rsa_first(host)) SSL_set1_sigalgs_list(ssl, _DASH_TLS_RSA_SIGALGS);
+    }
     _dash_tls_let[t] = 0;
     return ssl;
 }
@@ -15571,6 +15583,424 @@ static const char *_dash_tls_failed(LONG t, SSL *ssl) {
     return v != X509_V_OK && !_dash_tls_let[t] ? _dash_tls_reason(v) : "fallo al negociar TLS";
 }
 
+/* X25519 and ECDSA verification of P-256 and P-384 by Dash on a 68020 or 68030 (runtime/tlsec, mulu.l): AmiSSL's
+   generic arithmetic takes 2.2 s for each X25519 and 4.2 s for a P-256 signature there. An OpenSSL provider of
+   the program's own ("zdash"), preferred with the property dash.rapido. Its EC keys are only public ones of
+   P-256 and P-384, to verify (any other one, the default provider's ECDSA); making EC keys and ECDH stay with the
+   default provider. ENV:Dash/tls_rapido "0" turns it off. */
+extern int dash_tlsec_x25519(unsigned char *out, const unsigned char *scalar, const unsigned char *point);
+extern int dash_tlsec_ecdsa(int bits, const unsigned char *pub, int publen, const unsigned char *hash, int hlen,
+                            const unsigned char *sig, int siglen);
+
+typedef struct { BYTE ec, has_pub, has_priv; UWORD bits; UBYTE publen; UBYTE pub[97]; UBYTE priv[32]; } _DashEcKey;
+typedef struct { _DashEcKey *mine, *peer; } _DashEcKex;
+typedef struct { _DashEcKey *k; EVP_MD_CTX *md; } _DashEcSig;
+#define _DASH_EC_FN(f) ((void (*)(void))(f))
+
+/* the parameters, without calling AmiSSL */
+static OSSL_PARAM *_dash_ec_par(const OSSL_PARAM *p, const char *key) {
+    for (; p && p->key; p++) if (!strcmp(p->key, key)) return (OSSL_PARAM *)p;
+    return NULL;
+}
+
+static BOOL _dash_ec_oct(const OSSL_PARAM *p, const UBYTE **v, ULONG *n) {
+    if (!p || p->data_type != OSSL_PARAM_OCTET_STRING || !p->data) return FALSE;
+    *v = p->data; *n = p->data_size;
+    return TRUE;
+}
+
+static BOOL _dash_ec_set_oct(OSSL_PARAM *p, const void *v, ULONG n) {
+    if (p->data_type != OSSL_PARAM_OCTET_STRING) return FALSE;
+    p->return_size = n;
+    if (!p->data) return TRUE;
+    if (p->data_size < n) return FALSE;
+    memcpy(p->data, v, n);
+    return TRUE;
+}
+
+static BOOL _dash_ec_set_int(OSSL_PARAM *p, LONG v) {
+    if (p->data_type != OSSL_PARAM_INTEGER && p->data_type != OSSL_PARAM_UNSIGNED_INTEGER) return FALSE;
+    if (p->data_size == 4) *(LONG *)p->data = v;
+    else if (p->data_size == 8) { ((LONG *)p->data)[0] = v < 0 ? -1 : 0; ((LONG *)p->data)[1] = v; }
+    else return FALSE;
+    p->return_size = p->data_size;
+    return TRUE;
+}
+
+static const char *_dash_ec_utf8(const OSSL_PARAM *p) {
+    if (!p || !p->data) return NULL;
+    if (p->data_type == OSSL_PARAM_UTF8_STRING) return p->data;
+    if (p->data_type == OSSL_PARAM_UTF8_PTR) return *(const char **)p->data;
+    return NULL;
+}
+
+static BOOL _dash_ec_set_utf8(OSSL_PARAM *p, const char *s) {
+    ULONG n = strlen(s);
+    if (p->data_type != OSSL_PARAM_UTF8_STRING) return FALSE;
+    p->return_size = n;
+    if (!p->data) return TRUE;
+    if (p->data_size < n) return FALSE;
+    memcpy(p->data, s, n);
+    if (p->data_size > n) ((char *)p->data)[n] = 0;
+    return TRUE;
+}
+
+/* keys */
+static void *_dash_ec_new_x(void *pc) { return AllocVec(sizeof(_DashEcKey), MEMF_ANY | MEMF_CLEAR); }
+
+static void *_dash_ec_new_ec(void *pc) {
+    _DashEcKey *k = AllocVec(sizeof(_DashEcKey), MEMF_ANY | MEMF_CLEAR);
+    if (k) k->ec = 1;
+    return k;
+}
+
+static void _dash_ec_free(void *kd) {
+    if (kd) { memset(kd, 0, sizeof(_DashEcKey)); FreeVec(kd); }
+}
+
+static int _dash_ec_has(const void *kd, int sel) {
+    const _DashEcKey *k = kd;
+    if (!k) return 0;
+    if ((sel & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) && !k->has_pub) return 0;
+    if ((sel & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) && !k->has_priv) return 0;
+    return 1;
+}
+
+static int _dash_ec_match(const void *a, const void *b, int sel) {
+    const _DashEcKey *x = a, *y = b;
+    if (x->ec != y->ec || x->bits != y->bits) return 0;
+    if (sel & OSSL_KEYMGMT_SELECT_KEYPAIR) {
+        if (x->has_pub && y->has_pub) return x->publen == y->publen && !memcmp(x->pub, y->pub, x->publen);
+        if (x->has_priv && y->has_priv) return !memcmp(x->priv, y->priv, 32);
+        return 0;
+    }
+    return 1;
+}
+
+static int _dash_ec_validate(const void *kd, int sel, int checktype) { return _dash_ec_has(kd, sel); }
+
+static void *_dash_ec_dup(const void *kd, int sel) {
+    _DashEcKey *n = AllocVec(sizeof(_DashEcKey), MEMF_ANY);
+    if (n) {
+        memcpy(n, kd, sizeof(_DashEcKey));
+        if (!(sel & OSSL_KEYMGMT_SELECT_PUBLIC_KEY)) n->has_pub = 0;
+        if (!(sel & OSSL_KEYMGMT_SELECT_PRIVATE_KEY)) { n->has_priv = 0; memset(n->priv, 0, 32); }
+    }
+    return n;
+}
+
+/* X25519 */
+static int _dash_ec_x_import(void *kd, int sel, const OSSL_PARAM *params) {
+    _DashEcKey *k = kd;
+    const UBYTE *v;
+    ULONG n;
+    if ((sel & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) && _dash_ec_oct(_dash_ec_par(params, OSSL_PKEY_PARAM_PUB_KEY), &v, &n)) {
+        if (n != 32) return 0;
+        memcpy(k->pub, v, 32); k->publen = 32; k->has_pub = 1;
+    }
+    if ((sel & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) && _dash_ec_oct(_dash_ec_par(params, OSSL_PKEY_PARAM_PRIV_KEY), &v, &n)) {
+        if (n != 32) return 0;
+        memcpy(k->priv, v, 32); k->has_priv = 1;
+    }
+    return 1;
+}
+
+static int _dash_ec_x_export(void *kd, int sel, OSSL_CALLBACK *cb, void *arg) {
+    _DashEcKey *k = kd;
+    OSSL_PARAM p[3];
+    LONG i = 0;
+    memset(p, 0, sizeof(p));
+    if ((sel & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) && k->has_pub) {
+        p[i].key = OSSL_PKEY_PARAM_PUB_KEY; p[i].data_type = OSSL_PARAM_OCTET_STRING; p[i].data = k->pub;
+        p[i].data_size = 32; p[i++].return_size = OSSL_PARAM_UNMODIFIED;
+    }
+    if ((sel & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) && k->has_priv) {
+        p[i].key = OSSL_PKEY_PARAM_PRIV_KEY; p[i].data_type = OSSL_PARAM_OCTET_STRING; p[i].data = k->priv;
+        p[i].data_size = 32; p[i++].return_size = OSSL_PARAM_UNMODIFIED;
+    }
+    return cb(p, arg);
+}
+
+static const OSSL_PARAM _dash_ec_x_types[] = {
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PUB_KEY, NULL, 0),
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PRIV_KEY, NULL, 0), OSSL_PARAM_END };
+static const OSSL_PARAM *_dash_ec_x_types_f(int sel) { return _dash_ec_x_types; }
+
+static int _dash_ec_x_get(void *kd, OSSL_PARAM *params) {
+    _DashEcKey *k = kd;
+    OSSL_PARAM *p;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_BITS)) && !_dash_ec_set_int(p, 253)) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_SECURITY_BITS)) && !_dash_ec_set_int(p, 128)) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_MAX_SIZE)) && !_dash_ec_set_int(p, 32)) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY)) && (!k->has_pub || !_dash_ec_set_oct(p, k->pub, 32))) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_PUB_KEY)) && (!k->has_pub || !_dash_ec_set_oct(p, k->pub, 32))) return 0;
+    return 1;
+}
+
+static const OSSL_PARAM _dash_ec_x_gettable[] = {
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_BITS, NULL), OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_BITS, NULL),
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_MAX_SIZE, NULL), OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, NULL, 0),
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PUB_KEY, NULL, 0), OSSL_PARAM_END };
+static const OSSL_PARAM *_dash_ec_x_gettable_f(void *pc) { return _dash_ec_x_gettable; }
+
+static int _dash_ec_x_set(void *kd, const OSSL_PARAM *params) {
+    _DashEcKey *k = kd;
+    const UBYTE *v;
+    ULONG n;
+    if (_dash_ec_oct(_dash_ec_par(params, OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY), &v, &n)) {
+        if (n != 32) return 0;
+        memcpy(k->pub, v, 32); k->publen = 32; k->has_pub = 1; k->has_priv = 0;
+    }
+    return 1;
+}
+
+static const OSSL_PARAM _dash_ec_x_settable[] = {
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, NULL, 0), OSSL_PARAM_END };
+static const OSSL_PARAM *_dash_ec_x_settable_f(void *pc) { return _dash_ec_x_settable; }
+
+static void *_dash_ec_x_gen_init(void *pc, int sel, const OSSL_PARAM *params) {
+    return (sel & OSSL_KEYMGMT_SELECT_KEYPAIR) ? pc : NULL;
+}
+static int _dash_ec_x_gen_set(void *g, const OSSL_PARAM *params) { return 1; }
+static const OSSL_PARAM _dash_ec_x_gen_settable[] = { OSSL_PARAM_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, NULL, 0), OSSL_PARAM_END };
+static const OSSL_PARAM *_dash_ec_x_gen_settable_f(void *g, void *pc) { return _dash_ec_x_gen_settable; }
+
+/* A key is made by the default provider when it can: it multiplies the base point with tables, faster than our
+   ladder (0.3 s less on a 68020). Ours if not. */
+static void *_dash_ec_x_gen(void *g, OSSL_CALLBACK *cb, void *arg) {
+    static const UBYTE base[32] = { 9 };
+    _DashEcKey *k = _dash_ec_new_x(NULL);
+    EVP_PKEY_CTX *c;
+    EVP_PKEY *p = NULL;
+    size_t n1 = 32, n2 = 32;
+    if (!k) return NULL;
+    if ((c = EVP_PKEY_CTX_new_from_name(NULL, "X25519", "provider=default"))) {
+        if (EVP_PKEY_keygen_init(c) > 0 && EVP_PKEY_generate(c, &p) > 0 && EVP_PKEY_get_raw_private_key(p, k->priv, &n1) > 0 &&
+            EVP_PKEY_get_raw_public_key(p, k->pub, &n2) > 0 && n1 == 32 && n2 == 32)
+            k->has_pub = k->has_priv = 1;
+        if (p) EVP_PKEY_free(p);
+        EVP_PKEY_CTX_free(c);
+    }
+    if (!k->has_priv) {
+        if (RAND_priv_bytes(k->priv, 32) <= 0 || !dash_tlsec_x25519(k->pub, k->priv, base)) { _dash_ec_free(k); return NULL; }
+        k->has_pub = k->has_priv = 1;
+    }
+    k->publen = 32;
+    return k;
+}
+static void _dash_ec_x_gen_cleanup(void *g) {}
+static const char *_dash_ec_x_opname(int op) { return op == OSSL_OP_KEYEXCH ? "X25519" : NULL; }
+
+static const OSSL_DISPATCH _dash_ec_x_kmgmt[] = {
+    { OSSL_FUNC_KEYMGMT_NEW, _DASH_EC_FN(_dash_ec_new_x) }, { OSSL_FUNC_KEYMGMT_FREE, _DASH_EC_FN(_dash_ec_free) },
+    { OSSL_FUNC_KEYMGMT_HAS, _DASH_EC_FN(_dash_ec_has) }, { OSSL_FUNC_KEYMGMT_MATCH, _DASH_EC_FN(_dash_ec_match) },
+    { OSSL_FUNC_KEYMGMT_VALIDATE, _DASH_EC_FN(_dash_ec_validate) }, { OSSL_FUNC_KEYMGMT_DUP, _DASH_EC_FN(_dash_ec_dup) },
+    { OSSL_FUNC_KEYMGMT_IMPORT, _DASH_EC_FN(_dash_ec_x_import) },
+    { OSSL_FUNC_KEYMGMT_IMPORT_TYPES, _DASH_EC_FN(_dash_ec_x_types_f) },
+    { OSSL_FUNC_KEYMGMT_EXPORT, _DASH_EC_FN(_dash_ec_x_export) },
+    { OSSL_FUNC_KEYMGMT_EXPORT_TYPES, _DASH_EC_FN(_dash_ec_x_types_f) },
+    { OSSL_FUNC_KEYMGMT_GET_PARAMS, _DASH_EC_FN(_dash_ec_x_get) },
+    { OSSL_FUNC_KEYMGMT_GETTABLE_PARAMS, _DASH_EC_FN(_dash_ec_x_gettable_f) },
+    { OSSL_FUNC_KEYMGMT_SET_PARAMS, _DASH_EC_FN(_dash_ec_x_set) },
+    { OSSL_FUNC_KEYMGMT_SETTABLE_PARAMS, _DASH_EC_FN(_dash_ec_x_settable_f) },
+    { OSSL_FUNC_KEYMGMT_GEN_INIT, _DASH_EC_FN(_dash_ec_x_gen_init) },
+    { OSSL_FUNC_KEYMGMT_GEN_SET_PARAMS, _DASH_EC_FN(_dash_ec_x_gen_set) },
+    { OSSL_FUNC_KEYMGMT_GEN_SETTABLE_PARAMS, _DASH_EC_FN(_dash_ec_x_gen_settable_f) },
+    { OSSL_FUNC_KEYMGMT_GEN, _DASH_EC_FN(_dash_ec_x_gen) },
+    { OSSL_FUNC_KEYMGMT_GEN_CLEANUP, _DASH_EC_FN(_dash_ec_x_gen_cleanup) },
+    { OSSL_FUNC_KEYMGMT_QUERY_OPERATION_NAME, _DASH_EC_FN(_dash_ec_x_opname) }, { 0, NULL } };
+
+static void *_dash_ec_kex_new(void *pc) { return AllocVec(sizeof(_DashEcKex), MEMF_ANY | MEMF_CLEAR); }
+static void _dash_ec_kex_free(void *c) { FreeVec(c); }
+static void *_dash_ec_kex_dup(void *c) {
+    void *n = AllocVec(sizeof(_DashEcKex), MEMF_ANY);
+    if (n) memcpy(n, c, sizeof(_DashEcKex));
+    return n;
+}
+static int _dash_ec_kex_init(void *c, void *kd, const OSSL_PARAM *params) {
+    if (!kd || !((_DashEcKey *)kd)->has_priv) return 0;
+    ((_DashEcKex *)c)->mine = kd;
+    return 1;
+}
+static int _dash_ec_kex_peer(void *c, void *kd) {
+    if (!kd || !((_DashEcKey *)kd)->has_pub) return 0;
+    ((_DashEcKex *)c)->peer = kd;
+    return 1;
+}
+static int _dash_ec_kex_derive(void *c, unsigned char *out, size_t *outl, size_t outsz) {
+    _DashEcKex *x = c;
+    if (!out) { *outl = 32; return 1; }
+    if (outsz < 32 || !x->mine || !x->peer) return 0;
+    if (!dash_tlsec_x25519(out, x->mine->priv, x->peer->pub)) return 0;   /* (all zeros: a point of small order) */
+    *outl = 32;
+    return 1;
+}
+static const OSSL_DISPATCH _dash_ec_x_kex[] = {
+    { OSSL_FUNC_KEYEXCH_NEWCTX, _DASH_EC_FN(_dash_ec_kex_new) }, { OSSL_FUNC_KEYEXCH_FREECTX, _DASH_EC_FN(_dash_ec_kex_free) },
+    { OSSL_FUNC_KEYEXCH_DUPCTX, _DASH_EC_FN(_dash_ec_kex_dup) }, { OSSL_FUNC_KEYEXCH_INIT, _DASH_EC_FN(_dash_ec_kex_init) },
+    { OSSL_FUNC_KEYEXCH_SET_PEER, _DASH_EC_FN(_dash_ec_kex_peer) },
+    { OSSL_FUNC_KEYEXCH_DERIVE, _DASH_EC_FN(_dash_ec_kex_derive) }, { 0, NULL } };
+
+/* EC: public keys of P-256 and P-384 */
+static int _dash_ec_ec_import(void *kd, int sel, const OSSL_PARAM *params) {
+    _DashEcKey *k = kd;
+    const char *g;
+    const UBYTE *v;
+    ULONG n, want;
+    if (!(sel & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) || _dash_ec_par(params, OSSL_PKEY_PARAM_PRIV_KEY)) return 0;
+    g = _dash_ec_utf8(_dash_ec_par(params, OSSL_PKEY_PARAM_GROUP_NAME));
+    if (!g) return 0;
+    if (!strcmp(g, "prime256v1") || !strcmp(g, "P-256") || !strcmp(g, "secp256r1")) { k->bits = 256; want = 65; }
+    else if (!strcmp(g, "secp384r1") || !strcmp(g, "P-384")) { k->bits = 384; want = 97; }
+    else return 0;
+    if (!_dash_ec_oct(_dash_ec_par(params, OSSL_PKEY_PARAM_PUB_KEY), &v, &n) || n != want || v[0] != 4) return 0;
+    memcpy(k->pub, v, n); k->publen = n; k->has_pub = 1;
+    return 1;
+}
+
+static const char *_dash_ec_gname(_DashEcKey *k) { return k->bits == 256 ? "prime256v1" : "secp384r1"; }
+
+static int _dash_ec_ec_export(void *kd, int sel, OSSL_CALLBACK *cb, void *arg) {
+    _DashEcKey *k = kd;
+    OSSL_PARAM p[3];
+    memset(p, 0, sizeof(p));
+    if (!k->has_pub) return 0;
+    p[0].key = OSSL_PKEY_PARAM_GROUP_NAME; p[0].data_type = OSSL_PARAM_UTF8_STRING;
+    p[0].data = (void *)_dash_ec_gname(k); p[0].data_size = strlen(p[0].data); p[0].return_size = OSSL_PARAM_UNMODIFIED;
+    if (sel & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) {
+        p[1].key = OSSL_PKEY_PARAM_PUB_KEY; p[1].data_type = OSSL_PARAM_OCTET_STRING; p[1].data = k->pub;
+        p[1].data_size = k->publen; p[1].return_size = OSSL_PARAM_UNMODIFIED;
+    }
+    return cb(p, arg);
+}
+
+static const OSSL_PARAM _dash_ec_ec_types[] = {
+    OSSL_PARAM_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, NULL, 0),
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PUB_KEY, NULL, 0), OSSL_PARAM_END };
+static const OSSL_PARAM *_dash_ec_ec_types_f(int sel) { return _dash_ec_ec_types; }
+
+static int _dash_ec_ec_get(void *kd, OSSL_PARAM *params) {
+    _DashEcKey *k = kd;
+    OSSL_PARAM *p;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_BITS)) && !_dash_ec_set_int(p, k->bits)) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_SECURITY_BITS)) && !_dash_ec_set_int(p, k->bits / 2)) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_MAX_SIZE)) && !_dash_ec_set_int(p, k->bits == 256 ? 72 : 104)) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_GROUP_NAME)) && !_dash_ec_set_utf8(p, _dash_ec_gname(k))) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY)) && !_dash_ec_set_oct(p, k->pub, k->publen)) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_PUB_KEY)) && !_dash_ec_set_oct(p, k->pub, k->publen)) return 0;
+    return 1;
+}
+
+static const OSSL_PARAM _dash_ec_ec_gettable[] = {
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_BITS, NULL), OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_BITS, NULL),
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_MAX_SIZE, NULL), OSSL_PARAM_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, NULL, 0),
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, NULL, 0),
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PUB_KEY, NULL, 0), OSSL_PARAM_END };
+static const OSSL_PARAM *_dash_ec_ec_gettable_f(void *pc) { return _dash_ec_ec_gettable; }
+static const char *_dash_ec_ec_opname(int op) { return op == OSSL_OP_SIGNATURE ? "ECDSA" : NULL; }
+
+static const OSSL_DISPATCH _dash_ec_ec_kmgmt[] = {
+    { OSSL_FUNC_KEYMGMT_NEW, _DASH_EC_FN(_dash_ec_new_ec) }, { OSSL_FUNC_KEYMGMT_FREE, _DASH_EC_FN(_dash_ec_free) },
+    { OSSL_FUNC_KEYMGMT_HAS, _DASH_EC_FN(_dash_ec_has) }, { OSSL_FUNC_KEYMGMT_MATCH, _DASH_EC_FN(_dash_ec_match) },
+    { OSSL_FUNC_KEYMGMT_VALIDATE, _DASH_EC_FN(_dash_ec_validate) }, { OSSL_FUNC_KEYMGMT_DUP, _DASH_EC_FN(_dash_ec_dup) },
+    { OSSL_FUNC_KEYMGMT_IMPORT, _DASH_EC_FN(_dash_ec_ec_import) },
+    { OSSL_FUNC_KEYMGMT_IMPORT_TYPES, _DASH_EC_FN(_dash_ec_ec_types_f) },
+    { OSSL_FUNC_KEYMGMT_EXPORT, _DASH_EC_FN(_dash_ec_ec_export) },
+    { OSSL_FUNC_KEYMGMT_EXPORT_TYPES, _DASH_EC_FN(_dash_ec_ec_types_f) },
+    { OSSL_FUNC_KEYMGMT_GET_PARAMS, _DASH_EC_FN(_dash_ec_ec_get) },
+    { OSSL_FUNC_KEYMGMT_GETTABLE_PARAMS, _DASH_EC_FN(_dash_ec_ec_gettable_f) },
+    { OSSL_FUNC_KEYMGMT_QUERY_OPERATION_NAME, _DASH_EC_FN(_dash_ec_ec_opname) }, { 0, NULL } };
+
+/* ECDSA: only verifying */
+static void *_dash_ec_sig_new(void *pc, const char *propq) { return AllocVec(sizeof(_DashEcSig), MEMF_ANY | MEMF_CLEAR); }
+static void _dash_ec_sig_free(void *c) {
+    _DashEcSig *s = c;
+    if (s) { if (s->md) EVP_MD_CTX_free(s->md); FreeVec(s); }
+}
+static int _dash_ec_sig_vinit(void *c, void *kd, const OSSL_PARAM *params) {
+    if (!kd || !((_DashEcKey *)kd)->has_pub) return 0;
+    ((_DashEcSig *)c)->k = kd;
+    return 1;
+}
+static int _dash_ec_sig_verify(void *c, const unsigned char *sig, size_t siglen, const unsigned char *tbs, size_t tbslen) {
+    _DashEcKey *k = ((_DashEcSig *)c)->k;
+    return dash_tlsec_ecdsa(k->bits, k->pub, k->publen, tbs, (int)tbslen, sig, (int)siglen) ? 1 : 0;
+}
+static int _dash_ec_sig_dvinit(void *c, const char *mdname, void *kd, const OSSL_PARAM *params) {
+    _DashEcSig *s = c;
+    EVP_MD *md;
+    int ok;
+    if (!_dash_ec_sig_vinit(c, kd, params)) return 0;
+    md = EVP_MD_fetch(NULL, mdname ? mdname : "SHA256", "provider=default");
+    if (!md) return 0;
+    if (!s->md) s->md = EVP_MD_CTX_new();
+    ok = s->md && EVP_DigestInit_ex(s->md, md, NULL);
+    EVP_MD_free(md);
+    return ok;
+}
+static int _dash_ec_sig_dvupdate(void *c, const unsigned char *d, size_t n) {
+    return EVP_DigestUpdate(((_DashEcSig *)c)->md, d, n);
+}
+static int _dash_ec_sig_dvfinal(void *c, const unsigned char *sig, size_t siglen) {
+    unsigned char h[64];
+    unsigned int hl = 0;
+    if (!EVP_DigestFinal_ex(((_DashEcSig *)c)->md, h, &hl)) return 0;
+    return _dash_ec_sig_verify(c, sig, siglen, h, hl);
+}
+static const OSSL_DISPATCH _dash_ec_ecdsa[] = {
+    { OSSL_FUNC_SIGNATURE_NEWCTX, _DASH_EC_FN(_dash_ec_sig_new) }, { OSSL_FUNC_SIGNATURE_FREECTX, _DASH_EC_FN(_dash_ec_sig_free) },
+    { OSSL_FUNC_SIGNATURE_VERIFY_INIT, _DASH_EC_FN(_dash_ec_sig_vinit) },
+    { OSSL_FUNC_SIGNATURE_VERIFY, _DASH_EC_FN(_dash_ec_sig_verify) },
+    { OSSL_FUNC_SIGNATURE_DIGEST_VERIFY_INIT, _DASH_EC_FN(_dash_ec_sig_dvinit) },
+    { OSSL_FUNC_SIGNATURE_DIGEST_VERIFY_UPDATE, _DASH_EC_FN(_dash_ec_sig_dvupdate) },
+    { OSSL_FUNC_SIGNATURE_DIGEST_VERIFY_FINAL, _DASH_EC_FN(_dash_ec_sig_dvfinal) }, { 0, NULL } };
+
+static const OSSL_ALGORITHM _dash_ec_a_kmgmt[] = {
+    { "X25519:1.3.101.110", "provider=zdash,dash.rapido=1", _dash_ec_x_kmgmt, "X25519 de Dash" },
+    { "EC:id-ecPublicKey:1.2.840.10045.2.1", "provider=zdash", _dash_ec_ec_kmgmt, "EC de Dash (verificar)" },
+    { NULL, NULL, NULL, NULL } };
+static const OSSL_ALGORITHM _dash_ec_a_kex[] = {
+    { "X25519:1.3.101.110", "provider=zdash,dash.rapido=1", _dash_ec_x_kex, "X25519 de Dash" }, { NULL, NULL, NULL, NULL } };
+static const OSSL_ALGORITHM _dash_ec_a_sig[] = {
+    { "ECDSA", "provider=zdash,dash.rapido=1", _dash_ec_ecdsa, "ECDSA de Dash (verificar)" }, { NULL, NULL, NULL, NULL } };
+
+static const OSSL_ALGORITHM *_dash_ec_query(void *pc, int id, int *no_cache) {
+    *no_cache = 0;
+    return id == OSSL_OP_KEYMGMT ? _dash_ec_a_kmgmt : id == OSSL_OP_KEYEXCH ? _dash_ec_a_kex
+         : id == OSSL_OP_SIGNATURE ? _dash_ec_a_sig : NULL;
+}
+static void _dash_ec_teardown(void *pc) {}
+static const OSSL_DISPATCH _dash_ec_prov[] = {
+    { OSSL_FUNC_PROVIDER_QUERY_OPERATION, _DASH_EC_FN(_dash_ec_query) },
+    { OSSL_FUNC_PROVIDER_TEARDOWN, _DASH_EC_FN(_dash_ec_teardown) }, { 0, NULL } };
+static int _dash_ec_init(const OSSL_CORE_HANDLE *h, const OSSL_DISPATCH *in, const OSSL_DISPATCH **out, void **pc) {
+    *out = _dash_ec_prov;
+    *pc = (void *)h;
+    return 1;
+}
+
+/* On a 68020 or 68030 (with AmiSSL's own arithmetic), unless ENV:Dash/tls_rapido says "0". Of two implementations
+   equally good for a query, OpenSSL takes the one of the provider whose name comes first: "zdash" goes after
+   "default", so that the EC keys to make (ECDH with P-256) stay with the default provider. Checked: if not, out. */
+static void _dash_ec_load(void) {
+    OSSL_PROVIDER *mine;
+    EVP_KEYMGMT *km;
+    BOOL ok;
+    char v[4];
+    if (!(SysBase->AttnFlags & AFF_68020) || (SysBase->AttnFlags & AFF_68040)) return;
+    if (GetVar((CONST_STRPTR)"Dash/tls_rapido", (STRPTR)v, sizeof(v), 0) > 0 && v[0] == '0') return;
+    if (!OSSL_PROVIDER_add_builtin(NULL, "zdash", _dash_ec_init)) return;
+    if (!OSSL_PROVIDER_load(NULL, "default") || !(mine = OSSL_PROVIDER_load(NULL, "zdash"))) return;
+    EVP_set_default_properties(NULL, "?dash.rapido=1");
+    km = EVP_KEYMGMT_fetch(NULL, "EC", NULL);
+    ok = km && EVP_KEYMGMT_get0_provider(km) != mine;
+    if (km) EVP_KEYMGMT_free(km);
+    if (!ok) {
+        EVP_set_default_properties(NULL, "");
+        OSSL_PROVIDER_unload(mine);
+    }
+}
+
 static BOOL _dash_tls_init(void) {
     if (!_dash_net_init()) return FALSE;     /* (the network's owner only) */
     if (_dash_tls_ctx) return TRUE;
@@ -15597,6 +16027,7 @@ static BOOL _dash_tls_init(void) {
         }
     }
     OPENSSL_init_ssl(OPENSSL_INIT_SSL_DEFAULT, NULL);
+    _dash_ec_load();
     _dash_tls_seed();
     _dash_tls_ctx = SSL_CTX_new(TLS_client_method());
     if (!_dash_tls_ctx) { _dash_net_err = "error de TLS"; return FALSE; }
@@ -15608,6 +16039,7 @@ static BOOL _dash_tls_init(void) {
        take it: on a 68020 making and opening that key takes tens of seconds and the server hangs up while
        it waits (about 5 s). X25519 first and the NIST curves for the rest */
     SSL_CTX_set1_groups_list(_dash_tls_ctx, "X25519:P-256:P-384");
+    if (_dash_tls_slow()) SSL_CTX_set_ciphersuites(_dash_tls_ctx, _DASH_TLS_SLOW_SUITES);
     return TRUE;
 }
 
@@ -15671,7 +16103,7 @@ static LONG _dash_tls_connect(LONG sock, STRPTR host) {
     if (!ssl) { _dash_net_err = "error de TLS"; return -1; }
     _dash_tls_cur = slot;
     r = SSL_connect(ssl);
-    if (r != 1 && _dash_tls_rsa[slot] == 1) {   /* (no RSA certificate: again with ECDSA) */
+    if (r != 1 && _dash_tls_rsa[slot] == 1) {   /* (no RSA certificate, or no ChaCha20 nor AES-128: again) */
         _dash_tls_forget(slot, FALSE);
         SSL_free(ssl);
         if (!_dash_tls_reconnect(slot, sock)) { _dash_tls_cur = -1; _dash_net_err = "fallo al negociar TLS"; return -1; }
@@ -15735,7 +16167,8 @@ static LONG _dash_tls_connect_poll(LONG t) {
     r = SSL_connect(ssl);
     _dash_tls_cur = -1;
     if (r != 1 && _dash_tls_rsa[t] == 1 && (e = SSL_get_error(ssl, r)) != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE) {
-        /* no RSA certificate: again with ECDSA, on a new connection (that waits: it is quick) */
+        /* no RSA certificate (or no ChaCha20 nor AES-128): again with the defaults, on a new connection (that waits:
+           it is quick) */
         LONG sock = SSL_get_fd(ssl), on = 1;
         STRPTR host = _dash_tls_host[t];
         _dash_tls_host[t] = NULL;   /* (kept for the new one) */

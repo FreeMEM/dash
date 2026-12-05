@@ -68,7 +68,7 @@ def usadas() -> list:
         sys.exit("no encuentro TLS_RUNTIME en compiler/codegen.py")
     # (sin la propia cabecera: se mira lo que pide el código)
     tls = tls.replace("#include <dash_amissl.h>", "")
-    nombres = set(fd_offsets(SDK5 / "fd" / "amissl_lib.fd"))
+    nombres = set(fd_offsets(SDK5 / "fd" / "amissl_lib.fd")) | set(fd_offsets(SDK5 / "fd" / "amisslext_lib.fd"))
     with tempfile.TemporaryDirectory() as d:
         c = Path(d) / "tls.c"
         c.write_text("#include <exec/types.h>\n#include <proto/exec.h>\n#include <proto/socket.h>\n"
@@ -88,6 +88,10 @@ def main():
     off5 = fd_offsets(SDK5 / "fd" / "amissl_lib.fd")
     off6 = fd_offsets(SDK6 / "fd" / "amissl_lib.fd")
     mac = macros(SDK5 / "include" / "inline" / "amissl.h")
+    # (las de OpenSSL 3 que AmiSSL 5 tiene en su segunda tabla, AmiSSLExtBase: los proveedores, OSSL_PARAM...;
+    # AmiSSL 6 las tiene todas en la primera)
+    ext5 = fd_offsets(SDK5 / "fd" / "amisslext_lib.fd")
+    mac_ext = macros(SDK5 / "include" / "inline" / "amisslext.h")
     lista = usadas()
     faltan = [n for n in lista if n not in off6]
     if faltan:
@@ -99,13 +103,18 @@ def main():
               "/* (la API de AmiSSL 6.1, la siguiente a la última del SDK 5) */",
               "#define DASH_AMISSL_V41X (AMISSL_V362 + 1)", ""]
     for n in lista:
-        if n not in mac:
-            sys.exit(f"{n}: sin su macro en inline/amissl.h del SDK 5")
-        params, cuerpo = mac[n]
-        h5 = "0x%x" % off5[n]
+        ext = n not in off5
+        if n not in (mac_ext if ext else mac):
+            sys.exit(f"{n}: sin su macro en inline/{'amisslext' if ext else 'amissl'}.h del SDK 5")
+        params, cuerpo = (mac_ext if ext else mac)[n]
+        h5 = "0x%x" % (ext5 if ext else off5)[n]
         if h5.lower() not in cuerpo.lower():
             sys.exit(f"{n}: su macro no lleva el sitio {h5}")
         c6 = re.sub(re.escape(h5), "0x%x" % off6[n], cuerpo, count=1, flags=re.I)
+        if ext:
+            if "AMISSLEXT_BASE_NAME" not in c6:
+                sys.exit(f"{n}: su macro no llama a AMISSLEXT_BASE_NAME")
+            c6 = c6.replace("AMISSLEXT_BASE_NAME", "AMISSL_BASE_NAME")
         lineas.append(f"#undef {n}")
         lineas.append(f"#define {n}({params}) (_dash_tls_v4 ? {c6} : {cuerpo})")
     lineas += ["", "#endif", ""]
