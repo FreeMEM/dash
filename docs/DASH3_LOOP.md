@@ -653,7 +653,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   verdad, y el paquete (con SDL3.dll y sus ficheros). `crypt32` va en todos los .exe (`win32.o` lo pide siempre). Baterías:
   Linux por C 259 y 9 con el puerto ocupado por otra sesión, directo 235 y 8; Windows por C 242, directo 219; en los
   dos, solo `test_anfitrion_gl` (sin OpenGL en el wine de pegaso).
-- 2026-12-05, E12d (2): Tachyon en el Windows 11 de verdad (el de QEMU, reiniciado con permiso del usuario: no
+- 2026-12-05, E12d (2, 9ce7351): Tachyon en el Windows 11 de verdad (el de QEMU, reiniciado con permiso del usuario: no
   respondía; captura de menéame enviada). Allí no verificaba menéame ("unable to get local issuer certificate"): un
   Windows recién instalado trae pocas raíces en su almacén ROOT y baja las demás cuando él mismo comprueba una
   cadena. Ahora, lo que OpenSSL no verifica, en Windows se lo pregunta a Windows (`dash_win_verify` en `win32.c`:
