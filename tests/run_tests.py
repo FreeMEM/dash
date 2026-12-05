@@ -795,20 +795,29 @@ class _EchoServer:
 
     @staticmethod
     def _tls_context():
-        """A certificate for 127.0.0.1/localhost signed by the test CA (openssl on the PC)."""
+        """A certificate for 127.0.0.1/localhost signed by an intermediate CA of the test CA, as real servers have
+        (Dash remembers the intermediate CAs it verified), made each run (openssl on the PC). The server sends
+        both."""
         import ssl
         import subprocess
         import tempfile
         ca = Path(os.path.expanduser("~/.cache/dash-amissl/testca"))
         tmp = Path(tempfile.mkdtemp(prefix="dash_tls_"))
+        subprocess.run(["openssl", "req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=Dash pruebas intermedia",
+                        "-keyout", tmp / "int.key", "-out", tmp / "int.csr"], check=True, capture_output=True)
+        (tmp / "int.cnf").write_text("basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n")
+        subprocess.run(["openssl", "x509", "-req", "-in", tmp / "int.csr", "-CA", ca / "ca.pem", "-CAkey",
+                        ca / "ca.key", "-CAcreateserial", "-CAserial", tmp / "ca.srl", "-days", "2",
+                        "-extfile", tmp / "int.cnf", "-out", tmp / "int.pem"], check=True, capture_output=True)
         subprocess.run(["openssl", "req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost",
                         "-keyout", tmp / "srv.key", "-out", tmp / "srv.csr"], check=True, capture_output=True)
         (tmp / "ext.cnf").write_text("subjectAltName=DNS:localhost,IP:127.0.0.1\n")
-        subprocess.run(["openssl", "x509", "-req", "-in", tmp / "srv.csr", "-CA", ca / "ca.pem", "-CAkey",
-                        ca / "ca.key", "-CAcreateserial", "-CAserial", tmp / "ca.srl", "-days", "2",
+        subprocess.run(["openssl", "x509", "-req", "-in", tmp / "srv.csr", "-CA", tmp / "int.pem", "-CAkey",
+                        tmp / "int.key", "-CAcreateserial", "-CAserial", tmp / "int.srl", "-days", "2",
                         "-extfile", tmp / "ext.cnf", "-out", tmp / "srv.pem"], check=True, capture_output=True)
+        (tmp / "cadena.pem").write_text((tmp / "srv.pem").read_text() + (tmp / "int.pem").read_text())
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.load_cert_chain(tmp / "srv.pem", tmp / "srv.key")
+        context.load_cert_chain(tmp / "cadena.pem", tmp / "srv.key")
         return context
 
     def close(self):
