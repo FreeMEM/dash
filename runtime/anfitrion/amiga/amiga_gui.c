@@ -2571,6 +2571,31 @@ static int png_escribir(const char *nombre, const ULONG *rgb, LONG w, LONG h)
     return 1;
 }
 
+/* screen_save_png en el escritorio (SHOT_RUNTIME, E12e): la "pantalla de delante" es la ventana de 3D si hay
+   (amiga_gl.c, débil: sin gl_* no está) o, si no, el interior de la última ventana abierta, con sus capas; en
+   0xRRGGBB, de arriba abajo (malloc: lo libera quien llama). NULL sin ventanas */
+extern ULONG *dash_gl_frente_rgb(LONG *w, LONG *h) __attribute__((weak));
+
+ULONG *dash_gui_frente_rgb(LONG *w, LONG *h)
+{
+    struct Ventana *v = ventanas;
+    LONG iw, ih, x, y;
+    ULONG *rgb;
+    if (dash_gl_frente_rgb && (rgb = dash_gl_frente_rgb(w, h))) return rgb;
+    if (!v) return NULL;
+    presentar_todo();
+    iw = v->w.GZZWidth;
+    ih = v->w.GZZHeight;
+    if (iw <= 0 || ih <= 0 || !(rgb = malloc(sizeof(ULONG) * (size_t)iw * (size_t)ih))) return NULL;
+    for (y = 0; y < ih; y++)
+        for (x = 0; x < iw; x++)
+            rgb[y * iw + x] = wb_pal.rgb[v->bm.Planes[0][(y + v->w.BorderTop) * v->bm.BytesPerRow + x + v->w.BorderLeft]];
+    capa_componer(v, rgb, iw, ih);
+    *w = iw;
+    *h = ih;
+    return rgb;
+}
+
 static void foto_guardar(struct Ventana *v)
 {
     LONG iw = v->w.GZZWidth, ih = v->w.GZZHeight, x, y;
@@ -3035,6 +3060,12 @@ LONG ChangeExtSprite(struct ViewPort *vp, struct ExtSprite *a, struct ExtSprite 
 }
 ULONG BestModeIDA(const struct TagItem *t) { (void)t; return INVALID_ID; }
 ULONG BestModeID(Tag tag, ...) { (void)tag; return INVALID_ID; }
+ULONG BestCModeIDTagList(const struct TagItem *t) { (void)t; return INVALID_ID; }
+/* Sin pantallas propias no hay copper ni VBlank que servir: los efectos de copper (scroll_bar, los colores por
+   línea) no se ponen nunca, y un servidor de interrupción no se llama (E12e) */
+void AddIntServer(LONG n, struct Interrupt *is) { (void)n; (void)is; }
+void RemIntServer(LONG n, struct Interrupt *is) { (void)n; (void)is; }
+void ScrollVPort(struct ViewPort *vp) { (void)vp; }
 ULONG ModeNotAvailable(ULONG id) { (void)id; return 1; }
 DisplayInfoHandle FindDisplayInfo(ULONG id) { (void)id; return NULL; }
 ULONG GetDisplayInfoData(DisplayInfoHandle h, APTR b, ULONG n, ULONG t, ULONG id) { (void)h; (void)b; (void)n; (void)t; (void)id; return 0; }
