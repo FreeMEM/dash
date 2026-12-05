@@ -83,6 +83,11 @@ def one(f, tmp):
     if (HOST and k in ("rc", "salida", "timeout") and POSTERIOR.search(with_imports(f.resolve()))
             and "# anfitrion-only:" not in f.read_text(encoding="utf-8", errors="replace")):
         return "posterior", m                        # (compila, pero lo que prueba es de una fase posterior)
+    # En DashOS mismo, los gráficos de E4 van sin pantalla (E12a C3): un test del Amiga con ventanas, pantallas o
+    # sonido compila, pero lo que prueba llega con las ventanas de DashOS. Los de tests/dashos/ sí cuentan
+    if (not HOST and k in ("rc", "salida", "timeout") and f.resolve().parent != (REPO / "tests" / "dashos")
+            and POSTERIOR.search(with_imports(f.resolve()))):
+        return "posterior", m
     return k, m
 
 

@@ -47,11 +47,11 @@ def portables(host=None, gui=False):
     f = (host_out(host) if host else OUT) / "portables.txt"
     fuentes = [REPO / "compiler" / "codegen.py", REPO / "compiler" / "amiga_builtins.py", HERE / "portables.py",
                *(REPO / "runtime" / "dashos").glob("*.h"),
-               *((REPO / "runtime" / "anfitrion" / "amiga").glob("*.h") if host else [])]
+               *(REPO / "runtime" / "anfitrion" / "amiga").glob("*.h")]
     if not f.exists() or f.stat().st_mtime < max(x.stat().st_mtime for x in fuentes):   # (unos 30 s)
         subprocess.run([sys.executable, str(HERE / "portables.py"), *(["--anfitrion", host] if host else [])], check=True)
     names = [n for n in f.read_text().split() if n]
-    if host and gui:
+    if gui:
         names += [n for n in f.with_name("portables_gui.txt").read_text().split() if n]
     return names
 
@@ -201,10 +201,11 @@ def build(memcheck=False, be=False, host=None, gui=False):
     import anfitrion
     out = host_out(host) if host else dashos_run.out_dir(be)
     out.mkdir(parents=True, exist_ok=True)
-    gui = bool(host and gui)
+    gui = bool(gui and not be)       # (DashOS mismo: los gráficos sin pantalla, E12a C3; la caja Amiga, no)
     lib = out / ("dashc_rt" + ("_gui" if gui else "") + ("_mc" if memcheck else "") + ".a")
     srcs = [HERE / "cocina.dash", HERE / "start.c", DASHC / "runtime" / "api.c", Path(__file__),
-            REPO / "compiler" / "codegen.py", REPO / "compiler" / "latin1.py", REPO / "tools" / "dashos_run.py",
+            REPO / "compiler" / "codegen.py", REPO / "compiler" / "amiga_builtins.py", REPO / "compiler" / "latin1.py",
+            REPO / "tools" / "dashos_run.py",
             REPO / "tools" / "anfitrion.py", REPO / "runtime" / "anfitrion" / "posix.h",
             *(REPO / "runtime" / "dashos").glob("*.h"),
             *((REPO / "runtime" / "anfitrion" / "amiga").glob("*.h") if gui else [])]

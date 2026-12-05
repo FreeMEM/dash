@@ -43,7 +43,8 @@ def try_one(name, b, tmp):
     flags = anfitrion.cflags(*HOST.split("-")) if HOST else dashos_run.CFLAGS
     cc = anfitrion.cc(*HOST.split("-")) if HOST else "clang"         # (Windows: el de llvm-mingw)
     text = c.read_text(encoding="latin-1")
-    gui = HOST and (GUI_INCLUDE in text or GL_INCLUDE in text)
+    # (en DashOS mismo también, sin pantalla: E12a C3)
+    gui = GUI_INCLUDE in text or GL_INCLUDE in text
     extra = ["-I" + str(REPO / "runtime" / "anfitrion")] if gui else []
     r = subprocess.run([cc, *flags, *extra, "-c", str(c), "-o", str(d / "p.o")], capture_output=True)
     return 0 if r.returncode else 2 if gui else 1
@@ -58,9 +59,8 @@ def main():
     out = (anfitrion.out_dir(*HOST.split("-")) if HOST else REPO / "build" / "dashos") / "portables.txt"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(ok) + "\n")
-    if HOST:
-        out.with_name("portables_gui.txt").write_text("\n".join(gui) + "\n")
-    print(f"{len(ok)} de {len(bs)} builtins compilan para DashOS: {out}" + (f"; {len(gui)} más con ventanas" if HOST else ""))
+    out.with_name("portables_gui.txt").write_text("\n".join(gui) + "\n")
+    print(f"{len(ok)} de {len(bs)} builtins compilan para DashOS: {out}; {len(gui)} más con ventanas o gráficos")
 
 
 if __name__ == "__main__":

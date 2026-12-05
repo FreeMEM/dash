@@ -1,0 +1,37 @@
+# Los gráficos en DashOS (Dash 3.0, E12a C3): la graphics.library imitada de E4, sin pantalla (amiga_gui.c con
+# DASH_SIN_SDL), dibuja en un bitmap fuera de la pantalla: rectángulos, líneas, píxeles, texto y blits.
+# expect-out: true
+# expect-out: 3 0 3
+# expect-out: 2 2
+# expect-out: texto: true
+# expect-out: copiado 3
+
+Main
+    Print bitmap_create(0, 64, 32, 4)
+    bitmap_draw_to(0)
+    gfx_pen(0)
+    gfx_rect(0, 0, 63, 31)
+    gfx_pen(3)
+    gfx_rect(2, 2, 10, 10)
+    Print "#{gfx_pixel_read(5, 5)} #{gfx_pixel_read(20, 20)} #{gfx_pixel_read(10, 10)}"
+    gfx_pen(2)
+    gfx_line(0, 20, 40, 20)
+    gfx_pixel(50, 5)
+    Print "#{gfx_pixel_read(30, 20)} #{gfx_pixel_read(50, 5)}"
+    gfx_pen(1)
+    gfx_move(12, 30)
+    gfx_text("Hola")
+    tinta = 0
+    for x in (12..44)
+        for y in (22..30)
+            if gfx_pixel_read(x, y) == 1
+                tinta = tinta + 1
+            end
+        end
+    end
+    Print "texto: #{tinta > 10}"
+    bitmap_create(1, 64, 32, 4)
+    bitmap_draw_to(1)
+    bitmap_blit(0, 2, 2, 8, 8, 0, 0)
+    Print "copiado #{gfx_pixel_read(3, 3)}"
+end

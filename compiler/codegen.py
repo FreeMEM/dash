@@ -31631,7 +31631,8 @@ static LONG _dash_event_window_handle(void) {{
         # 3D on a desktop (Dash 3.0, E5): gl_* over the system's OpenGL (runtime/anfitrion/amiga/amiga_gl.c), not MiniGL
         if self.host and CTemplates.GL_RUNTIME in program:
             program = program.replace(CTemplates.GL_RUNTIME, self.HOST_GL_RUNTIME, 1)
-        if self.host and re.search(r"\bstruct (?:Window|Screen|RastPort|BitMap|IntuiMessage)\b", program):
+        # (also on DashOS itself, E12a C3: the same graphics without a screen, amiga_gui.c with DASH_SIN_SDL)
+        if self.target == "dashos" and re.search(r"\bstruct (?:Window|Screen|RastPort|BitMap|IntuiMessage)\b", program):
             program = self._host_gui(program)
         return program
 

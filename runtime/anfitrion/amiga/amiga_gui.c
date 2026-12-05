@@ -20,13 +20,21 @@
      metidos en la ventana activa, en milisegundos desde que se abrió la primera ventana (coordenadas del interior);
    - DASH_SHOT=fichero.png: el interior de la primera ventana, en PNG, al cerrarla; con DASH_SHOT_MS=n, la primera
      vez que se enseña algo pasados n ms desde que se abrió. */
+#ifdef DASH_SIN_SDL
+#include <string.h>
+#include "sdl_nada.h"
+#else
 #include <SDL3/SDL.h>
+#define dash_raiz __builtin_sqrt
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#ifndef DASH_SIN_SDL
 #include <time.h>
-#ifndef _WIN32
+#endif
+#if !defined(_WIN32) && !defined(DASH_SIN_SDL)
 #include <sys/mman.h>
 #endif
 #include "amiga_motor.h"
@@ -836,6 +844,8 @@ static void tramo(Lienzo *l, LONG x0, LONG x1, LONG y, UBYTE pen, int complement
    graphics: el RastPort y el dibujo */
 void InitRastPort(struct RastPort *rp)
 {
+    /* (la fuente, ya con sus medidas: un bitmap de bitmap_create antes que nada, y gfx_text lee su línea base) */
+    if (!topaz.tf_YSize) fuente_init();
     memset(rp, 0, sizeof *rp);
     rp->Mask = 0xFF;
     rp->FgPen = -1;
@@ -1056,7 +1066,7 @@ LONG AreaEnd(struct RastPort *rp)
             LONG cx = ai->VctrTbl[2 * i], cy = ai->VctrTbl[2 * i + 1], a = ai->VctrTbl[2 * i + 2], b = ai->VctrTbl[2 * i + 3];
             for (y = -b; y <= b; y++) {
                 double t = b ? 1.0 - (double)y * y / ((double)b * b) : 1.0;
-                LONG hx = (LONG)(a * (t > 0 ? __builtin_sqrt(t) : 0) + 0.5);
+                LONG hx = (LONG)(a * (t > 0 ? dash_raiz(t) : 0) + 0.5);
                 tramo_area(&l, cx - hx, cx + hx, cy + y, pen, comp);
             }
             if (borde) {
@@ -1575,6 +1585,9 @@ static int hw_pagina(unsigned long at)
     hechos[i] = b;
     return 1;
 }
+#elif defined(DASH_SIN_SDL)
+/* (DashOS nativo: sin registros del chipset imitados) */
+static int hw_pagina(unsigned long at) { (void)at; return 0; }
 #else
 static int hw_pagina(unsigned long at)
 {

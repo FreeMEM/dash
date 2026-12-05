@@ -21,7 +21,10 @@
 
 #include "dash_dashos.h"
 
+/* (en DashOS mismo, sin biblioteca de C completa ni SDL: amiga_gui.c va sin pantalla, con DASH_SIN_SDL; E12a C3) */
+#if __STDC_HOSTED__
 #pragma comment(lib, "SDL3")
+#endif
 
 typedef uintptr_t IPTR;           /* un valor de etiqueta: cabe un puntero (como en AROS) */
 typedef UBYTE *PLANEPTR;

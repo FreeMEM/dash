@@ -419,3 +419,18 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   DashOS lo fusionó en main (PR #97, d80610a1) tras arranque-x86 (8 BIEN) y arranque-virt (7 BIEN; una primera pasada
   falló en el desplegable de Ajustes, que no usa kit-c, con la máquina cargada; sola, bien). Batería del escritorio:
   por C 229 bien, directo 207, 0 fallos.
+- 2026-12-05, E12a (9): C3, los gráficos en DashOS mismo. `amiga_gui.c` (E4) compila sin SDL con `DASH_SIN_SDL`:
+  `runtime/anfitrion/amiga/sdl_nada.h` imita SDL sin pantalla (SDL_Init falla y el fichero sigue por su camino "sin
+  pantalla") y da lo poco de la libc que DashOS no tiene (snprintf, strtol, qsort, la hora...). En DashOS, por C,
+  `dashos_run.build` lo enlaza si el programa usa intuition o graphics (codegen pasa el C por `_host_gui` también
+  con `--dashos`); por el directo, el runtime de dashc lleva los builtins de gráficos (`portables_gui.txt` también
+  para DashOS) y se enlazan `amiga_gui.c`, `amiga_gadtools.c`, `amiga_motor_amiga.c` y `amiga_faltan.c`. plat.c de
+  DashOS gana `dash_plat_now_us` (el contador de la CPU). Dibujar en un bitmap (`gfx_*`, texto, blits) funciona;
+  las ventanas del Amiga no se enseñan en DashOS (llegarán con sus ventanas). `mui_canvas*` ya compila para DashOS
+  por los dos caminos; verlo dentro de DashOS, con su máquina entera, queda pendiente.
+  De paso, un fallo del directo también en el escritorio: el texto de un bitmap creado antes que nada salía 6 píxeles
+  más abajo (la fuente sin medidas: `InitRastPort` la prepara ahora).
+  Test nuevo `tests/dashos/test_dashos_gfx.dash`: DashOS (qemu) y escritorio, por C y directo; Windows con wine.
+  Baterías: escritorio por C 230 bien y directo 208, 0 fallos; DashOS por C 176 bien y directo 158 (antes 138), y los
+  tests del Amiga con ventanas que ahora compilan pero no tienen pantalla salen como "posterior" (44 y 54); el único
+  fallo, `test_path_free_kb`, ya estaba.

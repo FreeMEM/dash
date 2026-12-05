@@ -22,6 +22,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 RT = REPO / "runtime" / "dashos"
+ANF = REPO / "runtime" / "anfitrion"
 sys.path.insert(0, str(REPO))
 CFLAGS = ["--target=aarch64-none-elf", "-ffreestanding", "-fno-builtin", "-O2", "-fPIE",
           # con la FPU y SIMD: DashOS guarda sus registros por hilo (C28)
@@ -124,14 +125,23 @@ def build(src, exe, linux=True, memcheck=False, pie=False, be=False):
         m = re.search(r"^#define DASH_STACK (\d+)", text, re.M)
         stack = max(int(m.group(1)) if m else 16384, 16384)
         objs = []
-        for f, defs in ((c, ["-DDASH_MEMCHECK"] if memcheck else []), (RT / "plat.c", ["-DDASH_PLAT_LINUX"] if linux else [])):
+        # (con gráficos: intuition y graphics imitadas de E4, sin pantalla: amiga_gui.c con DASH_SIN_SDL; E12a C3)
+        gui = '#include "amiga/amiga_gui.h"' in text
+        extra = ["-I" + str(ANF)] if gui else []
+        fuentes = [(c, ["-DDASH_MEMCHECK"] if memcheck else []), (RT / "plat.c", ["-DDASH_PLAT_LINUX"] if linux else [])]
+        if gui:
+            fuentes.append((ANF / "amiga" / "amiga_gui.c", ["-DDASH_SIN_SDL"]))
+        for f, defs in fuentes:
             o = Path(tmp) / (f.stem + ".o")
-            r = subprocess.run(["clang", *cflags(be), *defs, "-c", str(f), "-o", str(o)], capture_output=True, text=True)
+            r = subprocess.run(["clang", *cflags(be), *extra, *defs, "-c", str(f), "-o", str(o)], capture_output=True, text=True)
             if r.returncode:
                 return False, r.stderr.replace(str(c), "prog.c")
             objs.append(str(o))
         from compiler.clibs import LIBRARIES, uses_library
-        objs += [str(library(n, be)) for n in LIBRARIES if uses_library(n, text)]
+        try:
+            objs += [str(library(n, be)) for n in LIBRARIES if uses_library(n, text)]
+        except subprocess.CalledProcessError as e:   # (una biblioteca de C que aún no compila para DashOS)
+            return False, f"una biblioteca de C aún no está en DashOS: {' '.join(map(str, e.cmd[-3:]))}\n"
         if "dash_ui_" in text:                       # (mui_*: las ventanas de kit-c)
             ui, err = kit_c(be)
             if not ui:
@@ -142,6 +152,17 @@ def build(src, exe, linux=True, memcheck=False, pie=False, be=False):
         if r.returncode:
             return False, r.stderr
     return True, ""
+
+
+# (lo de E4 que va en DashOS sin pantalla)
+GUI_SOURCES = ("amiga_gui.c", "amiga_gadtools.c", "amiga_motor_amiga.c", "amiga_faltan.c")
+
+
+def _direct_gui(nm, rt_build):
+    """¿El objeto de dashc (sus símbolos sin definir, de llvm-nm -u) pide gráficos o ventanas?"""
+    names = set(rt_build.portables(None, True)) - set(rt_build.portables(None, False))
+    pide = {"db_" + n for n in names} | {"dl_window_open", "dl_event_next", "dl_win_member"}
+    return any(ln.split()[-1] in pide for ln in nm.splitlines() if ln.strip())
 
 
 def _no_core():
@@ -172,6 +193,17 @@ def build_direct(src, exe, linux=True, memcheck=False, pie=False, be=False):
         libs = [str(library(n, be)) for n in ("ryu", "fdlibm", "zlib")]
         stack = 65536
         nm = subprocess.run(["llvm-nm", "-u", str(o)], capture_output=True, text=True).stdout
+        # (con gráficos: el runtime con la graphics imitada de E4, sin pantalla, y amiga_gui.c con DASH_SIN_SDL; C3)
+        if not be and _direct_gui(nm, rt_build):
+            with _lib_lock:
+                rt = rt_build.build(memcheck, be, gui=True)
+            for f in GUI_SOURCES:
+                go = Path(tmp) / (Path(f).stem + ".o")
+                r = subprocess.run(["clang", *cflags(be), "-I" + str(ANF), "-DDASH_SIN_SDL", "-c", str(ANF / "amiga" / f),
+                                    "-o", str(go)], capture_output=True, text=True)
+                if r.returncode:
+                    return False, r.stderr
+                libs.insert(0, str(go))
         if "db_mui_" in nm:                          # (mui_*: las ventanas de kit-c)
             ui, err = kit_c(be)
             if not ui:

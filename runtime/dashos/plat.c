@@ -408,6 +408,17 @@ void *dash_plat_pages(unsigned long bytes)
 }
 #endif
 
+/* Los µs desde el arranque, con el contador de la CPU (la gráfica imitada de E4 en DashOS: E12a C3) */
+#ifndef DASH_PLAT_POSIX
+unsigned long long dash_plat_now_us(void)
+{
+    unsigned long f, c;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
+    __asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(c));
+    return f ? (unsigned long long)(c / f * 1000000u + c % f * 1000000u / f) : 0;
+}
+#endif
+
 /* ---- memoria de la caja Amiga (amiga_alloc): por debajo de 4 GB, desde 1 GB. Provisional: sin devolverla (en
    DashOS la dará el exec de la caja) ---- */
 #define DASH_BOX_BASE 0x40000000UL

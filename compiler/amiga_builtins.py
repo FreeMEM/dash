@@ -6961,7 +6961,9 @@ def dashos_missing(name: str, host: str = "", by_c: bool = False) -> bool:
     error. by_c: the C way (the analyzer of ./dash --gcc), not the direct one (dashc's table)"""
     if host and (name in HOST_HAS or by_c and name in HOST_HAS_BY_C):
         return False
-    return name.startswith("mui_") and name not in DASHOS_MUI or name.startswith("gl_") or name in DASHOS_NOT_YET \
+    # (mui_canvas*: también en DashOS mismo, con la graphics imitada sin pantalla: E12a C3)
+    return name.startswith("mui_") and name not in DASHOS_MUI and name not in HOST_MUI_CANVAS or name.startswith("gl_") \
+        or name in DASHOS_NOT_YET \
         or name in HANDLER_FUNCTIONS
 
 ALL_BUILTINS = {
