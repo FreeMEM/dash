@@ -624,7 +624,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   del runtime directo (`portables.py`: fontweb no compila allí y su limpieza la pedirían todos). Pendiente: un icono
   escrito como carácter en el texto (`&#xf067;`, no en un `content:`) aún sale como cuadro. Baterías del escritorio:
   por C 268 bien, directo 232, sin fallos; `unit/test_dash_linux` bien.
-- 2026-12-05, E12c (15): Inicio y Fin en los campos de texto del Amiga (lo pidió el usuario: en la barra de direcciones
+- 2026-12-05, E12c (15, 09e29ec): Inicio y Fin en los campos de texto del Amiga (lo pidió el usuario: en la barra de direcciones
   de Tachyon). Con un teclado de PC dan raw 0x70 y 0x71. MUI 5 ya los trata (test nuevo `tests/test_mui_inicio_fin.dash`,
   bien en el A1200 con MUI 5 sin tocar nada); Intuition no. El gancho de edición de Dash (`EDITKEYS_RUNTIME`: GadTools,
   ReAction y MUI 3.8) lleva el cursor al principio o al final. `tests/test_gt_paste.dash` (3.1 y 3.2, por C y por el
