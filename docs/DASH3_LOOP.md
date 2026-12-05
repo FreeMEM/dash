@@ -464,7 +464,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   bien y directo 213, 0 fallos; DashOS por C 178 y directo 160 (con kit-c), el único fallo, `test_path_free_kb`, el
   de antes; Amiga 863 de 863. Lo que le queda a Tachyon en C es la red: `sys/filio.h`,
   `dos/dostags.h` y bsdsocket (E12c), y después su propio C (`src_c`, QuickJS, imágenes, vídeo).
-- 2026-12-05, E12c (1): la red en el escritorio. `runtime/anfitrion/red.c` (va con plat.c en Linux y Windows) da los
+- 2026-12-05, E12c (1, 01e3015): la red en el escritorio. `runtime/anfitrion/red.c` (va con plat.c en Linux y Windows) da los
   sockets del sistema, POSIX o Winsock, con una API llana de números y textos: el C del programa no lleva las
   cabeceras del sistema (las de Windows chocan con los tipos del Amiga). `HOST_NET_RUNTIME` (codegen) cambia a
   NET_RUNTIME en el escritorio, con sus mismas funciones y errores: conectar esperando y sin esperar (el nombre se
