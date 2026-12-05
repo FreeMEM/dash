@@ -434,7 +434,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   Baterías: escritorio por C 230 bien y directo 208, 0 fallos; DashOS por C 176 bien y directo 158 (antes 138), y los
   tests del Amiga con ventanas que ahora compilan pero no tienen pantalla salen como "posterior" (44 y 54); el único
   fallo, `test_path_free_kb`, ya estaba.
-- 2026-12-05, E12a (10): C5, bitmaps de color directo. La graphics imitada de E4 (`amiga_gui.c`) tiene un bitmap de 32
+- 2026-12-05, E12a (10, d62451b): C5, bitmaps de color directo. La graphics imitada de E4 (`amiga_gui.c`) tiene un bitmap de 32
   bits (`DASH_BM_RGB`: un 0x00RRGGBB por píxel), como el de una tarjeta gráfica: `AllocBitMap` de más de 8 bits, o
   amigo de uno de ellos. Un lápiz se pinta con el color que tiene en ese momento. Leer un píxel con `ReadPixel` da
   el lápiz más parecido (con una tabla de 32768 colores, rehecha si cambia la paleta). Los blits pasan de lápiz a
