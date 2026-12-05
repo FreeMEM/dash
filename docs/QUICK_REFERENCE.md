@@ -118,6 +118,7 @@ and  or  not                # Lógicos
 &  |  ^  ~  <<  >>          # Bits en Int (^ xor, ~ complemento, >> aritmético); como en Python:
                             # desplazamientos, &, ^, | entre + - y las comparaciones (a & 4 == 4)
 const MASK = 1 << 4         # const: también una expresión Int de números y constantes anteriores
+const NAMES = ["a", "b"]    # const: otra expresión (lista...) va tal cual en cada uso
 +                           # Concatenación de textos
 "abc" < "abd"               # Textos: == != comparan el texto, < > <= >= el orden (strcmp)
 ```

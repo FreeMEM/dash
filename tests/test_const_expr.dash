@@ -1,0 +1,35 @@
+# A const whose value is not a fixed literal (a list, a dict, an expression with them): its expression goes
+# in each place where it is used, the same with ./dash (subst_consts in dashc) and with --gcc; each use is its
+# own value, so changing it does not change the const.
+# expect-out: 3
+# expect-out: a
+# expect-out: c
+# expect-out: a
+# expect-out: b
+# expect-out: c
+# expect-out: 3
+# expect-out: 4
+# expect-out: 1
+# expect-out: 3
+const L = ["a", "b", "c"]
+const N = L.length + 1
+const D = {"x": 1}
+
+func cuantos() -> Int
+    return L.length
+end
+
+Main
+    Print L.length
+    Print L[0]
+    Print L[2]
+    for s in L
+        Print s
+    end
+    copia = L
+    copia.push("d")
+    Print cuantos()
+    Print N
+    Print D["x"]
+    Print L.length
+end

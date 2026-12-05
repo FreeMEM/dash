@@ -475,11 +475,14 @@ const SCREEN_HEIGHT = 200
 const GAME_TITLE = "Space Invaders"
 const DEBUG_MODE = true
 const AREA = SCREEN_WIDTH * SCREEN_HEIGHT   # expresion entera: se calcula al compilar
+const NOMBRES = ["uno", "dos"]               # otra expresion (lista, diccionario...): va tal cual donde se usa
 const BIT_FUEGO = 1 << 7
 ```
 
 El valor es un literal (numero, texto, `true`/`false`, `Float`) o una expresion entera de numeros y
 constantes declaradas antes (`+ - * / %` y los operadores de bits); se calcula al compilar, en 32 bits.
+Cualquier otra expresion (una lista, un diccionario...) se pone tal cual en cada sitio donde se usa la
+constante: cada uso es un valor nuevo, y cambiarlo no cambia la constante. Igual con `./dash` y con `--gcc`.
 
 ### Uso de Constantes
 
