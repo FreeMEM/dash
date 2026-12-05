@@ -1353,6 +1353,17 @@ static void to_dbl(int t)
     rt_call(t == TY_FLOAT ? "_dl_d_from_float" : "_dl_d_from_int", 1, 1);
 }
 
+/* ¿Lleva n un literal con decimales en sus + - * / (sin entrar en llamadas)? */
+static int has_float_lit(Node *n)
+{
+    if (n->kind == E_FLOAT) return 1;
+    if (n->kind == E_NEG) return has_float_lit(n->a);
+    return n->kind == E_BIN && (n->op == P_PLUS || n->op == P_MINUS || n->op == P_STAR || n->op == P_SLASH) &&
+           (has_float_lit(n->a) || has_float_lit(n->b));
+}
+
+static int args_to_stack_dbl(Node *n);
+
 /* el valor de n como Double; un literal o un número fijo, con todas sus cifras, al compilar */
 static void dbl_value(Node *n)
 {
@@ -1370,6 +1381,10 @@ static void dbl_value(Node *n)
         load_dbl_lit((double)(int32_t)k);
         return;
     }
+    /* Como por C: donde va un Double, un literal con decimales es double y sube a double la operación en la que
+       está (b * 50.0 con b Float, en floor(): el Float pasa a Double y se multiplica en double; Titán Kaizark daba
+       otro número de juntas por el directo que por --gcc) */
+    if (n->kind == E_BIN && expr_type(n) == TY_FLOAT && has_float_lit(n) && args_to_stack_dbl(n)) return;
     t = gen_expr(n);
     need_value(n, t);
     to_dbl(t);
@@ -1422,6 +1437,21 @@ static void args_to_stack(Node **a, int n, const char *str)
         store_d0_arg(i);
     }
     xfree(tys);
+}
+
+/* dbl_value de un + - * / Float con un literal: los dos lados como Double y dl_d_op; 0 si no es de esos */
+static int args_to_stack_dbl(Node *n)
+{
+    Node *a[2];
+    static const char conv[2] = {3, 3};
+    if (n->op != P_PLUS && n->op != P_MINUS && n->op != P_STAR && n->op != P_SLASH) return 0;
+    load_imm(0, n->op == P_PLUS ? 0 : n->op == P_MINUS ? 1 : n->op == P_STAR ? 2 : 3);
+    push_d0();
+    a[0] = n->a;
+    a[1] = n->b;
+    args_to_stack(a, 2, conv);
+    rt_call("_dl_d_op", 3, 1);
+    return 1;
 }
 
 /* "a#{x}b": DashString_join(n, trozos), con los trozos en un array en la pila. Con muchos trozos, los primeros se
