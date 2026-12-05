@@ -69,3 +69,33 @@ Tachyon, el 20 %). En la carga entera: QuickJS 30 %, expresiones regulares 6 %, 
   Tachyon salen del CSS, no de literales.
 - Lo que queda con peso: textos con cuenta de referencias en vez de copia al asignar (cambio grande del runtime) y,
   en Tachyon, menos búsquedas (_val).
+
+### 2026-12-05 — R4: Tachyon en Linux x86-64 se queda sin responder en YouTube (lo vio el usuario)
+- Rama `rapido-r4` (de `dash3`); Tachyon de su rama `linux` en `rapido-linux`, compilado con `./dash --linux --gcc`
+  en el scratchpad. Medidas sin ventana (`SDL_VIDEO_DRIVER=offscreen`) y con Xvfb a 1920x1200; perfil con gdb como
+  padre (`ptrace_scope` = 1: no se engancha a un proceso en marcha), parándolo con SIGINT cada 0,2 s.
+- Lo que tenía a Tachyon al 85 % en `watch?v=...` era trabajo de más, en Tachyon: (1) el reloj escondido del
+  reproductor de YouTube (`ytp-fine-scrubbing-seek-time`, dentro de un `display: none`) cambia unas 30 veces por
+  segundo y cada cambio rehacía la maqueta entera de 1456 bloques (~10 ms); (2) medir algo con `display: none` justo
+  tras una maqueta encendía `medida_vieja`, que lanza un `resize`, y el diálogo de cookies (iron-fit) se recolocaba
+  con cada uno. En 50 s, 2882 maquetas enteras (31 s). Arreglado en `lib/documento.dash`: un texto dentro de lo que no
+  se ve no mueve nada, y medir lo que no se ve no pide `resize`. Test `test_documento_oculto`.
+- CPU con el vídeo abierto, de los 20 a los 60 s: Tachyon antes 30 s, después 2 s; Chrome 1 s; Firefox 4 s (sin
+  ventana, perfil limpio). Chrome: 0 cambios del DOM en 10 s con la página quieta. En dos minutos, la memoria de
+  Tachyon pasaba de 617 a 700 MB; ahora se queda en 598 MB.
+- Los 5-14 s (y los 55 s de la búsqueda) eran la línea "entera en", que en la navegación sin recargar de YouTube
+  (pushState) contaba desde la primera carga: la búsqueda tardaba 1,6 s. Ahora cuenta desde el pushState.
+- `js_memoria` (para esa línea) hacía `JS_ComputeMemoryUsage`, que recorre todo el montón de QuickJS: un 7 % del
+  tiempo desplazando los resultados. Ahora lee el contador de su JSMallocState.
+- De Dash, pendiente: en el escritorio, el MUI del kit no mira la máscara de `mui_wait_event_signals` y
+  `_dash_task_wake` solo despierta a las ventanas imitadas de Intuition, así que la tarea de red no despierta a
+  Tachyon y cada paso de red espera su tic de 50 ms. Con un tic de 5 ms las cargas mejoran como mucho un 10 %
+  (dentro del ruido): no compensa aún tocar el kit de DashOS (`dash_ui_wait_event` necesitaría despertarse desde otro
+  hilo).
+- Tachyon: commit ff15661 en `rapido-linux` (de `linux`), sin subir. `test_documento` 16/16 en el emulador (Kickstart
+  3.1, con `test_documento_oculto`); la batería entera de Tachyon, sin pasar (la máquina iba justa de memoria).
+- Varios núcleos (el usuario, 2026-12-05): el pintado de Dash para Tachyon es pequeño a 1920x1200 (1-5 ms por imagen;
+  1 ms al desplazar), así que repartirlo entre núcleos no se notaría: descartado tras medirlo. Lo que pesa al
+  desplazar es la composición del kit de DashOS (6-20 % de las muestras), pasado a su sesión por jefe-dash. Las tareas
+  de Dash con memoria propia y mensajes (para que el código de Dash use varios núcleos) se las encargó el usuario a
+  jefe-dash.
