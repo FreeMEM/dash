@@ -292,13 +292,16 @@ def link_inputs(files, tmp, sistema="linux", cpu="x64"):
     con su cajón en -I; un .o o un .a va tal cual. Un .o o .a compilado para otro sitio (el del Amiga) se busca
     antes en el cajón del sistema, junto a él: "lib/libx.a" es "lib/linux-x64/libx.a" en Linux x86-64 si existe
     (así un programa con @link a su C ya compilado, Tachyon, enlaza en el Amiga y en el escritorio sin cambiar el
-    .dash). Devuelve (ok, ficheros para el enlace o el error)"""
+    .dash). Un .o sin el del sistema pero con su .c al lado (lib/motor3d_c.o y motor3d_c.c, E12e) se hace de ese .c.
+    Devuelve (ok, ficheros para el enlace o el error)"""
     out = []
     for i, f in enumerate(files):
         if not f.endswith(".c"):
             propio = Path(f).parent / f"{sistema}-{cpu}" / Path(f).name
             if propio.is_file():
                 f = str(propio)
+            elif f.endswith(".o") and Path(f).with_suffix(".c").is_file():
+                f = str(Path(f).with_suffix(".c"))
         if not Path(f).is_file():
             return False, f"@link: no existe {f}\n"
         if not f.endswith(".c"):
@@ -440,7 +443,8 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
         # (con ventanas o gráficos: intuition y graphics imitadas sobre SDL3, fase E4)
         gui = '#include "amiga/amiga_gui.h"' in text
         gl = '#include "amiga/amiga_gl.h"' in text      # (gl_*: el OpenGL del sistema, fase E5)
-        extra = ["-I" + str(REPO / "runtime" / "anfitrion")] if gui or gl else []
+        audio = '#include "amiga/amiga_audio.h"' in text   # (sound_*: los canales de Paula sobre SDL3, E12e)
+        extra = ["-I" + str(REPO / "runtime" / "anfitrion")] if gui or gl or audio else []
         # (@link: el C, el objeto o la biblioteca de fuera, y su cajón para las cabeceras de @header)
         from compiler.cflags import link_flags as dash_links
         try:
@@ -452,7 +456,8 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
         sources = [*((p, []) for p in plat_sources(sistema)),
                    *([(REPO / "runtime" / "anfitrion" / "kit_ventanas.c", [])] if kit else []),
                    *((f, []) for f in (gui_sources(sistema) if gui else [])),
-                   *([(REPO / "runtime" / "anfitrion" / "amiga" / "amiga_gl.c", [])] if gl else [])]
+                   *([(REPO / "runtime" / "anfitrion" / "amiga" / "amiga_gl.c", [])] if gl else []),
+                   *([(REPO / "runtime" / "anfitrion" / "amiga" / "amiga_audio.c", [])] if audio else [])]
         for f, defs in ((c, ["-DDASH_MEMCHECK"] if memcheck else []), *sources):
             o = Path(tmp) / (f.stem + ".o")
             r = subprocess.run([compiler, *cflags(sistema, cpu), *extra, *defs, "-c", str(f), "-o", str(o)],
@@ -490,7 +495,7 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
                                               "-l:libwinpthread.a"]   # (hilos de POSIX de un C propio, como QuickJS: dentro del .exe)
             if kit:
                 libs.append("-l:libunwind.a")      # (lo pide el core de Rust del kit; sin esto, libunwind.dll al lado)
-            if gui or gl or kit:
+            if gui or gl or kit or audio:
                 try:
                     libs += sdl3_windows_link(exe)
                 except FileNotFoundError as e:
