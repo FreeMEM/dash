@@ -3,6 +3,14 @@
        m68k-amigaos-gcc -noixemul -O2 -fomit-frame-pointer -m68000 -ffunction-sections -c motor3d_c.c -o motor3d_c.o
    (make -C lib motor3d_c.o) y lib/motor3d.dash lo enlaza con @link. */
 
+/* En el Amiga un long es de 32 bits; en un PC de 64 bits (Dash 3.0, Titan Kaizark en Linux), no. Todo va en enteros
+   de 32 bits (m3i, m3u), que dan lo mismo en los dos (las semillas y el ruido dan la vuelta igual), y los buferes llegan
+   como el Int de Dash (en el escritorio, la memoria de los buferes esta por debajo de 2 GB): M3B los hace puntero. Las
+   tablas de umbrales van por su numero (m3dc_tabla), no por su direccion, que en el PC no cabe en un Int. */
+typedef int m3i;
+typedef unsigned int m3u;
+#define M3B(v) ((unsigned char *)(__SIZE_TYPE__)(m3u)(v))
+
 /* Umbrales de 0 a 15: ruido azul de 64 x 64 (void-and-cluster, Ulichney 1993) y puntos de manga a 45 grados de 8 x 8 */
 static const unsigned char m3dc_tabla_azul[4096] = {
     1, 6, 4, 12, 0, 4, 14, 1, 8, 3, 15, 7, 9, 11, 15, 10, 14, 3, 15, 2, 14, 10, 6, 2, 10, 14, 3, 8, 1, 10, 6, 0,
@@ -146,30 +154,34 @@ static const unsigned char m3dc_tabla_puntos[64] = {
 };
 
 /* Las tablas, para lib/motor3d.dash: 1 el ruido azul (64 de lado), 2 los puntos (8 de lado) */
-const unsigned char *m3dc_tabla(long cual)
+m3i m3dc_tabla(m3i cual)
+{
+    return cual == 2 ? 2 : 1;
+}
+
+static const unsigned char *m3dc_t(m3i cual)
 {
     return cual == 2 ? m3dc_tabla_puntos : m3dc_tabla_azul;
 }
 
 /* Las columnas [xa, xb) de la fila y del bufer (desde buf + fila): b donde el umbral queda por debajo de nivel, a en
    las demas. tabla: los umbrales, de 2^lado de lado */
-void m3dc_tramo(unsigned char *buf, long fila, long xa, long xb, long y, long a, long b, long nivel,
-                const unsigned char *tabla, long lado)
+void m3dc_tramo(m3i buf, m3i fila, m3i xa, m3i xb, m3i y, m3i a, m3i b, m3i nivel, m3i tabla, m3i lado)
 {
-    long m = (1L << lado) - 1, x;
-    const unsigned char *r = tabla + ((y & m) << lado);
-    unsigned char *d = buf + fila;
+    m3i m = (1 << lado) - 1, x;
+    const unsigned char *r = m3dc_t(tabla) + ((y & m) << lado);
+    unsigned char *d = M3B(buf) + fila;
     unsigned char ca = (unsigned char)a, cb = (unsigned char)b;
     for (x = xa; x < xb; x++)
         d[x] = r[x & m] < nivel ? cb : ca;
 }
 
 /* Un velo sobre la fila y (an pixeles): el lapiz donde el umbral queda por debajo de nivel */
-void m3dc_velo(unsigned char *buf, long an, long y, long lapiz, long nivel, const unsigned char *tabla, long lado)
+void m3dc_velo(m3i buf, m3i an, m3i y, m3i lapiz, m3i nivel, m3i tabla, m3i lado)
 {
-    long m = (1L << lado) - 1, x;
-    const unsigned char *r = tabla + ((y & m) << lado);
-    unsigned char *d = buf + y * an;
+    m3i m = (1 << lado) - 1, x;
+    const unsigned char *r = m3dc_t(tabla) + ((y & m) << lado);
+    unsigned char *d = M3B(buf) + y * an;
     for (x = 0; x < an; x++)
         if (r[x & m] < nivel)
             d[x] = (unsigned char)lapiz;
@@ -178,9 +190,11 @@ void m3dc_velo(unsigned char *buf, long an, long y, long lapiz, long nivel, cons
 /* La tinta: un pixel va del lapiz tinta si su grupo (grupos: 256 bytes, lapiz -> grupo) no es el del vecino de la
    derecha o el de abajo. El grupo 255 ni pinta tinta ni la provoca. Se recorre de arriba abajo y de izquierda a
    derecha, y cada pixel solo se compara con los que aun no se han tocado. */
-void m3dc_tinta(unsigned char *buf, long an, long al, const unsigned char *grupos, long tinta)
+void m3dc_tinta(m3i buf_, m3i an, m3i al, m3i grupos_, m3i tinta)
 {
-    long x, y;
+    unsigned char *buf = M3B(buf_);
+    const unsigned char *grupos = M3B(grupos_);
+    m3i x, y;
     unsigned char t = (unsigned char)tinta;
     for (y = 0; y < al; y++) {
         unsigned char *f = buf + y * an;
@@ -206,8 +220,10 @@ void m3dc_tinta(unsigned char *buf, long an, long al, const unsigned char *grupo
 }
 
 /* Cada byte de n por la tabla de 256 */
-void m3dc_cambiar(unsigned char *buf, long n, const unsigned char *tabla)
+void m3dc_cambiar(m3i buf_, m3i n, m3i tabla_)
 {
+    unsigned char *buf = M3B(buf_);
+    const unsigned char *tabla = M3B(tabla_);
     while (n-- > 0) {
         *buf = tabla[*buf];
         buf++;
@@ -216,17 +232,18 @@ void m3dc_cambiar(unsigned char *buf, long n, const unsigned char *tabla)
 
 /* La lluvia: n gotas de largo pixeles, inclinadas (una columna cada 4 filas), del lapiz dado, en sitios que salen de la
    semilla (cambiandola cada fotograma, caen) */
-void m3dc_lluvia(unsigned char *buf, long an, long al, unsigned long semilla, long n, long largo, long lapiz)
+void m3dc_lluvia(m3i buf_, m3i an, m3i al, m3u semilla, m3i n, m3i largo, m3i lapiz)
 {
-    unsigned long s = semilla * 2654435761UL + 12345UL;
+    unsigned char *buf = M3B(buf_);
+    m3u s = semilla * 2654435761U + 12345U;
     while (n-- > 0) {
-        long x, y, k;
-        s = s * 1103515245UL + 12345UL;
-        x = (long)((s >> 8) % (unsigned long)an);
-        s = s * 1103515245UL + 12345UL;
-        y = (long)((s >> 8) % (unsigned long)al);
+        m3i x, y, k;
+        s = s * 1103515245U + 12345U;
+        x = (m3i)((s >> 8) % (m3u)an);
+        s = s * 1103515245U + 12345U;
+        y = (m3i)((s >> 8) % (m3u)al);
         for (k = 0; k < largo; k++) {
-            long yy = y + k, xx = x - (k >> 2);
+            m3i yy = y + k, xx = x - (k >> 2);
             if (yy >= al || xx < 0)
                 break;
             buf[yy * an + xx] = (unsigned char)lapiz;
@@ -237,13 +254,15 @@ void m3dc_lluvia(unsigned char *buf, long an, long al, unsigned long semilla, lo
 /* El suelo mojado: en cada columna, desde la fila y0, los pixeles de un lapiz mojado (mojado[lapiz] != 0) reflejan lo
    que hay encima del borde donde empieza el suelo (como un espejo en ese borde: a d filas por debajo, lo de d filas por
    encima), por la tabla refl (lapiz -> lapiz del reflejo; 0, nada) y en filas alternas (el agua no es un espejo). */
-void m3dc_reflejo(unsigned char *buf, long an, long al, long y0, const unsigned char *mojado, const unsigned char *refl)
+void m3dc_reflejo(m3i buf_, m3i an, m3i al, m3i y0, m3i mojado_, m3i refl_)
 {
-    long x, y;
+    unsigned char *buf = M3B(buf_);
+    const unsigned char *mojado = M3B(mojado_), *refl = M3B(refl_);
+    m3i x, y;
     if (y0 < 1)
         y0 = 1;
     for (x = 0; x < an; x++) {
-        long borde = -1;
+        m3i borde = -1;
         for (y = y0; y < al; y++) {
             unsigned char *p = buf + y * an + x;
             if (!mojado[*p]) {
@@ -253,7 +272,7 @@ void m3dc_reflejo(unsigned char *buf, long an, long al, long y0, const unsigned 
             if (borde < 0)
                 borde = y;
             if (y & 1) {
-                long ys = 2 * borde - 1 - y;
+                m3i ys = 2 * borde - 1 - y;
                 if (ys >= 0) {
                     unsigned char r = refl[buf[ys * an + x]];
                     if (r)
@@ -266,24 +285,25 @@ void m3dc_reflejo(unsigned char *buf, long an, long al, long y0, const unsigned 
 
 /* Lineas de velocidad: n rayas desde el centro (cx, cy) hacia fuera, de la distancia r0 al borde, en direcciones que
    salen de la semilla (cambian cada fotograma, parpadean como en el anime) */
-void m3dc_rayas(unsigned char *buf, long an, long al, long cx, long cy, long n, unsigned long semilla, long r0, long lapiz)
+void m3dc_rayas(m3i buf_, m3i an, m3i al, m3i cx, m3i cy, m3i n, m3u semilla, m3i r0, m3i lapiz)
 {
+    unsigned char *buf = M3B(buf_);
     static const signed char seno[64] = {
         0, 12, 25, 37, 49, 60, 71, 81, 90, 98, 106, 112, 117, 122, 125, 126, 127, 126, 125, 122, 117, 112, 106, 98,
         90, 81, 71, 60, 49, 37, 25, 12, 0, -12, -25, -37, -49, -60, -71, -81, -90, -98, -106, -112, -117, -122, -125,
         -126, -127, -126, -125, -122, -117, -112, -106, -98, -90, -81, -71, -60, -49, -37, -25, -12 };
-    unsigned long s = semilla * 2654435761UL + 777UL;
-    long rmax = an + al;
+    m3u s = semilla * 2654435761U + 777U;
+    m3i rmax = an + al;
     while (n-- > 0) {
-        long a, dx, dy, r, largo;
-        s = s * 1103515245UL + 12345UL;
-        a = (long)((s >> 10) & 63);
+        m3i a, dx, dy, r, largo;
+        s = s * 1103515245U + 12345U;
+        a = (m3i)((s >> 10) & 63);
         dx = seno[(a + 16) & 63];
         dy = seno[a];
-        s = s * 1103515245UL + 12345UL;
-        largo = r0 + (long)((s >> 12) % (unsigned long)(rmax / 2 + 1));
+        s = s * 1103515245U + 12345U;
+        largo = r0 + (m3i)((s >> 12) % (m3u)(rmax / 2 + 1));
         for (r = largo; r < rmax; r++) {
-            long x = cx + dx * r / 127, y = cy + dy * r / 127;
+            m3i x = cx + dx * r / 127, y = cy + dy * r / 127;
             if (x < 0 || y < 0 || x >= an || y >= al)
                 break;
             buf[y * an + x] = (unsigned char)lapiz;
@@ -292,42 +312,43 @@ void m3dc_rayas(unsigned char *buf, long an, long al, long cx, long cy, long n, 
 }
 
 /* Ruido de valor en una rejilla de celda c (potencia de 2), periodico en w: de 0 a 255 */
-static unsigned long m3dc_hash(long x, long y, unsigned long s)
+static m3u m3dc_hash(m3i x, m3i y, m3u s)
 {
-    unsigned long h = (unsigned long)x * 374761393UL + (unsigned long)y * 668265263UL + s * 2246822519UL;
-    h = (h ^ (h >> 13)) * 1274126177UL;
+    m3u h = (m3u)x * 374761393U + (m3u)y * 668265263U + s * 2246822519U;
+    h = (h ^ (h >> 13)) * 1274126177U;
     return (h ^ (h >> 16)) & 255;
 }
 
-static long m3dc_ruido(long x, long y, long c, long w, unsigned long s)
+static m3i m3dc_ruido(m3i x, m3i y, m3i c, m3i w, m3u s)
 {
-    long cx = x / c, cy = y / c, fx = x % c, fy = y % c, nw = w / c;
-    long a = (long)m3dc_hash(cx % nw, cy, s), b = (long)m3dc_hash((cx + 1) % nw, cy, s);
-    long d = (long)m3dc_hash(cx % nw, cy + 1, s), e = (long)m3dc_hash((cx + 1) % nw, cy + 1, s);
-    long top = a + (b - a) * fx / c, bot = d + (e - d) * fx / c;
+    m3i cx = x / c, cy = y / c, fx = x % c, fy = y % c, nw = w / c;
+    m3i a = (m3i)m3dc_hash(cx % nw, cy, s), b = (m3i)m3dc_hash((cx + 1) % nw, cy, s);
+    m3i d = (m3i)m3dc_hash(cx % nw, cy + 1, s), e = (m3i)m3dc_hash((cx + 1) % nw, cy + 1, s);
+    m3i top = a + (b - a) * fx / c, bot = d + (e - d) * fx / c;
     return top + (bot - top) * fy / c;
 }
 
 /* Un cielo pintado de w x h (w multiplo de 64; la fila 0 es el horizonte y sube): degradado de los lapices de
    cielo0 (arriba) a cielo0 + ncielo - 1 (el horizonte) y nubes de los lapices nube (luz), nube + 1 (sombra) y
    nube + 2 (la sombra de abajo), mas espesas cerca del horizonte */
-void m3dc_nubes(unsigned char *buf, long w, long h, unsigned long semilla, long cielo0, long ncielo, long nube)
+void m3dc_nubes(m3i buf_, m3i w, m3i h, m3u semilla, m3i cielo0, m3i ncielo, m3i nube)
 {
-    long x, y;
+    unsigned char *buf = M3B(buf_);
+    m3i x, y;
     for (y = 0; y < h; y++) {
-        long banda = y * ncielo / h;
+        m3i banda = y * ncielo / h;
         /* las nubes: mas cerca del horizonte, mas cubierto (y en el horizonte mismo, una franja libre) */
-        long umbral = 150 + y * 70 / h;
+        m3i umbral = 150 + y * 70 / h;
         if (y < 6)
             umbral = 999;
         for (x = 0; x < w; x++) {
-            long v = (m3dc_ruido(x, y * 3, 64, w, semilla) * 4 + m3dc_ruido(x, y * 3, 32, w, semilla + 1) * 2 +
+            m3i v = (m3dc_ruido(x, y * 3, 64, w, semilla) * 4 + m3dc_ruido(x, y * 3, 32, w, semilla + 1) * 2 +
                       m3dc_ruido(x, y * 3, 16, w, semilla + 2) + m3dc_ruido(x, y * 3, 8, w, semilla + 3)) / 8;
             unsigned char p = (unsigned char)(cielo0 + ncielo - 1 - banda);
             if (v > umbral) {
                 /* de abajo (y pequeno) la sombra: si unas filas mas abajo ya no hay nube */
-                long yb = y >= 4 ? y - 4 : 0;
-                long vb = (m3dc_ruido(x, yb * 3, 64, w, semilla) * 4 + m3dc_ruido(x, yb * 3, 32, w, semilla + 1) * 2 +
+                m3i yb = y >= 4 ? y - 4 : 0;
+                m3i vb = (m3dc_ruido(x, yb * 3, 64, w, semilla) * 4 + m3dc_ruido(x, yb * 3, 32, w, semilla + 1) * 2 +
                            m3dc_ruido(x, yb * 3, 16, w, semilla + 2) + m3dc_ruido(x, yb * 3, 8, w, semilla + 3)) / 8;
                 p = (unsigned char)nube;
                 if (vb <= umbral + 4)
@@ -342,14 +363,16 @@ void m3dc_nubes(unsigned char *buf, long w, long h, unsigned long semilla, long 
 
 /* Las filas del cielo pintado en la pantalla: la fila y (por encima del horizonte hz) toma la fila hz - 1 - y del
    cielo, desde la columna x0 (dando la vuelta) */
-void m3dc_cielo(unsigned char *pant, long an, long al, long hz, const unsigned char *cielo, long w, long h, long x0)
+void m3dc_cielo(m3i pant_, m3i an, m3i al, m3i hz, m3i cielo_, m3i w, m3i h, m3i x0)
 {
-    long y;
+    unsigned char *pant = M3B(pant_);
+    const unsigned char *cielo = M3B(cielo_);
+    m3i y;
     if (hz > al)
         hz = al;
     x0 = ((x0 % w) + w) % w;
     for (y = 0; y < hz; y++) {
-        long r = hz - 1 - y, x, k = x0;
+        m3i r = hz - 1 - y, x, k = x0;
         const unsigned char *src;
         unsigned char *d = pant + y * an;
         if (r >= h)
