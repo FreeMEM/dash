@@ -170,6 +170,11 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   por el puente. El usuario no lo quiere aún (2026-12-04): un GTK a medias no le convence. Tampoco entra por ahora
   un motor "material" (Material 3 dibujado por Dash para GadTools, MUI y ReAction), que se habló ese día.
 
+- Ventanas de MUI en el escritorio, ¿qué por defecto? (2026-12-05) El usuario se inclina por controles nativos por
+  defecto y el kit de DashOS como opción, pero quiere pensarlo. Mientras, el kit sigue siendo lo que hay (E12a) y no
+  se cambia el valor por defecto. Por decidir también: en Linux, ¿GTK, Qt o según el escritorio?; ¿se elige al
+  compilar o al ejecutar?; ¿con qué va Tachyon?
+
 1. ¿El programa de 3D de SantiDarkG está escrito en Dash? Si no, ¿en qué (C, AMOS, Blitz)?
 2. ¿Nombre del destino en la orden: `--linux`/`--windows`/`--macos` o `--target linux-x64`?
 
