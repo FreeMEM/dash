@@ -67,7 +67,11 @@ controles nativos de cada sistema. Encaja con lo que hay:
 - MUI: hoy, el kit (E12a). Con `--nativo`, otra versión de los `mui_*` por toolkit (grupos de MUI a cajas de GTK y
   layouts de Qt, Win32, Cocoa).
 - ReAction: igual, kit por defecto y nativo a elección.
-Pendiente de decidir: en Linux nativo, ¿GTK, Qt o según el escritorio?
+En Linux nativo, según el escritorio (lo decidió el usuario): KDE con Qt, GNOME con GTK; en los demás (niri con
+DMS...), por decidir. Como DMS (DankMaterialShell): sus paneles los dibuja él con Material 3 (lo nuestro por
+defecto) y a las apps GTK y Qt solo les da colores Material con matugen (`~/.config/gtk-4.0/dank-colors.css`,
+`~/.local/share/color-schemes/DankMatugen.colors`); un programa de Dash con `--nativo` los coge sin hacer nada.
+Idea: que el kit lea también esos colores, para ir a juego con la barra de DMS.
 
 ## Fases
 
