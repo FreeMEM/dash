@@ -300,3 +300,47 @@ int dash_win_roots(void (*add)(const unsigned char *der, long len, void *ctx), v
     CertCloseStore(h, 0);
     return n;
 }
+
+/* ¿Da Windows por buena esta cadena de un servidor TLS para ese nombre? (E12d) La primera, la del servidor; las
+   demás, las que mandó. Windows construye la cadena con su almacén y, si le falta la raíz, la baja de Windows Update
+   (un Windows recién instalado trae pocas: OpenSSL solo con el almacén ROOT no verificaba menéame). 1: sí */
+int dash_win_verify(const unsigned char *const *ders, const long *lens, int n, const char *host)
+{
+    HCERTSTORE mem = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, NULL);
+    PCCERT_CONTEXT leaf = NULL;
+    PCCERT_CHAIN_CONTEXT chain = NULL;
+    CERT_CHAIN_PARA para;
+    LPSTR usage[1] = { (LPSTR)szOID_PKIX_KP_SERVER_AUTH };
+    int i, ok = 0;
+    if (!mem || n < 1) return 0;
+    for (i = 0; i < n; i++)
+        CertAddEncodedCertificateToStore(mem, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, ders[i], (DWORD)lens[i],
+                                         CERT_STORE_ADD_ALWAYS, i == 0 ? &leaf : NULL);
+    memset(&para, 0, sizeof para);
+    para.cbSize = sizeof para;
+    para.RequestedUsage.dwType = USAGE_MATCH_TYPE_OR;
+    para.RequestedUsage.Usage.cUsageIdentifier = 1;
+    para.RequestedUsage.Usage.rgpszUsageIdentifier = usage;
+    if (leaf && CertGetCertificateChain(NULL, leaf, NULL, mem, &para, 0, NULL, &chain)) {
+        wchar_t whost[256];
+        SSL_EXTRA_CERT_CHAIN_POLICY_PARA ex;
+        CERT_CHAIN_POLICY_PARA pp;
+        CERT_CHAIN_POLICY_STATUS st;
+        whost[0] = 0;
+        if (host) MultiByteToWideChar(CP_UTF8, 0, host, -1, whost, 256);
+        memset(&ex, 0, sizeof ex);
+        ex.cbSize = sizeof ex;
+        ex.dwAuthType = AUTHTYPE_SERVER;
+        ex.pwszServerName = whost[0] ? whost : NULL;
+        memset(&pp, 0, sizeof pp);
+        pp.cbSize = sizeof pp;
+        pp.pvExtraPolicyPara = &ex;
+        memset(&st, 0, sizeof st);
+        st.cbSize = sizeof st;
+        ok = CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, chain, &pp, &st) && st.dwError == 0;
+        CertFreeCertificateChain(chain);
+    }
+    if (leaf) CertFreeCertificateContext(leaf);
+    CertCloseStore(mem, 0);
+    return ok;
+}

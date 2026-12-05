@@ -32632,6 +32632,37 @@ static void _dash_tls_win_root(const unsigned char *der, long len, void *ctx) {
     X509 *x = d2i_X509(NULL, &der, len);
     if (x) { X509_STORE_add_cert((X509_STORE *)ctx, x); X509_free(x); }
 }
+/* A chain OpenSSL could not verify with the ROOT store: Windows checks it (and fetches a root it lacks; win32.c).
+   Once per verification (the callback comes once for each error of the same chain) */
+int dash_win_verify(const unsigned char *const *ders, const long *lens, int n, const char *host);
+static int _dash_tls_win_chain(X509_STORE_CTX *x) {
+    static __thread X509_STORE_CTX *seen;
+    static __thread int seen_ok;
+    SSL *ssl = X509_STORE_CTX_get_ex_data(x, SSL_get_ex_data_X509_STORE_CTX_idx());
+    STACK_OF(X509) *sk = X509_STORE_CTX_get0_untrusted(x);
+    X509 *leaf = X509_STORE_CTX_get0_cert(x);
+    unsigned char *ders[12];
+    long lens[12];
+    int i, n = 0;
+    if (x == seen) return seen_ok;
+    seen = x;
+    seen_ok = 0;
+    if (!leaf || !ssl) return 0;
+    for (i = -1; i < (sk ? sk_X509_num(sk) : 0) && n < 12; i++) {
+        X509 *c = i < 0 ? leaf : sk_X509_value(sk, i);
+        unsigned char *p;
+        int len;
+        if (i >= 0 && X509_cmp(c, leaf) == 0) continue;
+        if ((len = i2d_X509(c, NULL)) <= 0 || !(ders[n] = OPENSSL_malloc(len))) continue;
+        p = ders[n];
+        lens[n] = i2d_X509(c, &p);
+        n++;
+    }
+    seen_ok = dash_win_verify((const unsigned char *const *)ders, lens, n,
+                              SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name));
+    for (i = 0; i < n; i++) OPENSSL_free(ders[i]);
+    return seen_ok;
+}
 #endif
 /* the trusted certificates and the last ones seen are shared with the task of net_bg_*: a lock of the threads */
 static __thread char _dash_tls_me;
@@ -32679,6 +32710,15 @@ static void _dash_tls_unlock(void) {
         rt = rt.replace("    SSL_CTX_set_default_verify_paths(_dash_tls_ctx);\n",
                         "    SSL_CTX_set_default_verify_paths(_dash_tls_ctx);\n#ifdef _WIN32\n"
                         "    dash_win_roots(_dash_tls_win_root, SSL_CTX_get_cert_store(_dash_tls_ctx));\n#endif\n", 1)
+        # (Windows: what OpenSSL did not verify, Windows may: it fetches the roots it lacks)
+        rt = rt.replace("""    UBYTE md[32];
+    if (ok) return 1;
+    c = X509_STORE_CTX_get0_cert(x);""", """    UBYTE md[32];
+    if (ok) return 1;
+#ifdef _WIN32
+    if (_dash_tls_win_chain(x)) { X509_STORE_CTX_set_error(x, X509_V_OK); return 1; }
+#endif
+    c = X509_STORE_CTX_get0_cert(x);""", 1)
         rt = rt.replace("IoctlSocket(sock, FIONBIO, (char *)&on);", "dash_red_sin_espera(sock, on);")
         rt = rt.replace("IoctlSocket(SSL_get_fd(ssl), FIONBIO, (char *)&off);", "dash_red_sin_espera(SSL_get_fd(ssl), off);")
         rt = rt.replace("Forbid();", "_dash_tls_lock();").replace("Permit();", "_dash_tls_unlock();")
