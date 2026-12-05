@@ -33,9 +33,9 @@ def try_one(name, b, tmp):
     3.0): van en el runtime de los programas con ventanas"""
     # (TLS en el escritorio: en un runtime de un solo objeto, la tabla de limpiezas la deja viva en todos los programas,
     # y todos pedirían libssl; en el Amiga lo evita hunk.c. Va en un runtime aparte, el de los que la usan: 3. En
-    # Windows aún no hay OpenSSL)
+    # Windows, con el OpenSSL de MSYS2 si está: anfitrion.openssl_mingw)
     tls = name.startswith("tls_") or name == "net_bg_open_tls"
-    if tls and (not HOST or HOST.startswith("windows")):
+    if tls and (not HOST or (HOST.startswith("windows") and not anfitrion.openssl_mingw())):
         return 0
     # (las fuentes web, en DashOS mismo no: runtime/fontweb aún no compila para él, y su limpieza al salir las pediría
     # en todos los programas)

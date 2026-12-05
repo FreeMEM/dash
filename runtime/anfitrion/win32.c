@@ -282,3 +282,21 @@ __attribute__((constructor)) static void dash_posix_inicio(void)
     setlocale(LC_CTYPE, ".UTF-8");                /* (fopen, stat... de la ucrt: los nombres en UTF-8) */
     atexit(dash_posix_fin);
 }
+
+/* Los certificados raíz en los que confía Windows (su almacén ROOT), para el TLS de Dash (E12d): OpenSSL no trae
+   ninguno en Windows. Llama a add con cada uno (DER) y da cuántos hubo. Con -lcrypt32 en todos los .exe
+   (tools/anfitrion.py: clang con mingw no hace caso de #pragma comment(lib)) */
+#include <wincrypt.h>
+int dash_win_roots(void (*add)(const unsigned char *der, long len, void *ctx), void *ctx)
+{
+    HCERTSTORE h = CertOpenSystemStoreW(0, L"ROOT");
+    PCCERT_CONTEXT c = NULL;
+    int n = 0;
+    if (!h) return 0;
+    while ((c = CertEnumCertificatesInStore(h, c)) != NULL) {
+        add(c->pbCertEncoded, (long)c->cbCertEncoded, ctx);
+        n++;
+    }
+    CertCloseStore(h, 0);
+    return n;
+}

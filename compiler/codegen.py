@@ -32613,12 +32613,26 @@ static void _dash_nbg_unlock(void) {
 
     HOST_TLS_HEAD = """\
 /* (a desktop: the system's OpenSSL, the API of AmiSSL 6; its certificates, those the system trusts) */
+#if defined(_WIN32) && !defined(_WINSOCKAPI_)
+/* (Windows: OpenSSL's e_ostime.h wants winsock2.h only for struct timeval, which the ucrt's time.h gives too, and
+   its windows.h clashes with the Amiga's types: ULONG, BOOL...) */
+#define _WINSOCKAPI_
+#include <time.h>
+#endif
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
 #include <openssl/rand.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
 static BOOL _dash_tls_v4 = TRUE;
+#ifdef _WIN32
+/* Windows: OpenSSL has no certificates there; those of the system's ROOT store (runtime/anfitrion/win32.c) */
+int dash_win_roots(void (*add)(const unsigned char *der, long len, void *ctx), void *ctx);
+static void _dash_tls_win_root(const unsigned char *der, long len, void *ctx) {
+    X509 *x = d2i_X509(NULL, &der, len);
+    if (x) { X509_STORE_add_cert((X509_STORE *)ctx, x); X509_free(x); }
+}
+#endif
 /* the trusted certificates and the last ones seen are shared with the task of net_bg_*: a lock of the threads */
 static __thread char _dash_tls_me;
 static struct { void *volatile owner; LONG depth; } _dash_tls_lk;
@@ -32662,6 +32676,9 @@ static void _dash_tls_unlock(void) {
         rt = rt.replace("    if (_dash_net_owner && SysBase->ThisTask != _dash_net_owner) return;    /* (only the owner's process) */\n", "", 1)
         rt = rt.replace("    if (_dash_tls_open) { CloseAmiSSL(); _dash_tls_open = FALSE; }\n", "    _dash_tls_open = FALSE;\n", 1)
         rt = rt.replace("    if (AmiSSLMasterBase) { CloseLibrary(AmiSSLMasterBase); AmiSSLMasterBase = NULL; }\n", "", 1)
+        rt = rt.replace("    SSL_CTX_set_default_verify_paths(_dash_tls_ctx);\n",
+                        "    SSL_CTX_set_default_verify_paths(_dash_tls_ctx);\n#ifdef _WIN32\n"
+                        "    dash_win_roots(_dash_tls_win_root, SSL_CTX_get_cert_store(_dash_tls_ctx));\n#endif\n", 1)
         rt = rt.replace("IoctlSocket(sock, FIONBIO, (char *)&on);", "dash_red_sin_espera(sock, on);")
         rt = rt.replace("IoctlSocket(SSL_get_fd(ssl), FIONBIO, (char *)&off);", "dash_red_sin_espera(SSL_get_fd(ssl), off);")
         rt = rt.replace("Forbid();", "_dash_tls_lock();").replace("Permit();", "_dash_tls_unlock();")

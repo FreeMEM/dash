@@ -35,8 +35,10 @@ LINK = ["-fuse-ld=lld", "-Wl,-z,noexecstack"]
 def cflags(sistema="linux", cpu="x64"):
     """Las opciones de clang para ese sistema y procesador (hoy, el del PC); en Windows, con las cabeceras de SDL3"""
     sdl = sdl3_mingw() if sistema == "windows" else None
+    ssl = openssl_mingw() if sistema == "windows" else None        # (las cabeceras de OpenSSL, E12d)
     # (DASH_CFLAGS añade opciones, como en el Amiga: -g para depurar con gdb, -fsanitize=address...)
-    return CFLAGS + ([f"-I{sdl / 'include'}"] if sdl else []) + os.environ.get("DASH_CFLAGS", "").split()
+    return CFLAGS + ([f"-I{sdl / 'include'}"] if sdl else []) + ([f"-I{ssl / 'include'}"] if ssl else []) + \
+        os.environ.get("DASH_CFLAGS", "").split()
 
 
 def sdl3_mingw():
@@ -200,13 +202,20 @@ def own_libs(names, linked, tmp, sistema="linux", cpu="x64"):
     return [f"-L{d}"] if d.exists() else []
 
 
-def deplibs(obj):
-    """Las librerías del sistema que pide un objeto ELF del directo (su .deplibs)"""
+def deplibs(obj, sistema="linux"):
+    """Las librerías del sistema que pide un objeto del directo: en ELF, su .deplibs; en COFF (Windows), los
+    -defaultlib:nombre de su .drectve (dashc/src/coff.c)"""
+    sec = ".drectve" if sistema == "windows" else ".deplibs"
     with tempfile.TemporaryDirectory() as tmp:
         f = Path(tmp) / "deplibs"
-        r = subprocess.run(["llvm-objcopy", f"--dump-section=.deplibs={f}", str(obj), str(Path(tmp) / "x.o")],
+        r = subprocess.run(["llvm-objcopy", f"--dump-section={sec}={f}", str(obj), str(Path(tmp) / "x.o")],
                            capture_output=True)
-        return [n for n in f.read_bytes().decode().split("\0") if n] if r.returncode == 0 and f.exists() else []
+        if r.returncode or not f.exists():
+            return []
+        text = f.read_bytes().decode(errors="replace")
+        if sistema == "windows":
+            return [t.split(":", 1)[1] for t in text.split() if t.lower().startswith(("-defaultlib:", "/defaultlib:"))]
+        return [n for n in text.split("\0") if n]
 
 
 def link_inputs(files, tmp, sistema="linux", cpu="x64"):
@@ -355,7 +364,9 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             objs.append(str(win_resource(cpu)))
             # (clang con mingw no hace caso de #pragma comment(lib): las librerías de @extern, a mano)
             libs = sorted({f"-l{m}" for m in re.findall(r'^#pragma comment\(lib, "([^"]+)"\)', text, re.M)
-                           if m != "c"}) + [f"-L{win_libz(cpu)}", "-lws2_32"]      # (la libc es la ucrt; zlib, la de Dash)
+                           if m != "c"}) + [f"-L{win_libz(cpu)}", "-lws2_32",     # (la libc es la ucrt; zlib, la de Dash)
+                                              "-lcrypt32",            # (los certificados de win32.c)
+                                              "-l:libwinpthread.a"]   # (hilos de POSIX de un C propio, como QuickJS: dentro del .exe)
             if kit:
                 libs.append("-l:libunwind.a")      # (lo pide el core de Rust del kit; sin esto, libunwind.dll al lado)
             if gui or gl or kit:
@@ -364,7 +375,10 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
                 except FileNotFoundError as e:
                     return False, f"{e}\n"
         if "SSL_CTX_new(" in text:
-            libs += tls_libs(sistema)
+            try:
+                libs += tls_libs(sistema)
+            except FileNotFoundError as e:
+                return False, f"{e}\n"
         pedidas = re.findall(r'^#pragma comment\(lib, "([^"]+)"\)', text, re.M)
         if sistema == "windows":
             libs = [x for x in libs if not (x[2:] in pedidas and linked and not system_lib(x[2:], sistema, cpu))]
@@ -424,7 +438,8 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             plats.append(str(po))
         # (imgdec y fontweb antes que fdlibm y zlib; de una .a solo se saca lo que se usa: font_from_ttf...)
         libs = [str(library(n, sistema, cpu)) for n in ("ryu", "imgdec", "fontweb", "fdlibm", "zlib")]
-        extra = [str(win_resource(cpu)), f"-L{win_libz(cpu)}", "-lws2_32"] if sistema == "windows" else []
+        extra = [str(win_resource(cpu)), f"-L{win_libz(cpu)}", "-lws2_32", "-lcrypt32", "-l:libwinpthread.a"] \
+            if sistema == "windows" else []
         if kit:
             # (las dash_ui_* son débiles en el runtime: sin pedirlas, el enlazador no saca nada de la biblioteca;
             # en Windows, una -u por cada una, que lld no tiene --undefined-glob)
@@ -450,14 +465,17 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
                 extra += ["-Wl,--undefined-glob=dash_ui_*", str(kit_lib)]
             extra += ["-lSDL3"] if sistema != "windows" else ["-l:libunwind.a"]
         if _direct_tls(o):
-            extra += tls_libs(sistema)
+            try:
+                extra += tls_libs(sistema)
+            except FileNotFoundError as e:
+                return False, f"{e}\n"
         if sistema == "windows" and (gui or kit):
             try:
                 extra += sdl3_windows_link(exe)
             except FileNotFoundError as e:
                 return False, f"{e}\n"
-        if sistema != "windows":
-            extra += own_libs(deplibs(o), linked, tmp, sistema, cpu)
+        # (en Windows también: @extern("js") de Tachyon pide libjs.a, que no existe; su C va en lo de @link)
+        extra += own_libs(deplibs(o, sistema), linked, tmp, sistema, cpu)
         # (--gc-sections: sin lo del runtime que el programa no usa: dashc/runtime/dashos/build.py)
         r = subprocess.run([compiler, *link_flags(sistema), "-Wl,--gc-sections", str(o), *primero, *linked, str(rt), *plats, *libs, str(rt),
                             *extra, "-lm",
@@ -492,9 +510,26 @@ def _direct_tls(obj):
     return any(ln.split()[-1].startswith(("db_tls_", "db_net_bg_open_tls")) for ln in r.stdout.splitlines() if ln.strip())
 
 
+def openssl_mingw():
+    """OpenSSL para Windows (E12d; Windows no lo trae): el paquete clang64 de MSYS2 (mingw-w64-clang-x86_64-openssl)
+    extraído en ~/.local/opt/openssl-mingw, o $DASH_OPENSSL_MINGW; su cajón clang64 (include, lib), o None"""
+    if os.environ.get("DASH_OPENSSL_MINGW"):
+        return Path(os.environ["DASH_OPENSSL_MINGW"])
+    d = Path.home() / ".local" / "opt" / "openssl-mingw" / "clang64"
+    return d if (d / "lib" / "libssl.a").exists() else None
+
+
 def tls_libs(sistema="linux"):
-    """El OpenSSL del sistema para TLS (E12c): en Linux, el suyo; Windows aún no tiene"""
-    return ["-lssl", "-lcrypto"] if sistema != "windows" else []
+    """OpenSSL para TLS: en Linux, el del sistema (E12c); en Windows, el de openssl_mingw() enlazado dentro del .exe,
+    con lo que pide de Win32 (E12d)"""
+    if sistema != "windows":
+        return ["-lssl", "-lcrypto"]
+    o = openssl_mingw()
+    if not o:
+        raise FileNotFoundError("falta OpenSSL para mingw (mingw-w64-clang-x86_64-openssl de MSYS2 en "
+                                "~/.local/opt/openssl-mingw, o DASH_OPENSSL_MINGW)")
+    return [f"-L{o / 'lib'}", "-l:libssl.a", "-l:libcrypto.a", "-lws2_32", "-lcrypt32", "-lbcrypt", "-luser32",
+            "-ladvapi32"]
 
 
 def _dash_ui_names():

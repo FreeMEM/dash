@@ -7620,7 +7620,7 @@ void gen_program(Program *p, Obj *o)
         }
 #ifdef DASH_X64
     /* el escritorio (Dash 3.0, E3): las librerías del sistema de @extern("nombre"), para el enlazador (.deplibs,
-       como -lnombre); las de Amiga (.library) y "" no */
+       como -lnombre); las de Amiga (.library), las cabeceras (x.h) y "" no */
     for (i = 0; i < p->funcs.n; i++) {
         const char *lib = p->funcs.v[i].lib;
         size_t ln;
@@ -7628,6 +7628,7 @@ void gen_program(Program *p, Obj *o)
         if (p->funcs.v[i].native != 2 || !lib || !*lib) continue;
         ln = strlen(lib);
         if (ln > 8 && !strcmp(lib + ln - 8, ".library")) continue;
+        if (ln > 2 && !strcmp(lib + ln - 2, ".h")) continue;   /* (una cabecera, como por C: no es una librería) */
         if (x64_win && !strcmp(lib, "c")) continue;   /* (Windows: la libc es la ucrt, que siempre va) */
         for (j = 0; j < obj->deplibs.n && strcmp(obj->deplibs.v[j], lib); j++) ;
         if (j == obj->deplibs.n) VEC_PUSH(obj->deplibs, lib);

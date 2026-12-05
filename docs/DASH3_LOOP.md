@@ -640,6 +640,19 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   el directo 93-96): según cuál, falta una fuente web. No es del directo; queda para lo de la velocidad. Baterías:
   escritorio por C 268 bien, directo 243 (antes 232: los de TLS), Windows 242 y `test_anfitrion_gl` sin OpenGL en el
   wine de pegaso (sin contexto: parece del entorno, sin comprobar); `unit/test_dash_linux` bien.
+- 2026-12-05, E12d (1): Tachyon en Windows, por los dos caminos (captura de menéame en wine enviada al usuario). TLS
+  en Windows: OpenSSL 4.1 del paquete clang64 de MSYS2 (`mingw-w64-clang-x86_64-openssl`, extraído en
+  `~/.local/opt/openssl-mingw`, o `$DASH_OPENSSL_MINGW`; no va al repo), enlazado dentro del .exe, y los certificados
+  raíz del almacén ROOT de Windows (`dash_win_roots` en `runtime/anfitrion/win32.c`). Sus cabeceras traían
+  `winsock2.h`, que choca con los tipos del Amiga: `_WINSOCKAPI_` antes de incluirlas. Con eso, también el runtime
+  directo con TLS en Windows (`portables_tls.txt`). Probado con HTTPS real en wine (Google: example.com no responde
+  desde pegaso ni con curl). Además: winpthreads estática en los .exe (QuickJS usa hilos de POSIX); en el directo
+  de Windows, los `@extern("x")` de librerías que no son del sistema van con una vacía, como en Linux (se leen del
+  `.drectve`), y dashc no pasa una cabecera (`@extern("dashweb_video.h")`) como librería. En Tachyon basta
+  `CC=<clang de llvm-mingw> AR=llvm-ar tools/build_anfitrion.sh windows-x64`. Pendiente: probarlo en el Windows 11 de
+  verdad, y el paquete (con SDL3.dll y sus ficheros). `crypt32` va en todos los .exe (`win32.o` lo pide siempre). Baterías:
+  Linux por C 259 y 9 con el puerto ocupado por otra sesión, directo 235 y 8; Windows por C 242, directo 219; en los
+  dos, solo `test_anfitrion_gl` (sin OpenGL en el wine de pegaso).
 - 2026-12-05, E12b (1-2): DashOS en x86-64 por los dos caminos. `./dash --dashos --x64` (y `--gcc`): plat.c con
   `syscall`, el reloj con rdtsc (la frecuencia la da el kernel en rdi al arrancar) y su `_start`; el reloj de
   `time_ms` y la raíz cuadrada de `sdl_nada.h` ya no son instrucciones de ARM en x86. El directo va con `dashc-x64
