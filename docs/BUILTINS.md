@@ -10572,6 +10572,13 @@ en su primera conexión al mismo servidor, sin repetir la comprobación de su ce
 por conexión). Solo en `ENV:`, en memoria, hasta que se apaga el Amiga: una sesión es un secreto. No todos los
 servidores reanudan (GitHub no).
 
+En un 68020 o 68030 Dash hace sus propias cuentas de curvas elípticas, más rápidas que las de AmiSSL en esos
+procesadores: el intercambio de claves X25519 (1 s en vez de 2,3 s) y la comprobación de firmas ECDSA de P-256 (1,8 s
+en vez de 6,7 s) y P-384 (4,2 s en vez de 9,6 s). Ofrece además ChaCha20 y AES-128 en vez de AES-256, que en un 68k
+cuesta más: los datos llegan un 26 % antes. Con hangar.freemem.space, una conexión pasa de 17,5 s a 13,4 s con su
+certificado ECDSA y de 12,7 s a 11,2 s con el RSA. Si un servidor no acepta ChaCha20 ni AES-128, se negocia otra vez
+con todo. Para volver a las cuentas de AmiSSL: `ENV:Dash/tls_rapido` con "0".
+
 <a id="tls_functions_table"></a>
 
 | Función | Devuelve | Descripción | Estado |

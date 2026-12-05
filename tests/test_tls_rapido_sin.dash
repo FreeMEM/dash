@@ -1,0 +1,50 @@
+# Test: como test_tls_rapido, con ENV:Dash/tls_rapido "0", que apaga las curvas propias de Dash: las negociaciones
+# tienen que salir igual. Y al quitar la variable, otra vez con ellas.
+# emu-net-tls-cert: 40883 tests/certs/autofirmado_ec.pem
+# emu-net-tls-cert: 40884 tests/certs/autofirmado_p384.pem
+# emu-net-tls-cert: 40885 tests/certs/autofirmado_p521.pem
+# emu-needs: amisslmaster.library
+# memcheck
+# expect-out: p256 sin: eco: cuatro
+# expect-out: p384 sin: eco: cinco
+# expect-out: p521 sin: eco: seis
+# expect-out: p256 otra vez: eco: siete
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+
+const APAGADO = "ENV:Dash/tls_rapido"
+
+func probar(nombre: String, puerto: Int, texto: String)
+    s = net_connect("127.0.0.1", puerto, 5000)
+    t = tls_connect(s, "127.0.0.1")
+    if t < 0
+        Print nombre + ": fallo " + net_error()
+    else
+        tls_send(t, texto + "\n")
+        r = tls_recv(t, 100, 5000)
+        Print nombre + ": " + str_trim(r)
+        tls_close(t)
+    end
+    net_close(s)
+end
+
+func confiar()
+    tls_trust("08:38:19:CB:FB:15:11:F5:73:B1:80:9E:5A:4D:B7:49:6E:22:F2:42:2E:81:AF:C1:70:A7:0C:20:AC:62:B5:B4")
+    tls_trust("72:FC:CA:BF:9B:9F:5A:57:C5:45:6C:61:C2:5F:B0:93:8F:F1:A8:0B:31:2B:FA:D2:67:BE:78:3A:D1:D7:0C:34")
+    tls_trust("4E:FF:85:FC:B3:2E:BA:1F:AF:08:78:A7:E6:5F:5F:BF:BE:49:7D:06:E1:C6:64:17:F4:17:28:37:C9:3A:EB:F0")
+end
+
+Main
+    # (ENV:Dash no existe en un arranque limpio; sin sesiones que reanudar, para negociar del todo)
+    dir_create("ENV:Dash")
+    file_write_text(APAGADO, "0")
+    file_delete("ENV:Dash/tls_sesiones")
+    confiar()
+    probar("p256 sin", 40883, "cuatro")
+    probar("p384 sin", 40884, "cinco")
+    probar("p521 sin", 40885, "seis")
+
+    file_delete(APAGADO)
+    file_delete("ENV:Dash/tls_sesiones")
+    net_release()
+    probar("p256 otra vez", 40883, "siete")
+end

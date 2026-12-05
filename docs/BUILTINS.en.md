@@ -5849,6 +5849,13 @@ connection to the same server, without checking its certificate again (on a 6802
 Only in `ENV:`, in memory, until the Amiga is switched off: a session is a secret. Not every server resumes (GitHub
 does not).
 
+On a 68020 or 68030 Dash does its own elliptic curve arithmetic, faster than AmiSSL's on those CPUs: the X25519 key
+exchange (1 s instead of 2.3 s) and checking ECDSA signatures of P-256 (1.8 s instead of 6.7 s) and P-384 (4.2 s
+instead of 9.6 s). It also offers ChaCha20 and AES-128 instead of AES-256, which costs more on a 68k: data arrive 26 %
+sooner. With hangar.freemem.space, a connection goes from 17.5 s to 13.4 s with its ECDSA certificate and from 12.7 s
+to 11.2 s with the RSA one. If a server takes neither ChaCha20 nor AES-128, the handshake starts again with
+everything. To go back to AmiSSL's arithmetic: `ENV:Dash/tls_rapido` set to "0".
+
 <a id="tls_functions_table"></a>
 
 | Function | Returns | Description | Status |

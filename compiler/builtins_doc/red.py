@@ -63,6 +63,13 @@ Las sesiones TLS también se comparten: cada una que se guarda va a `ENV:Dash/tl
 en su primera conexión al mismo servidor, sin repetir la comprobación de su certificado (en un 68020, de 4 a 5 s menos
 por conexión). Solo en `ENV:`, en memoria, hasta que se apaga el Amiga: una sesión es un secreto. No todos los
 servidores reanudan (GitHub no).
+
+En un 68020 o 68030 Dash hace sus propias cuentas de curvas elípticas, más rápidas que las de AmiSSL en esos
+procesadores: el intercambio de claves X25519 (1 s en vez de 2,3 s) y la comprobación de firmas ECDSA de P-256 (1,8 s
+en vez de 6,7 s) y P-384 (4,2 s en vez de 9,6 s). Ofrece además ChaCha20 y AES-128 en vez de AES-256, que en un 68k
+cuesta más: los datos llegan un 26 % antes. Con hangar.freemem.space, una conexión pasa de 17,5 s a 13,4 s con su
+certificado ECDSA y de 12,7 s a 11,2 s con el RSA. Si un servidor no acepta ChaCha20 ni AES-128, se negocia otra vez
+con todo. Para volver a las cuentas de AmiSSL: `ENV:Dash/tls_rapido` con "0".
 """,
         "en": """\
 Encrypted connections (TLS, what HTTPS uses) with AmiSSL, which must be installed. Connect the socket with
@@ -87,6 +94,13 @@ TLS sessions are shared too: each one kept goes to `ENV:Dash/tls_sesiones`, and 
 connection to the same server, without checking its certificate again (on a 68020, 4 to 5 s less per connection).
 Only in `ENV:`, in memory, until the Amiga is switched off: a session is a secret. Not every server resumes (GitHub
 does not).
+
+On a 68020 or 68030 Dash does its own elliptic curve arithmetic, faster than AmiSSL's on those CPUs: the X25519 key
+exchange (1 s instead of 2.3 s) and checking ECDSA signatures of P-256 (1.8 s instead of 6.7 s) and P-384 (4.2 s
+instead of 9.6 s). It also offers ChaCha20 and AES-128 instead of AES-256, which costs more on a 68k: data arrive 26 %
+sooner. With hangar.freemem.space, a connection goes from 17.5 s to 13.4 s with its ECDSA certificate and from 12.7 s
+to 11.2 s with the RSA one. If a server takes neither ChaCha20 nor AES-128, the handshake starts again with
+everything. To go back to AmiSSL's arithmetic: `ENV:Dash/tls_rapido` set to "0".
 """,
     },
     "NETBG_FUNCTIONS": {
