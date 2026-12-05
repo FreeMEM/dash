@@ -477,7 +477,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   fondo), por C y directo, en Linux y con wine. Baterías: escritorio por C 237 bien y directo 215, 0 fallos;
   DashOS por C 178 y directo 160, como antes; Amiga 863 de 863. Lo siguiente de Tachyon en C: TLS (AmiSSL a
   OpenSSL).
-- 2026-12-05, E12c (2): TLS en Linux con el OpenSSL del sistema (4.1, la API de AmiSSL 6). `_host_tls` (codegen)
+- 2026-12-05, E12c (2, 8dd5d02): TLS en Linux con el OpenSSL del sistema (4.1, la API de AmiSSL 6). `_host_tls` (codegen)
   saca de TLS_RUNTIME lo del Amiga: sin AmiSSL que abrir ni semilla propia, los certificados que el sistema da por
   buenos (`SSL_CERT_FILE` los cambia), un cerrojo de hilos en vez de Forbid (la lista de certificados aceptados la
   lee la tarea de `net_bg_*`), los sockets de red.c, y `const` en los nombres de X509 (OpenSSL 4). Se enlaza con
