@@ -596,7 +596,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   los dos caminos y escritorio). `DASH_CFLAGS` también en el escritorio (`-g` para gdb). Al día
   `unit/test_cabecera_gcc` (la cabecera da `DL_P` desde E12c (3)). Baterías: Amiga 865 de 865; escritorio por C 266
   bien y directo 230, sin fallos.
-- 2026-12-05, E12c (12, HASH): teclas de PC en Tachyon de Linux (lo pidió el usuario: Inicio y Fin en el campo de la
+- 2026-12-05, E12c (12, ae4d322): teclas de PC en Tachyon de Linux (lo pidió el usuario: Inicio y Fin en el campo de la
   dirección, y Re Pág y Av Pág). El compositor pequeño (kit_ventanas.c) traduce también por lo que es la tecla
   (`SDLK_HOME`...), no solo por su sitio: el teclado numérico sin Bloq Num (Inicio, Fin, Re Pág, flechas) se
   perdía; con Bloq Num, sus cifras. La barra de MUI avisa también cuando el programa la mueve con `mui_set_value`,
