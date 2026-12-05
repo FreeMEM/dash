@@ -1,0 +1,230 @@
+# Tareas con memoria propia y canales: diseño
+
+Borrador del 2026-12-06 (rama `tareas-memoria`), para que el usuario lo revise antes de programar. Lo pidió el
+usuario el 2026-12-05: que Dash aproveche varios núcleos, porque es el lenguaje de DashOS. Lo primero que lo usará
+es Tachyon (pestañas, estilo, fuentes y SVG).
+
+## Qué falla hoy
+
+`task_start(f, arg)` corre `f` en otra tarea, pero `f` solo puede usar números. Ni textos, ni listas, ni structs.
+El motivo: la memoria de Dash está en variables globales del runtime, y no aguanta a dos tareas a la vez.
+
+- Los bloques pequeños (de 8 a 256 bytes) salen de unas listas de bloques libres comunes.
+- Los textos y objetos temporales van en una pila común, con un contador común.
+- Las cuentas de referencias se suben y bajan sin cerrojo.
+
+Si dos tareas tocan eso a la vez, se rompe la memoria. Ponerle cerrojos a todo haría lento cada `+` de textos.
+
+## La idea
+
+Cada tarea tiene su propio montón de memoria. No comparte nada con las demás. Dentro de la tarea, todo es normal:
+textos, listas, diccionarios y structs, sin cerrojos y a la misma velocidad que hoy.
+
+Para hablar entre tareas, hay canales. Lo que se manda por un canal se copia. Quien lo recibe tiene su propia
+copia, en su propio montón. Es como los puertos de mensajes del Amiga, o como `postMessage` de los Web Workers.
+
+Lo mismo en el Amiga (tareas de exec, un solo núcleo), en el escritorio (hilos del sistema, varios núcleos) y en
+DashOS. El programa no cambia de un sitio a otro. En el Amiga no irá más rápido, pero la interfaz no se para
+mientras otra tarea trabaja.
+
+## Cómo se escribe
+
+### Un trabajo suelto: `task_start` y `task_result`
+
+Una tarea es una función normal de Dash. Recibe un valor y devuelve otro. Los dos se copian.
+
+```dash
+func contar_palabras(texto: String) -> {String: Int}
+    var cuenta: {String: Int} = {}
+    for p in str_split(texto, " ")
+        cuenta[p] = cuenta.get(p, 0) + 1
+    end
+    return cuenta
+end
+
+Main
+    t = task_start(contar_palabras, file_load("libro.txt"))
+    # aquí el programa sigue con lo suyo
+    cuenta = task_result(t)          # espera, y da una copia en la memoria de Main
+    Print "la: #{cuenta.get("la", 0)} veces"
+    task_free(t)
+end
+```
+
+- `task_start(f, valor)` copia `valor` al montón nuevo de la tarea y llama a `f(valor)`. Da un `Task[R]`, donde
+  `R` es lo que devuelve `f`. El compilador conoce `R`, así que `task_result(t)` tiene su tipo.
+- `task_result(t)` espera si hace falta y copia el resultado al montón de quien lo pide.
+- `task_done(t)`, `task_free(t)`, `task_start_with(f, valor, pila, prioridad)` y `task_signal()` siguen como hoy.
+- Compatible: `Task[Int]` se puede guardar en un `Int`, así que el código de hoy compila igual. Las funciones
+  `@native` y `@extern` siguen entrando como ahora.
+
+### Canales: `Channel[T]`
+
+Para tareas que viven mucho y hablan muchas veces (una pestaña del navegador, un decodificador de fuentes).
+
+```dash
+struct Pedido
+    texto: String
+    tam: Int
+end
+
+struct Glifos
+    texto: String
+    ancho: Int
+    pixeles: Int          # un búfer de buffer_alloc: memoria del sistema, viaja como número
+end
+
+struct Rasterizar
+    pedidos: Channel[Pedido]
+    hechos: Channel[Glifos]
+end
+
+func rasterizador(canales: Rasterizar) -> Int
+    for p in canales.pedidos             # espera cada pedido; acaba cuando el canal se cierra y se vacía
+        canales.hechos.send(pintar(p.texto, p.tam))
+    end
+    return 0
+end
+
+Main
+    c = Rasterizar(channel(Pedido), channel(Glifos))
+    for i in (1..cpu_cores())            # una tarea por núcleo; en el Amiga, cpu_cores() es 1
+        task_start(rasterizador, c)
+    end
+    c.pedidos.send(Pedido("Hola", 16))
+    g = c.hechos.receive()               # espera el primero que acabe
+    c.pedidos.close()                    # las tareas salen de su for y acaban
+end
+```
+
+| Qué | Hace |
+|--|--|
+| `channel(T)` | Un canal nuevo de `T`. Su tipo es `Channel[T]`. |
+| `channel(T, n)` | Con sitio para `n` mensajes: `send` espera si está lleno. Sin `n`, no tiene tope (como un puerto del Amiga). |
+| `c.send(v)` | Copia `v` y lo deja en el canal. No espera (salvo canal lleno). `false` si el canal está cerrado. |
+| `c.receive()` | Espera un mensaje y da la copia. Cerrado y vacío: da el valor cero (`0`, `""`, `nil`). |
+| `c.try_receive()` | Como `receive`, pero no espera: si no hay nada, el valor cero. |
+| `c.pending()` | Cuántos mensajes esperan. |
+| `c.close()` | Cierra el canal: ya no admite mensajes, pero los que tiene se pueden recibir. |
+| `c.closed()` | `true` si está cerrado. |
+| `for m in c` | Recibe uno tras otro hasta que el canal esté cerrado y vacío. |
+| `c.signal()` | La señal que el canal da al llegar un mensaje, para `mui_wait_event_signals` y `Wait`. |
+
+Varias tareas pueden mandar y recibir por el mismo canal. Cada mensaje lo recibe una sola. Así se reparte el
+trabajo entre núcleos sin hacer nada más: el que queda libre coge el siguiente.
+
+### En el bucle de eventos
+
+La tarea principal no puede quedarse parada en `receive`, porque tiene ventanas. Dos formas:
+
+```dash
+EventLoop
+    On Message c.hechos                  # nuevo: hay mensajes en ese canal
+        while c.hechos.pending() > 0
+            dibujar(c.hechos.receive())
+        end
+    end
+    On Close
+        Stop
+    end
+end
+```
+
+Con MUI, `mui_wait_event_signals(c.hechos.signal())` y después `try_receive`.
+
+## Qué se puede mandar
+
+Por un canal, como argumento de `task_start` o como resultado de una tarea:
+
+| Tipo | Cómo viaja |
+|--|--|
+| `Int`, `Bool`, `Float`, `Double`, `Fixed`, enums | Su valor. |
+| `String` | Una copia del texto. Los literales del programa no se copian: son de solo lectura y valen para todos. |
+| `[T]`, `{String: T}`, `{Int: T}` | Una copia de la lista o del diccionario y de todo lo que lleva dentro. |
+| Structs | Una copia del struct y de sus campos, hasta el fondo. |
+| Un valor de tipo interfaz | Una copia del struct que es en realidad. |
+| `Channel[T]` y `Task[R]` | No se copian: viaja el mismo canal o la misma tarea. Es lo único que se comparte. |
+| Funciones de Dash (`Func`) | La función misma (el código es de todos). |
+| `Pointer` y direcciones en un `Int` (búferes, imágenes) | El número. La memoria a la que apunta no se copia. Es del sistema, no de un montón, así que se puede pasar; quien la manda no debe tocarla mientras la usa otra. |
+
+La copia respeta la forma de los datos. Si dos campos apuntan al mismo struct, en la copia también. Los ciclos
+también se copian bien. Los campos `weak` apuntan a la copia si su destino va en el mismo mensaje, y si no, a `nil`.
+
+El compilador da error si algo no se puede mandar: hoy no hay tipos así, pero lo habrá si entran tipos nuevos que
+no se puedan copiar.
+
+## Qué no puede hacer una tarea
+
+El compilador lo comprueba en la función de la tarea y en todo lo que llama, como hace hoy.
+
+- **Variables globales.** No las puede leer ni cambiar, salvo las `const`. Son de la tarea principal. Lo que una
+  tarea necesite, que le llegue por su argumento o por un canal.
+- **La interfaz.** Ventanas, `EventLoop`, MUI, GadTools, menús y dibujo en ventanas, solo desde la tarea principal.
+  Una tarea puede dibujar en su propio búfer de píxeles y mandarlo.
+- **Builtins sin revisar.** Cada builtin queda marcado como "se puede en tareas" o no. Al principio entran los de
+  textos, listas, diccionarios, matemáticas, búferes, ficheros y decodificar imágenes. Los demás se van añadiendo
+  según se revisen (los que guardan cosas en globales necesitan su propio sitio por tarea o un cerrojo).
+
+## Cómo se copia por dentro
+
+Mandar hace una copia plana del valor en un bloque de memoria del sistema, fuera de todos los montones: el
+mensaje. Recibir rehace los objetos desde ese bloque en el montón de quien recibe, y libera el bloque.
+
+Son dos copias. A cambio, el mensaje no es de nadie mientras espera en el canal: el que lo mandó puede acabar, y el
+que lo recibe no comparte nada con él.
+
+Una consecuencia para el que programa: mandar cuesta lo que ocupa. Mandar una lista de 100 000 elementos es copiar
+100 000 elementos. Lo grande debe quedarse dentro de la tarea que lo usa, y por el canal pasar pedidos y resultados
+pequeños. Los píxeles, en búferes, que viajan como número.
+
+## Qué pasa al acabar
+
+- **Al acabar una tarea**, su montón entero se devuelve al sistema de una vez. Lo que se hubiera quedado sin
+  liberar dentro de la tarea (por un ciclo, por ejemplo) se libera igual. Es rápido: no recorre objeto a objeto.
+- **Los mensajes que mandó y nadie ha recibido** siguen en el canal. Son del canal, no de la tarea, así que valen.
+- **Un canal** vive mientras alguien lo tenga (una variable, un campo, un mensaje que espera). Con el último, se
+  liberan los mensajes que le queden.
+- **El resultado de una tarea** que nadie pide se libera con `task_free` o al acabar el programa.
+- **Al acabar `Main`**, el programa cierra todos los canales. Las tareas que esperaban en un `receive` despiertan
+  con el valor cero, o salen de su `for`. El programa espera a que acaben todas (como hoy) y se va.
+- **Ctrl-C** para las tareas en la siguiente vuelta de un bucle, como hoy. Su montón se libera igual.
+- **Si una tarea se queda sin memoria**, sus textos y listas nuevos salen `nil`, como en la tarea principal. No
+  afecta a las demás.
+
+## Cómo se hace por dentro
+
+- **El montón:** las globales de la memoria (listas de bloques libres, bloques grandes, pool, pila de temporales,
+  contador, lista de objetos temporales) pasan a un struct. Hay un puntero al montón de la tarea que corre. El
+  código lo usa a través de ese puntero. El camino directo ya llega al contador de temporales por un puntero
+  (`_dl_tmp_serial_p`), así que su código casi no cambia.
+- **En el Amiga:** exec puede avisar cada vez que una tarea entra a correr (`tc_Launch`, con `TF_LAUNCH`). Ahí se
+  cambia el puntero al montón de esa tarea: unos pocos ciclos por cambio de tarea. Los canales, con
+  `Forbid`/`Permit` cortos y una señal por tarea para esperar.
+- **En el escritorio:** el puntero, en memoria propia de cada hilo (`__thread`). Hilos de pthreads, y en Windows
+  `CreateThread`, como hoy. Canales con un cerrojo y una variable de condición.
+- **En DashOS:** lo mismo que en el escritorio, con lo que dé su núcleo para la memoria de cada hilo. Se habla con
+  la sesión de DashOS antes.
+- **El precio para un programa sin tareas:** una lectura más de memoria en algunas operaciones de textos y listas.
+  Se mide con las pruebas de velocidad que ya hay. Si en el 68000 pasa del 3 %, se busca otra forma.
+
+## Fases
+
+| Fase | Qué | Cómo se prueba |
+|--|--|--|
+| T1 | Montón por tarea en el runtime, por los dos caminos | Las baterías de siempre en Amiga (A500, A1200, 3.2), Linux y Windows, sin fallos; velocidad antes y después |
+| T2 | `task_start` con cualquier valor, `Task[R]`, `task_result` con copia; comprobaciones del compilador | Tests nuevos con textos, listas, structs con ciclos; memcheck sin fugas |
+| T3 | `Channel[T]`, `for m in c`, `On Message`, `c.signal()`, `cpu_cores()` | Varias tareas en varios núcleos en Linux: que vaya más rápido; en el Amiga, que no se pare la ventana |
+| T4 | Builtins marcados para tareas: la lista crece | Un test por grupo de builtins dentro de una tarea |
+| T5 | Documentación (BUILTINS, MANUAL, SINTAXIS, en español e inglés) | - |
+| T6 | Tachyon: pestañas en tareas, estilo en paralelo | Fase aparte, después |
+| T7 | Tachyon: fuentes y SVG fuera de la tarea principal | Fase aparte, después |
+
+## Decisiones para el usuario
+
+1. **Los nombres:** `Channel[T]`, `channel(T)`, `send`, `receive`, `try_receive`, `close`, `On Message`. ¿Valen?
+2. **Globales:** una tarea no las ve (salvo `const`). La otra opción es que cada tarea tenga su propia copia,
+   empezando de cero. Propongo prohibirlas: es más claro y no cuesta nada.
+3. **Canal sin tope por defecto**, como los puertos del Amiga. Con `channel(T, n)` tiene tope.
+4. **La interfaz, solo en la tarea principal.** Es lo que pide MUI, y lo más simple en todos los sistemas.
+5. **El camino de 68k cambia.** Hasta ahora, Dash 3.0 dejaba el código del Amiga idéntico byte a byte. Esto lo
+   cambia a propósito: el runtime pasa a usar el puntero al montón.
