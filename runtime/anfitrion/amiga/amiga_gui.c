@@ -184,11 +184,13 @@ static ULONG utf8_sig(const UBYTE **p, const UBYTE *fin)
 {
     const UBYTE *s = *p;
     ULONG c = *s++;
-    int n = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
-    if (c >= 0x80 && c < 0xC0) n = 0;
-    else if (n) {
+    int n = c >= 0xF8 ? 0 : c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC2 ? 1 : 0, i;
+    /* (un byte que no empieza un UTF-8 entero, el Latin-1 de los textos de Dash: "ó" es 0xF3, ese carácter) */
+    for (i = 0; i < n; i++)
+        if (s + i >= fin || (s[i] & 0xC0) != 0x80) n = 0;
+    if (n) {
         c &= 0x3F >> n;
-        while (n-- && s < fin && (*s & 0xC0) == 0x80) c = (c << 6) | (*s++ & 0x3F);
+        while (n--) c = (c << 6) | (*s++ & 0x3F);
     }
     *p = s;
     return c;

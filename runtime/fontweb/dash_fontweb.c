@@ -14,6 +14,18 @@
 
 long dash_zlib_inflate_auto(const void *src, long n, void *dst, long max);
 
+/* The font goes back to Dash as an Int: on a 64-bit desktop (Dash 3.0) its block is in the memory of Dash's buffers,
+   below 2 GB, so that it fits. On the Amiga, exec's */
+#ifdef __amigaos__
+#define _FW_BLOQUE(n) AllocVec((n), MEMF_CLEAR)
+#define _FW_SOLTAR(p) FreeVec(p)
+#else
+void *dash_plat_buffer_alloc(unsigned long bytes);
+void dash_plat_buffer_free(void *p);
+#define _FW_BLOQUE(n) dash_plat_buffer_alloc((unsigned long)(n))
+#define _FW_SOLTAR(p) dash_plat_buffer_free(p)
+#endif
+
 /* stb_truetype's and Brotli's memory (Brotli is compiled with -Dmalloc=dash_fontweb_malloc...: compiler/clibs.py),
    from exec with the size in front */
 void *dash_fontweb_malloc(size_t n)
@@ -471,7 +483,7 @@ static struct TextFont *_fw_crear(UBYTE *datos, LONG largo, LONG tam, LONG ancho
     modulo = ((total + 15) / 16) * 2;
     if (modulo < 2) modulo = 2;
     tam_bloque = sizeof(struct TextFont) + _FW_N * (sizeof(ULONG) + 2 * sizeof(WORD)) + modulo * alto;
-    bloque = (UBYTE *)AllocVec(tam_bloque, MEMF_CLEAR);
+    bloque = (UBYTE *)_FW_BLOQUE(tam_bloque);
     if (!bloque) return NULL;
     tf = (struct TextFont *)bloque;
     loc = (ULONG *)(bloque + sizeof(struct TextFont));
@@ -594,7 +606,7 @@ void dash_fontweb_free(void *f)
     if (!f) return;
     for (i = 0; i < _FW_HECHAS; i++)
         if (_fw_hechas[i] == f) _fw_hechas[i] = NULL;
-    FreeVec(f);
+    _FW_SOLTAR(f);
 }
 
 /* font_ttf_forget: the file's data, read again next time (it may have changed) */
@@ -614,7 +626,7 @@ void dash_fontweb_cleanup(void)
     LONG i;
     for (i = 0; i < _FW_HECHAS; i++)
         if (_fw_hechas[i]) {
-            FreeVec(_fw_hechas[i]);
+            _FW_SOLTAR(_fw_hechas[i]);
             _fw_hechas[i] = NULL;
         }
     for (i = 0; i < _FW_GUARDADAS; i++)

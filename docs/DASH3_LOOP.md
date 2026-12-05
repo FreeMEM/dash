@@ -524,3 +524,9 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   grupo es el menor de sus hijos, como en MUI (tomaba el mayor: la fila de estado, con una zona, se llevaba el alto
   de la página). `mui_scrollbar`, de momento una zona estrecha sin peso (crece a lo ancho, como la de MUI).
   Pruebas del kit: 114 bien; tests del escritorio con kit 19 de 19 por los dos caminos y 4 de 4 en Windows.
+- 2026-12-05, E12c (5, 3592a34): Tachyon abre https://dash.freemem.space en Linux (con sus imágenes y el Boing del canvas).
+  Las fuentes web (`dash_fontweb.c`) dan su TextFont con `dash_plat_buffer_alloc`, por debajo de 2 GB: Tachyon guarda
+  el puntero en un Int y se truncaba (SetFont caía). El texto de la ventana (`utf8_sig`, amiga_gui.c) lee como
+  Latin-1 un byte que no empieza una secuencia UTF-8 entera: el Latin-1 de Dash ("código") salía con cajas. Tests
+  del escritorio con kit 19 de 19 por los dos caminos. Falta en Tachyon: iconos de la cabecera (IFF de PROGDIR:),
+  `file://` con rutas de Linux, el vídeo, la barra de desplazamiento de verdad y el camino directo (su cabecera).
