@@ -142,6 +142,12 @@ desarrollar y probar en el PC sin emulador.
   - E12c. El C de Tachyon (`src_c`, QuickJS): bsdsocket a los sockets del sistema y AmiSSL a OpenSSL en Linux; en
     DashOS, su red.
   - Meta: Tachyon abre una página en Linux x86-64 y en DashOS x86-64, con captura.
+  - E12d (lo pidió el usuario, 2026-12-05): Tachyon también en ARM (Linux AArch64 y DashOS AArch64) y en Windows.
+    Cuando cada versión funcione, su release en GitHub (FreeMEM/tachyon) y en la web de Tachyon, con el visto bueno
+    del usuario.
+  - Qué gana cada programa de Dash: los arreglos van al compilador y al runtime, no a Tachyon. Un programa solo en
+    Dash compila para el escritorio sin cambios; uno con su propio C (como `src_c` de Tachyon) necesita que ese C
+    compile allí (ifdefs, sus librerías con `tools/build_anfitrion.sh`).
 
 - **E13. PowerPC: MorphOS y AmigaOS 4** (el usuario lo recordó el 2026-12-05: "también tiene que compilar para
   PPC", para generar programas de MorphOS y AmigaOS 4). Es parte de Dash 3.0, no algo de después. Según
@@ -530,7 +536,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   Latin-1 un byte que no empieza una secuencia UTF-8 entera: el Latin-1 de Dash ("código") salía con cajas. Tests
   del escritorio con kit 19 de 19 por los dos caminos. Falta en Tachyon: iconos de la cabecera (IFF de PROGDIR:),
   `file://` con rutas de Linux, el vídeo, la barra de desplazamiento de verdad y el camino directo (su cabecera).
-- 2026-12-05, E12c (6): los botones con imagen de MUI en el escritorio y en DashOS (los iconos de la cabecera de
+- 2026-12-05, E12c (6, bca9049): los botones con imagen de MUI en el escritorio y en DashOS (los iconos de la cabecera de
   Tachyon; captura enviada al usuario). `mui_image_button` y `mui_image` leen el ILBM (BMHD, CMAP, BODY, ByteRun1,
   hasta 8 planos; el color 0 o los huecos de la máscara, transparentes) y lo pintan en una zona del kit de tamaño fijo;
   el botón se pulsa al soltar el clic encima y se hunde un píxel mientras se pulsa. Sin el fichero, el botón con su
@@ -538,3 +544,8 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   superficie, y `dash_ui_canvas_fixed`. Test nuevo `tests/dashos/test_anfitrion_imagen.dash` (bien en Linux por los
   dos caminos y en Windows); `test_mui_image` pasa ya en el escritorio por C. Tests del escritorio con kit 20 de 20 por
   los dos caminos; Windows 5 de 5. Falta `mui_poll_event` en el escritorio (lo pide `test_mui_image_cambio`).
+- 2026-12-05, E12c (7): las imágenes de las páginas de Tachyon en Linux (captura enviada al usuario: los iconos de
+  la familia y el logo de dash.freemem.space). `image_from_rgb`/`image_from_decoded` en el escritorio hacen siempre
+  un bitmap de color directo (la pantalla imitada es de 8 bits y el camino de RTG no lo daba; los datatypes no
+  están): `_host_gui`. `mui_poll_event` en el escritorio y en DashOS, con `dash_ui_poll_event` de kit-c (rama `kit-c4`,
+  c26e9f9b); `test_anfitrion_imagen` lo usa. Tests del escritorio con kit 20 de 20 por los dos caminos; Windows bien.

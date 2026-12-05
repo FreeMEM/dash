@@ -1,6 +1,6 @@
 # Botones e imágenes con dibujo en el escritorio (Dash 3.0, E12c): mui_image_button y mui_image leen un ILBM y lo
 # pintan en una zona del kit; el botón se pulsa al soltar el clic encima (como los iconos de la cabecera de Tachyon).
-# El test se escribe su ILBM (64 x 32, un plano, todo del color 1) en T: y hace clic en el botón.
+# El test se escribe su ILBM (64 x 32, un plano, todo del color 1) en T: y hace clic en el botón. Con mui_poll_event.
 # anfitrion-only: ventanas de SDL3, solo en el escritorio
 # anfitrion-env: DASH_EVENTS=click@600:140,30,close@1100
 # expect-out: con tamaño: true
@@ -61,12 +61,17 @@ Main
     mui_on_close(win, ID_CERRAR)
     mui_window_open(win)
     Print "con tamaño: #{mui_width(boton) >= 64 and mui_height(boton) >= 32}"
-    ev = mui_wait_event()
+    # (mui_poll_event no espera: 0 si no pasó nada)
+    ev = mui_poll_event()
     while ev != -1 and ev != ID_CERRAR
         if ev == ID_IMAGEN
             Print "pulsado"
         end
-        ev = mui_wait_event()
+        if ev == 0
+            ev = mui_wait_event()
+        else
+            ev = mui_poll_event()
+        end
     end
     mui_app_end()
     Print "fin"

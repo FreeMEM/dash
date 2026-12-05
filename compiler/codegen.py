@@ -32677,6 +32677,13 @@ static void _dash_tls_unlock(void) {
         program = re.sub(r"(\b_dash_(?:font|img|image|gfx_pens|rgb_draw|pens_rgb)\w*\()\(APTR\)", r"\1(APTR)(_DashP)",
                          program)
         program = program.replace("(APTR)(LONG)", "(APTR)(_DashP)")      # (GadTools: an Int in nm_UserData)
+        # An image from pixels is of direct colour even if the screen is not (the one imitated is of 8 bits): the
+        # pictures of a page in the kit's canvases, of direct colour too (Tachyon, E12c); on a palette screen, pens
+        program = program.replace(
+            "    if (pub) UnlockPubScreen(NULL, pub);\n    if (!bm) return 0;\n"
+            "    if (GetBitMapAttr(bm, BMA_FLAGS) & BMF_STANDARD) { FreeBitMap(bm); return 0; }   /* not a card's */\n",
+            "    if (pub) UnlockPubScreen(NULL, pub);\n    if (!bm) bm = AllocBitMap(w, h, 24, 0, NULL);\n"
+            "    if (!bm) return 0;\n", 1)
         return program
 
     _HOST_HANDLE_FN = re.compile(r"^(?:static |)[^\n;{}()]*\b_dash_(?:font|img|image|gfx_pens|rgb_draw|pens_rgb|"
@@ -33742,6 +33749,15 @@ static LONG _dash_mui_wait_event(void) {
     return id;
 }
 static LONG _dash_mui_wait_event_signals(ULONG mask) { (void)mask; return _dash_mui_wait_event(); }
+/* (without waiting: 0 when nothing happened; a kit of before E12c has not it: 0) */
+extern _DASH_UI int dash_ui_poll_event(void);
+static LONG _dash_mui_poll_event(void) {
+    LONG id;
+    if (!dash_ui_poll_event) return 0;
+    do id = dash_ui_poll_event();
+    while (id > 0 && ((_dash_mui_kb_hook && _dash_mui_kb_hook(&id)) || (_dash_mui_kz_hook && _dash_mui_kz_hook(id))));
+    return id;
+}
 static ULONG _dash_mui_signals(void) { return 0; }
 
 """
