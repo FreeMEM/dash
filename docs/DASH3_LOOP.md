@@ -614,7 +614,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   `tests/dashos/test_latin1_mayus.dash`. El runner del escritorio marca "puerto" (y sigue) un test de red cuyo
   puerto usa otra batería. Baterías del escritorio: por C 258 bien y 9 de TLS con el puerto ocupado por otra
   sesión; directo 231; sin fallos. Windows bien. Pendiente: los iconos de fuentes como Font Awesome (cuadros).
-- 2026-12-05, E12c (14): los iconos de Font Awesome en Tachyon de Linux (lo vio el usuario; captura de menéame
+- 2026-12-05, E12c (14, a819c33): los iconos de Font Awesome en Tachyon de Linux (lo vio el usuario; captura de menéame
   enviada). Tachyon no bajaba Font Awesome a propósito (700 KB en el Amiga: dibuja él los iconos más comunes). Builtin
   nuevo `os_name()`: "AmigaOS", "DashOS", "Linux", "Windows" o "macOS" (por los dos caminos; test
   `tests/test_os_name.dash`, bien en el A1200, el escritorio por los dos caminos y Windows); con él, Tachyon (rama
