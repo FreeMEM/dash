@@ -57,6 +57,18 @@ facilidad a otras plataformas.
 - **Qt (obligatorio):** es C++, sin API en C. Necesita una pequeña biblioteca puente en C++ (compilada aparte, o por el camino
   de C). Viable, con ese coste.
 
+## Ventanas: estilo Flutter por defecto, nativo a elección (lo decidió el usuario, 2026-12-05)
+
+Por defecto, GadTools, MUI y ReAction en el escritorio se dibujan con el kit de DashOS, igual en todos los sistemas
+(como Flutter). Con una opción al compilar (`./dash --nativo`, nombre por confirmar), el programador elige los
+controles nativos de cada sistema. Encaja con lo que hay:
+- GadTools: la tabla de motores de `amiga_motor.h` (hoy "amiga" y "win32") gana un motor "kit", que pasa a ser el de
+  por defecto en el escritorio; los nativos (win32, GTK/Qt, Cocoa) entran con `--nativo`.
+- MUI: hoy, el kit (E12a). Con `--nativo`, otra versión de los `mui_*` por toolkit (grupos de MUI a cajas de GTK y
+  layouts de Qt, Win32, Cocoa).
+- ReAction: igual, kit por defecto y nativo a elección.
+Pendiente de decidir: en Linux nativo, ¿GTK, Qt o según el escritorio?
+
 ## Fases
 
 Cada fase deja algo usable y probado. El camino de 68k sigue idéntico byte a byte (`dashc/tests/identicos.py`).
@@ -169,11 +181,6 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   que no está en el Amiga, como ya hace con lo que no está en Linux. En AmigaOS 4, más adelante, el Qt 6 de verdad
   por el puente. El usuario no lo quiere aún (2026-12-04): un GTK a medias no le convence. Tampoco entra por ahora
   un motor "material" (Material 3 dibujado por Dash para GadTools, MUI y ReAction), que se habló ese día.
-
-- Ventanas de MUI en el escritorio, ¿qué por defecto? (2026-12-05) El usuario se inclina por controles nativos por
-  defecto y el kit de DashOS como opción, pero quiere pensarlo. Mientras, el kit sigue siendo lo que hay (E12a) y no
-  se cambia el valor por defecto. Por decidir también: en Linux, ¿GTK, Qt o según el escritorio?; ¿se elige al
-  compilar o al ejecutar?; ¿con qué va Tachyon?
 
 1. ¿El programa de 3D de SantiDarkG está escrito en Dash? Si no, ¿en qué (C, AMOS, Blitz)?
 2. ¿Nombre del destino en la orden: `--linux`/`--windows`/`--macos` o `--target linux-x64`?
