@@ -498,3 +498,21 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   Baterías: escritorio por C 254 bien (antes 237: los tests de red del Amiga) y directo 219, 0 fallos; DashOS por
   C 178 y directo 160, como antes; Amiga 863 de 863 (una pasada a la vez que las otras dio un fallo que no se
   repite: comparten build/).
+- 2026-12-05, E12c (3): Tachyon enlaza y abre páginas en Linux x86-64 por C (captura enviada al usuario). Dash:
+  `run_program`, `run_capture` y `run_start` por el intérprete del sistema (sh o cmd; `HOST_PROC_C`, en Windows
+  `dash_win_spawn` de win32.c; la salida con fin de línea \n y en Latin-1); ARexx y las listas del sistema dicen que
+  no hay (`HOST_SYSLIST_RUNTIME`: `rexx_rc()` -1, listas vacías). Tres fallos del compilador que sacó Tachyon: un
+  carácter `t[i]` comparado con un texto que no es un literal de uno se comparaba como número (los dos caminos; en
+  el Amiga, con un puntero: siempre distinto); `[["a", CONSTANTE]]` no era una `[[String]]`; y en 64 bits, un
+  `buffer_alloc` guardado en un `Pointer` y un Int comparado con `nil`. `@link` en el escritorio: un `.a` u `.o` del
+  Amiga se busca antes en el cajón del sistema junto a él (`lib/linux-x64/libx.a`), con sus cabeceras; un
+  `@extern("nombre")` que no es una librería del sistema en un programa con `@link` ya no pide `libnombre` (Tachyon:
+  `@extern("js")`, como en el Amiga). Las `dl_arr_get`/`dl_dict_get` del C de `@link` devuelven un entero del tamaño
+  de un puntero (`DL_P`: LONG en el Amiga). `font_from_ttf` en el escritorio (fontweb con el TextFont de E4).
+  Tachyon (rama `linux` de su repositorio): `tools/build_anfitrion.sh` compila QuickJS, imágenes, Hubbub y su
+  pegamento para `linux-x64`; el vídeo, un sustituto (`src_c/video_nada.c`); lo que su C pasa a Dash como Int, en
+  la memoria de búferes (bajo 2 GB). Tests nuevos: `test_anfitrion_run` (Linux y wine, los dos caminos) y
+  `test_char_str_cmp` (Amiga y escritorio). Pendiente para Tachyon: la zona de la página es pequeña, sus fuentes
+  web, iconos de los botones, `file://` con rutas de Linux, vídeo, y Tachyon por el directo (la cabecera de
+  `dashc --cabecera` aún es la de 68k). Baterías: escritorio por C 251+6 del kit (bien con `DASH_DASHOS`) y
+  directo 216+6, 0 fallos; Amiga 864 de 864.

@@ -198,6 +198,65 @@ int dash_win_open(const char *path)
     return (INT_PTR)ShellExecuteW(NULL, L"open", w, NULL, NULL, SW_SHOWNORMAL) > 32;
 }
 
+/* run_program, run_start y compañía (E12c, Tachyon): una línea de órdenes de cmd.exe en otro proceso, sin ventana.
+   Con out, su salida y sus errores van a un fichero temporal, cuyo nombre (UTF-8) queda en out (260 bytes). El asa
+   del proceso, o NULL */
+void *dash_win_spawn(const char *cmd, char *out)
+{
+    WCHAR wcmd[4200], wtmp[MAX_PATH], wfile[MAX_PATH];
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    SECURITY_ATTRIBUTES sa;
+    HANDLE f = INVALID_HANDLE_VALUE;
+    int n;
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    memset(&sa, 0, sizeof(sa));
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    wcscpy(wcmd, L"cmd.exe /c ");
+    n = (int)wcslen(wcmd);
+    if (!MultiByteToWideChar(CP_UTF8, 0, cmd, -1, wcmd + n, 4200 - n)) return NULL;
+    if (out) {
+        if (!GetTempPathW(MAX_PATH, wtmp) || !GetTempFileNameW(wtmp, L"dsh", 0, wfile)) return NULL;
+        f = CreateFileW(wfile, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, CREATE_ALWAYS,
+                        FILE_ATTRIBUTE_TEMPORARY, NULL);
+        if (f == INVALID_HANDLE_VALUE) return NULL;
+        WideCharToMultiByte(CP_UTF8, 0, wfile, -1, out, 260, NULL, NULL);
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        si.hStdOutput = si.hStdError = f;
+    }
+    if (!CreateProcessW(NULL, wcmd, NULL, NULL, out != NULL, CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP, NULL, NULL,
+                        &si, &pi)) {
+        if (f != INVALID_HANDLE_VALUE) { CloseHandle(f); DeleteFileW(wfile); }
+        return NULL;
+    }
+    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+    CloseHandle(pi.hThread);
+    return pi.hProcess;
+}
+
+/* ¿Ha acabado? 1 y su código en rc, o 0 */
+int dash_win_spawn_done(void *h, long *rc)
+{
+    DWORD c;
+    if (WaitForSingleObject((HANDLE)h, 0) != WAIT_OBJECT_0) return 0;
+    if (rc) *rc = GetExitCodeProcess((HANDLE)h, &c) ? (long)c : -1;
+    return 1;
+}
+
+/* Que acabe (Ctrl-C no llega a un proceso sin consola: se termina) */
+void dash_win_spawn_stop(void *h)
+{
+    TerminateProcess((HANDLE)h, 1);
+}
+
+void dash_win_spawn_free(void *h)
+{
+    CloseHandle((HANDLE)h);
+}
+
 /* la prioridad del programa, como en el Amiga (-128..127), sobre las clases de Windows; da la de antes */
 int dash_win_priority(int n)
 {

@@ -260,8 +260,12 @@ class DashCompiler:
     def _resolve_links(ast: Program, base_dir: str) -> None:
         """@link paths are relative to the file that has them, and must exist."""
         ast.links = [os.path.normpath(os.path.join(base_dir, os.path.expanduser(p))) for p in ast.links]
+        import glob
         for path in ast.links:
-            if not os.path.isfile(path):
+            # (on a desktop, a .a or .o of the Amiga may be only in the drawer of the system next to it:
+            # lib/linux-x64/libx.a, which tools/anfitrion.py takes)
+            if not os.path.isfile(path) and not (os.environ.get("DASH_HOST") and glob.glob(
+                    os.path.join(glob.escape(os.path.dirname(path)), "*-*", glob.escape(os.path.basename(path))))):
                 raise CompilationError(f"@link: file not found: {path}", stage="import")
 
     def _rename_private(self, module_ast, full_path: str):

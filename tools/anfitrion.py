@@ -134,7 +134,10 @@ _lib_lock = threading.Lock()
 
 # lo que una biblioteca de compiler/clibs.py pide además en el escritorio: libwebp (imgdec), un config.h vacío para que
 # no busque el SSE2 o el NEON del procesador (solo lleva su C)
-HOST_DEFINES = {"imgdec": ["-DHAVE_CONFIG_H", "-I" + str(REPO / "runtime" / "anfitrion" / "webp")]}
+HOST_DEFINES = {"imgdec": ["-DHAVE_CONFIG_H", "-I" + str(REPO / "runtime" / "anfitrion" / "webp")],
+                # font_from_ttf: un TextFont de la graphics imitada (E4), con exec/nodes.h y graphics/text.h de ahí
+                "fontweb": ["-I" + str(REPO / "runtime" / "anfitrion" / "fontweb"),
+                            "-I" + str(REPO / "runtime" / "anfitrion")]}
 
 
 def library(name, sistema="linux", cpu="x64"):
@@ -166,11 +169,51 @@ def library(name, sistema="linux", cpu="x64"):
         return lib
 
 
+def system_lib(name, sistema="linux", cpu="x64"):
+    """¿Tiene el sistema la librería lib<name> (la de @extern("name"))?"""
+    for ext in ((".a", ".dll.a") if sistema == "windows" else (".so", ".a")):
+        r = subprocess.run([cc(sistema, cpu), f"-print-file-name=lib{name}{ext}"], capture_output=True, text=True)
+        f = r.stdout.strip()
+        if os.path.isabs(f) and os.path.isfile(f):
+            return True
+    return False
+
+
+def own_libs(names, linked, tmp, sistema="linux", cpu="x64"):
+    """Las de @extern("name") que no son del sistema, en un programa con @link: su C está en lo enlazado (Tachyon:
+    @extern("js"), su C en libpegamento.a, como en el Amiga, donde el nombre no busca nada). El enlace pide
+    lib<name> (.deplibs): una vacía en un cajón aparte, con su -L. Devuelve las opciones del enlace"""
+    if not linked:
+        return []
+    d = Path(tmp) / "sin_lib"
+    for n in sorted(set(names)):
+        if not system_lib(n, sistema, cpu):
+            d.mkdir(exist_ok=True)
+            subprocess.run(["llvm-ar", "rcs", str(d / f"lib{n}.a")], check=True)
+    return [f"-L{d}"] if d.exists() else []
+
+
+def deplibs(obj):
+    """Las librerías del sistema que pide un objeto ELF del directo (su .deplibs)"""
+    with tempfile.TemporaryDirectory() as tmp:
+        f = Path(tmp) / "deplibs"
+        r = subprocess.run(["llvm-objcopy", f"--dump-section=.deplibs={f}", str(obj), str(Path(tmp) / "x.o")],
+                           capture_output=True)
+        return [n for n in f.read_bytes().decode().split("\0") if n] if r.returncode == 0 and f.exists() else []
+
+
 def link_inputs(files, tmp, sistema="linux", cpu="x64"):
     """Lo de @link en el escritorio (E3): un .c se compila con el clang del sistema (en Windows, el de llvm-mingw),
-    con su cajón en -I; un .o o un .a va tal cual. Devuelve (ok, ficheros para el enlace o el error)"""
+    con su cajón en -I; un .o o un .a va tal cual. Un .o o .a compilado para otro sitio (el del Amiga) se busca
+    antes en el cajón del sistema, junto a él: "lib/libx.a" es "lib/linux-x64/libx.a" en Linux x86-64 si existe
+    (así un programa con @link a su C ya compilado, Tachyon, enlaza en el Amiga y en el escritorio sin cambiar el
+    .dash). Devuelve (ok, ficheros para el enlace o el error)"""
     out = []
     for i, f in enumerate(files):
+        if not f.endswith(".c"):
+            propio = Path(f).parent / f"{sistema}-{cpu}" / Path(f).name
+            if propio.is_file():
+                f = str(propio)
         if not Path(f).is_file():
             return False, f"@link: no existe {f}\n"
         if not f.endswith(".c"):
@@ -264,7 +307,7 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
         # (@link: el C, el objeto o la biblioteca de fuera, y su cajón para las cabeceras de @header)
         from compiler.cflags import link_flags as dash_links
         try:
-            link_inc, link_files = dash_links([text])
+            link_inc, link_files = dash_links([text], drawer=f"{sistema}-{cpu}")
         except FileNotFoundError as e:
             return False, f"{e}\n"
         extra += link_inc
@@ -315,6 +358,11 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
                     return False, f"{e}\n"
         if "SSL_CTX_new(" in text:
             libs += tls_libs(sistema)
+        pedidas = re.findall(r'^#pragma comment\(lib, "([^"]+)"\)', text, re.M)
+        if sistema == "windows":
+            libs = [x for x in libs if not (x[2:] in pedidas and linked and not system_lib(x[2:], sistema, cpu))]
+        else:
+            libs += own_libs(pedidas, linked, tmp, sistema, cpu)
         r = subprocess.run([compiler, *link_flags(sistema), *objs, *libs, "-lm", "-o", str(exe)], capture_output=True,
                            text=True)
         if r.returncode:
@@ -400,6 +448,8 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
                 extra += sdl3_windows_link(exe)
             except FileNotFoundError as e:
                 return False, f"{e}\n"
+        if sistema != "windows":
+            extra += own_libs(deplibs(o), linked, tmp, sistema, cpu)
         # (--gc-sections: sin lo del runtime que el programa no usa: dashc/runtime/dashos/build.py)
         r = subprocess.run([compiler, *link_flags(sistema), "-Wl,--gc-sections", str(o), *primero, *linked, str(rt), *plats, *libs, str(rt),
                             *extra, "-lm",

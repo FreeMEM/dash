@@ -30859,6 +30859,9 @@ class CodeGenerator(ASTVisitor):
         self._dbl_ctx = 0               # > 0: Float literals are written as C doubles (_double_value)
         self.uses_fixed: bool = False  # Fixed values (16.16): FIXED_RUNTIME
         self.global_strings: Set[str] = set()  # String globals: owned, set with _dash_str_set
+        # variables declared Pointer: on DashOS and the desktops (64 bits) an Int with an address (buffer_alloc)
+        # given to one goes through _DashP
+        self.pointer_vars: Set[str] = set()
         self.global_objects: Set[str] = set()  # struct globals: hold a reference
         self.assigned_str_fields: Set[tuple] = set()  # (struct, field) of String fields some code sets
         self.lent_obj_fields: Set[tuple] = set()      # (struct, field) of object fields passed as arguments
@@ -31645,6 +31648,14 @@ static LONG _dash_event_window_handle(void) {{
         # net_bg_* on a desktop (E12c): the semaphore of the program and its task is a lock of the system's threads
         if self.host and CTemplates.NETBG_RUNTIME in program:
             program = program.replace(CTemplates.NETBG_RUNTIME, self._host_netbg(), 1)
+        # Other programs on a desktop (E12c): the system's shell
+        if self.host and CTemplates.PROC_RUNTIME in program:
+            program = program.replace(CTemplates.PROC_RUNTIME, self.HOST_PROC_RUNTIME, 1)
+        if self.host and CTemplates.RUNCAP_RUNTIME in program:
+            program = program.replace(CTemplates.RUNCAP_RUNTIME, self.HOST_RUNCAP_RUNTIME, 1)
+        # ARexx and the lists of the system on a desktop (E12c): none
+        if self.host and CTemplates.SYSLIST_RUNTIME in program:
+            program = program.replace(CTemplates.SYSLIST_RUNTIME, self.HOST_SYSLIST_RUNTIME, 1)
         # Icons dropped on a window: not yet on a desktop or on DashOS (the kit has no dropping, E12a): no window
         # takes them and app_drop gives nil
         if self.target == "dashos" and CTemplates.APPWIN_RUNTIME in program:
@@ -32255,6 +32266,262 @@ static BOOL _dash_app_window(LONG h) { (void)h; return FALSE; }
 static STRPTR _dash_app_drop(void) { return NULL; }
 static LONG _dash_app_drop_x(void) { return 0; }
 static LONG _dash_app_drop_y(void) { return 0; }
+"""
+
+    # run_program, program_relaunch and run_start/_ready/_break/_finish/_capture on a desktop (E12c, Tachyon): a command
+    # line of the system's shell (sh; cmd.exe in Windows: runtime/anfitrion/win32.c), its output and errors to a
+    # temporary file
+    HOST_PROC_C = """\
+#ifndef _DASH_HOST_PROC
+#define _DASH_HOST_PROC
+#ifdef _WIN32
+void *dash_win_spawn(const char *cmd, char *out);
+int dash_win_spawn_done(void *h, long *rc);
+void dash_win_spawn_stop(void *h);
+void dash_win_spawn_free(void *h);
+#else
+#include <unistd.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/wait.h>
+#endif
+#include <stdio.h>
+#include <stdlib.h>
+/* A command line in a process of its own; out: its output and errors to a new temporary file whose name it leaves
+   there (260 bytes), else to nothing. Its handle (a pid in POSIX), or 0 */
+static _DashP _dash_spawn(const char *cmd, char *out, BOOL detach) {
+#ifdef _WIN32
+    (void)detach;
+    return (_DashP)dash_win_spawn(cmd, out);
+#else
+    int fd;
+    pid_t pid;
+    if (out) {
+        const char *t = getenv("TMPDIR");
+        snprintf(out, 260, "%s/dash_run_XXXXXX", t && *t ? t : "/tmp");
+        if ((fd = mkstemp(out)) < 0) return 0;
+    } else if ((fd = open("/dev/null", O_WRONLY)) < 0) return 0;
+    fflush(NULL);
+    pid = fork();
+    if (pid == 0) {
+        int in = open("/dev/null", O_RDONLY);
+        if (detach && fork() != 0) _exit(0);     /* (a grandchild nobody waits for: no zombie) */
+        setpgid(0, 0);                           /* (its own group: the break goes to all of it) */
+        if (in >= 0) dup2(in, 0);
+        dup2(fd, 1);
+        dup2(fd, 2);
+        execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+        _exit(127);
+    }
+    close(fd);
+    if (pid < 0) { if (out) unlink(out); return 0; }
+    if (detach) { waitpid(pid, NULL, 0); return 1; }
+    return (_DashP)pid;
+#endif
+}
+/* 1 and its code in rc once it has ended; 0 */
+static BOOL _dash_spawn_done(_DashP h, LONG *rc) {
+#ifdef _WIN32
+    long c;
+    if (!dash_win_spawn_done((void *)h, &c)) return FALSE;
+    *rc = (LONG)c;
+    return TRUE;
+#else
+    int st;
+    pid_t r = waitpid((pid_t)h, &st, WNOHANG);
+    if (r == 0) return FALSE;
+    *rc = r < 0 ? -1 : WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+    return TRUE;
+#endif
+}
+static void _dash_spawn_stop(_DashP h, BOOL hard) {
+#ifdef _WIN32
+    (void)hard;
+    dash_win_spawn_stop((void *)h);
+#else
+    kill(-(pid_t)h, hard ? SIGKILL : SIGINT);
+#endif
+}
+static void _dash_spawn_free(_DashP h) {
+#ifdef _WIN32
+    dash_win_spawn_free((void *)h);
+#else
+    (void)h;
+#endif
+}
+#endif
+"""
+
+    HOST_PROC_RUNTIME = """\
+/* Dash program runtime (a desktop: the system's shell) */
+""" + HOST_PROC_C + """
+static BOOL _dash_relaunch = FALSE;
+static BOOL _dash_run_program(STRPTR command) {
+    if (!command || !*command) return FALSE;
+    return _dash_spawn((const char *)command, NULL, TRUE) != 0;
+}
+static void _dash_program_relaunch(void) { _dash_relaunch = TRUE; }
+/* (at the very end: the program again, without its arguments) */
+static void _dash_relaunch_now(void) {
+    char p[4096], cmd[4200];
+    if (!_dash_relaunch || dash_plat_program_path(p, sizeof p) <= 0) return;
+    _dash_relaunch = FALSE;
+#ifdef _WIN32
+    snprintf(cmd, sizeof cmd, "start \\"\\" \\"%s\\"", p);
+#else
+    snprintf(cmd, sizeof cmd, "'%s'", p);
+#endif
+    _dash_spawn(cmd, NULL, TRUE);
+}
+"""
+
+    HOST_SYSLIST_RUNTIME = """\
+/* rexx_*, ports_read, tasks_read and assigns_read on a desktop (E12c): there is no ARexx, nor public ports, nor
+   assigns. A command goes nowhere (rexx_rc() -1, no such port), the port of the program is not opened and the
+   lists come empty. notify_send gives FALSE (no Trasfondo). */
+static LONG _dash_rexx_rc_last = 0;
+static STRPTR _dash_rexx_send_ms(STRPTR port, STRPTR command, LONG ms) {
+    (void)port; (void)command; (void)ms;
+    _dash_rexx_rc_last = -1;
+    return NULL;
+}
+static STRPTR _dash_rexx_send(STRPTR port, STRPTR command) { return _dash_rexx_send_ms(port, command, -1); }
+static STRPTR _dash_rexx_send_wait(STRPTR port, STRPTR command, LONG ms) { return _dash_rexx_send_ms(port, command, ms); }
+static LONG _dash_rexx_rc(void) { return _dash_rexx_rc_last; }
+static BOOL _dash_rexx_port(STRPTR name) { (void)name; return FALSE; }
+static LONG _dash_rexx_signal(void) { return 0; }
+static void _dash_rexx_reply(LONG rc, STRPTR result) { (void)rc; (void)result; }
+static STRPTR _dash_rexx_get(void) { return NULL; }
+static BOOL _dash_notify_send(STRPTR title, STRPTR text) { (void)title; (void)text; return FALSE; }
+static LONG _dash_ports_read(void) { return 0; }
+static STRPTR _dash_port_name(LONG i) { (void)i; return (STRPTR)""; }
+static LONG _dash_tasks_read(void) { return 0; }
+static STRPTR _dash_task_entry_name(LONG i) { (void)i; return (STRPTR)""; }
+static STRPTR _dash_task_entry_command(LONG i) { (void)i; return (STRPTR)""; }
+static STRPTR _dash_task_entry_state(LONG i) { (void)i; return (STRPTR)""; }
+static LONG _dash_task_entry_priority(LONG i) { (void)i; return 0; }
+static LONG _dash_task_entry_cli(LONG i) { (void)i; return 0; }
+static LONG _dash_assigns_read(void) { return 0; }
+static STRPTR _dash_assign_name(LONG i) { (void)i; return (STRPTR)""; }
+static STRPTR _dash_assign_path(LONG i) { (void)i; return (STRPTR)""; }
+static void _dash_syslist_cleanup(void) {}
+"""
+
+    HOST_RUNCAP_RUNTIME = """\
+/* Dash run_start runtime (a desktop: the system's shell; run_break stops it, the second time for good) */
+""" + HOST_PROC_C + """
+#define _DASH_RUN_MAX 32
+static struct { _DashP h; LONG rc, timeout, breaks, start; BOOL used, done, timed; char file[260]; } _dash_run[_DASH_RUN_MAX];
+static LONG _dash_run_rc_last = 0;
+
+static LONG _dash_run_now(void) { return (LONG)(dash_plat_now_us() / 1000); }
+
+static LONG _dash_run_start(STRPTR command, LONG timeout_ms) {
+    LONG i;
+    if (!command || !*command) return 0;
+    for (i = 0; i < _DASH_RUN_MAX && _dash_run[i].used; i++) ;
+    if (i == _DASH_RUN_MAX) return 0;
+    if (!(_dash_run[i].h = _dash_spawn((const char *)command, _dash_run[i].file, FALSE))) return 0;
+    _dash_run[i].used = TRUE;
+    _dash_run[i].done = _dash_run[i].timed = FALSE;
+    _dash_run[i].rc = -1;
+    _dash_run[i].timeout = timeout_ms > 0 ? timeout_ms : 0;
+    _dash_run[i].breaks = 0;
+    _dash_run[i].start = _dash_run_now();
+    return i + 1;
+}
+
+static void _dash_run_check(LONG i) {
+    LONG t;
+    if (_dash_run[i].done) return;
+    if (_dash_spawn_done(_dash_run[i].h, &_dash_run[i].rc)) { _dash_run[i].done = TRUE; return; }
+    if (!_dash_run[i].timeout && !_dash_run[i].breaks) return;
+    t = _dash_run_now() - _dash_run[i].start;
+    if (_dash_run[i].breaks ? t - _dash_run[i].breaks >= 1000 : t >= _dash_run[i].timeout) {
+        if (!_dash_run[i].breaks) _dash_run[i].timed = TRUE;
+        _dash_spawn_stop(_dash_run[i].h, _dash_run[i].breaks != 0);
+        _dash_run[i].breaks = t ? t : 1;
+    }
+}
+
+static BOOL _dash_run_ok(LONG h) { return h >= 1 && h <= _DASH_RUN_MAX && _dash_run[h - 1].used; }
+
+static void _dash_run_break(LONG h) {
+    if (!_dash_run_ok(h) || _dash_run[h - 1].done) return;
+    _dash_spawn_stop(_dash_run[h - 1].h, _dash_run[h - 1].breaks != 0);
+    if (!_dash_run[h - 1].breaks) _dash_run[h - 1].breaks = 1;
+}
+
+static BOOL _dash_run_ready(LONG h) {
+    if (!_dash_run_ok(h)) return TRUE;
+    _dash_run_check(h - 1);
+    return _dash_run[h - 1].done;
+}
+
+static void _dash_run_wait(LONG i) {
+    while (!_dash_run[i].done) {
+        Delay(1);
+        _dash_run_check(i);
+    }
+}
+
+static void _dash_run_free(LONG i) {
+    _dash_spawn_free(_dash_run[i].h);
+    remove(_dash_run[i].file);
+    _dash_run[i].used = FALSE;
+}
+
+static STRPTR _dash_run_finish(LONG h) {
+    STRPTR s = NULL;
+    FILE *f;
+    long n;
+    LONG i = h - 1;
+    if (!_dash_run_ok(h)) { _dash_run_rc_last = -1; return _dash_str_dup((STRPTR)"", TRUE); }
+    _dash_run_wait(i);
+    _dash_run_rc_last = _dash_run[i].timed ? -2 : (_dash_run[i].rc < 0 ? -1 : _dash_run[i].rc);
+    if ((f = fopen(_dash_run[i].file, "rb"))) {
+        fseek(f, 0, SEEK_END);
+        n = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        if (n > 0 && (s = _dash_str_alloc(n, TRUE))) {
+            size_t got = fread(s, 1, (size_t)n, f), a, b = 0;
+            /* the text of Dash: a line ends in \\n (not \\r\\n, as in Windows) and in Latin-1 (UTF-8 of the
+               system: the letters of Latin-1 in two bytes come as one; the others stay as they are) */
+            for (a = 0; a < got; a++) {
+                UBYTE c = s[a];
+                if (c == '\\r' && a + 1 < got && s[a + 1] == '\\n') continue;
+                if ((c == 0xC2 || c == 0xC3) && a + 1 < got && (s[a + 1] & 0xC0) == 0x80) {
+                    c = (UBYTE)(((c & 3) << 6) | (s[a + 1] & 0x3F));
+                    a++;
+                }
+                s[b++] = c;
+            }
+            s[b] = 0;
+            _dash_str_setlen(s, (LONG)b);
+        }
+        fclose(f);
+    }
+    _dash_run_free(i);
+    return s ? s : _dash_str_dup((STRPTR)"", TRUE);
+}
+
+static STRPTR _dash_run_capture(STRPTR command, LONG timeout_ms) {
+    LONG h = _dash_run_start(command, timeout_ms);
+    if (!h) { _dash_run_rc_last = -1; return _dash_str_dup((STRPTR)"", TRUE); }
+    return _dash_run_finish(h);
+}
+
+static LONG _dash_run_rc(void) { return _dash_run_rc_last; }
+
+static void _dash_runcap_cleanup(void) {
+    LONG i;
+    for (i = 0; i < _DASH_RUN_MAX; i++)
+        if (_dash_run[i].used) {
+            _dash_run_break(i + 1);
+            _dash_run_wait(i);
+            _dash_run_free(i);
+        }
+}
 """
 
     HOST_NBG_LOCK = """\
@@ -33733,6 +34000,8 @@ static void _dash_mui_set_range(APTR obj, LONG total, LONG visible) { (void)obj;
         # Map Dash types to C types
         type_map = self._c_type_map
         c_type = type_map.get(gvar.var_type, "LONG")
+        if gvar.var_type == "Pointer":
+            self.pointer_vars.add(gvar.name)
 
         if c_type == "STRPTR":
             # Owned like any String variable: starts NULL, the value is set when main starts
@@ -34548,6 +34817,11 @@ static {ret_type} {method_name}({params_str}) {{
                     value = self._double_value(init) if init is not None else "0"
                 else:
                     value = self._generate_expression(init) if init is not None else "0"
+                    value = self._pointer_value(node.var_type == "Pointer", init, value)
+                if node.var_type == "Pointer":
+                    self.pointer_vars.add(node.name)
+                else:
+                    self.pointer_vars.discard(node.name)
                 self.context.declare_var(node.name)
                 self.emit(f"{indent}{c_type} {node.name} = {value};\n")
             return
@@ -34562,6 +34836,14 @@ static {ret_type} {method_name}({params_str}) {{
 
         self.context.declare_var(node.name)
         self.emit(f"{indent}{var_type} {node.name} = {value};\n")
+
+    def _pointer_value(self, to_pointer: bool, value_node, code: str) -> str:
+        """An Int with an address (buffer_alloc) given to a Pointer: on DashOS and the desktops (64 bits), through
+        _DashP. On the Amiga, as it was."""
+        if (to_pointer and value_node is not None and self.target == "dashos"
+                and self._infer_c_type(value_node) in ("LONG", "ULONG", "BOOL", "char")):
+            return f"(APTR)(_DashP)({code})"
+        return code
 
     def visit_VarAssign(self, node: VarAssign):
         """Generate code for variable assignment (first use declares)."""
@@ -34610,6 +34892,7 @@ static {ret_type} {method_name}({params_str}) {{
             value = self._double_value(node.value)     # d = 0.1: all the digits of a double
         else:
             value = self._generate_expression(node.value)
+            value = self._pointer_value(node.name in self.pointer_vars, node.value, value)
         var_type = self._infer_c_type(node.value)
         # what a call, field or element declares (a [[String]], a {String: [Int]}...), for its
         # elements later (D49)
@@ -36080,6 +36363,11 @@ static {ret_type} {method_name}({params_str}) {{
             # x == nil: the pointer, also for Strings (not their contents)
             left = self._generate_expression(node.left)
             right = self._generate_expression(node.right)
+            if self.target == "dashos":
+                # (DashOS and the desktops, 64 bits: an Int with a handle, f == nil, is compared with 0)
+                other = node.right if isinstance(node.left, NilLiteral) else node.left
+                if self._infer_c_type(other) in ("LONG", "ULONG", "BOOL", "char"):
+                    return f"(({left if other is node.left else right}) {node.operator} 0)"
             return f"((void *)({left}) {node.operator} (void *)({right}))"
         elif (isinstance(node, BinaryOp) and not self._dbl_ctx and node.operator not in ("and", "or")
               and not (node.operator == "+" and (self._is_string_expr(node.left) or self._is_string_expr(node.right)))
@@ -36163,6 +36451,17 @@ static {ret_type} {method_name}({params_str}) {{
                 self.uses_strings = True
                 left = self._generate_expression(node.left)
                 right = self._generate_expression(node.right)
+                # a character (t[i]) against a String that is not a literal: as a one-character String
+                for side in ("left", "right"):
+                    if self._is_char_expr(getattr(node, side)):
+                        self.uses_text = True
+                        flag = runtime_index().get("_dash_str_char")
+                        if flag:
+                            setattr(self, flag, True)
+                        if side == "left":
+                            left = f"_dash_str_char({left})"
+                        else:
+                            right = f"_dash_str_char({right})"
                 return f"(_dash_str_cmp({left}, {right}) {node.operator} 0)"
             left = self._generate_expression(node.left)
             right = self._generate_expression(node.right)
@@ -37912,6 +38211,9 @@ static {ret_type} {method_name}({params_str}) {{
                 kinds.add("String")
             elif isinstance(e, NumberLiteral) and isinstance(e.value, int):
                 kinds.add("Int")
+            elif self._is_string_expr(e):
+                # [["a", FICHERO], ...] with a String constant or variable (Tachyon, al compilarlo para Linux)
+                kinds.add("String")
             elif self._is_double_expr(e):
                 kinds.add("Double")
             elif self._is_fixed_expr(e):
@@ -38176,10 +38478,10 @@ static {return_type} {lambda_name}({param_str}) {{
         "dl_retain": ("void dl_retain(void *p) { _dash_retain(p); }", ("uses_refcount",)),
         "dl_release": ("void dl_release(void *p) { _dash_release(p); }", ("uses_refcount",)),
         "dl_arr_length": ("LONG dl_arr_length(DashArrayLong *a) { return DashArray_length(a); }", ("uses_arrays",)),
-        "dl_arr_get": ("LONG dl_arr_get(DashArrayLong *a, LONG i) { return DashArray_get(a, i); }", ("uses_arrays",)),
+        "dl_arr_get": ("_DashP dl_arr_get(DashArrayLong *a, LONG i) { return DashArray_get(a, i); }", ("uses_arrays",)),
         "dl_dict_length": ("LONG dl_dict_length(DashDict *d) { return DashDict_length(d); }",
                            ("uses_dicts", "uses_arrays", "uses_strings")),
-        "dl_dict_get": ("LONG dl_dict_get(DashDict *d, STRPTR k) { return DashDict_get(d, k); }",
+        "dl_dict_get": ("_DashP dl_dict_get(DashDict *d, STRPTR k) { return DashDict_get(d, k); }",
                         ("uses_dicts", "uses_arrays", "uses_strings")),
     }
 
@@ -38191,8 +38493,19 @@ static {return_type} {lambda_name}({param_str}) {{
         tool = os.path.join(os.environ.get("DASH_TOOLCHAIN", "/opt/amiga"), "bin", "m68k-amigaos-nm")
         if not os.path.exists(tool):
             tool = shutil.which("m68k-amigaos-nm")
+        links = list(self.links)
+        if self.host:
+            # a desktop (Dash 3.0): the system's nm, and a .a or .o from the drawer of the system next to it
+            # (lib/linux-x64/libx.a: tools/anfitrion.py)
+            import glob
+            tool = shutil.which("llvm-nm") or shutil.which("nm")
+            for k, path in enumerate(links):
+                own = sorted(glob.glob(os.path.join(glob.escape(os.path.dirname(path)), f"{self.host}-*",
+                                                    glob.escape(os.path.basename(path)))))
+                if own and not path.endswith(".c"):
+                    links[k] = own[0]
         wanted = set()
-        for path in self.links:
+        for path in links:
             if not os.path.isfile(path):
                 continue
             if path.endswith(".c"):
@@ -38276,16 +38589,19 @@ static {return_type} {lambda_name}({param_str}) {{
                "   que puede usar el C de @link. El puntero a un objeto apunta a su primer campo; un Bool ocupa 2\n"
                "   bytes y un Double 8. Los mismos nombres que la cabecera del compilador directo: el mismo C vale\n"
                "   para los dos, compilado aparte con la cabecera de cada uno. */\n"
-               "#ifndef DASH_TIPOS_H\n#define DASH_TIPOS_H\n#include <exec/types.h>\n\n"
+               "#ifndef DASH_TIPOS_H\n#define DASH_TIPOS_H\n#include <exec/types.h>\n"
+               "/* un número o un puntero de una lista o un diccionario: LONG en el Amiga, del tamaño de un puntero en\n"
+               "   un escritorio de 64 bits (Dash 3.0) */\n"
+               "#ifdef __amigaos__\n#define DL_P LONG\n#else\n#include <stdint.h>\n#define DL_P intptr_t\n#endif\n\n"
                "typedef struct DashArray DashArray;\ntypedef struct DashDict DashDict;\n\n"
                "/* textos: una copia de Dash (se libera con dl_str_free), su largo */\n"
                "STRPTR dl_str_dup(STRPTR s);\nvoid dl_str_free(STRPTR s);\nLONG dl_str_len(STRPTR s);\n"
                "/* objetos (structs, listas, diccionarios): sostenerlos y soltarlos */\n"
                "void dl_retain(void *o);\nvoid dl_release(void *o);\n"
                "/* listas: largo y elemento i (un número, o el puntero de un texto u objeto) */\n"
-               "LONG dl_arr_length(DashArray *a);\nLONG dl_arr_get(DashArray *a, LONG i);\n"
+               "LONG dl_arr_length(DashArray *a);\nDL_P dl_arr_get(DashArray *a, LONG i);\n"
                "/* diccionarios de texto: largo y valor */\n"
-               "LONG dl_dict_length(DashDict *d);\nLONG dl_dict_get(DashDict *d, STRPTR k);\n"
+               "LONG dl_dict_length(DashDict *d);\nDL_P dl_dict_get(DashDict *d, STRPTR k);\n"
                "/* un temporal de Dash (se libera solo); olvidar el largo guardado de un texto de C que se libera */\n"
                "STRPTR dl_str_temp(STRPTR s);\nvoid dl_str_forget(STRPTR s);\n"
                "/* los builtins, como db_nombre(LONG...) (db_time_ms()...) */\n\n"

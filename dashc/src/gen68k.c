@@ -2707,6 +2707,24 @@ static int gen_compare(Node *n)
             return cc;
         }
     }
+    /* un carácter (t[i]) con un texto que no es un literal de uno: el carácter como texto, str_char(t[i]) */
+    if ((ta == TY_CHAR && tb == TY_STR && !(n->b->kind == E_STR && n->b->x->len == 1)) ||
+        (tb == TY_CHAR && ta == TY_STR && !(n->a->kind == E_STR && n->a->x->len == 1))) {
+        Node c = *n, wrap;
+        int r;
+        memset(&wrap, 0, sizeof wrap); wrap.x = &node_no_ext;
+        wrap.kind = E_CALL;
+        wrap.name = "str_char";
+        wrap.line = n->line;
+        wrap.col = n->col;
+        wrap.file = n->file;
+        NL_PUSH(wrap.args, ta == TY_CHAR ? n->a : n->b);
+        if (ta == TY_CHAR) c.a = &wrap;
+        else c.b = &wrap;
+        r = gen_compare(&c);
+        xfree(wrap.args.v);
+        return r;
+    }
     /* textos: el signo de strcmp (nil va antes que cualquier texto) */
     if (ta == TY_STR && tb == TY_STR) {
         Node *a[2];

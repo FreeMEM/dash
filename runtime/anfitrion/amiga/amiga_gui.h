@@ -41,6 +41,7 @@ typedef struct _Object Object;   /* (datatypes: opaco) */
 #define NT_MSGPORT 4
 #define NT_MESSAGE 5
 #define NT_REPLYMSG 7
+#define NT_FONT 12
 #define NT_PROCESS 13
 #define PA_SIGNAL 0
 #define SIGBREAKF_CTRL_C (1L << 12)
