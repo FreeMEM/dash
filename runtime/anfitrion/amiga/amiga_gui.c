@@ -82,6 +82,24 @@ static struct Screen wb;
 static struct Paleta wb_pal;
 static ULONG pal_gen = 1;
 static struct Ventana *ventanas = NULL, *activa = NULL;
+
+/* Una pantalla propia (OpenScreenTags, E12e): en el escritorio, una ventana del sistema de su tamaño (a escala, y
+   a pantalla completa con Alt+Intro o F11), con su paleta, su bitmap (de 8 bits con paleta o de color directo, según
+   SA_Depth) y su doble búfer (ChangeScreenBuffer cambia el que se enseña). Las ventanas que se abren en ella
+   (WA_CustomScreen) no tienen ventana del sistema: pintan en su bitmap y reciben lo que pasa en la de la pantalla. */
+struct Pantalla {
+    struct Screen s;
+    struct Paleta pal;
+    struct RasInfo ri;
+    SDL_Window *sdl;
+    SDL_Renderer *ren;
+    SDL_Texture *tex;
+    const struct BitMap *bm_vista; /* lo último enseñado: el bitmap, su gen y la paleta */
+    ULONG gen_vista, pal_vista;
+    int cerrar;                    /* veces que se pidió cerrar su ventana del sistema */
+    struct Pantalla *sig;
+};
+static struct Pantalla *pantallas = NULL;          /* la de delante primero */
 static struct IntuitionBase ibase;
 static struct GfxBase gfx_lib;
 static struct Library lib_layers, lib_keymap, lib_diskfont, lib_utility;
@@ -643,22 +661,33 @@ static int es_rgb(const struct BitMap *bm) { return bm && bm->chunky == DASH_BM_
 
 /* el color de un lápiz y el lápiz más cercano a un color (con una tabla de 32768 colores, rehecha si cambia la
    paleta) */
-static ULONG lapiz_rgb(ULONG pen) { return wb_pal.rgb[pen & 255] & 0xFFFFFF; }
+/* (la paleta de los lápices: la de la pantalla propia del bitmap en que se pinta, o la del Workbench; lienzo la
+   pone) */
+static struct Paleta *pal_uso = &wb_pal;
+static void paleta_para(const struct BitMap *bm)
+{
+    struct Pantalla *p;
+    pal_uso = &wb_pal;
+    for (p = pantallas; p; p = p->sig)
+        if (bm == &p->s.BitMap || bm == p->ri.BitMap || bm == p->s.RastPort.BitMap) { pal_uso = &p->pal; return; }
+}
+static ULONG lapiz_rgb(ULONG pen) { return pal_uso->rgb[pen & 255] & 0xFFFFFF; }
 static UBYTE rgb_lapiz(ULONG rgb)
 {
     static UBYTE *tabla = NULL;
     static ULONG tabla_gen = 0;
+    static const struct Paleta *tabla_pal = NULL;
     ULONG k = (rgb >> 9 & 0x7C00) | (rgb >> 6 & 0x3E0) | (rgb >> 3 & 0x1F);
     if (!tabla && !(tabla = malloc(32768 * 2))) return 1;
-    if (tabla_gen != pal_gen) { memset(tabla, 0, 32768 * 2); tabla_gen = pal_gen; }
+    if (tabla_gen != pal_gen || tabla_pal != pal_uso) { memset(tabla, 0, 32768 * 2); tabla_gen = pal_gen; tabla_pal = pal_uso; }
     if (!tabla[32768 + k]) {
         LONG r = (LONG)(rgb >> 16 & 255), g = (LONG)(rgb >> 8 & 255), b = (LONG)(rgb & 255), mejor = 0, dm = -1;
         int i;
         for (i = 0; i < 256; i++) {
-            ULONG c = wb_pal.rgb[i];
+            ULONG c = pal_uso->rgb[i];
             LONG dr = r - (LONG)(c >> 16 & 255), dg = g - (LONG)(c >> 8 & 255), db = b - (LONG)(c & 255);
             LONG d = dr * dr + dg * dg + db * db;
-            if (i >= 8 && !wb_pal.uso[i]) continue;                /* (solo los que se usan) */
+            if (i >= 8 && !pal_uso->uso[i] && pal_uso == &wb_pal) continue;   /* (en el Workbench, solo los que se usan) */
             if (dm < 0 || d < dm) { dm = d; mejor = i; }
         }
         tabla[k] = (UBYTE)mejor;
@@ -823,6 +852,7 @@ static int lienzo(struct RastPort *rp, Lienzo *l)
 {
     struct BitMap *bm = rp ? rp->BitMap : NULL;
     if (!bm || (!es_chunky(bm) && !bm->Planes[0])) return 0;
+    paleta_para(bm);
     l->bm = bm;
     l->ox = l->oy = 0;
     l->x0 = l->y0 = 0;
@@ -1847,6 +1877,10 @@ void CloseLibrary(struct Library *lib) { (void)lib; }
 /* ---------------------------------------------------------------------------------------------------------------
    enseñar: el interior de la ventana, con la paleta, en su textura */
 static void foto_guardar(struct Ventana *v);
+static int png_escribir(const char *nombre, const ULONG *rgb, LONG w, LONG h);
+static void pantalla_escala(struct Pantalla *p);
+static void foto_mirar(void);
+static struct Pantalla *pantalla_de(const struct Screen *s);
 
 /* lo que el motor de GadTools pinta encima (el menú abierto), sobre el interior ya en RGB */
 static void capa_componer(struct Ventana *v, ULONG *rgb, LONG iw, LONG ih)
@@ -1980,15 +2014,78 @@ static void presentar(struct Ventana *v)
     v->pal_vista = pal_gen;
 }
 
+/* lo que enseña una pantalla propia: el bitmap de su RasInfo (el del doble búfer que se ve) */
+static const struct BitMap *pantalla_bm(const struct Pantalla *p) { return p->ri.BitMap ? p->ri.BitMap : &p->s.BitMap; }
+
+/* sus píxeles en 0x00RRGGBB, w x h, filas de paso ancho (ULONG) */
+static void pantalla_pixeles(const struct Pantalla *p, ULONG *d, LONG paso)
+{
+    const struct BitMap *bm = pantalla_bm(p);
+    LONG w = p->s.Width, h = p->s.Height, x, y, bw = bm_ancho(bm), bh = bm->Rows;
+    for (y = 0; y < h; y++, d += paso) {
+        if (y >= bh) { memset(d, 0, sizeof(ULONG) * (size_t)w); continue; }
+        if (es_rgb(bm)) {
+            memcpy(d, &RGB_PX(bm, 0, y), sizeof(ULONG) * (size_t)(w < bw ? w : bw));
+        } else if (es_chunky(bm)) {
+            const UBYTE *f = bm->Planes[0] + (size_t)y * bm->BytesPerRow;
+            for (x = 0; x < w && x < bw; x++) d[x] = p->pal.rgb[f[x]];
+        } else {
+            for (x = 0; x < w && x < bw; x++) d[x] = p->pal.rgb[bm_leer(bm, x, y) & 255];
+        }
+        for (x = bw; x < w; x++) d[x] = 0;
+    }
+}
+
+static void presentar_pantalla(struct Pantalla *p)
+{
+    const struct BitMap *bm = pantalla_bm(p);
+    void *px;
+    int paso;
+    if (!p->sdl || !p->tex) return;
+    if (p->bm_vista == bm && p->gen_vista == bm->gen && p->pal_vista == pal_gen) return;
+    if (SDL_LockTexture(p->tex, NULL, &px, &paso)) {
+        pantalla_pixeles(p, (ULONG *)px, paso / 4);
+        SDL_UnlockTexture(p->tex);
+    }
+    SDL_SetRenderDrawColor(p->ren, 0, 0, 0, 255);
+    SDL_RenderClear(p->ren);
+    SDL_RenderTexture(p->ren, p->tex, NULL, NULL);
+    SDL_RenderPresent(p->ren);
+    p->bm_vista = bm;
+    p->gen_vista = bm->gen;
+    p->pal_vista = pal_gen;
+}
+
+/* una pantalla propia en un PNG (DASH_SHOT) */
+static void foto_pantalla(struct Pantalla *p)
+{
+    ULONG *rgb;
+    if (!foto || foto_hecha) return;
+    foto_hecha = 1;
+    if (!(rgb = malloc(sizeof(ULONG) * (size_t)p->s.Width * (size_t)p->s.Height))) return;
+    pantalla_pixeles(p, rgb, p->s.Width);
+    png_escribir(foto, rgb, p->s.Width, p->s.Height);
+    free(rgb);
+}
+
 static void presentar_todo(void)
 {
     struct Ventana *v;
+    struct Pantalla *p;
     t_ultimo_vista = ahora_ms();
     for (v = ventanas; v; v = v->sig) presentar(v);
-    if (foto && !foto_hecha && foto_ms >= 0 && t_primera && t_ultimo_vista - t_primera >= (unsigned long)foto_ms) {
+    for (p = pantallas; p; p = p->sig) presentar_pantalla(p);
+    foto_mirar();
+}
+
+/* DASH_SHOT_MS: pasado el tiempo, la foto (con pantalla propia, la de delante) */
+static void foto_mirar(void)
+{
+    if (foto && !foto_hecha && foto_ms >= 0 && t_primera && ahora_ms() - t_primera >= (unsigned long)foto_ms) {
         struct Ventana *u = ventanas;
         while (u && u->sig) u = u->sig;               /* (la primera que se abrió: la última de la lista) */
-        if (u) foto_guardar(u);
+        if (pantallas) foto_pantalla(pantallas);
+        else if (u) foto_guardar(u);
     }
 }
 
@@ -2023,10 +2120,31 @@ void dash_gui_mensaje(struct Window *w, ULONG clase, UWORD code, APTR iaddr)
     mensaje((struct Ventana *)w, clase, code, iaddr);
 }
 
+static struct Pantalla *pantalla_de_sdl(SDL_WindowID id)
+{
+    struct Pantalla *p;
+    for (p = pantallas; p; p = p->sig) if (p->sdl && SDL_GetWindowID(p->sdl) == id) return p;
+    return NULL;
+}
+
+/* la ventana de una pantalla propia que recibe lo que pasa en (x, y) de la pantalla: la activa si es de ella, si no
+   la de delante que tiene el punto (o la de delante, sin punto) */
+static struct Ventana *ventana_en(struct Pantalla *p, LONG x, LONG y, int con_punto)
+{
+    struct Window *w;
+    if (activa && activa->w.WScreen == &p->s) return activa;
+    for (w = p->s.FirstWindow; w; w = w->NextWindow)
+        if (!con_punto || (x >= w->LeftEdge && y >= w->TopEdge && x < w->LeftEdge + w->Width && y < w->TopEdge + w->Height))
+            return (struct Ventana *)w;
+    return con_punto ? (struct Ventana *)p->s.FirstWindow : NULL;
+}
+
 static struct Ventana *de_sdl(SDL_WindowID id)
 {
     struct Ventana *v;
+    struct Pantalla *p;
     for (v = ventanas; v; v = v->sig) if (v->sdl && SDL_GetWindowID(v->sdl) == id) return v;
+    if ((p = pantalla_de_sdl(id))) return ventana_en(p, p->s.MouseX, p->s.MouseY, 0);
     return NULL;
 }
 
@@ -2207,8 +2325,8 @@ static void raton_en(struct Ventana *v, LONG x, LONG y)
     v->w.GZZMouseY = (WORD)y;
     v->w.MouseX = (WORD)(x + v->w.BorderLeft);
     v->w.MouseY = (WORD)(y + v->w.BorderTop);
-    wb.MouseX = (WORD)(v->w.LeftEdge + v->w.MouseX);
-    wb.MouseY = (WORD)(v->w.TopEdge + v->w.MouseY);
+    v->w.WScreen->MouseX = (WORD)(v->w.LeftEdge + v->w.MouseX);
+    v->w.WScreen->MouseY = (WORD)(v->w.TopEdge + v->w.MouseY);
 }
 
 static void raton_mueve(struct Ventana *v, LONG x, LONG y)
@@ -2274,9 +2392,73 @@ static void entrada_escribe(struct InputEvent *ie)
 
 static void redimensionar(struct Ventana *v, LONG w, LONG h);
 
+/* lo que pasa en la ventana del sistema de una pantalla propia: el ratón, en coordenadas de la pantalla, a la ventana
+   de la pantalla que lo tiene; cerrarla es Ctrl-C (la segunda vez, el programa acaba); Alt+Intro, pantalla completa
+   o ventana. 1 si era de una pantalla y ya está */
+static int evento_pantalla(SDL_Event *e)
+{
+    struct Pantalla *p;
+    struct Ventana *v;
+    SDL_WindowID id = e->window.windowID;
+    LONG x, y;
+    if (e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_KEY_UP) id = e->key.windowID;
+    else if (e->type == SDL_EVENT_MOUSE_MOTION) id = e->motion.windowID;
+    else if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN || e->type == SDL_EVENT_MOUSE_BUTTON_UP) id = e->button.windowID;
+    else if (e->type == SDL_EVENT_MOUSE_WHEEL) id = e->wheel.windowID;
+    if (!(p = pantalla_de_sdl(id))) return 0;
+    switch (e->type) {
+    case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+        if (++p->cerrar > 1) exit(0);
+        Signal(&tarea, SIGBREAKF_CTRL_C);
+        for (v = ventanas; v; v = v->sig)
+            if (v->w.WScreen == &p->s && (v->w.IDCMPFlags & IDCMP_CLOSEWINDOW)) mensaje(v, IDCMP_CLOSEWINDOW, 0, NULL);
+        return 1;
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+        ibase.ActiveScreen = &p->s;
+        if ((v = ventana_en(p, p->s.MouseX, p->s.MouseY, 0))) activar(v);
+        return 1;
+    case SDL_EVENT_WINDOW_EXPOSED:
+    case SDL_EVENT_WINDOW_RESIZED:
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+        pantalla_escala(p);
+        p->bm_vista = NULL;
+        return 1;
+    case SDL_EVENT_KEY_DOWN:
+        if (e->key.scancode == SDL_SCANCODE_RETURN && (e->key.mod & SDL_KMOD_ALT)) {
+            if (!e->key.repeat) SDL_SetWindowFullscreen(p->sdl, !(SDL_GetWindowFlags(p->sdl) & SDL_WINDOW_FULLSCREEN));
+            return 1;
+        }
+        return 0;                                   /* (las teclas, como en cualquier ventana: a la activa) */
+    case SDL_EVENT_MOUSE_MOTION:
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (p->ren) SDL_ConvertEventToRenderCoordinates(p->ren, e);
+        x = (LONG)(e->type == SDL_EVENT_MOUSE_MOTION ? e->motion.x : e->button.x);
+        y = (LONG)(e->type == SDL_EVENT_MOUSE_MOTION ? e->motion.y : e->button.y);
+        if (x < 0) x = 0; else if (x >= p->s.Width) x = p->s.Width - 1;
+        if (y < 0) y = 0; else if (y >= p->s.Height) y = p->s.Height - 1;
+        p->s.MouseX = (WORD)x;
+        p->s.MouseY = (WORD)y;
+        if (!(v = ventana_en(p, x, y, 1))) return 1;
+        x -= v->w.LeftEdge + v->w.BorderLeft;
+        y -= v->w.TopEdge + v->w.BorderTop;
+        if (e->type == SDL_EVENT_MOUSE_MOTION) raton_mueve(v, x, y);
+        else raton_boton(v, e->button.button, e->type == SDL_EVENT_MOUSE_BUTTON_DOWN, x, y);
+        return 1;
+    case SDL_EVENT_MOUSE_WHEEL:
+        if ((v = ventana_en(p, p->s.MouseX, p->s.MouseY, 1)) && e->wheel.y != 0) {
+            mensaje(v, IDCMP_RAWKEY, e->wheel.y > 0 ? 0x7A : 0x7B, NULL);
+            mensaje(v, IDCMP_RAWKEY, e->wheel.y > 0 ? 0xFA : 0xFB, NULL);
+        }
+        return 1;
+    }
+    return 0;
+}
+
 static void evento(SDL_Event *e)
 {
     struct Ventana *v;
+    if (pantallas && evento_pantalla(e)) return;
     switch (e->type) {
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
         if ((v = de_sdl(e->window.windowID)) && (v->w.Flags & WFLG_CLOSEGADGET)) mensaje(v, IDCMP_CLOSEWINDOW, 0, NULL);
@@ -2582,6 +2764,14 @@ ULONG *dash_gui_frente_rgb(LONG *w, LONG *h)
     LONG iw, ih, x, y;
     ULONG *rgb;
     if (dash_gl_frente_rgb && (rgb = dash_gl_frente_rgb(w, h))) return rgb;
+    if (pantallas) {
+        struct Pantalla *p = pantallas;
+        if (!(rgb = malloc(sizeof(ULONG) * (size_t)p->s.Width * (size_t)p->s.Height))) return NULL;
+        pantalla_pixeles(p, rgb, p->s.Width);
+        *w = p->s.Width;
+        *h = p->s.Height;
+        return rgb;
+    }
     if (!v) return NULL;
     presentar_todo();
     iw = v->w.GZZWidth;
@@ -2731,7 +2921,8 @@ struct Window *OpenWindowTagList(const void *nw, const struct TagItem *tags)
         }
         if (!tags) break;
     }
-    if (pantalla && pantalla != &wb) return NULL;      /* (otras pantallas: aún no, fase E9) */
+    if (pantalla == &wb) pantalla = NULL;
+    if (pantalla && !pantalla_de(pantalla)) return NULL;
     if ((flags & WFLG_SIZEGADGET) && !(flags & (WFLG_SIZEBRIGHT | WFLG_SIZEBBOTTOM))) flags |= WFLG_SIZEBRIGHT;
     /* (por debajo de 2 GB, como un búfer: window_find y los demás la dan en un Int) */
     if (!(v = dash_plat_buffer_alloc(sizeof *v))) return NULL;
@@ -2740,8 +2931,8 @@ struct Window *OpenWindowTagList(const void *nw, const struct TagItem *tags)
     bordes(v, flags, con_titulo);
     if (iancho >= 0) ancho = iancho + w->BorderLeft + w->BorderRight;
     if (ialto >= 0) alto = ialto + w->BorderTop + w->BorderBottom;
-    if (ancho < 0) ancho = wb.Width - left;
-    if (alto < 0) alto = wb.Height - top;
+    if (ancho < 0) ancho = (pantalla ? pantalla->Width : wb.Width) - left;
+    if (alto < 0) alto = (pantalla ? pantalla->Height : wb.Height) - top;
     w->LeftEdge = (WORD)left;
     w->TopEdge = (WORD)top;
     w->MinWidth = (WORD)minw;
@@ -2750,7 +2941,7 @@ struct Window *OpenWindowTagList(const void *nw, const struct TagItem *tags)
     w->MaxHeight = (UWORD)(maxh > 0x7FFF ? 0x7FFF : maxh);
     w->Title = titulo;
     w->ScreenTitle = stitulo;
-    w->WScreen = &wb;
+    w->WScreen = pantalla ? pantalla : &wb;
     w->IDCMPFlags = idcmp;
     w->DetailPen = 0;
     w->BlockPen = 1;
@@ -2768,11 +2959,20 @@ struct Window *OpenWindowTagList(const void *nw, const struct TagItem *tags)
     w->RPort = &v->rp;
     w->BorderRPort = &v->rp;
     w->WLayer = &v->capa;
+    v->esc = 1.0f;
+    if (pantalla) {
+        /* en una pantalla propia: pinta en el bitmap de la pantalla, en su sitio (la capa lleva el desplazamiento) */
+        v->rp.BitMap = &pantalla->BitMap;
+        v->capa.bounds.MinX = (WORD)(v->capa.bounds.MinX + left);
+        v->capa.bounds.MinY = (WORD)(v->capa.bounds.MinY + top);
+        v->capa.bounds.MaxX = (WORD)(v->capa.bounds.MaxX + left);
+        v->capa.bounds.MaxY = (WORD)(v->capa.bounds.MaxY + top);
+    }
     if (idcmp) {
         w->UserPort = CreateMsgPort();
         if (!w->UserPort) { free(v->bm.Planes[0]); dash_plat_buffer_free(v); return NULL; }
     }
-    if (con_sdl) {
+    if (con_sdl && !pantalla) {
         SDL_WindowFlags f = SDL_WINDOW_HIDDEN;
         if (flags & WFLG_SIZEGADGET) f |= SDL_WINDOW_RESIZABLE;
         if (flags & WFLG_BORDERLESS) f |= SDL_WINDOW_BORDERLESS;
@@ -2811,8 +3011,8 @@ struct Window *OpenWindowTagList(const void *nw, const struct TagItem *tags)
     }
     v->sig = ventanas;
     ventanas = v;
-    w->NextWindow = wb.FirstWindow;                   /* (la lista de la pantalla, la de delante primero) */
-    wb.FirstWindow = w;
+    w->NextWindow = w->WScreen->FirstWindow;          /* (la lista de la pantalla, la de delante primero) */
+    w->WScreen->FirstWindow = w;
     if (!t_primera) t_primera = ahora_ms();
     v->prox_tick = ahora_ms() + 100;
     if ((flags & WFLG_ACTIVATE) || !activa) activar(v);
@@ -2866,7 +3066,7 @@ void CloseWindow(struct Window *win)
         if (*pp == v) { *pp = v->sig; break; }
     {
         struct Window **wp;
-        for (wp = &wb.FirstWindow; *wp; wp = &(*wp)->NextWindow)
+        for (wp = &win->WScreen->FirstWindow; *wp; wp = &(*wp)->NextWindow)
             if (*wp == win) { *wp = win->NextWindow; break; }
     }
     if (activa == v) { activa = NULL; ibase.ActiveWindow = NULL; }
@@ -2993,12 +3193,231 @@ void RethinkDisplay(void) {}
 void DisplayBeep(struct Screen *s) { (void)s; }
 
 /* pantallas propias: aún no (fase E9); como un Amiga sin memoria para ellas */
-struct Screen *OpenScreenTagList(const void *ns, const struct TagItem *t) { (void)ns; (void)t; return NULL; }
-struct Screen *OpenScreenTags(const void *ns, ...) { (void)ns; return NULL; }
-BOOL CloseScreen(struct Screen *s) { (void)s; return FALSE; }
-struct ScreenBuffer *AllocScreenBuffer(struct Screen *s, struct BitMap *bm, ULONG f) { (void)s; (void)bm; (void)f; return NULL; }
-void FreeScreenBuffer(struct Screen *s, struct ScreenBuffer *sb) { (void)s; (void)sb; }
-ULONG ChangeScreenBuffer(struct Screen *s, struct ScreenBuffer *sb) { (void)s; (void)sb; return 0; }
+/* ---------------------------------------------------------------------------------------------------------------
+   pantallas propias (E12e; struct Pantalla, arriba) */
+static struct Pantalla *pantalla_de(const struct Screen *s)
+{
+    struct Pantalla *p;
+    for (p = pantallas; p; p = p->sig) if (&p->s == s) return p;
+    return NULL;
+}
+
+/* la escala: entera si cabe (píxeles nítidos), si no, lo más grande que quepa con bandas negras */
+static void pantalla_escala(struct Pantalla *p)
+{
+    int w = 0, h = 0;
+    if (!p->ren) return;
+    SDL_GetRenderOutputSize(p->ren, &w, &h);
+    SDL_SetRenderLogicalPresentation(p->ren, p->s.Width, p->s.Height,
+                                     w >= p->s.Width && h >= p->s.Height ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
+                                                                         : SDL_LOGICAL_PRESENTATION_LETTERBOX);
+}
+
+static void pantalla_colores32(struct Pantalla *p, const ULONG *t) { if (t) LoadRGB32(&p->s.ViewPort, t); }
+
+/* La pantalla de w x h: a pantalla completa en el monitor (sin cambiar su modo), escalada; DASH_SCREEN_WINDOW=1, en una
+   ventana de su tamaño (a escala entera si cabe), para las pruebas. Alt+Intro cambia de una a otra. */
+struct Screen *OpenScreenTagList(const void *ns, const struct TagItem *t)
+{
+    struct Pantalla *p;
+    LONG w = -1, h = -1, depth = 8;
+    STRPTR titulo = NULL;
+    const ULONG *colores32 = NULL;
+    int detras = 0, con_titulo = 1;
+    (void)ns;
+    iniciar();
+    for (; t; t++) {
+        IPTR d = t->ti_Data;
+        switch (t->ti_Tag) {
+        case TAG_DONE: t = NULL; break;
+        case TAG_MORE: t = (const struct TagItem *)t->ti_Data; t--; break;
+        case SA_Width: w = (LONG)d; break;
+        case SA_Height: h = (LONG)d; break;
+        case SA_Depth: depth = (LONG)d; break;
+        case SA_Title: titulo = (STRPTR)d; break;
+        case SA_Colors32: colores32 = (const ULONG *)d; break;
+        case SA_Behind: detras = d != 0; break;
+        case SA_ShowTitle: con_titulo = d != 0; break;
+        default: break;
+        }
+        if (!t) break;
+    }
+    if (w <= 0) w = 640;
+    if (h <= 0) h = 512;
+    if (depth < 1 || w > 16384 || h > 16384) return NULL;
+    /* (por debajo de 2 GB, como las ventanas: el runtime la puede guardar en un Int) */
+    if (!(p = dash_plat_buffer_alloc(sizeof *p))) return NULL;
+    memset(p, 0, sizeof *p);
+    if (!(depth > 8 ? bm_rgb_init(&p->s.BitMap, w, h) : bm_chunky_init(&p->s.BitMap, w, h, depth))) {
+        dash_plat_buffer_free(p);
+        return NULL;
+    }
+    paleta_init(&p->pal);
+    p->pal.cm.cm_vp = &p->s.ViewPort;
+    p->s.Width = (WORD)w;
+    p->s.Height = (WORD)h;
+    p->s.Flags = CUSTOMSCREEN | (con_titulo ? SHOWTITLE : 0);
+    p->s.Title = p->s.DefaultTitle = titulo;
+    p->s.BarHeight = wb.BarHeight;
+    p->s.BarVBorder = wb.BarVBorder;
+    p->s.BarHBorder = wb.BarHBorder;
+    p->s.MenuVBorder = wb.MenuVBorder;
+    p->s.MenuHBorder = wb.MenuHBorder;
+    p->s.WBorTop = wb.WBorTop;
+    p->s.WBorLeft = wb.WBorLeft;
+    p->s.WBorRight = wb.WBorRight;
+    p->s.WBorBottom = wb.WBorBottom;
+    p->s.Font = &topaz_attr;
+    p->s.DetailPen = 0;
+    p->s.BlockPen = 1;
+    p->s.ViewPort.ColorMap = &p->pal.cm;
+    p->s.ViewPort.DWidth = (WORD)w;
+    p->s.ViewPort.DHeight = (WORD)h;
+    p->s.ViewPort.Modes = HIRES;
+    p->s.ViewPort.RasInfo = &p->ri;
+    p->ri.BitMap = &p->s.BitMap;
+    InitRastPort(&p->s.RastPort);
+    p->s.RastPort.BitMap = &p->s.BitMap;
+    pantalla_colores32(p, colores32);
+    if (con_sdl) {
+        const char *e = getenv("DASH_SCREEN_WINDOW");
+        int ventana = e && *e && strcmp(e, "0"), k = 1;
+        SDL_Rect r;
+        if (ventana && SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &r)) {
+            k = r.w / w < r.h / h ? r.w / w : r.h / h;      /* (en una ventana: la escala entera que quepa) */
+            if (k < 1) k = 1;
+        }
+        p->sdl = SDL_CreateWindow(titulo ? (const char *)titulo : "", (int)(w * k), (int)(h * k),
+                                  SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE | (ventana ? 0 : SDL_WINDOW_FULLSCREEN));
+        if (p->sdl && !(p->ren = SDL_CreateRenderer(p->sdl, NULL))) { SDL_DestroyWindow(p->sdl); p->sdl = NULL; }
+        if (p->ren && !(p->tex = SDL_CreateTexture(p->ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING,
+                                                   (int)w, (int)h))) {
+            SDL_DestroyRenderer(p->ren);
+            SDL_DestroyWindow(p->sdl);
+            p->ren = NULL;
+            p->sdl = NULL;
+        }
+        if (p->tex) {
+            SDL_SetTextureScaleMode(p->tex, SDL_SCALEMODE_NEAREST);
+            pantalla_escala(p);
+            SDL_ShowWindow(p->sdl);
+            if (!detras) SDL_RaiseWindow(p->sdl);
+        }
+    }
+    p->sig = pantallas;
+    pantallas = p;
+    p->s.NextScreen = ibase.FirstScreen;
+    ibase.FirstScreen = &p->s;
+    ibase.ActiveScreen = &p->s;
+    if (!t_primera) t_primera = ahora_ms();
+    presentar_pantalla(p);
+    return &p->s;
+}
+
+struct Screen *OpenScreenTags(const void *ns, ...)
+{
+    /* (como OpenWindowTags: las de puntero, IPTR; las demás, LONG) */
+    struct TagItem t[64];
+    va_list ap;
+    int n = 0;
+    va_start(ap, ns);
+    while (n < 63) {
+        ULONG tag = va_arg(ap, ULONG);
+        if (tag == TAG_DONE) break;
+        t[n].ti_Tag = tag;
+        switch (tag) {
+        case SA_Title: case SA_Colors: case SA_Font: case SA_BitMap: case SA_PubName: case SA_PubTask:
+        case SA_DClip: case SA_Pens: case SA_BackFill: case SA_Colors32: case SA_VideoControl: case SA_FrontChild:
+        case SA_BackChild: case SA_Parent: case SA_ErrorCode: case TAG_MORE:
+            t[n].ti_Data = va_arg(ap, IPTR);
+            break;
+        default:
+            t[n].ti_Data = (IPTR)(ULONG)va_arg(ap, LONG);
+            break;
+        }
+        n++;
+        if (tag == TAG_MORE) break;
+    }
+    va_end(ap);
+    t[n].ti_Tag = TAG_DONE;
+    t[n].ti_Data = 0;
+    return OpenScreenTagList(ns, t);
+}
+
+/* FALSE si aún tiene ventanas, como en el Amiga */
+BOOL CloseScreen(struct Screen *s)
+{
+    struct Pantalla *p = pantalla_de(s), **pp;
+    struct Screen **sp;
+    if (!p || s->FirstWindow) return FALSE;
+    if (foto && !foto_hecha && foto_ms < 0) foto_pantalla(p);
+    for (pp = &pantallas; *pp; pp = &(*pp)->sig)
+        if (*pp == p) { *pp = p->sig; break; }
+    for (sp = &ibase.FirstScreen; *sp; sp = &(*sp)->NextScreen)
+        if (*sp == s) { *sp = s->NextScreen; break; }
+    if (ibase.ActiveScreen == s) ibase.ActiveScreen = ibase.FirstScreen;
+    if (p->tex) SDL_DestroyTexture(p->tex);
+    if (p->ren) SDL_DestroyRenderer(p->ren);
+    if (p->sdl) SDL_DestroyWindow(p->sdl);
+    free(p->s.BitMap.Planes[0]);
+    dash_plat_buffer_free(p);
+    return TRUE;
+}
+
+/* El doble búfer: SB_SCREEN_BITMAP es el bitmap de la pantalla; SB_COPY_BITMAP, uno nuevo como él y con lo que
+   tiene (o el bm dado). ChangeScreenBuffer enseña el suyo ya (y lo dibujado en el RastPort de la pantalla va a él,
+   como en Intuition) y contesta en seguida los dos mensajes (dbi_SafeMessage, dbi_DispMessage) */
+struct ScreenBuffer *AllocScreenBuffer(struct Screen *s, struct BitMap *bm, ULONG f)
+{
+    struct { struct ScreenBuffer sb; struct DBufInfo dbi; struct BitMap propio; int es_propio; } *b;
+    if (!pantalla_de(s) || !(b = calloc(1, sizeof *b))) return NULL;
+    b->sb.sb_DBufInfo = &b->dbi;
+    if (f & SB_SCREEN_BITMAP) {
+        b->sb.sb_BitMap = &s->BitMap;
+    } else if (bm) {
+        b->sb.sb_BitMap = bm;
+    } else {
+        const struct BitMap *o = &s->BitMap;
+        if (!(es_rgb(o) ? bm_rgb_init(&b->propio, s->Width, s->Height) : bm_chunky_init(&b->propio, s->Width, s->Height, o->Depth))) {
+            free(b);
+            return NULL;
+        }
+        if (f & SB_COPY_BITMAP)
+            memcpy(b->propio.Planes[0], o->Planes[0], es_rgb(o) ? (size_t)s->Width * (size_t)s->Height * 4
+                                                                : (size_t)o->BytesPerRow * (size_t)o->Rows);
+        b->es_propio = 1;
+        b->sb.sb_BitMap = &b->propio;
+    }
+    return &b->sb;
+}
+
+void FreeScreenBuffer(struct Screen *s, struct ScreenBuffer *sb)
+{
+    struct { struct ScreenBuffer sb; struct DBufInfo dbi; struct BitMap propio; int es_propio; } *b = (void *)sb;
+    struct Pantalla *p = pantalla_de(s);
+    if (!sb) return;
+    if (p && p->ri.BitMap == sb->sb_BitMap) p->ri.BitMap = &s->BitMap;
+    if (p && s->RastPort.BitMap == sb->sb_BitMap) s->RastPort.BitMap = &s->BitMap;
+    if (b->es_propio) free(b->propio.Planes[0]);
+    free(b);
+}
+
+ULONG ChangeScreenBuffer(struct Screen *s, struct ScreenBuffer *sb)
+{
+    struct Pantalla *p = pantalla_de(s);
+    struct Message *m;
+    if (!p || !sb || !sb->sb_BitMap) return 0;
+    p->ri.BitMap = sb->sb_BitMap;
+    s->RastPort.BitMap = sb->sb_BitMap;
+    presentar_pantalla(p);
+    if (p == pantallas) foto_mirar();
+    m = &sb->sb_DBufInfo->dbi_SafeMessage;
+    if (m->mn_ReplyPort) PutMsg(m->mn_ReplyPort, m);
+    m = &sb->sb_DBufInfo->dbi_DispMessage;
+    if (m->mn_ReplyPort) PutMsg(m->mn_ReplyPort, m);
+    bombear(0);
+    return 1;
+}
 
 static UWORD pens_wb[NUMDRIPENS + 1] = { 0, 1, 1, 2, 1, 3, 1, 0, 2, 1, 2, 1, (UWORD)~0 };
 static struct DrawInfo dri_wb;
@@ -3060,7 +3479,8 @@ LONG ChangeExtSprite(struct ViewPort *vp, struct ExtSprite *a, struct ExtSprite 
 }
 ULONG BestModeIDA(const struct TagItem *t) { (void)t; return INVALID_ID; }
 ULONG BestModeID(Tag tag, ...) { (void)tag; return INVALID_ID; }
-ULONG BestCModeIDTagList(const struct TagItem *t) { (void)t; return INVALID_ID; }
+/* (un modo de RTG cualquiera: OpenScreenTags abre la pantalla del tamaño y la profundidad que pida, sin mirar el modo) */
+ULONG BestCModeIDTagList(const struct TagItem *t) { (void)t; return 0x50001000UL; }
 /* Sin pantallas propias no hay copper ni VBlank que servir: los efectos de copper (scroll_bar, los colores por
    línea) no se ponen nunca, y un servidor de interrupción no se llama (E12e) */
 void AddIntServer(LONG n, struct Interrupt *is) { (void)n; (void)is; }
