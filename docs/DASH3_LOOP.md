@@ -449,7 +449,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   Para probar el kit en el escritorio hace falta `DASH_DASHOS` con un DashOS que tenga la zona (C1). El checkout
   de serie, `~/Projects/dashos`, está por detrás de main: sin ella, los `dash_ui_canvas*` quedan sin enlazar y el
   lienzo no sale.
-- 2026-12-05, E12a (11): Tachyon por C para Linux, primera pasada. `./dash --linux --gcc src/dashweb.dash` daba 37
+- 2026-12-05, E12a (11, 6374b2d): Tachyon por C para Linux, primera pasada. `./dash --linux --gcc src/dashweb.dash` daba 37
   errores de análisis; ahora ninguno. Uno era de Dash en todos los sistemas: `for v in d[k]` con `d: {K: [String]}`
   daba `v` Int por C (`_declared_list_type` no miraba los valores de un diccionario); test
   `tests/test_dict_list_for.dash`. Los otros, 9 `mui_` de la barra y los menús de Tachyon, en el MUI del kit:
