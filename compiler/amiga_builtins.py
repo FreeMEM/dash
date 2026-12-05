@@ -6757,7 +6757,9 @@ DASHOS_MUI = {
     "mui_on_change", "mui_on_close", "mui_get_text", "mui_set_text", "mui_get_value", "mui_set_value", "mui_set_enabled", "mui_request", "mui_wait_event",
     # E12a C4
     "mui_set_visible", "mui_width", "mui_height", "mui_set_active", "mui_active_object", "mui_string_pos",
-    "mui_set_string_pos",
+    "mui_set_string_pos", "mui_timer", "mui_press", "mui_window_active", "mui_balance", "mui_help", "mui_on_drop",
+    "mui_window_move", "mui_window_fullscreen", "mui_window_screen", "mui_app_icon", "mui_app_iconify",
+    "mui_app_iconified", "mui_wait_event_signals", "mui_signals",
 }
 
 

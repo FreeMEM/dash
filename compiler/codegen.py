@@ -31286,11 +31286,12 @@ class CodeGenerator(ASTVisitor):
             parts.append(CTemplates.RTG_RUNTIME)
         if self.needs_mui:
             parts.append(self.DASHOS_MUI_RUNTIME if self.target == "dashos" else CTemplates.MUI_RUNTIME)
-        if self.uses_mui_drop:
+        # (on DashOS and a desktop, the timer and dropping are in DASHOS_MUI_RUNTIME: E12a C4)
+        if self.uses_mui_drop and self.target != "dashos":
             parts.append(CTemplates.MUI_APPDROP_RUNTIME)
         if self.uses_mui_canvas:
             parts.append(self.DASHOS_MUI_CANVAS_RUNTIME if self.target == "dashos" else CTemplates.MUI_CANVAS_RUNTIME)
-        if self.uses_mui_timer:
+        if self.uses_mui_timer and self.target != "dashos":
             parts.append(CTemplates.MUI_TIMER_RUNTIME)
 
         if self.debug_lines:
@@ -32420,6 +32421,10 @@ extern _DASH_UI void dash_ui_set_active(int);
 extern _DASH_UI int dash_ui_active(int);
 extern _DASH_UI int dash_ui_get_cursor(int);
 extern _DASH_UI void dash_ui_set_cursor(int, int);
+extern _DASH_UI void dash_ui_timer(int, int);
+extern _DASH_UI void dash_ui_press(int);
+extern _DASH_UI int dash_ui_window_active(int);
+extern _DASH_UI int dash_ui_balance(void);
 extern _DASH_UI int dash_ui_request(int, const char *, const char *, const char *);
 extern _DASH_UI int dash_ui_wait_event(void);
 #define _DASH_UI_H(h) ((int)(_DashP)(h))
@@ -32511,6 +32516,21 @@ static LONG _dash_mui_string_pos(APTR obj) { return dash_ui_get_cursor ? dash_ui
 static void _dash_mui_set_string_pos(APTR obj, LONG pos) {
     if (dash_ui_set_cursor) dash_ui_set_cursor(_DASH_UI_H(obj), pos);
 }
+/* (C4: the one timer, a button pressed by the program, the active window, the bar between two parts; what the kit
+   has not yet (bubble help, dropped files, moving a window, full screen, other screens, iconifying, signals) does
+   nothing, and waiting for signals waits for the events) */
+static void _dash_mui_timer(LONG ms, LONG id) { if (dash_ui_timer) dash_ui_timer(ms, id); }
+static void _dash_mui_press(APTR obj) { if (dash_ui_press) dash_ui_press(_DASH_UI_H(obj)); }
+static LONG _dash_mui_window_active(APTR win) { return dash_ui_window_active ? dash_ui_window_active(_DASH_UI_H(win)) : 1; }
+static _DashP _dash_mui_balance(void) { return dash_ui_balance ? dash_ui_balance() : 0; }
+static void _dash_mui_help(APTR obj, STRPTR text) { (void)obj; (void)text; }
+static void _dash_mui_on_drop(APTR obj, LONG id) { (void)obj; (void)id; }
+static void _dash_mui_window_move(APTR win, LONG dx, LONG dy) { (void)win; (void)dx; (void)dy; }
+static void _dash_mui_window_fullscreen(APTR win) { (void)win; }
+static BOOL _dash_mui_window_screen(APTR win, STRPTR name) { (void)win; (void)name; return 1; }
+static BOOL _dash_mui_app_icon(STRPTR path) { (void)path; return 0; }
+static void _dash_mui_app_iconify(LONG on) { (void)on; }
+static BOOL _dash_mui_app_iconified(void) { return 0; }
 static LONG _dash_mui_request(APTR win, STRPTR title, STRPTR text, STRPTR buttons) {
     return dash_ui_request(_DASH_UI_H(win), _DASH_UI_S(title), _DASH_UI_S(text), _DASH_UI_S(buttons));
 }
@@ -32522,6 +32542,8 @@ static LONG _dash_mui_wait_event(void) {
     do id = dash_ui_wait_event(); while (_dash_mui_kz_hook && _dash_mui_kz_hook(id));
     return id;
 }
+static LONG _dash_mui_wait_event_signals(ULONG mask) { (void)mask; return _dash_mui_wait_event(); }
+static ULONG _dash_mui_signals(void) { return 0; }
 
 """
 

@@ -222,6 +222,11 @@ pub(crate) fn memoria_de(llave: u32) -> Option<(usize, usize)> {
     }
 }
 
+/// Los µs desde que empezó el programa (con la resolución de `dash_kit_ms`).
+pub fn ahora_us() -> u64 {
+    unsafe { dash_kit_ms() }.saturating_mul(1000)
+}
+
 pub fn dormir_us(us: u64) {
     unsafe { dash_kit_dormir_us(us) }
 }

@@ -407,3 +407,12 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   `_active`, `_get_cursor` y `_set_cursor`. Dash: `mui_set_visible`, `mui_width`, `mui_height`, `mui_set_active`,
   `mui_active_object`, `mui_string_pos` y `mui_set_string_pos` en el MUI de DashOS (con un kit-c de antes, nada y 0).
   Test nuevo `tests/dashos/test_anfitrion_kit_c4.dash`: por C y por el directo, en Linux y con wine.
+- 2026-12-05, E12a (8): C4, segunda tanda. kit-c (rama `kit-c4`, acf2adc4): `dash_ui_timer` (uno solo; `esperar` lee
+  con plazo hasta su hora), `dash_ui_press`, `dash_ui_window_active` (la ventana del teclado) y `dash_ui_balance` (aún
+  sin arrastre: no ocupa sitio). Dash: `mui_timer`, `mui_press`, `mui_window_active` y `mui_balance` sobre ellos; en
+  DashOS y el escritorio no se añaden los runtimes de timer.device ni de AppWindow del Amiga. Lo que el kit aún no
+  tiene no hace nada: `mui_help`, `mui_on_drop`, `mui_window_move`, `mui_window_fullscreen`, `mui_app_icon`,
+  `mui_app_iconify`; `mui_window_screen` da true (hay una pantalla) y `mui_wait_event_signals` espera solo eventos de
+  ventanas (las señales de la red, con E12c). Con esto, a Tachyon ya no le falta ningún `mui_` en el escritorio; en
+  DashOS nativo, los `mui_canvas*` (C3). Test nuevo `tests/dashos/test_anfitrion_kit_c4b.dash`; los dos de C4, por C y directo, en Linux y wine.
+  arranque-virt de DashOS con la primera tanda: bien (7 BIEN).
