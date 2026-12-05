@@ -33452,7 +33452,19 @@ static _DashP _dash_mui_app_begin(STRPTR title, STRPTR base) {
 static void _dash_mui_app_end(void) { if (dash_ui_app_end) dash_ui_app_end(); }
 static _DashP _dash_mui_window_begin(STRPTR title, LONG id) { return dash_ui_window_begin(_DASH_UI_S(title), id); }
 static void _dash_mui_window_end(void) { dash_ui_window_end(); }
-static LONG _dash_mui_window_open(APTR win) { return dash_ui_window_open(_DASH_UI_H(win)); }
+/* mui_window_size: el tamaño al abrirse, en % de la pantalla; en el escritorio lo pone su compositor
+   (dash_kit_tam_siguiente de kit_ventanas.c, a la siguiente ventana que se abre). En DashOS aún no */
+void dash_kit_tam_siguiente(int pw, int ph) __attribute__((weak));
+static struct { _DashP win; short pw, ph; } _dash_mui_tam[16];
+static LONG _dash_mui_window_open(APTR win) {
+    int i;
+    for (i = 0; i < 16; i++)
+        if (_dash_mui_tam[i].win == (_DashP)win && dash_kit_tam_siguiente) {
+            dash_kit_tam_siguiente(_dash_mui_tam[i].pw, _dash_mui_tam[i].ph);
+            break;
+        }
+    return dash_ui_window_open(_DASH_UI_H(win));
+}
 static void _dash_mui_window_close(APTR win) { dash_ui_window_close(_DASH_UI_H(win)); }
 static _DashP _dash_mui_group_begin(LONG horizontal) { return dash_ui_group_begin(horizontal); }
 static void _dash_mui_group_end(void) { dash_ui_group_end(); }
@@ -33561,8 +33573,19 @@ static _DashP _dash_mui_space(void) { return dash_ui_label(""); }
    nothing) */
 static _DashP _dash_mui_image(STRPTR file) { (void)file; return dash_ui_label(""); }
 static _DashP _dash_mui_gauge(LONG max) { (void)max; return dash_ui_label(""); }
-static void _dash_mui_weight(APTR obj, LONG weight) { (void)obj; (void)weight; }
-static void _dash_mui_window_size(APTR win, LONG w, LONG h) { (void)win; (void)w; (void)h; }
+/* (el peso, del kit de DashOS desde E12a; débil: un kit de antes no lo tiene) */
+void dash_ui_set_weight(int32_t obj, int32_t peso) __attribute__((weak));
+static void _dash_mui_weight(APTR obj, LONG weight) { if (dash_ui_set_weight) dash_ui_set_weight(_DASH_UI_H(obj), weight); }
+static void _dash_mui_window_size(APTR win, LONG w, LONG h) {
+    int i;
+    for (i = 0; i < 16; i++)
+        if (!_dash_mui_tam[i].win || _dash_mui_tam[i].win == (_DashP)win) {
+            _dash_mui_tam[i].win = (_DashP)win;
+            _dash_mui_tam[i].pw = (short)(w < 10 ? 10 : w > 100 ? 100 : w);
+            _dash_mui_tam[i].ph = (short)(h < 10 ? 10 : h > 100 ? 100 : h);
+            return;
+        }
+}
 static void _dash_mui_on_drop(APTR obj, LONG id) { (void)obj; (void)id; }
 static void _dash_mui_window_move(APTR win, LONG dx, LONG dy) { (void)win; (void)dx; (void)dy; }
 static void _dash_mui_window_fullscreen(APTR win) { (void)win; }
@@ -33758,7 +33781,12 @@ static STRPTR _dash_mui_canvas_char(APTR obj) {
 }
 
 /* (the kit has no scroll bar yet: an empty text in its place, and its range does nothing) */
-static APTR _dash_mui_scrollbar(LONG vertical) { (void)vertical; return (APTR)(_DashP)dash_ui_text(""); }
+/* (aún sin barra que se vea: una zona estrecha que no crece a lo largo de su grupo y sí a lo ancho, como la de MUI) */
+static APTR _dash_mui_scrollbar(LONG vertical) {
+    int32_t h = dash_ui_canvas(vertical ? 12 : 16, vertical ? 16 : 12);
+    if (h && dash_ui_set_weight) dash_ui_set_weight(h, 0);
+    return (APTR)(_DashP)h;
+}
 static void _dash_mui_set_range(APTR obj, LONG total, LONG visible) { (void)obj; (void)total; (void)visible; }
 
 """

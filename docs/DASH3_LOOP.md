@@ -516,3 +516,11 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   web, iconos de los botones, `file://` con rutas de Linux, vídeo, y Tachyon por el directo (la cabecera de
   `dashc --cabecera` aún es la de 68k). Baterías: escritorio por C 251+6 del kit (bien con `DASH_DASHOS`) y
   directo 216+6, 0 fallos; Amiga 864 de 864.
+- 2026-12-05, E12c (4): Tachyon en Linux con su ventana a medida (captura enviada al usuario: la página ocupa la
+  ventana y su JavaScript corre). `mui_window_size` en el escritorio: el % de la zona útil de la pantalla, que el
+  compositor pequeño (`dash_kit_tam_siguiente`, kit_ventanas.c) da a la siguiente ventana como si la hubiera
+  agrandado quien la usa; las ventanas de SDL ya se pueden agrandar (el kit recoloca). `mui_weight` con
+  `dash_ui_set_weight`, nuevo en kit-c; y en el kit (rama `kit-c4` de DashOS, 788cdce3) el máximo a lo ancho de un
+  grupo es el menor de sus hijos, como en MUI (tomaba el mayor: la fila de estado, con una zona, se llevaba el alto
+  de la página). `mui_scrollbar`, de momento una zona estrecha sin peso (crece a lo ancho, como la de MUI).
+  Pruebas del kit: 114 bien; tests del escritorio con kit 19 de 19 por los dos caminos y 4 de 4 en Windows.

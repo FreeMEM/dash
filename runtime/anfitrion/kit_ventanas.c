@@ -40,6 +40,7 @@ typedef struct Kv {
     SDL_Renderer *ren;
     SDL_Texture *tex;
     int w, h, tw, th;
+    int crece;                    /* pidió otro tamaño al abrirse (mui_window_size): la ventana, al primer pintado con él */
     unsigned *copia;              /* lo último enseñado (para DASH_SHOT) */
     struct Kv *sig;
 } Kv;
@@ -518,10 +519,19 @@ static Kv *de_sdl(SDL_WindowID w)
     return NULL;
 }
 
+/* El tamaño de la siguiente ventana que se abre, en % de la zona útil de la pantalla (mui_window_size); 0: el suyo */
+static int tam_pw, tam_ph;
+void dash_kit_tam_siguiente(int pw, int ph)
+{
+    tam_pw = pw;
+    tam_ph = ph;
+}
+
 int dash_kit_ventana_abre(unsigned id, int w, int h, const char *titulo, size_t n)
 {
     Kv *v;
     char t[256];
+    int qw = 0, qh = 0;
     iniciar();
     if (!(v = calloc(1, sizeof *v))) return 0;
     if (n >= sizeof t) n = sizeof t - 1;
@@ -530,14 +540,28 @@ int dash_kit_ventana_abre(unsigned id, int w, int h, const char *titulo, size_t 
     v->id = id;
     v->w = w;
     v->h = h;
-    if (con_sdl && (v->sdl = SDL_CreateWindow(t, w, h, 0))) {
+    if (con_sdl && tam_pw > 0) {
+        SDL_Rect r;
+        if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &r)) {
+            qw = r.w * tam_pw / 100;
+            qh = r.h * tam_ph / 100;
+        }
+        tam_pw = tam_ph = 0;
+    }
+    /* (se puede cambiar de tamaño: el compositor se lo dice al kit, que recoloca) */
+    if (con_sdl && (v->sdl = SDL_CreateWindow(t, w, h, SDL_WINDOW_RESIZABLE))) {
         v->ren = SDL_CreateRenderer(v->sdl, NULL);
+        SDL_SetWindowMinimumSize(v->sdl, w, h);
         SDL_StartTextInput(v->sdl);
     }
     v->sig = ventanas;
     ventanas = v;
     if (!t_primera) t_primera = SDL_GetTicks();
     meter(EV_FOCO, id, 1, 0, 0);
+    if (qw > w || qh > h) {        /* (el tamaño pedido: como si la hubiera agrandado quien la usa) */
+        v->crece = 1;
+        meter(EV_TAMANO, id, qw > w ? qw : w, qh > h ? qh : h, 0);
+    }
     return 1;
 }
 
@@ -557,6 +581,11 @@ void dash_kit_ventana_pinta(unsigned id, const unsigned *px, int w, int h, int p
     Kv *v = de(id);
     int y;
     if (!v) return;
+    if (v->crece && v->sdl && (v->w != w || v->h != h)) {
+        v->crece = 0;
+        SDL_SetWindowSize(v->sdl, w, h);
+        SDL_SetWindowPosition(v->sdl, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    }
     if (v->w != w || v->h != h || !v->copia) {
         free(v->copia);
         v->copia = malloc((size_t)w * h * 4);
