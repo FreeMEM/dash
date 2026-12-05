@@ -516,7 +516,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   web, iconos de los botones, `file://` con rutas de Linux, vídeo, y Tachyon por el directo (la cabecera de
   `dashc --cabecera` aún es la de 68k). Baterías: escritorio por C 251+6 del kit (bien con `DASH_DASHOS`) y
   directo 216+6, 0 fallos; Amiga 864 de 864.
-- 2026-12-05, E12c (4): Tachyon en Linux con su ventana a medida (captura enviada al usuario: la página ocupa la
+- 2026-12-05, E12c (4, d426cca): Tachyon en Linux con su ventana a medida (captura enviada al usuario: la página ocupa la
   ventana y su JavaScript corre). `mui_window_size` en el escritorio: el % de la zona útil de la pantalla, que el
   compositor pequeño (`dash_kit_tam_siguiente`, kit_ventanas.c) da a la siguiente ventana como si la hubiera
   agrandado quien la usa; las ventanas de SDL ya se pueden agrandar (el kit recoloca). `mui_weight` con
