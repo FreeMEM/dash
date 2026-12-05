@@ -139,6 +139,14 @@ desarrollar y probar en el PC sin emulador.
   - E12b. `./dash --dashos --x64`: DashOS en x86-64 (S30 de DashOS: "los builtins de DashOS en x86, sesiones de
     Dash"). Directo con el generador `tx64`, y por C con clang; la entrada al kernel por `syscall`. Pruebas en el
     QEMU de x86 de DashOS.
+    Pasos (2026-12-05): (1) el runtime de DashOS en x86-64: plat.c con `syscall` (número en rax, argumentos en rdi,
+    rsi, rdx, r10 y r8; los mismos números que en ARM), el reloj con rdtsc, `_start`; `./dash --dashos --x64 --gcc`
+    y todos los tests de DashOS compilados ("build"); (2) el directo, `dashc-x64` con ese runtime; (3) kit-c para
+    `x86_64-unknown-none` y los `mui_*`; (4) en la imagen de x86 de DashOS, con la sesión de DashOS: `dash-ventana`
+    de x86 y su prueba de arranque (como en ARM: `make -C kernel kit-c`); (5) Tachyon: sus librerías de C para
+    DashOS x86, la red por los sockets de POSIX de DashOS (P3) y captura en QEMU.
+    Hechos (1) y (2), y una cosa más: el runtime de DashOS con las llamadas de Linux (`DASH_PLAT_LINUX`, lo que en ARM
+    va con qemu-aarch64) también en x86-64, así la batería de DashOS corre en este PC tal cual.
   - E12c. El C de Tachyon (`src_c`, QuickJS): bsdsocket a los sockets del sistema y AmiSSL a OpenSSL en Linux; en
     DashOS, su red.
   - Meta: Tachyon abre una página en Linux x86-64 y en DashOS x86-64, con captura.
@@ -559,10 +567,19 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   fuera otra; ahora pintan cualquier TextFont del Amiga (`tf_CharData`, `tf_CharLoc`, proporcional con
   `tf_CharSpace` y `tf_CharKern`, negrita con `tf_BoldSmear`), como graphics.library. Tests del escritorio: 20 de 20
   con kit por los dos caminos; los de texto, fuentes y gráficos sin cambios.
-- 2026-12-05, E12c (9): Tachyon abre `file:///tmp/x.html` en Linux. Tachyon, como NetSurf, toma el primer trozo
+- 2026-12-05, E12c (9, d234d13): Tachyon abre `file:///tmp/x.html` en Linux. Tachyon, como NetSurf, toma el primer trozo
   como volumen (`tmp:x.html`); en el escritorio, un volumen que no es de Dash ni de `$DASH_X_DIR` es ahora una
   carpeta de la raíz con su nombre, sin mirar mayúsculas (`p_raiz` en runtime/dashos/dos.c; no en Windows, que va
   por la unidad). Test nuevo `tests/dashos/test_anfitrion_raiz.dash` (Linux por los dos caminos y Windows). Y el
   compositor pequeño (kit_ventanas.c): tras agrandar la ventana espera a X (`SDL_SyncWindow`) y pinta a 1:1; sin
   gestor de ventanas, la ventana se quedaba pequeña con la página encogida dentro. Tests del escritorio con kit 21
   de 21 por los dos caminos; Windows 4 de 4.
+- 2026-12-05, E12b (1-2): DashOS en x86-64 por los dos caminos. `./dash --dashos --x64` (y `--gcc`): plat.c con
+  `syscall`, el reloj con rdtsc (la frecuencia la da el kernel en rdi al arrancar) y su `_start`; el reloj de
+  `time_ms` y la raíz cuadrada de `sdl_nada.h` ya no son instrucciones de ARM en x86. El directo va con `dashc-x64
+  --dashos` (los builtins de DashOS, como `dashc-a64`). Las llamadas de Linux, en `runtime/dashos/linux_nr.h` por
+  arquitectura (y el `struct stat` de x86-64): `tests/dashos_tests.py --x64` corre la batería en el PC sin qemu;
+  `--compilar` solo compila con la plataforma de DashOS. Resultados (de 502): por C, 181 bien, igual que ARM y con
+  los mismos tests (con la plataforma de DashOS compilan 232 en los dos); directo, 168 bien (ARM, 163). En kit-c4,
+  `dash_ui_tsc` (los temporizadores del kit en x86) solo para DashOS: en el escritorio no compilaba y tiraba 7 tests
+  de ventanas del escritorio. Escritorio con kit 21 de 21 por los dos caminos.

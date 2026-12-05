@@ -3,7 +3,7 @@
 
     ./dash programa.dash -o programa [--fpu] [--cpu 68040] [--memcheck] [--stack N] [--debug]
     ./dash --gcc programa.dash -o programa [...]
-    ./dash --dashos programa.dash -o programa [--memcheck] [--gcc] [--pie] [--be]
+    ./dash --dashos programa.dash -o programa [--x64] [--memcheck] [--gcc] [--pie] [--be]
     ./dash --linux programa.dash -o programa [--x64 | --arm64] [--memcheck] [--gcc]
     ./dash --windows programa.dash -o programa.exe [--memcheck] [--gcc]
     ./dash --check programa.dash [--gcc]       solo comprueba: los errores (todos los que puede, hasta 20), sin
@@ -63,7 +63,9 @@ def dashos(args):
     import dashos_run
     from pathlib import Path
     por_gcc = "--gcc" in args
-    opts = [a for a in args if a not in ("--dashos", "--gcc")]
+    if "--x64" in args:      # (DashOS en x86-64, Dash 3.0 E12b; --arm64, lo de siempre)
+        os.environ["DASH_DASHOS_CPU"] = "x64"
+    opts = [a for a in args if a not in ("--dashos", "--gcc", "--x64", "--arm64")]
     out = opts[opts.index("-o") + 1] if "-o" in opts else None
     srcs = [a for a in opts if a.endswith(".dash")]
     otras = [a for a in opts if a.startswith("-") and a not in ("-o", "--memcheck", "--pie", "--be")]

@@ -225,6 +225,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--be")) elf_be = 1;
 #ifdef DASH_X64
         else if (!strcmp(argv[i], "--windows")) x64_win = 1;   /* (Dash 3.0, E6: COFF y la convención de Microsoft) */
+        else if (!strcmp(argv[i], "--dashos")) x64_dashos = 1;   /* (E12b: DashOS en x86-64) */
 #endif
         else if (!strcmp(argv[i], "--debug")) debug = 1;
         else if (!strcmp(argv[i], "--debug-info") && i + 1 < argc) return debug_info_show(argv[i + 1]);

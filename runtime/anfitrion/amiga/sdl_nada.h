@@ -226,8 +226,12 @@ static inline int timespec_get(struct timespec *t, int base)
     t->tv_nsec = (long)(us % 1000000ULL) * 1000L;
     return base;
 }
-/* (la raíz cuadrada, con la instrucción de la FPU de ARM: sin la biblioteca de matemáticas) */
+/* (la raíz cuadrada, con la instrucción de la FPU de ARM o la de SSE2 en x86-64: sin la biblioteca de matemáticas) */
+#if defined(__x86_64__)
+static inline double dash_sqrt_arm(double x) { double r; __asm__("sqrtsd %1, %0" : "=x"(r) : "x"(x)); return r; }
+#else
 static inline double dash_sqrt_arm(double x) { double r; __asm__("fsqrt %d0, %d1" : "=w"(r) : "w"(x)); return r; }
+#endif
 #define dash_raiz dash_sqrt_arm
 static inline char *getenv(const char *n) { (void)n; return NULL; }
 static inline long labs(long x) { return x < 0 ? -x : x; }

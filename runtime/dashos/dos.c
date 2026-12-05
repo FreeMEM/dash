@@ -411,12 +411,12 @@ const char *dash_plat_getenv(const char *name)
     static long len = -1;
     long i, n = (long)strlen(name);
     if (len < 0) {
-        long fd = _svc(56, L_AT_FDCWD, (long)"/proc/self/environ", 0, 0, 0, 0), r;   /* openat */
+        long fd = _svc(LX_OPENAT, L_AT_FDCWD, (long)"/proc/self/environ", 0, 0, 0, 0), r;   /* openat */
         len = 0;
         if (fd >= 0) {
-            while (len < (long)sizeof env - 1 && (r = _svc(63, fd, (long)env + len, (long)sizeof env - 1 - len, 0, 0, 0)) > 0)
+            while (len < (long)sizeof env - 1 && (r = _svc(LX_READ, fd, (long)env + len, (long)sizeof env - 1 - len, 0, 0, 0)) > 0)
                 len += r;
-            _svc(57, fd, 0, 0, 0, 0, 0);
+            _svc(LX_CLOSE, fd, 0, 0, 0, 0, 0);
         }
         env[len] = 0;
     }
@@ -444,9 +444,15 @@ static int dos_volumen(const char *vol, const char *resto, DSitio *s)
 
 static const char *l_camino(const DSitio *s) { return s->path[0] ? s->path : "."; }
 
+#if defined(__x86_64__)
+/* struct stat de Linux en x86-64 (144 bytes) */
+typedef struct { unsigned long dev, ino, nlink; unsigned mode, uid, gid, pad0; unsigned long rdev; long size, blksize,
+                 blocks, atime, atime_ns, mtime, mtime_ns, ctime, ctime_ns, u[3]; } LStat;
+#else
 /* struct stat de Linux en AArch64 (128 bytes) */
 typedef struct { unsigned long dev, ino; unsigned mode, nlink, uid, gid; unsigned long rdev, pad1; long size; int blksize, pad2;
                  long blocks, atime, atime_ns, mtime, mtime_ns, ctime, ctime_ns; unsigned u4, u5; } LStat;
+#endif
 
 static void l_info(const LStat *st, DInfo *d)
 {
@@ -465,14 +471,14 @@ static void l_comentario(long dir, const char *path, DInfo *d)
     long n;
     if (dir != L_AT_FDCWD) return;
     strcpy(p, path);
-    n = _svc(8, (long)p, (long)"user.amiga.comment", (long)d->comment, sizeof d->comment - 1, 0, 0);   /* getxattr */
+    n = _svc(LX_GETXATTR, (long)p, (long)"user.amiga.comment", (long)d->comment, sizeof d->comment - 1, 0, 0);   /* getxattr */
     d->comment[n > 0 ? n : 0] = 0;
 }
 
 static long ds_stat(const DSitio *s, DInfo *d)
 {
     LStat st;
-    if (_svc(79, s->root, (long)l_camino(s), (long)&st, 0, 0, 0) < 0) return -2;   /* newfstatat */
+    if (_svc(LX_NEWFSTATAT, s->root, (long)l_camino(s), (long)&st, 0, 0, 0) < 0) return -2;   /* newfstatat */
     l_info(&st, d);
     l_comentario(s->root, l_camino(s), d);
     return 0;
@@ -483,50 +489,50 @@ static long ds_open(const DSitio *s, int modo, long *h)
 {
     LStat st;
     long fl = modo == 0 ? 0 : modo == 1 ? 2 | 0100 | 01000 : 2 | 0100;   /* O_RDONLY, O_RDWR|O_CREAT|O_TRUNC... */
-    long fd = _svc(56, s->root, (long)l_camino(s), fl | 02000000, 0666, 0, 0);   /* (O_CLOEXEC) */
+    long fd = _svc(LX_OPENAT, s->root, (long)l_camino(s), fl | 02000000, 0666, 0, 0);   /* (O_CLOEXEC) */
     if (fd < 0) return fd;
-    if (_svc(80, fd, (long)&st, 0, 0, 0, 0) < 0 || (st.mode & 0170000) == 0040000) {   /* un cajón no se abre */
-        _svc(57, fd, 0, 0, 0, 0, 0);
+    if (_svc(LX_FSTAT, fd, (long)&st, 0, 0, 0, 0) < 0 || (st.mode & 0170000) == 0040000) {   /* un cajón no se abre */
+        _svc(LX_CLOSE, fd, 0, 0, 0, 0, 0);
         return -4;
     }
     *h = fd;
     return 0;
 }
-static long ds_pread(long h, long off, void *buf, long n) { return _svc(67, h, (long)buf, n, off, 0, 0); }
-static long ds_pwrite(long h, long off, const void *buf, long n) { return _svc(68, h, (long)buf, n, off, 0, 0); }
+static long ds_pread(long h, long off, void *buf, long n) { return _svc(LX_PREAD, h, (long)buf, n, off, 0, 0); }
+static long ds_pwrite(long h, long off, const void *buf, long n) { return _svc(LX_PWRITE, h, (long)buf, n, off, 0, 0); }
 static long ds_size(long h)
 {
     LStat st;
-    return _svc(80, h, (long)&st, 0, 0, 0, 0) < 0 ? -1 : st.size;
+    return _svc(LX_FSTAT, h, (long)&st, 0, 0, 0, 0) < 0 ? -1 : st.size;
 }
-static void ds_close(long h) { _svc(57, h, 0, 0, 0, 0, 0); }
-static long ds_mkdir(const DSitio *s) { return _svc(34, s->root, (long)l_camino(s), 0777, 0, 0, 0); }
+static void ds_close(long h) { _svc(LX_CLOSE, h, 0, 0, 0, 0, 0); }
+static long ds_mkdir(const DSitio *s) { return _svc(LX_MKDIRAT, s->root, (long)l_camino(s), 0777, 0, 0, 0); }
 static long ds_delete(const DSitio *s)
 {
-    long r = _svc(35, s->root, (long)l_camino(s), 0, 0, 0, 0);
-    return r == -21 ? _svc(35, s->root, (long)l_camino(s), 0x200, 0, 0, 0) : r;   /* EISDIR: AT_REMOVEDIR */
+    long r = _svc(LX_UNLINKAT, s->root, (long)l_camino(s), 0, 0, 0, 0);
+    return r == -21 ? _svc(LX_UNLINKAT, s->root, (long)l_camino(s), 0x200, 0, 0, 0) : r;   /* EISDIR: AT_REMOVEDIR */
 }
 static long ds_rename(const DSitio *a, const DSitio *b)
 {
-    return _svc(276, a->root, (long)l_camino(a), b->root, (long)l_camino(b), 1, 0);   /* renameat2, sin sobrescribir */
+    return _svc(LX_RENAMEAT2, a->root, (long)l_camino(a), b->root, (long)l_camino(b), 1, 0);   /* renameat2, sin sobrescribir */
 }
 static long ds_protect(const DSitio *s, long prot)
 {
     LStat st;
-    if (_svc(79, s->root, (long)l_camino(s), (long)&st, 0, 0, 0) < 0) return -2;
-    return _svc(53, s->root, (long)l_camino(s), dos_modo(prot, st.mode), 0, 0, 0);   /* fchmodat */
+    if (_svc(LX_NEWFSTATAT, s->root, (long)l_camino(s), (long)&st, 0, 0, 0) < 0) return -2;
+    return _svc(LX_FCHMODAT, s->root, (long)l_camino(s), dos_modo(prot, st.mode), 0, 0, 0);   /* fchmodat */
 }
 static long ds_comment(const DSitio *s, const char *t)
 {
     long r;
-    if (*t) return _svc(5, (long)l_camino(s), (long)"user.amiga.comment", (long)t, (long)strlen(t), 0, 0);   /* setxattr */
-    r = _svc(14, (long)l_camino(s), (long)"user.amiga.comment", 0, 0, 0, 0);   /* removexattr */
+    if (*t) return _svc(LX_SETXATTR, (long)l_camino(s), (long)"user.amiga.comment", (long)t, (long)strlen(t), 0, 0);   /* setxattr */
+    r = _svc(LX_REMOVEXATTR, (long)l_camino(s), (long)"user.amiga.comment", 0, 0, 0, 0);   /* removexattr */
     return r == -61 ? 0 : r;                                                    /* (ENODATA: no tenía) */
 }
 static long ds_setdate(const DSitio *s, long t)
 {
     long ts[4] = { 0, (1L << 30) - 2, t, 0 };     /* el acceso igual (UTIME_OMIT), la modificación t */
-    return _svc(88, s->root, (long)l_camino(s), (long)ts, 0, 0, 0);
+    return _svc(LX_UTIMENSAT, s->root, (long)l_camino(s), (long)ts, 0, 0, 0);
 }
 
 /* Lo que tiene un cajón, entrada a entrada */
@@ -534,7 +540,7 @@ typedef struct { long h; unsigned char buf[4096]; long len, off; int fin; char c
 static long ds_list_open(const DSitio *s, DList *l)
 {
     strcpy(l->camino, l_camino(s));
-    l->h = _svc(56, s->root, (long)l_camino(s), 040000 | 02000000, 0, 0, 0);   /* O_DIRECTORY (el de AArch64) */
+    l->h = _svc(LX_OPENAT, s->root, (long)l_camino(s), LX_O_DIRECTORY | 02000000, 0, 0, 0);
     l->len = l->off = 0;
     l->fin = 0;
     return l->h < 0 ? l->h : 0;
@@ -546,14 +552,14 @@ static int ds_list_next(DList *l, char *name, DInfo *d)
         LStat st;
         if (l->off >= l->len) {
             if (l->fin) return 0;
-            l->len = _svc(61, l->h, (long)l->buf, sizeof l->buf, 0, 0, 0);   /* getdents64 */
+            l->len = _svc(LX_GETDENTS64, l->h, (long)l->buf, sizeof l->buf, 0, 0, 0);   /* getdents64 */
             l->off = 0;
             if (l->len <= 0) { l->fin = 1; return 0; }
         }
         e = l->buf + l->off;
         l->off += *(unsigned short *)(e + 16);
         if (!strcmp((char *)e + 19, ".") || !strcmp((char *)e + 19, "..") || strlen((char *)e + 19) > 107) continue;
-        if (_svc(79, l->h, (long)(e + 19), (long)&st, 0x100, 0, 0) < 0) continue;   /* (AT_SYMLINK_NOFOLLOW) */
+        if (_svc(LX_NEWFSTATAT, l->h, (long)(e + 19), (long)&st, 0x100, 0, 0) < 0) continue;   /* (AT_SYMLINK_NOFOLLOW) */
         strcpy(name, (char *)e + 19);
         l_info(&st, d);
         if (strlen(l->camino) + strlen(name) + 2 < DOS_CAMINO) {
@@ -566,11 +572,11 @@ static int ds_list_next(DList *l, char *name, DInfo *d)
         return 1;
     }
 }
-static void ds_list_close(DList *l) { if (l->h >= 0) _svc(57, l->h, 0, 0, 0, 0, 0); }
+static void ds_list_close(DList *l) { if (l->h >= 0) _svc(LX_CLOSE, l->h, 0, 0, 0, 0, 0); }
 
 static int ds_nombre(const DSitio *s, char *out, long cap)
 {
-    if (!s->path[0] || !strcmp(s->path, ".")) return _svc(17, (long)out, cap, 0, 0, 0, 0) > 0;   /* getcwd */
+    if (!s->path[0] || !strcmp(s->path, ".")) return _svc(LX_GETCWD, (long)out, cap, 0, 0, 0, 0) > 0;   /* getcwd */
     if ((long)strlen(s->path) >= cap) return 0;
     strcpy(out, s->path);
     return 1;

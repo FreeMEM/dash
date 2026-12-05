@@ -33,14 +33,22 @@ CFLAGS = ["--target=aarch64-none-elf", "-ffreestanding", "-fno-builtin", "-O2", 
           "-I" + str(RT / "include"), "-I" + str(RT)]
 
 
+def x64():
+    """¿DashOS en x86-64 (Dash 3.0, E12b: ./dash --dashos --x64)? Lo dice DASH_DASHOS_CPU=x64"""
+    return os.environ.get("DASH_DASHOS_CPU") == "x64"
+
+
 def cflags(be=False):
-    """Las opciones de clang: little-endian (lo nativo de DashOS) o big-endian (la caja Amiga)"""
+    """Las opciones de clang: little-endian (lo nativo de DashOS) o big-endian (la caja Amiga); en x86-64 (E12b), con
+    SSE (DashOS guarda la FPU de cada hilo con XSAVE)"""
+    if x64():
+        return ["--target=x86_64-none-elf", *[f for f in CFLAGS[1:] if f != "-march=armv8-a"]]
     return ["--target=aarch64_be-none-elf", *CFLAGS[1:]] if be else CFLAGS
 
 
 def out_dir(be=False):
-    """Donde van las bibliotecas compiladas: build/dashos (little-endian) o build/dashos/be"""
-    return REPO / "build" / "dashos" / ("be" if be else "")
+    """Donde van las bibliotecas compiladas: build/dashos (little-endian), build/dashos/be o, en x86-64, build/dashos/x64"""
+    return REPO / "build" / "dashos" / ("x64" if x64() else "be" if be else "")
 
 
 _lib_lock = threading.Lock()
@@ -93,7 +101,11 @@ def kit_c(be=False):
         return None, "las ventanas (mui_*) en DashOS son de los programas nativos, no de la caja Amiga (--be)\n"
     dashos = Path(os.environ.get("DASHOS_DIR") or Path.home() / "Projects" / "dashos")
     cands = [Path(os.environ["DASH_KIT_C"])] if os.environ.get("DASH_KIT_C") else []
-    cands += [dashos / "build" / "libkit_c.a", dashos / "kit-c" / "target" / "aarch64-unknown-none" / "release" / "libkit_c.a"]
+    if x64():       # (E12b: el de x86-64, de cargo build --target x86_64-unknown-none en kit-c/)
+        cands += [dashos / "build" / "x64" / "libkit_c.a",
+                  dashos / "kit-c" / "target" / "x86_64-unknown-none" / "release" / "libkit_c.a"]
+    else:
+        cands += [dashos / "build" / "libkit_c.a", dashos / "kit-c" / "target" / "aarch64-unknown-none" / "release" / "libkit_c.a"]
     src = next((c for c in cands if c.exists()), None)
     if not src:
         return None, (f"falta libkit_c.a de DashOS para las ventanas (mui_*): make -C kernel kit-c en DashOS, o "
@@ -171,15 +183,15 @@ def _no_core():
 
 
 def build_direct(src, exe, linux=True, memcheck=False, pie=False, be=False):
-    """Por el compilador directo (dashc-a64: docs/AARCH64_LOOP.md, A4), sin C: el objeto ELF del programa, enlazado
-    con el runtime de dashc para ARM (runtime/dashos/build.py)"""
+    """Por el compilador directo (dashc-a64: docs/AARCH64_LOOP.md, A4; en x86-64, dashc-x64), sin C: el objeto ELF
+    del programa, enlazado con el runtime de dashc para DashOS (runtime/dashos/build.py)"""
     sys.path.insert(0, str(REPO / "dashc" / "runtime" / "dashos"))
     import build as rt_build
-    dashc = REPO / "dashc" / "dashc-a64"
+    dashc = REPO / "dashc" / ("dashc-x64" if x64() else "dashc-a64")   # (x86-64: el de escritorio, E2; E12b)
     with tempfile.TemporaryDirectory() as tmp:
         o = Path(tmp) / "prog.o"
         r = subprocess.run([str(dashc), str(src), "-o", str(o), *(["--memcheck"] if memcheck else []),
-                            *(["--be"] if be else [])],
+                            *(["--be"] if be else []), *(["--dashos"] if x64() else [])],
                            cwd=REPO, capture_output=True, text=True)
         if r.returncode:
             return False, r.stdout + r.stderr
@@ -220,8 +232,11 @@ def build_direct(src, exe, linux=True, memcheck=False, pie=False, be=False):
 def run(exe, timeout=30, cwd=None, env=None):
     """Lo ejecuta en qemu: (código, salida, errores). env, variables de más (DASH_LANGUAGE, DASH_LOCALE_DIR...)"""
     with open(exe, "rb") as f:
-        be = f.read(6)[5] == 2                         # (EI_DATA)
-    r = subprocess.run(["qemu-aarch64_be" if be else "qemu-aarch64", str(Path(exe).resolve())], capture_output=True,
+        cab = f.read(20)
+    be = cab[5] == 2                                   # (EI_DATA)
+    x86 = cab[18] == 62 and cab[19] == 0               # (e_machine: x86-64, tal cual en el PC; E12b)
+    r = subprocess.run([*([] if x86 else ["qemu-aarch64_be" if be else "qemu-aarch64"]), str(Path(exe).resolve())],
+                       capture_output=True,
                        timeout=timeout, preexec_fn=_no_core, cwd=cwd, env=dict(os.environ, **(env or {})))
     return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")   # (DashOS: UTF-8)
 

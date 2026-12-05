@@ -2839,9 +2839,13 @@ static int gen_dash_builtin(Node *n)
     }
     if (builtin_info[b].dashos == 1) fatal_node(n, "%s es solo de DashOS (./dash --dashos)", n->name);
 #elif defined(DASH_X64)
-    /* el escritorio (Dash 3.0): lo de DashOS no; lo que falta en el escritorio, tampoco */
-    if (builtin_info[b].dashos == 1) fatal_node(n, "%s es solo de DashOS (./dash --dashos)", n->name);
-    if (builtin_info[b].dashos == 2) fatal_node(n, "%s aún no está en el escritorio (Dash 3.0)", n->name);
+    /* el escritorio (Dash 3.0): lo de DashOS no; lo que falta en el escritorio, tampoco. Con --dashos (E12b), como
+       dashc-a64 */
+    if (!x64_dashos && builtin_info[b].dashos == 1) fatal_node(n, "%s es solo de DashOS (./dash --dashos)", n->name);
+    if (!x64_dashos && builtin_info[b].dashos == 2) fatal_node(n, "%s aún no está en el escritorio (Dash 3.0)", n->name);
+    if (x64_dashos && builtin_info[b].dashos >= 2)
+        fatal_node(n, "%s aún no está en DashOS%s", n->name,
+                   strncmp(n->name, "mui_", 4) ? "" : " (de las ventanas mui_*, solo algunas)");
 #else
     if (builtin_info[b].dashos >= 2)
         fatal_node(n, "%s aún no está en DashOS%s", n->name,

@@ -48,6 +48,8 @@ DIRECT = False
 PIE = False
 BE = False
 HOST = False
+X64 = False          # (DashOS en x86-64, E12b: con la plataforma de Linux, tal cual en el PC; la de DashOS, con --compilar)
+COMPILAR = False     # (--compilar: solo se compila, con la plataforma de DashOS)
 SISTEMA = "linux"
 NATIVO = False
 
@@ -119,7 +121,8 @@ def _one(f, tmp):
                                                                           sistema=SISTEMA)
     else:
         ok, msg = (dashos_run.build_direct if DIRECT else dashos_run.build)(f.relative_to(REPO), exe, memcheck=memcheck,
-                                                                            pie=PIE, be=BE)   # (relativo: como en los errores del A1200)
+                                                                            pie=PIE, be=BE,   # (relativo: como en los errores del A1200)
+                                                                            **({"linux": False} if COMPILAR else {}))
     if not ok:
         if msg.startswith("falta libkit_c.a"):
             return "sin-kit-c", msg                  # (no cuenta como fallo: lo dice el recuento)
@@ -128,6 +131,8 @@ def _one(f, tmp):
         if HOST and POSTERIOR.search(with_imports(f.resolve())):
             return "posterior", msg
         return "build", msg
+    if COMPILAR:
+        return "compila", ""
     # Cada test, en su cajón (PROGDIR:), con RAM:, T: y ENV: dentro (runtime/dashos/dos.c: $DASH_X_DIR)
     cwd = Path(tmp) / (f.stem + ".dir")
     vols = {}
@@ -223,11 +228,17 @@ def main():
     ap.add_argument("--directo", action="store_true")
     ap.add_argument("--pie", action="store_true", help="enlazados como PIE (qemu los carga en otra dirección)")
     ap.add_argument("--be", action="store_true", help="big-endian (la caja Amiga)")
+    ap.add_argument("--x64", action="store_true", help="DashOS en x86-64 (E12b): en el PC, tal cual")
+    ap.add_argument("--compilar", action="store_true", help="solo compila, con la plataforma de DashOS (no la de Linux)")
     ap.add_argument("--anfitrion", action="store_true", help="en este PC, por C con su libc (tools/anfitrion.py)")
     ap.add_argument("--windows", action="store_true",
                     help="con --anfitrion: .exe de Windows (llvm-mingw), con wine o en $DASH_WINE_HOST")
     a = ap.parse_args()
-    global DIRECT, PIE, BE, HOST, SISTEMA, NATIVO
+    global DIRECT, PIE, BE, HOST, SISTEMA, NATIVO, X64, COMPILAR
+    X64 = a.x64
+    COMPILAR = a.compilar
+    if X64:
+        os.environ["DASH_DASHOS_CPU"] = "x64"
     HOST = a.anfitrion or a.windows
     SISTEMA = "windows" if a.windows else "linux"
     NATIVO = SISTEMA == "windows" and bool(os.environ.get("DASH_WINDOWS_DESKTOP")) and bool(os.environ.get("DASH_WINDOWS_SSH"))

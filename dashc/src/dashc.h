@@ -461,6 +461,7 @@ void asm_assemble(AsmBlock *bk, AsmOut *o, int cpu020, int fpu, AsmConstFn cfn, 
 /* ---- enlazado y ejecutable (hunk.c) ---- */
 void link_exe(Obj *obj, const uint8_t *rt, size_t rtlen, const char *out);
 void write_elf_obj(Obj *obj, const char *out);
+extern int x64_dashos;  /* dashc-x64 --dashos (Dash 3.0, E12b): para DashOS en x86-64, con sus builtins */
 extern int x64_win;     /* dashc-x64 --windows (Dash 3.0, E6): la convención de Microsoft y el objeto COFF (coff.c) */
 void write_coff_obj(Obj *obj, const char *out);   /* dashc para DashOS (-DDASH_A64): el objeto ELF (elf.c) */
 void link_add(const char *path);
