@@ -640,7 +640,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   el directo 93-96): según cuál, falta una fuente web. No es del directo; queda para lo de la velocidad. Baterías:
   escritorio por C 268 bien, directo 243 (antes 232: los de TLS), Windows 242 y `test_anfitrion_gl` sin OpenGL en el
   wine de pegaso (sin contexto: parece del entorno, sin comprobar); `unit/test_dash_linux` bien.
-- 2026-12-05, E12d (1): Tachyon en Windows, por los dos caminos (captura de menéame en wine enviada al usuario). TLS
+- 2026-12-05, E12d (1, 984f9bd): Tachyon en Windows, por los dos caminos (captura de menéame en wine enviada al usuario). TLS
   en Windows: OpenSSL 4.1 del paquete clang64 de MSYS2 (`mingw-w64-clang-x86_64-openssl`, extraído en
   `~/.local/opt/openssl-mingw`, o `$DASH_OPENSSL_MINGW`; no va al repo), enlazado dentro del .exe, y los certificados
   raíz del almacén ROOT de Windows (`dash_win_roots` en `runtime/anfitrion/win32.c`). Sus cabeceras traían
