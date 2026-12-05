@@ -33753,8 +33753,11 @@ static LONG _dash_mui_request(APTR win, STRPTR title, STRPTR text, STRPTR button
 /* (the drawing areas, DASHOS_MUI_CANVAS_RUNTIME: their own events, to paint them, never reach the program) */
 static LONG (*_dash_mui_kz_hook)(LONG id) = 0;
 static LONG (*_dash_mui_ks_hook)(LONG *id) = 0;
+/* (an event of the program's own doing, as MUI's notifications: a scroll bar moved by mui_set_value) */
+static LONG _dash_mui_pendiente = 0;
 static LONG _dash_mui_wait_event(void) {
     LONG id;
+    if (_dash_mui_pendiente) { id = _dash_mui_pendiente; _dash_mui_pendiente = 0; return id; }
     if (!dash_ui_wait_event) return -1;
     do id = dash_ui_wait_event();
     while ((_dash_mui_kb_hook && _dash_mui_kb_hook(&id)) || (_dash_mui_ks_hook && _dash_mui_ks_hook(&id))
@@ -33766,6 +33769,7 @@ static LONG _dash_mui_wait_event_signals(ULONG mask) { (void)mask; return _dash_
 extern _DASH_UI int dash_ui_poll_event(void);
 static LONG _dash_mui_poll_event(void) {
     LONG id;
+    if (_dash_mui_pendiente) { id = _dash_mui_pendiente; _dash_mui_pendiente = 0; return id; }
     if (!dash_ui_poll_event) return 0;
     do id = dash_ui_poll_event();
     while (id > 0 && ((_dash_mui_kb_hook && _dash_mui_kb_hook(&id)) || (_dash_mui_ks_hook && _dash_mui_ks_hook(&id))
@@ -34029,7 +34033,8 @@ static BOOL _dash_ks_valor(APTR obj, int op, LONG *v) {
     struct _DashKs *k = _dash_ks_de(obj);
     if (!k) return FALSE;
     if (op == 0) *v = k->value;
-    else if (op == 1) _dash_ks_poner(k, *v);
+    /* (as MUI: setting it from the program also notifies, and the program follows it as a move of the user) */
+    else if (op == 1) { if (_dash_ks_poner(k, *v) && k->change_id) _dash_mui_pendiente = k->change_id; }
     else k->change_id = *v;
     return TRUE;
 }

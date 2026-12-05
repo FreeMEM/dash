@@ -74,7 +74,7 @@ static void meter(int tipo, unsigned id, int a, int b, int c)
 }
 
 /* ---- las teclas: de SDL (USB, por su sitio) a evdev (lo que espera el kit) ---- */
-static int evdev(SDL_Scancode s)
+static int evdev(SDL_Scancode s, SDL_Keycode k)
 {
     static const unsigned char letras[26] = { 30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19,
                                               31, 20, 22, 47, 17, 45, 21, 44 };
@@ -121,6 +121,23 @@ static int evdev(SDL_Scancode s)
     case SDL_SCANCODE_RALT: return 100;
     case SDL_SCANCODE_RGUI: return 126;
     case SDL_SCANCODE_KP_ENTER: return 96;
+    default: break;
+    }
+    /* (el teclado numérico: con Bloq Num, sus cifras como las de arriba; sin él, lo que dice su tecla: Inicio, Fin,
+       Re Pág, las flechas...; y un teclado que da esas teclas con otro sitio, por lo que son) */
+    if (s >= SDL_SCANCODE_KP_1 && s <= SDL_SCANCODE_KP_0 && (SDL_GetModState() & SDL_KMOD_NUM))
+        return 2 + (s - SDL_SCANCODE_KP_1);
+    switch (k) {
+    case SDLK_HOME: return 102;
+    case SDLK_UP: return 103;
+    case SDLK_PAGEUP: return 104;
+    case SDLK_LEFT: return 105;
+    case SDLK_RIGHT: return 106;
+    case SDLK_END: return 107;
+    case SDLK_DOWN: return 108;
+    case SDLK_PAGEDOWN: return 109;
+    case SDLK_INSERT: return 110;
+    case SDLK_DELETE: return 111;
     default: return 0;
     }
 }
@@ -649,7 +666,7 @@ static void de_sdl_evento(const SDL_Event *e)
         break;
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP: {
-        int k = evdev(e->key.scancode);
+        int k = evdev(e->key.scancode, e->key.key);
         if (k && (v = de_sdl(e->key.windowID))) meter(EV_TECLA, v->id, k, e->type == SDL_EVENT_KEY_DOWN, 0);
         break;
     }

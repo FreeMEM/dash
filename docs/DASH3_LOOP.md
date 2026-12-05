@@ -596,6 +596,15 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   los dos caminos y escritorio). `DASH_CFLAGS` también en el escritorio (`-g` para gdb). Al día
   `unit/test_cabecera_gcc` (la cabecera da `DL_P` desde E12c (3)). Baterías: Amiga 865 de 865; escritorio por C 266
   bien y directo 230, sin fallos.
+- 2026-12-05, E12c (12, HASH): teclas de PC en Tachyon de Linux (lo pidió el usuario: Inicio y Fin en el campo de la
+  dirección, y Re Pág y Av Pág). El compositor pequeño (kit_ventanas.c) traduce también por lo que es la tecla
+  (`SDLK_HOME`...), no solo por su sitio: el teclado numérico sin Bloq Num (Inicio, Fin, Re Pág, flechas) se
+  perdía; con Bloq Num, sus cifras. La barra de MUI avisa también cuando el programa la mueve con `mui_set_value`,
+  como MUI (`_dash_mui_pendiente`): Tachyon baja así con las flechas y la rueda, y en el escritorio no se movía.
+  Tachyon (rama `linux`): Av Pág y Re Pág como el espacio y la tecla de borrar, Inicio y Fin al principio y al final
+  de la página (también en el Amiga con teclado de PC). En los campos de texto del kit, Inicio y Fin ya iban con
+  teclas simuladas; no se pudo comprobar con el teclado del usuario. Tests del escritorio 22 de 22 por los dos
+  caminos; Windows bien. Pendiente: Inicio y Fin en el String de MUI del Amiga.
 - 2026-12-05, E12b (1-2): DashOS en x86-64 por los dos caminos. `./dash --dashos --x64` (y `--gcc`): plat.c con
   `syscall`, el reloj con rdtsc (la frecuencia la da el kernel en rdi al arrancar) y su `_start`; el reloj de
   `time_ms` y la raíz cuadrada de `sdl_nada.h` ya no son instrucciones de ARM en x86. El directo va con `dashc-x64
