@@ -150,6 +150,13 @@ desarrollar y probar en el PC sin emulador.
   - E12c. El C de Tachyon (`src_c`, QuickJS): bsdsocket a los sockets del sistema y AmiSSL a OpenSSL en Linux; en
     DashOS, su red.
   - Meta: Tachyon abre una página en Linux x86-64 y en DashOS x86-64, con captura.
+  - Lo que vio el usuario probando Tachyon en Linux (2026-12-05), por orden: (a) youtube.com lo tira (SIGSEGV en
+    `_dash_str_alloc_own` desde `_dash_dict_put`, en el cálculo de estilos: un puntero de la lista libre de la caché
+    de bloques machacado, o sea memoria escrita tras liberarla o por fuera de su bloque; buscarlo con `--memcheck`);
+    (b) Inicio y Fin no mueven el cursor en los campos de texto (en el kit; en el Amiga tampoco, en el String de
+    MUI); (c) las fuentes web pequeñas se ven mal: se pasan a un TextFont de 1 bit sin suavizado; en el escritorio,
+    glifos con grises (cobertura de 8 bits) mezclados al pintar; y los iconos de fuentes como Font Awesome salen
+    como cuadros, y `text-transform: uppercase` deja la ó en minúscula.
   - E12d (lo pidió el usuario, 2026-12-05): Tachyon también en ARM (Linux AArch64 y DashOS AArch64) y en Windows.
     Cuando cada versión funcione, su release en GitHub (FreeMEM/tachyon) y en la web de Tachyon, con el visto bueno
     del usuario.
