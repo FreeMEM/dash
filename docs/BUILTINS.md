@@ -10567,6 +10567,11 @@ con un servidor que solo tiene ECDSA, negocia otra vez y lo apunta. Borrar el fi
 nuevo; quien puede escribir en él puede hacer pasar un certificado por bueno, como quien puede escribir en
 `AmiSSL:Certs`.
 
+Las sesiones TLS también se comparten: cada una que se guarda va a `ENV:Dash/tls_sesiones`, y un programa la retoma
+en su primera conexión al mismo servidor, sin repetir la comprobación de su certificado (en un 68020, de 4 a 5 s menos
+por conexión). Solo en `ENV:`, en memoria, hasta que se apaga el Amiga: una sesión es un secreto. No todos los
+servidores reanudan (GitHub no).
+
 <a id="tls_functions_table"></a>
 
 | Función | Devuelve | Descripción | Estado |
