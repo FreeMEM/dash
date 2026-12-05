@@ -7,7 +7,7 @@
 Las marcadas **sin implementar** están declaradas pero no tienen código C:
 usarlas da el error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1138 funciones, 1138 implementadas, 0 sin implementar.
+Total: 1139 funciones, 1139 implementadas, 0 sin implementar.
 
 <a id="indice"></a>
 
@@ -28,7 +28,7 @@ Total: 1138 funciones, 1138 implementadas, 0 sin implementar.
   - [3D con MiniGL](#gl_functions) (44 funciones)
   - [Fuentes TrueType, WOFF y WOFF2](#ttf_functions) (4 funciones)
   - [Fuentes y colores](#font_functions) (10 funciones)
-  - [Gráficos avanzados](#graphics_advanced) (112 funciones)
+  - [Gráficos avanzados](#graphics_advanced) (113 funciones)
   - [Gráficos básicos](#graphics_basic) (30 funciones)
   - [RTG (CyberGraphX / Picasso96)](#rtg_functions) (21 funciones)
   - [Transparencia y degradados](#blend_functions) (3 funciones)
@@ -2839,7 +2839,8 @@ end
 | [`scroll_screen_open(width, height, total_width, total_height, depth)`](#scroll_screen_open) | Bool | Abre una pantalla width x height (del chipset, sin barra de título) que enseña parte de un bitmap total_width x total_height: scroll_set mueve la ventana por hardware, píxel a píxel |  |
 | [`scroll_set(x, y)`](#scroll_set) | — | Dónde está la ventana de una pantalla de scroll en su bitmap (su esquina de arriba a la izquierda): enseguida, o con screen_double_buffer en el siguiente screen_flip |  |
 | [`scroll_shake(dx, dy)`](#scroll_shake) | — | El dibujo de la pantalla de scroll se mueve dx, dy píxeles (8 y 16 como mucho) sin volver a dibujarlo: otros valores en cada imagen para que tiemble; 0, 0 lo vuelve a su sitio |  |
-| [`scroll_strip(line, x)`](#scroll_strip) | — | Desde esa línea de la pantalla hasta la siguiente franja, el campo de detrás enseña desde su columna x (parallax: cada franja a su velocidad); x < 0 quita la franja. Hasta 16 |  |
+| [`scroll_strip(line, x)`](#scroll_strip) | — | Desde esa línea de la pantalla hasta la siguiente franja, el campo de detrás (sin campo de detrás, el de la pantalla) enseña desde su columna x (parallax: cada franja a su velocidad); x < 0 quita la franja. Hasta 16 |  |
+| [`scroll_strip_at(line, x, y)`](#scroll_strip_at) | — | Como scroll_strip, y la franja enseña el bitmap desde su fila y en esa línea (una banda dibujada aparte, debajo del nivel: un fondo lejano con un solo campo); y < 0: las filas de la ventana |  |
 | [`scroll_touch(x, w)`](#scroll_touch) | — | scroll_camera vuelve a pintar las columnas del mapa bajo x .. x + w - 1 (píxeles del nivel) cuando se ven: tras dibujar encima o cambiar sus celdas |  |
 | [`scroll_x()`](#scroll_x) | Int | La x de la ventana en el bitmap de la pantalla de scroll |  |
 | [`scroll_y()`](#scroll_y) | Int | La y de la ventana en el bitmap de la pantalla de scroll |  |
@@ -3436,7 +3437,9 @@ Ver también: [`scroll_raster`](#scroll_raster).
 - `width`, `height`: lo que se ve: 320 x 256 es PAL de baja resolución.
 - `total_width`, `total_height`: el bitmap entero, más ancho (y más alto si se quiere scroll vertical); el ancho
   se redondea a múltiplos de 16.
-- `depth`: la profundidad, de 1 a 8 (5 en un A500 de baja resolución; 4 deja más tiempo al blitter).
+- `depth`: la profundidad, de 1 a 8 (5 en un A500 de baja resolución; 4 deja más tiempo al blitter). De 6 a 8
+  (64 a 256 colores) hace falta AGA (A1200, A4000, CD32): si el sistema no lo ha encendido (un A1200 arrancado sin
+  SetPatch), Dash lo enciende; con OCS o ECS avisa y devuelve `false`.
 
 Abre una pantalla propia con un modo del chipset (nunca el de una tarjeta gráfica), sin barra de título, que enseña
 una ventana de `width` x `height` de un bitmap más grande. `scroll_set` mueve esa ventana por hardware, píxel a
@@ -3482,12 +3485,28 @@ Ver también: [`scroll_flash`](#scroll_flash), [`scroll_camera`](#scroll_camera)
 - `line`: la línea de la pantalla donde empieza la franja (0 arriba).
 - `x`: la columna del bitmap de detrás que se ve desde ahí; menor que 0 quita la franja.
 
-Desde esa línea hasta la siguiente franja, el campo de detrás enseña su bitmap desde la columna `x`: cada franja va
-a su velocidad (parallax). Lo hace el copper, cambiando los punteros de los planos y el desplazamiento fino en esa
-línea, así que no se copia nada. Se llama en cada imagen con la `x` nueva: estrellas a 1/4 de la cámara, montañas a
-1/2... Para que dé la vuelta, dibuja el bitmap dos veces seguido y usa `x % ancho`. Hasta 16 franjas.
+Desde esa línea hasta la siguiente franja, el campo de detrás (sin `scroll_back`, el de la propia pantalla) enseña
+su bitmap desde la columna `x`: cada franja va a su velocidad (parallax). Lo hace el copper, cambiando los punteros
+de los planos y el desplazamiento fino en esa línea, así que no se copia nada. Se llama en cada imagen con la `x`
+nueva: estrellas a 1/4 de la cámara, montañas a 1/2... Para que dé la vuelta, dibuja el bitmap dos veces seguido y
+usa `x % ancho`. Hasta 16 franjas.
 
-Ver también: [`scroll_back`](#scroll_back), [`scroll_back_set`](#scroll_back_set), [`scroll_raster`](#scroll_raster).
+Ver también: [`scroll_back`](#scroll_back), [`scroll_back_set`](#scroll_back_set), [`scroll_strip_at`](#scroll_strip_at), [`scroll_raster`](#scroll_raster).
+
+<a id="scroll_strip_at"></a>
+
+#### [`scroll_strip_at(line, x, y)`](#graphics_advanced_table) · [índice](#indice)
+
+- `line`: la línea de la pantalla donde empieza la franja (0 arriba).
+- `x`: la columna del bitmap que se ve desde ahí; menor que 0 quita la franja.
+- `y`: la fila del bitmap que se ve en esa línea; menor que 0, las filas de la ventana, como `scroll_strip`.
+
+Como `scroll_strip`, y además la franja puede enseñar otra parte del bitmap en vertical. Así se hace un fondo lejano
+en una pantalla de un solo campo (por ejemplo de 8 planos, que no admite `scroll_back`): se dibuja una vez en unas
+filas del bitmap que no se ven (debajo del nivel) y una franja las enseña a su velocidad. Otra franja más abajo, con
+`scroll_strip`, vuelve al nivel a la velocidad de la cámara. Lo hace el copper, sin copiar nada.
+
+Ver también: [`scroll_strip`](#scroll_strip), [`scroll_camera`](#scroll_camera), [`scroll_screen_open`](#scroll_screen_open).
 
 <a id="scroll_touch"></a>
 

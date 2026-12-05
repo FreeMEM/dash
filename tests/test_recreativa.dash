@@ -3,8 +3,8 @@
 # blitter; efectos de sonido con prioridad (tests/lib/recreativa_comun.dash, también por ./dash directo:
 # test_recreativa_directo.dash). Aquí, además, las listas del copper por dentro: la de graphics salta a la de Dash en
 # la línea de encima de la pantalla y Dash vuelve justo detrás; la de Dash pone los planos de delante y de detrás,
-# cada franja en su línea, las partes de los sprites en la línea de antes, los colores pasado el borde derecho, el
-# marcador de scroll_bar y, con temblor, ceros arriba.
+# cada franja en su línea (o tras la espera de la de antes, con 6 planos o más), las partes de los sprites en la
+# línea de antes, los colores pasado el borde derecho, el marcador de scroll_bar y, con temblor, ceros arriba.
 #
 # expect-out: campos: true true false false true true
 # expect-out: salto: bien
@@ -59,11 +59,12 @@ end
         if (r == 0xFFFF && val == 0xFFFE) break;
         if (r == 0xFFDF) { base = 256; continue; }
         if (r & 1) { line = base + (r >> 8) - top; continue; }
-        if (r == 0x0E4 && line == franja && c[i * 2 + 2] == 0x0E6 &&
+        if (r == 0x0E4 && (line == franja || line == franja - 1) && c[i * 2 + 2] == 0x0E6 &&
             (((ULONG)val << 16) | c[i * 2 + 3]) == want) fr = TRUE;
         if (r >= 0x120 && r < 0x140 && line == sprite) sp = TRUE;
         if (r == 0x180 && line == color) col = TRUE;
-        if (r == 0x10A && (WORD)val == -_dash_cfx_fetch && line == _dash_scr_h - _dash_bar_lines) bar = TRUE;
+        if (r == 0x10A && (WORD)val == -_dash_cfx_fetch &&
+            (line == _dash_scr_h - _dash_bar_lines || line == _dash_scr_h - _dash_bar_lines - 1)) bar = TRUE;
         if (r == 0x084 && c[i * 2 + 2] == 0x086 && c[i * 2 + 4] == 0x08A &&
             (((ULONG)val << 16) | c[i * 2 + 3]) == (ULONG)(g + (_dash_cfx_jh + 3) * 2)) back = TRUE;
     }
@@ -73,7 +74,8 @@ end
 """
 end
 
-# Con temblor de dy líneas abajo: arriba, los planos apuntan a ceros; en la línea dy, otra vez al dibujo
+# Con temblor de dy líneas abajo: arriba, los planos apuntan a ceros; en la línea dy (o tras la espera de la de antes,
+# con 6 planos o más), otra vez al dibujo
 @native func mira_temblor(dy: Int) -> String
 """
     static char out[32];
@@ -83,7 +85,9 @@ end
     ULONG a = ((ULONG)c[1] << 16) | c[3], z = (ULONG)_dash_cfx_zero + 16;
     BOOL again = FALSE;
     for (i = 1; i < 1024 && !(c[i * 2] == 0xFFFF && c[i * 2 + 1] == 0xFFFE); i++)
-        if ((c[i * 2] & 1) && (c[i * 2] >> 8) == ((top + dy) & 0xFF) && c[i * 2 + 2] == 0x0E0) again = TRUE;
+        if ((c[i * 2] & 1) && (((c[i * 2] >> 8) == ((top + dy) & 0xFF) && c[i * 2 + 2] == 0x0E0) ||
+                               ((c[i * 2] >> 8) == ((top + dy - 1) & 0xFF) && c[i * 2 + 2] == 0x100 &&
+                                c[i * 2 + 4] == 0x0E0))) again = TRUE;   /* (6 planes: the line before, with no planes) */
     sprintf(out, "%s%s", a == z ? "ceros " : "", again ? "planos" : "");
     return (STRPTR)out;
 """
