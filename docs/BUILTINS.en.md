@@ -5844,6 +5844,11 @@ repeat that work. A 68000-68030 also asks for RSA certificates, which verify up 
 only has ECDSA, it negotiates again and writes that down. Deleting the file makes everything be checked again; whoever
 can write to it can make a certificate pass as good, like whoever can write to `AmiSSL:Certs`.
 
+TLS sessions are shared too: each one kept goes to `ENV:Dash/tls_sesiones`, and a program resumes it on its first
+connection to the same server, without checking its certificate again (on a 68020, 4 to 5 s less per connection).
+Only in `ENV:`, in memory, until the Amiga is switched off: a session is a secret. Not every server resumes (GitHub
+does not).
+
 <a id="tls_functions_table"></a>
 
 | Function | Returns | Description | Status |

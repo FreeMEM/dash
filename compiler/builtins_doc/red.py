@@ -58,6 +58,11 @@ otro, no repite esa cuenta. Un 68000-68030 pide además certificados RSA, que se
 con un servidor que solo tiene ECDSA, negocia otra vez y lo apunta. Borrar el fichero obliga a comprobarlo todo de
 nuevo; quien puede escribir en él puede hacer pasar un certificado por bueno, como quien puede escribir en
 `AmiSSL:Certs`.
+
+Las sesiones TLS también se comparten: cada una que se guarda va a `ENV:Dash/tls_sesiones`, y un programa la retoma
+en su primera conexión al mismo servidor, sin repetir la comprobación de su certificado (en un 68020, de 4 a 5 s menos
+por conexión). Solo en `ENV:`, en memoria, hasta que se apaga el Amiga: una sesión es un secreto. No todos los
+servidores reanudan (GitHub no).
 """,
         "en": """\
 Encrypted connections (TLS, what HTTPS uses) with AmiSSL, which must be installed. Connect the socket with
@@ -77,6 +82,11 @@ certificate for its name and the intermediate CAs. The next connection, from thi
 repeat that work. A 68000-68030 also asks for RSA certificates, which verify up to 5 times faster; with a server that
 only has ECDSA, it negotiates again and writes that down. Deleting the file makes everything be checked again; whoever
 can write to it can make a certificate pass as good, like whoever can write to `AmiSSL:Certs`.
+
+TLS sessions are shared too: each one kept goes to `ENV:Dash/tls_sesiones`, and a program resumes it on its first
+connection to the same server, without checking its certificate again (on a 68020, 4 to 5 s less per connection).
+Only in `ENV:`, in memory, until the Amiga is switched off: a session is a secret. Not every server resumes (GitHub
+does not).
 """,
     },
     "NETBG_FUNCTIONS": {

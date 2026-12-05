@@ -14903,6 +14903,8 @@ static SSL_SESSION *_dash_tls_sess[_DASH_TLS_SESS_MAX];
 static char _dash_tls_sess_host[_DASH_TLS_SESS_MAX][64];
 static UWORD _dash_tls_sess_port[_DASH_TLS_SESS_MAX];
 static long _dash_tls_sess_vr[_DASH_TLS_SESS_MAX];   /* how the chain of its connection verified */
+static UBYTE *_dash_tls_sess_der[_DASH_TLS_SESS_MAX];  /* one read from the file, not decoded yet */
+static LONG _dash_tls_sess_derlen[_DASH_TLS_SESS_MAX];
 static LONG _dash_tls_sess_next = 0;
 static STRPTR _dash_tls_host[_DASH_TLS_MAX];     /* copies of the hosts of the connections */
 
@@ -14916,8 +14918,84 @@ static UWORD _dash_tls_peer_port(SSL *ssl) {
 static LONG _dash_tls_sess_find(STRPTR host, UWORD port) {
     LONG i;
     for (i = 0; i < _DASH_TLS_SESS_MAX; i++)
-        if (_dash_tls_sess[i] && _dash_tls_sess_port[i] == port && !strcmp(_dash_tls_sess_host[i], (char *)host)) return i;
+        if ((_dash_tls_sess[i] || _dash_tls_sess_der[i]) && _dash_tls_sess_port[i] == port && !strcmp(_dash_tls_sess_host[i], (char *)host)) return i;
     return -1;
+}
+
+/* Slot i empty */
+static void _dash_tls_sess_free(LONG i) {
+    if (_dash_tls_sess[i]) { SSL_SESSION_free(_dash_tls_sess[i]); _dash_tls_sess[i] = NULL; }
+    if (_dash_tls_sess_der[i]) { FreeVec(_dash_tls_sess_der[i]); _dash_tls_sess_der[i] = NULL; }
+}
+
+/* The sessions are shared by the programs: they go to ENV:Dash/tls_sesiones each time one is kept or dropped,
+   and a program reads them before its first connection. A program that connects again to a server another one
+   met does not need its certificate (on a 68020: 4 s less for its signature). Only in ENV:, in memory: a session
+   is a secret (whoever has it can pass for that server on a resumed connection), and it must not stay on a disk.
+   OpenSSL does not offer one that is too old. They are decoded when they are used (a session holds the server's
+   certificate: decoding the eight of the file took 1.5 s on a 68020). A file of records: the host (its length, a byte), the port, how its
+   chain verified, the length of the session and the session (i2d_SSL_SESSION) */
+#define _DASH_TLS_SESS_FILE "ENV:Dash/tls_sesiones"
+#define _DASH_TLS_SESS_DER_MAX 16384
+static BOOL _dash_tls_sess_read = FALSE;
+
+static void _dash_tls_sess_save(void) {
+    BPTR fh, lock;
+    LONG i, n;
+    UBYTE *der, *p, len;
+    if (!(lock = Lock((CONST_STRPTR)"ENV:Dash", ACCESS_READ)) && !(lock = CreateDir((CONST_STRPTR)"ENV:Dash"))) return;
+    UnLock(lock);
+    if (!(fh = Open((CONST_STRPTR)_DASH_TLS_SESS_FILE, MODE_NEWFILE))) return;
+    Write(fh, "DTS1", 4);
+    for (i = 0; i < _DASH_TLS_SESS_MAX; i++) {
+        if (_dash_tls_sess_der[i]) der = _dash_tls_sess_der[i], n = _dash_tls_sess_derlen[i];
+        else {
+            if (!_dash_tls_sess[i] || (n = i2d_SSL_SESSION(_dash_tls_sess[i], NULL)) <= 0 || n > _DASH_TLS_SESS_DER_MAX) continue;
+            if (!(der = (UBYTE *)AllocVec(n, MEMF_ANY))) continue;
+            p = der;
+            if (i2d_SSL_SESSION(_dash_tls_sess[i], &p) != n) n = 0;
+        }
+        if (n > 0) {
+            len = (UBYTE)strlen(_dash_tls_sess_host[i]);
+            Write(fh, &len, 1);
+            Write(fh, _dash_tls_sess_host[i], len);
+            Write(fh, &_dash_tls_sess_port[i], 2);
+            Write(fh, &_dash_tls_sess_vr[i], 4);
+            Write(fh, &n, 4);
+            Write(fh, der, n);
+        }
+        if (der != _dash_tls_sess_der[i]) FreeVec(der);
+    }
+    Close(fh);
+}
+
+static void _dash_tls_sess_load(void) {
+    BPTR fh;
+    char magic[4], host[64];
+    UBYTE len, *der;
+    UWORD port;
+    long vr;
+    LONG n, i;
+    if (_dash_tls_sess_read) return;
+    _dash_tls_sess_read = TRUE;
+    if (!(fh = Open((CONST_STRPTR)_DASH_TLS_SESS_FILE, MODE_OLDFILE))) return;
+    if (Read(fh, magic, 4) == 4 && !memcmp(magic, "DTS1", 4))
+        while (Read(fh, &len, 1) == 1 && len < 64 && Read(fh, host, len) == len && Read(fh, &port, 2) == 2 &&
+               Read(fh, &vr, 4) == 4 && Read(fh, &n, 4) == 4 && n > 0 && n <= _DASH_TLS_SESS_DER_MAX) {
+            host[len] = 0;
+            if (!(der = (UBYTE *)AllocVec(n, MEMF_ANY))) break;
+            if (Read(fh, der, n) != n) { FreeVec(der); break; }
+            if (_dash_tls_sess_find((STRPTR)host, port) >= 0) { FreeVec(der); continue; }
+            i = _dash_tls_sess_next;
+            _dash_tls_sess_next = (_dash_tls_sess_next + 1) % _DASH_TLS_SESS_MAX;
+            _dash_tls_sess_free(i);
+            _dash_tls_sess_der[i] = der;
+            _dash_tls_sess_derlen[i] = n;
+            strcpy(_dash_tls_sess_host[i], host);
+            _dash_tls_sess_port[i] = port;
+            _dash_tls_sess_vr[i] = vr;
+        }
+    Close(fh);
 }
 
 /* Keep the session of connection t for its server, once it can be resumed */
@@ -14934,11 +15012,12 @@ static void _dash_tls_sess_keep(LONG t) {
     port = _dash_tls_peer_port(ssl);
     i = _dash_tls_sess_find(_dash_tls_host[t], port);
     if (i < 0) { i = _dash_tls_sess_next; _dash_tls_sess_next = (_dash_tls_sess_next + 1) % _DASH_TLS_SESS_MAX; }
-    if (_dash_tls_sess[i]) SSL_SESSION_free(_dash_tls_sess[i]);
+    _dash_tls_sess_free(i);
     _dash_tls_sess[i] = sess;
     _dash_tls_sess_vr[i] = _dash_tls_vr[t];
     strcpy(_dash_tls_sess_host[i], (char *)_dash_tls_host[t]);
     _dash_tls_sess_port[i] = port;
+    _dash_tls_sess_save();
 }
 
 /* A new connection t to host: the host kept, and the server's session to resume if there is one */
@@ -14948,7 +15027,16 @@ static void _dash_tls_sess_use(LONG t, SSL *ssl, STRPTR host) {
     _dash_tls_host[t] = (STRPTR)AllocVec(n + 1, MEMF_ANY);
     if (_dash_tls_host[t]) CopyMem(host, _dash_tls_host[t], n + 1);
     _dash_tls_vr[t] = X509_V_OK;
+    _dash_tls_sess_load();
     i = _dash_tls_sess_find(host, _dash_tls_peer_port(ssl));
+    if (i >= 0 && !_dash_tls_sess[i]) {   /* (read from the file: decoded now) */
+        const unsigned char *p = _dash_tls_sess_der[i];
+        SSL_SESSION *sess = d2i_SSL_SESSION(NULL, &p, _dash_tls_sess_derlen[i]);
+        FreeVec(_dash_tls_sess_der[i]);
+        _dash_tls_sess_der[i] = NULL;
+        if (sess && !SSL_SESSION_is_resumable(sess)) { SSL_SESSION_free(sess); sess = NULL; }
+        if (!(_dash_tls_sess[i] = sess)) i = -1;
+    }
     if (i >= 0) {
         SSL_set_session(ssl, _dash_tls_sess[i]);
         _dash_tls_vr[t] = _dash_tls_sess_vr[i];   /* (if the server resumes it) */
@@ -14962,8 +15050,8 @@ static void _dash_tls_sess_drop(LONG t, SSL *ssl) {
     if (!_dash_tls_host[t]) return;
     _dash_tls_saved[t] = 1;   /* (and this connection's is not kept) */
     if ((i = _dash_tls_sess_find(_dash_tls_host[t], _dash_tls_peer_port(ssl))) >= 0) {
-        SSL_SESSION_free(_dash_tls_sess[i]);
-        _dash_tls_sess[i] = NULL;
+        _dash_tls_sess_free(i);
+        _dash_tls_sess_save();
     }
 }
 
@@ -15543,7 +15631,8 @@ static void _dash_tls_cleanup(void) {
         if (_dash_tls_ssl[i]) { SSL_free(_dash_tls_ssl[i]); _dash_tls_ssl[i] = NULL; }
         _dash_tls_forget(i, FALSE);
     }
-    for (i = 0; i < _DASH_TLS_SESS_MAX; i++) if (_dash_tls_sess[i]) { SSL_SESSION_free(_dash_tls_sess[i]); _dash_tls_sess[i] = NULL; }
+    for (i = 0; i < _DASH_TLS_SESS_MAX; i++) _dash_tls_sess_free(i);
+    _dash_tls_sess_read = FALSE;   /* (the next one reads the shared sessions again) */
     if (_dash_tls_ctx) { SSL_CTX_free(_dash_tls_ctx); _dash_tls_ctx = NULL; }
     _dash_tls_ok_read = FALSE;   /* (the next one reads the verified certificates again) */
     _dash_tls_nok = 0;

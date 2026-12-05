@@ -181,5 +181,9 @@
 #define X509_verify_cert(___ctx) (_dash_tls_v4 ? LP1(0x2418, int, X509_verify_cert , X509_STORE_CTX *, ___ctx, a0, , AMISSL_BASE_NAME) : LP1(0x2e44, int, X509_verify_cert , X509_STORE_CTX *, ___ctx, a0, , AMISSL_BASE_NAME))
 #undef X509_verify_cert_error_string
 #define X509_verify_cert_error_string(___n) (_dash_tls_v4 ? LP1(0x1ce6, const char *, X509_verify_cert_error_string , long, ___n, d0, , AMISSL_BASE_NAME) : LP1(0x2664, const char *, X509_verify_cert_error_string , long, ___n, d0, , AMISSL_BASE_NAME))
+#undef d2i_SSL_SESSION
+#define d2i_SSL_SESSION(___a, ___pp, ___length) (_dash_tls_v4 ? LP3(0x1926, SSL_SESSION *, d2i_SSL_SESSION , SSL_SESSION **, ___a, a0, const unsigned char **, ___pp, a1, long, ___length, d0, , AMISSL_BASE_NAME) : LP3(0x21d8, SSL_SESSION *, d2i_SSL_SESSION , SSL_SESSION **, ___a, a0, const unsigned char **, ___pp, a1, long, ___length, d0, , AMISSL_BASE_NAME))
+#undef i2d_SSL_SESSION
+#define i2d_SSL_SESSION(___in, ___pp) (_dash_tls_v4 ? LP2(0x18fc, int, i2d_SSL_SESSION , const SSL_SESSION *, ___in, a0, unsigned char **, ___pp, a1, , AMISSL_BASE_NAME) : LP2(0x21ae, int, i2d_SSL_SESSION , const SSL_SESSION *, ___in, a0, unsigned char **, ___pp, a1, , AMISSL_BASE_NAME))
 
 #endif
