@@ -33532,14 +33532,25 @@ static _DashP _dash_mui_submenu_begin(STRPTR title) {
     return !_dash_mui_ctx && dash_ui_menu_sub_begin ? dash_ui_menu_sub_begin(_DASH_UI_S(title)) : 0;
 }
 static void _dash_mui_submenu_end(void) { if (!_dash_mui_ctx && dash_ui_menu_sub_end) dash_ui_menu_sub_end(); }
-static void _dash_mui_on_change(APTR obj, LONG id) { dash_ui_on(_DASH_UI_H(obj), 1, id); }
+/* (the scroll bars, DASHOS_MUI_CANVAS_RUNTIME: Dash paints them in an area of the kit and keeps their value;
+   op 0 get, 1 set, 2 on change; FALSE if obj is no scroll bar) */
+static BOOL (*_dash_mui_ks_valor)(APTR obj, int op, LONG *v) = 0;
+static void _dash_mui_on_change(APTR obj, LONG id) {
+    if (!_dash_mui_ks_valor || !_dash_mui_ks_valor(obj, 2, &id)) dash_ui_on(_DASH_UI_H(obj), 1, id);
+}
 static void _dash_mui_on_close(APTR win, LONG id) { dash_ui_on(_DASH_UI_H(win), 2, id); }
 /* (Intro in a field of the kit is a click: E12a C4) */
 static void _dash_mui_on_ack(APTR obj, LONG id) { dash_ui_on(_DASH_UI_H(obj), 0, id); }
 static STRPTR _dash_mui_get_text(APTR obj) { return (STRPTR)dash_ui_get_text(_DASH_UI_H(obj)); }
 static void _dash_mui_set_text(APTR obj, STRPTR text) { dash_ui_set_text(_DASH_UI_H(obj), _DASH_UI_S(text)); }
-static LONG _dash_mui_get_value(APTR obj) { return dash_ui_get_value(_DASH_UI_H(obj)); }
-static void _dash_mui_set_value(APTR obj, LONG value) { dash_ui_set_value(_DASH_UI_H(obj), value); }
+static LONG _dash_mui_get_value(APTR obj) {
+    LONG v;
+    if (_dash_mui_ks_valor && _dash_mui_ks_valor(obj, 0, &v)) return v;
+    return dash_ui_get_value(_DASH_UI_H(obj));
+}
+static void _dash_mui_set_value(APTR obj, LONG value) {
+    if (!_dash_mui_ks_valor || !_dash_mui_ks_valor(obj, 1, &value)) dash_ui_set_value(_DASH_UI_H(obj), value);
+}
 static void _dash_mui_set_enabled(APTR obj, LONG enabled) { dash_ui_set_enabled(_DASH_UI_H(obj), enabled); }
 /* (E12a C4: hide, size, focus and the cursor of a string; with a kit-c from before them, nothing and 0) */
 static void _dash_mui_set_visible(APTR obj, LONG visible) {
@@ -33741,11 +33752,13 @@ static LONG _dash_mui_request(APTR win, STRPTR title, STRPTR text, STRPTR button
 }
 /* (the drawing areas, DASHOS_MUI_CANVAS_RUNTIME: their own events, to paint them, never reach the program) */
 static LONG (*_dash_mui_kz_hook)(LONG id) = 0;
+static LONG (*_dash_mui_ks_hook)(LONG *id) = 0;
 static LONG _dash_mui_wait_event(void) {
     LONG id;
     if (!dash_ui_wait_event) return -1;
     do id = dash_ui_wait_event();
-    while ((_dash_mui_kb_hook && _dash_mui_kb_hook(&id)) || (_dash_mui_kz_hook && _dash_mui_kz_hook(id)));
+    while ((_dash_mui_kb_hook && _dash_mui_kb_hook(&id)) || (_dash_mui_ks_hook && _dash_mui_ks_hook(&id))
+           || (_dash_mui_kz_hook && _dash_mui_kz_hook(id)));
     return id;
 }
 static LONG _dash_mui_wait_event_signals(ULONG mask) { (void)mask; return _dash_mui_wait_event(); }
@@ -33755,7 +33768,8 @@ static LONG _dash_mui_poll_event(void) {
     LONG id;
     if (!dash_ui_poll_event) return 0;
     do id = dash_ui_poll_event();
-    while (id > 0 && ((_dash_mui_kb_hook && _dash_mui_kb_hook(&id)) || (_dash_mui_kz_hook && _dash_mui_kz_hook(id))));
+    while (id > 0 && ((_dash_mui_kb_hook && _dash_mui_kb_hook(&id)) || (_dash_mui_ks_hook && _dash_mui_ks_hook(&id))
+                      || (_dash_mui_kz_hook && _dash_mui_kz_hook(id))));
     return id;
 }
 static ULONG _dash_mui_signals(void) { return 0; }
@@ -33933,14 +33947,116 @@ static STRPTR _dash_mui_canvas_char(APTR obj) {
     return _dash_str_dup((STRPTR)buf, TRUE);
 }
 
-/* (the kit has no scroll bar yet: an empty text in its place, and its range does nothing) */
-/* (aún sin barra que se vea: una zona estrecha que no crece a lo largo de su grupo y sí a lo ancho, como la de MUI) */
+/* The scroll bar (MUI's Scrollbar, a Prop with its range): an area of the kit that Dash paints, a knob on a track;
+   a click on the track moves a page, the knob is dragged and the wheel moves an eighth of the page. Its value goes
+   from 0 to total - visible, as MUI's. */
+struct _DashKs { int h; LONG total, visible, value, change_id, agarre; BOOL vertical; };
+#define _DASH_KS_MAX 16
+#define _DASH_KS_ID 0x7ffc0000          /* + 3 x the bar's number: "paint it", + 1: its input, + 2: its moves */
+static struct _DashKs _dash_ks[_DASH_KS_MAX];
+static LONG _dash_ks_n = 0;
+
+static struct _DashKs *_dash_ks_de(APTR obj) {
+    LONG i;
+    for (i = 0; i < _dash_ks_n; i++) if (_dash_ks[i].h == _DASH_UI_H(obj)) return &_dash_ks[i];
+    return NULL;
+}
+static LONG _dash_ks_tope(struct _DashKs *k) { return k->total > k->visible ? k->total - k->visible : 0; }
+/* (the knob, along the bar: where it starts and how long it is, for a bar of len pixels) */
+static void _dash_ks_pomo(struct _DashKs *k, LONG len, LONG *desde, LONG *largo) {
+    LONG l = len, tope = _dash_ks_tope(k);
+    if (k->total > 0 && k->visible < k->total) l = (LONG)((long long)len * k->visible / k->total);
+    if (l < 12) l = 12;
+    if (l > len) l = len;
+    *largo = l;
+    *desde = tope > 0 ? (LONG)((long long)(len - l) * k->value / tope) : 0;
+}
+static void _dash_ks_pintar(struct _DashKs *k) {
+    int w = 0, h = 0, x, y;
+    LONG len, desde, largo, a, b;
+    unsigned *px;
+    if (!(px = dash_ui_canvas_pixels(k->h, &w, &h))) return;
+    len = k->vertical ? h : w;
+    _dash_ks_pomo(k, len, &desde, &largo);
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            a = k->vertical ? y : x;                /* along the bar */
+            b = k->vertical ? x : y;                /* across it */
+            if (a >= desde && a < desde + largo && b >= 2 && b < (k->vertical ? w : h) - 2)
+                px[y * w + x] = a == desde || a == desde + largo - 1 || b == 2 || b == (k->vertical ? w : h) - 3
+                                ? 0xff6e6e6eu : k->agarre >= 0 ? 0xff8c8c8cu : 0xffa8a8a8u;
+            else px[y * w + x] = 0xffdcdcdcu;
+        }
+    dash_ui_canvas_show(k->h);
+}
+static BOOL _dash_ks_poner(struct _DashKs *k, LONG v) {
+    LONG tope = _dash_ks_tope(k);
+    if (v > tope) v = tope;
+    if (v < 0) v = 0;
+    if (v == k->value) return FALSE;
+    k->value = v;
+    _dash_ks_pintar(k);
+    return TRUE;
+}
+static LONG _dash_ks_evento(LONG *id) {
+    struct _DashKs *k;
+    LONG n = *id - _DASH_KS_ID, que, pos, len, desde, largo, paso;
+    BOOL cambio = FALSE;
+    if (n < 0 || n >= 3 * _dash_ks_n) return 0;
+    k = &_dash_ks[n / 3];
+    if (n % 3 == 0) { _dash_ks_pintar(k); return 1; }
+    que = dash_ui_canvas_info(k->h, 0);
+    len = dash_ui_canvas_info(k->h, k->vertical ? 13 : 12);
+    pos = dash_ui_canvas_info(k->h, k->vertical ? 2 : 1);
+    _dash_ks_pomo(k, len, &desde, &largo);
+    /* (a move is only something when dragging: the rest of "what" is what came before it) */
+    if (n % 3 == 2) {
+        if (que == 3 && k->agarre >= 0 && len > largo)
+            cambio = _dash_ks_poner(k, (LONG)((long long)(pos - k->agarre) * _dash_ks_tope(k) / (len - largo)));
+    } else if (que == 1) {                                         /* pressed: on the knob it takes it, else a page */
+        if (pos >= desde && pos < desde + largo) { k->agarre = pos - desde; _dash_ks_pintar(k); }
+        else cambio = _dash_ks_poner(k, k->value + (pos < desde ? -1 : 1) * (k->visible > 1 ? k->visible : 1));
+    } else if (que == 2) {
+        if (k->agarre >= 0) { k->agarre = -1; _dash_ks_pintar(k); }
+    } else if (que == 4) {
+        paso = k->visible / 8;
+        cambio = _dash_ks_poner(k, k->value + dash_ui_canvas_info(k->h, 7) * (paso > 0 ? paso : 1));
+    }
+    if (cambio && k->change_id) { *id = k->change_id; return 0; }
+    return 1;
+}
+static BOOL _dash_ks_valor(APTR obj, int op, LONG *v) {
+    struct _DashKs *k = _dash_ks_de(obj);
+    if (!k) return FALSE;
+    if (op == 0) *v = k->value;
+    else if (op == 1) _dash_ks_poner(k, *v);
+    else k->change_id = *v;
+    return TRUE;
+}
 static APTR _dash_mui_scrollbar(LONG vertical) {
-    int32_t h = dash_ui_canvas(vertical ? 12 : 16, vertical ? 16 : 12);
-    if (h && dash_ui_set_weight) dash_ui_set_weight(h, 0);
+    int32_t h = dash_ui_canvas(vertical ? 14 : 16, vertical ? 16 : 14);
+    struct _DashKs *k;
+    if (!h) return 0;
+    if (dash_ui_set_weight) dash_ui_set_weight(h, 0);
+    if (_dash_ks_n >= _DASH_KS_MAX || !dash_ui_canvas_pixels) return (APTR)(_DashP)h;
+    k = &_dash_ks[_dash_ks_n];
+    memset(k, 0, sizeof *k);
+    k->h = h; k->vertical = vertical != 0; k->agarre = -1;
+    dash_ui_on(h, 6, _DASH_KS_ID + 3 * _dash_ks_n);
+    dash_ui_on(h, 4, _DASH_KS_ID + 3 * _dash_ks_n + 1);
+    dash_ui_on(h, 5, _DASH_KS_ID + 3 * _dash_ks_n + 2);
+    _dash_ks_n++;
+    _dash_mui_ks_hook = _dash_ks_evento;
+    _dash_mui_ks_valor = _dash_ks_valor;
     return (APTR)(_DashP)h;
 }
-static void _dash_mui_set_range(APTR obj, LONG total, LONG visible) { (void)obj; (void)total; (void)visible; }
+static void _dash_mui_set_range(APTR obj, LONG total, LONG visible) {
+    struct _DashKs *k = _dash_ks_de(obj);
+    if (!k) return;
+    k->total = total > 0 ? total : 0;
+    k->visible = visible > 0 ? visible : 0;
+    if (!_dash_ks_poner(k, k->value)) _dash_ks_pintar(k);
+}
 
 """
 

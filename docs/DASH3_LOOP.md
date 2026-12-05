@@ -574,6 +574,13 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   compositor pequeño (kit_ventanas.c): tras agrandar la ventana espera a X (`SDL_SyncWindow`) y pinta a 1:1; sin
   gestor de ventanas, la ventana se quedaba pequeña con la página encogida dentro. Tests del escritorio con kit 21
   de 21 por los dos caminos; Windows 4 de 4.
+- 2026-12-05, E12c (10, HASH): la barra de desplazamiento de MUI en el escritorio y en DashOS (captura enviada al usuario:
+  Tachyon en Linux baja por una página larga arrastrando el pomo). `mui_scrollbar` es una zona del kit que pinta Dash
+  (pista y pomo, `_DashKs` en DASHOS_MUI_CANVAS_RUNTIME): el pomo se arrastra, la rueda mueve un octavo de página y un
+  clic en la pista, una página. `mui_set_range`, `mui_get_value`, `mui_set_value` y `mui_on_change` le llegan por
+  `_dash_mui_ks_valor`; su valor va de 0 a total - visible, como en MUI. Test nuevo
+  `tests/dashos/test_anfitrion_barra.dash`. Tests del escritorio 22 de 22 por los dos caminos; Windows (wine en
+  pegaso) bien. Falta en Tachyon: el vídeo y el camino directo (su cabecera).
 - 2026-12-05, E12b (1-2): DashOS en x86-64 por los dos caminos. `./dash --dashos --x64` (y `--gcc`): plat.c con
   `syscall`, el reloj con rdtsc (la frecuencia la da el kernel en rdi al arrancar) y su `_start`; el reloj de
   `time_ms` y la raíz cuadrada de `sdl_nada.h` ya no son instrucciones de ARM en x86. El directo va con `dashc-x64
