@@ -605,7 +605,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   de la página (también en el Amiga con teclado de PC). En los campos de texto del kit, Inicio y Fin ya iban con
   teclas simuladas; no se pudo comprobar con el teclado del usuario. Tests del escritorio 22 de 22 por los dos
   caminos; Windows bien. Pendiente: Inicio y Fin en el String de MUI del Amiga.
-- 2026-12-05, E12c (13, HASH): las fuentes web suavizadas en el escritorio (lo pidió el usuario; captura de menéame
+- 2026-12-05, E12c (13, 6aef0c7): las fuentes web suavizadas en el escritorio (lo pidió el usuario; captura de menéame
   enviada). font_from_ttf guarda en un escritorio, además del plano de 1 bit del Amiga, los glifos en grises de
   stb_truetype (un byte por punto, detrás del plano; la fuente se llama "dash-web-gris.font"), y `Text` de
   amiga_gui.c los mezcla con el fondo en un bitmap de color directo (la página de Tachyon); en uno de paleta, como
