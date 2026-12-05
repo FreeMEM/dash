@@ -13,7 +13,10 @@
    El tema (dash_kit_tema): el color de acento y el modo oscuro del escritorio. En Linux, del portal de escritorio
    (org.freedesktop.appearance: accent-color y color-scheme, por D-Bus con libdbus cargada al vuelo, la que usa SDL);
    en Windows, del registro (el acento de DWM); si no, el de Material 3 y el modo de SDL_GetSystemTheme. Si el
-   escritorio cambia de modo, EV_TEMA (SDL_EVENT_SYSTEM_THEME_CHANGED) y el compositor lo reparte. */
+   escritorio cambia de modo, EV_TEMA (SDL_EVENT_SYSTEM_THEME_CHANGED) y el compositor lo reparte. Con DMS
+   (DankMaterialShell) en marcha, sus colores Material antes que el portal: el "primary" y el modo de
+   ~/.cache/DankMaterialShell/dms-colors.json, para ir a juego con su barra (lo pidió el usuario); si DMS reescribe
+   el fichero (otro fondo, otro esquema), EV_TEMA. */
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,6 +28,8 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <dlfcn.h>
+#include <dirent.h>
+#include <sys/stat.h>
 #endif
 
 enum { EV_MUEVE = 1, EV_BOTON, EV_RUEDA, EV_TECLA, EV_CERRAR, EV_FOCO, EV_SALE, EV_TAMANO, EV_TEMA };
@@ -373,6 +378,97 @@ static int portal_leer(const char *clave, unsigned *u, double *d)
     db.unref(r);
     return ok;
 }
+
+/* DMS: ¿está en marcha? ($XDG_RUNTIME_DIR/dms-<pid>.pid con su proceso vivo) */
+static int dms_vivo(void)
+{
+    const char *rt = getenv("XDG_RUNTIME_DIR");
+    DIR *d;
+    struct dirent *f;
+    int vivo = 0;
+    if (!rt || !(d = opendir(rt))) return 0;
+    while (!vivo && (f = readdir(d))) {
+        char proc[64];
+        long pid;
+        if (strncmp(f->d_name, "dms-", 4) || !strstr(f->d_name, ".pid") || (pid = strtol(f->d_name + 4, NULL, 10)) <= 0) continue;
+        snprintf(proc, sizeof proc, "/proc/%ld", pid);
+        vivo = access(proc, F_OK) == 0;
+    }
+    closedir(d);
+    return vivo;
+}
+
+static void dms_fichero(char *f, size_t n)
+{
+    const char *c = getenv("XDG_CACHE_HOME"), *h = getenv("HOME");
+    if (c && *c) snprintf(f, n, "%s/DankMaterialShell/dms-colors.json", c);
+    else snprintf(f, n, "%s/.cache/DankMaterialShell/dms-colors.json", h ? h : "");
+}
+
+/* el valor de texto de "clave" a partir de p (sin entender todo el JSON: el de DMS es plano y fijo) */
+static const char *json_texto(const char *p, const char *clave, char *v, size_t n)
+{
+    char k[48];
+    size_t i = 0;
+    snprintf(k, sizeof k, "\"%s\"", clave);
+    if (!p || !(p = strstr(p, k))) return NULL;
+    p += strlen(k);
+    while (*p == ' ' || *p == ':' || *p == '\n' || *p == '\t') p++;
+    if (*p != '"' || !v) return p;      /* (un objeto: devuelve dónde empieza) */
+    for (p++; *p && *p != '"' && i + 1 < n; p++) v[i++] = *p;
+    v[i] = 0;
+    return p;
+}
+
+/* los colores de DMS: 1 si los hay */
+static int dms_tema(unsigned *color, int *oscuro)
+{
+    char f[512], modo[16] = "", prim[16] = "", *t;
+    const char *p;
+    FILE *fp;
+    long n;
+    int ok = 0;
+    if (!dms_vivo()) return 0;
+    dms_fichero(f, sizeof f);
+    if (!(fp = fopen(f, "rb"))) return 0;
+    fseek(fp, 0, SEEK_END);
+    n = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    if (n > 0 && n < 1 << 20 && (t = malloc(n + 1))) {
+        t[fread(t, 1, n, fp)] = 0;
+        if (json_texto(t, "mode", modo, sizeof modo) && (!strcmp(modo, "dark") || !strcmp(modo, "light")) &&
+            (p = json_texto(json_texto(t, "colors", NULL, 0), modo, NULL, 0)) &&
+            json_texto(p, "primary", prim, sizeof prim) && prim[0] == '#' && strlen(prim) == 7) {
+            unsigned c = (unsigned)strtoul(prim + 1, NULL, 16);
+            /* (un gris es el esquema monocromo de DMS: el monocromo del kit, 0xff000000, en vez de una paleta de
+               Material sacada de un color sin tono) */
+            *color = (c >> 16 & 0xff) == (c >> 8 & 0xff) && (c >> 8 & 0xff) == (c & 0xff) ? 0xff000000 : 0xff000000 | c;
+            *oscuro = !strcmp(modo, "dark");
+            ok = 1;
+        }
+        free(t);
+    }
+    fclose(fp);
+    return ok;
+}
+
+/* ¿cambió el fichero de DMS desde la última vez? (se mira cada 2 s como mucho) */
+static int dms_cambio(void)
+{
+    static time_t antes;
+    static Uint64 mirado;
+    struct stat st;
+    char f[512];
+    Uint64 ahora = SDL_GetTicks();
+    if (mirado && ahora - mirado < 2000) return 0;
+    mirado = ahora;
+    dms_fichero(f, sizeof f);
+    if (stat(f, &st)) return 0;
+    if (!antes) { antes = st.st_mtime; return 0; }
+    if (st.st_mtime == antes) return 0;
+    antes = st.st_mtime;
+    return dms_vivo();
+}
 #endif
 
 void dash_kit_tema(unsigned *color, int *oscuro)
@@ -398,6 +494,7 @@ void dash_kit_tema(unsigned *color, int *oscuro)
     {
         unsigned esquema;
         double d[3];
+        if (dms_tema(color, oscuro)) return;
         if (portal_leer("color-scheme", &esquema, NULL) && esquema) *oscuro = esquema == 1;
         if (portal_leer("accent-color", NULL, d) && d[0] >= 0 && d[0] <= 1 && d[1] >= 0 && d[1] <= 1 && d[2] >= 0 && d[2] <= 1)
             *color = 0xff000000 | (unsigned)(d[0] * 255 + .5) << 16 | (unsigned)(d[1] * 255 + .5) << 8 | (unsigned)(d[2] * 255 + .5);
@@ -558,6 +655,14 @@ int dash_kit_evento(unsigned long long espera_us, int *ev)
             return 1;
         }
         guion_mirar();
+#ifndef _WIN32
+        if (con_sdl && dms_cambio()) {
+            unsigned color;
+            int oscuro;
+            dash_kit_tema(&color, &oscuro);
+            meter(EV_TEMA, 0, (int)color, oscuro, 0);
+        }
+#endif
         if (c_ini != c_fin) continue;
         if (con_sdl) {
             int ms = (int)(espera_us / 1000);

@@ -71,7 +71,7 @@ En Linux nativo, según el escritorio (lo decidió el usuario): KDE con Qt, GNOM
 DMS...), por decidir. Como DMS (DankMaterialShell): sus paneles los dibuja él con Material 3 (lo nuestro por
 defecto) y a las apps GTK y Qt solo les da colores Material con matugen (`~/.config/gtk-4.0/dank-colors.css`,
 `~/.local/share/color-schemes/DankMatugen.colors`); un programa de Dash con `--nativo` los coge sin hacer nada.
-Idea: que el kit lea también esos colores, para ir a juego con la barra de DMS.
+En los demás escritorios, Qt (lo decidió el usuario): DMS ya le da sus colores. El kit lee los de DMS: E12a (5).
 
 ## Fases
 
@@ -373,3 +373,8 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   el runtime. `test_anfitrion_kit` pasa por los dos caminos en Linux y con wine (pegaso); la batería del escritorio
   por el directo, sin fallos (203 bien, 299 de fases posteriores). En el Windows 11 emulado también pasa por los
   dos caminos, y en su escritorio (`DASH_WINDOWS_DESKTOP=1`) se ve con el acento del sistema.
+- 2026-12-05, E12a (5): el kit con los colores de DMS (lo pidió el usuario). Si DMS está en marcha
+  (`$XDG_RUNTIME_DIR/dms-<pid>.pid` con su proceso vivo), `kit_ventanas.c` toma el "primary" y el modo de
+  `~/.cache/DankMaterialShell/dms-colors.json` antes que el portal; un gris (el esquema monocromo de DMS) va al
+  monocromo del kit. Si DMS reescribe el fichero (otro fondo, otro esquema), EV_TEMA: cambia sin reabrir. Las 12
+  pruebas de ventanas, por los dos caminos; Windows con wine, igual.
