@@ -663,6 +663,27 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   `CertGetCertificateChain` con la política SSL y el nombre del servidor); si lo da por bueno, vale. Probado allí
   por los dos caminos con google y menéame (sí) y con badssl.com: autofirmado, otro nombre, caducado y raíz que no
   es de confianza (no).
+- 2026-12-05, E12d (3): Tachyon en Linux ARM64 por los dos caminos (captura de menéame en qemu-aarch64 enviada).
+  `./dash --linux --arm64` ya no es solo el ELF estático de consola: con la libc, SDL3 y OpenSSL de ese Linux, como
+  en x86-64 (el mismo `tools/anfitrion.py`, con `clang --target=aarch64-unknown-linux-gnu --sysroot`). Las
+  bibliotecas las monta `tools/sysroot_linux.py` en `~/.cache/dash-anfitrion/linux-arm64` desde Arch Linux ARM
+  (glibc, gcc solo por crtbegin y libgcc.a, libgcc, openssl con zlib, brotli y zstd, sdl3), con su firma comprobada;
+  sin ellas, el estático de antes. En una Raspberry no hace falta. El directo, `dashc-a64 --escritorio` (los
+  builtins del escritorio, `.deplibs` de `@extern`). Para Tachyon, en `dashc-a64`: más de 8 argumentos (los de más,
+  a la pila como pide AAPCS64, también al llamar a C; `test_muchos_argumentos`) y marcos de más de 4 KB (dos `sub`).
+  `tests/dashos_tests.py --anfitrion --arm64` corre con qemu-aarch64; `# qemu-skip:` salta lo que en qemu no puede
+  ir (OpenGL, lanzarse a sí mismo sin binfmt). Lo de `@link` también se compila para ARM64. En Tachyon, libwebp sin
+  NEON en ARM64 (53e7b6a).
+  Lo hecho aquí pedía la glibc de este PC (2.43-2.44) y no arrancaba en Ubuntu 22.04, Debian 12 ni Raspberry Pi
+  OS. Ahora pide la 2.34: `glibc_viejo.h` (en todo el C con `-include`; `--glibc-viejo` para el C de otros) fija
+  con `.symver` la versión de antes de las funciones de libm que glibc rehízo (acosf, hypot, fmod, cosh...); el
+  kit (Rust) va en una copia que las llama por envolturas de C; y `runtime/anfitrion/glibc_viejo.c` da las
+  `__isoc23_*` (strtol, sscanf...) con las de siempre. Tachyon x86-64 y ARM64: 2.34 por los dos caminos.
+  La batería del escritorio ya no se cuelga con un programa que deja vivo a otro que hereda su salida
+  (`test_mui_canvas_drag_lento`): ficheros en vez de tuberías y su grupo de procesos, cerrado al acabar.
+  Baterías (de 522): Linux x86-64 por C 263 (6 con el puerto ocupado), directo 244; ARM64 por C 259, directo 233,
+  y `test_anfitrion_*` 20 de 20 por los dos (la diferencia con x86-64: los `test_gl*`, sin OpenGL de ARM en qemu).
+  DashOS ARM64 directo 169 (antes 163); `test_path_free_kb` da otra salida también por C (no es de esto).
 - 2026-12-05, E12b (1-2): DashOS en x86-64 por los dos caminos. `./dash --dashos --x64` (y `--gcc`): plat.c con
   `syscall`, el reloj con rdtsc (la frecuencia la da el kernel en rdi al arrancar) y su `_start`; el reloj de
   `time_ms` y la raíz cuadrada de `sdl_nada.h` ya no son instrucciones de ARM en x86. El directo va con `dashc-x64

@@ -174,12 +174,21 @@ static void branch(int cc, int label)
 }
 
 /* ---- llamadas: los argumentos que dejó el recorrido en la pila (el 0, arriba) a x0..x7 ---- */
+/* (del noveno en adelante, a la pila como pide AAPCS64: el k-ésimo de los de más, en [sp, #8k]. Se mueven en su sitio,
+   de menor a mayor: [sp, #8k] cae en el hueco de un argumento anterior, ya leído) */
+static void stack_arg(int i, int k, int fp)
+{
+    if (k >= 4096 || i >= 2048) a64_todo("una llamada con tantos argumentos");
+    ins((fp ? 0xFD400000 : 0xF9400000) | (uint32_t)(i * 2) << 10 | 31 << 5 | (fp ? 16u : (uint32_t)XT));   /* ldr */
+    ins((fp ? 0xFD000000 : 0xF9000000) | (uint32_t)k << 10 | 31 << 5 | (fp ? 16u : (uint32_t)XT));         /* str [sp, #8k] */
+}
+
 static void load_args(int nargs)
 {
     int i;
-    if (nargs > 8) a64_todo("una llamada con más de 8 argumentos");
-    for (i = 0; i < nargs; i++)
+    for (i = 0; i < nargs && i < 8; i++)
         ins(0xF9400000 | (uint32_t)(i * 16 / 8) << 10 | 31 << 5 | (uint32_t)i);   /* ldr xi, [sp, #16i] */
+    for (i = 8; i < nargs; i++) stack_arg(i, i - 8, 0);
 }
 
 static void jsr_label(int label)
@@ -247,16 +256,19 @@ static void call_label(int label, int nargs) { load_args(nargs); jsr_label(label
    en x0-x7 */
 static void call_ffi(const char *sym, int nargs, unsigned fmask)
 {
-    int i, ri = 0, fi = 0;
+    int i, ri = 0, fi = 0, k = 0;
     for (i = 0; i < nargs; i++) {
         if (fmask >> i & 1) {
-            if (fi >= 8) a64_todo("una llamada con más de 8 argumentos de coma flotante");
-            ins(0xFD400000 | (uint32_t)(i * 16 / 8) << 10 | 31 << 5 | (uint32_t)fi++);   /* ldr dN, [sp, #16i] */
+            if (fi < 8) ins(0xFD400000 | (uint32_t)(i * 16 / 8) << 10 | 31 << 5 | (uint32_t)fi);   /* ldr dN, [sp, #16i] */
+            fi++;
         } else {
-            if (ri >= 8) a64_todo("una llamada con más de 8 argumentos");
-            ins(0xF9400000 | (uint32_t)(i * 16 / 8) << 10 | 31 << 5 | (uint32_t)ri++);   /* ldr xN, [sp, #16i] */
+            if (ri < 8) ins(0xF9400000 | (uint32_t)(i * 16 / 8) << 10 | 31 << 5 | (uint32_t)ri);   /* ldr xN, [sp, #16i] */
+            ri++;
         }
     }
+    /* los que no caben en registros, a la pila (AAPCS64: 8 bytes cada uno, en orden; un Float también) */
+    for (i = 0, ri = fi = 0; i < nargs; i++)
+        if (fmask >> i & 1 ? fi++ >= 8 : ri++ >= 8) stack_arg(i, k++, (int)(fmask >> i & 1));
     jsr_sym(sym);
 }
 

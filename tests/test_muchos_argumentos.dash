@@ -1,0 +1,16 @@
+# Test: funciones y llamadas con más de 8 argumentos (en ARM64, del noveno en adelante van por la pila, como pide
+# AAPCS64: Dash 3.0, E12d, por Tachyon)
+# expect-out: 506
+# expect-out: xy42
+func suma(a, b, c, d, e, f, g, h, i, j, k)
+    return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7 + h * 8 + i * 9 + j * 10 + k * 11
+end
+
+func texto(a: String, b, c, d, e, f, g, h, i: String, j)
+    return a + i + "#{j}"
+end
+
+Main
+    Print "#{suma(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)}"
+    Print texto("x", 0, 0, 0, 0, 0, 0, 0, "y", 42)
+end

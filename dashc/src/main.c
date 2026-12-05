@@ -201,6 +201,10 @@ static void find_dash_home(const char *argv0)
 #endif
 }
 
+#if defined(DASH_A64) && !defined(DASH_X64)
+int a64_escritorio;   /* dashc-a64 --escritorio (Dash 3.0, E12d): Linux ARM64 con su libc, con los builtins del escritorio */
+#endif
+
 int main(int argc, char **argv)
 {
     mem_init();
@@ -235,6 +239,9 @@ int main(int argc, char **argv)
 #ifdef DASH_A64
         /* --enlaces f: lo de @link, una ruta por línea, para quien enlaza el objeto (tools/anfitrion.py) */
         else if (!strcmp(argv[i], "--enlaces") && i + 1 < argc) links_out = argv[++i];
+#ifndef DASH_X64
+        else if (!strcmp(argv[i], "--escritorio")) a64_escritorio = 1;   /* (E12d: Linux ARM64 con su libc) */
+#endif
 #endif
         else if (!strcmp(argv[i], "--cpu") && i + 1 < argc) {
             const char *c = argv[++i];

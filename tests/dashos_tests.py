@@ -10,6 +10,7 @@ la esperada, como en el A1200.
     python3 tests/dashos_tests.py --pie        # enlazados como PIE
     python3 tests/dashos_tests.py --be         # en big-endian (la caja Amiga), en qemu-aarch64_be
     python3 tests/dashos_tests.py --anfitrion  # en este PC, por C con su libc (Dash 3.0: tools/anfitrion.py)
+    python3 tests/dashos_tests.py --anfitrion --arm64   # Linux ARM64 (en un PC, qemu-aarch64; E12d)
     python3 tests/dashos_tests.py --anfitrion --directo   # en este PC, por el directo (dashc-x64)
     DASH_WINE_HOST=pegaso python3 tests/dashos_tests.py --windows   # .exe de Windows por C, con wine (aquí o por ssh)
 
@@ -51,6 +52,8 @@ HOST = False
 X64 = False          # (DashOS en x86-64, E12b: con la plataforma de Linux, tal cual en el PC; la de DashOS, con --compilar)
 COMPILAR = False     # (--compilar: solo se compila, con la plataforma de DashOS)
 SISTEMA = "linux"
+CPU = "x64"
+QEMU = False
 NATIVO = False
 
 
@@ -118,7 +121,7 @@ def _one(f, tmp):
     memcheck = any(l.strip() == "# memcheck" for l in text.splitlines())
     if HOST:
         ok, msg = (anfitrion.build_direct if DIRECT else anfitrion.build)(f.relative_to(REPO), exe, memcheck=memcheck,
-                                                                          sistema=SISTEMA)
+                                                                          sistema=SISTEMA, cpu=CPU)
     else:
         ok, msg = (dashos_run.build_direct if DIRECT else dashos_run.build)(f.relative_to(REPO), exe, memcheck=memcheck,
                                                                             pie=PIE, be=BE,   # (relativo: como en los errores del A1200)
@@ -236,8 +239,13 @@ def main():
     ap.add_argument("--anfitrion", action="store_true", help="en este PC, por C con su libc (tools/anfitrion.py)")
     ap.add_argument("--windows", action="store_true",
                     help="con --anfitrion: .exe de Windows (llvm-mingw), con wine o en $DASH_WINE_HOST")
+    ap.add_argument("--arm64", action="store_true",
+                    help="con --anfitrion: Linux ARM64 (en un PC, qemu-aarch64 y tools/sysroot_linux.py)")
     a = ap.parse_args()
-    global DIRECT, PIE, BE, HOST, SISTEMA, NATIVO, X64, COMPILAR
+    global DIRECT, PIE, BE, HOST, SISTEMA, NATIVO, X64, COMPILAR, CPU, QEMU
+    CPU = "arm64" if a.arm64 and a.anfitrion else anfitrion.cpu_pc() if a.anfitrion else "x64"
+    # (ARM64 en un PC: con qemu-aarch64, sin binfmt ni OpenGL; lo que lo pide lleva "# qemu-skip:")
+    QEMU = a.anfitrion and not a.windows and CPU != anfitrion.cpu_pc()
     X64 = a.x64
     COMPILAR = a.compilar
     if X64:
@@ -251,6 +259,7 @@ def main():
     fs = [f for f in sorted(REPO.glob("tests/test_*.dash")) + sorted(REPO.glob("tests/dashos/test_*.dash"))
           if a.k in f.name and "# expect-out:" in (t := f.read_text(encoding="utf-8", errors="replace"))
           and "# dashos-skip:" not in t and not (HOST and "# anfitrion-skip:" in t)
+          and not (QEMU and "# qemu-skip:" in t)
           and (HOST or "# anfitrion-only:" not in t)]
     with tempfile.TemporaryDirectory() as tmp, cf.ThreadPoolExecutor(6 if SISTEMA == "windows" else os.cpu_count()) as ex:   # (ssh: pocas a la vez)
         res = dict(zip(fs, ex.map(lambda f: one(f, tmp), fs)))

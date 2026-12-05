@@ -31,8 +31,9 @@ tools/dashos_run.py lo ejecuta en el PC con qemu-aarch64 (o qemu-aarch64_be).
 Con --linux, el programa es para Linux (Dash 3.0, docs/DASH3_LOOP.md), de momento solo de consola. Sin --x64 ni
 --arm64, para el procesador de este PC.
   --x64     un PC: un ejecutable normal de Linux, con la libc del sistema (directo, o por C con clang).
-  --arm64   Raspberry Pi y otros ARM con Linux de 64 bits: un ELF estático que no necesita nada instalado; en un PC
-            se ejecuta con qemu-aarch64.
+  --arm64   Raspberry Pi y otros ARM con Linux de 64 bits, con su libc (y ventanas, SDL3). Desde un PC necesita las
+            bibliotecas de ese Linux: python3 tools/sysroot_linux.py (si no, un ELF estático solo de consola); se
+            ejecuta con QEMU_LD_PREFIX=~/.cache/dash-anfitrion/linux-arm64/sysroot qemu-aarch64.
 Con --windows, un .exe de Windows de 64 bits (10 o más nuevo), directo o, con --gcc, por C; los dos enlazan con
 llvm-mingw (x86_64-w64-mingw32-clang en el PATH, o DASH_MINGW). --macos llegará después."""
 import os
@@ -125,13 +126,18 @@ def anfitrion(args):
         if not ok:
             sys.stderr.write(msg)
         return 0 if ok else 1
-    if cpu == "x64":
-        import anfitrion
-        if not por_gcc and not os.path.exists(os.path.join(ROOT, "dashc", "dashc-x64")):
-            print("dash: falta el compilador para x86-64; constrúyelo con: make -C dashc dashc-x64", file=sys.stderr)
+    import anfitrion
+    try:
+        con_libc = cpu == "x64" or anfitrion.sysroot("linux", cpu) or True
+    except FileNotFoundError:
+        con_libc = False     # (ARM64 desde un PC sin sus bibliotecas: el ELF estático, solo de consola)
+    if con_libc:
+        nombre = "dashc-x64" if cpu == "x64" else "dashc-a64"
+        if not por_gcc and not os.path.exists(os.path.join(ROOT, "dashc", nombre)):
+            print(f"dash: falta el compilador para {cpu}; constrúyelo con: make -C dashc {nombre}", file=sys.stderr)
             return 1
         ok, msg = (anfitrion.build if por_gcc else anfitrion.build_direct)(
-            Path(srcs[0]).resolve(), Path(out).resolve(), memcheck="--memcheck" in opts, sistema="linux", cpu="x64")
+            Path(srcs[0]).resolve(), Path(out).resolve(), memcheck="--memcheck" in opts, sistema="linux", cpu=cpu)
         if not ok:
             sys.stderr.write(msg)
         return 0 if ok else 1
