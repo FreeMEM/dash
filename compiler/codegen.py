@@ -31654,6 +31654,9 @@ static LONG _dash_event_window_handle(void) {{
             program = program.replace(CTemplates.DATE_RUNTIME, self.HOST_DATE_RUNTIME, 1)
         if self.host and CTemplates.COLLATE_RUNTIME in program:
             program = program.replace(CTemplates.COLLATE_RUNTIME, self.HOST_COLLATE_RUNTIME, 1)
+        # dos_requesters on a desktop: there are no "Insert volume" requesters there, nothing to switch off
+        if self.host and CTemplates.DOSREQ_RUNTIME in program:
+            program = program.replace(CTemplates.DOSREQ_RUNTIME, self.HOST_DOSREQ_RUNTIME, 1)
         # The program's arguments on a desktop (Dash 3.0): argc and argv of main, no Workbench
         if self.host and CTemplates.ARGS_RUNTIME in program:
             program = program.replace(CTemplates.ARGS_RUNTIME, self.HOST_ARGS_RUNTIME, 1)
@@ -33040,6 +33043,15 @@ static void _dash_task_cleanup(void) {
     HOST_GL_RUNTIME = """\
 /* Dash MiniGL Runtime on a desktop: the gl_* builtins over the system's OpenGL (runtime/anfitrion/amiga/amiga_gl.c) */
 #include "amiga/amiga_gl.h"
+
+"""
+
+    # DOSREQ_RUNTIME on a desktop (Dash 3.0, E12c: Tachyon by the direct path): a desktop has no "Insert volume"
+    # requesters, so dos_requesters does nothing
+    HOST_DOSREQ_RUNTIME = """\
+/* dos_requesters(on) on a desktop: no "Insert volume" requesters there, nothing to do */
+static void _dash_dosreq_cleanup(void) {}
+static void _dash_dos_requesters(BOOL on) { (void)on; }
 
 """
 

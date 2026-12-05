@@ -31,9 +31,11 @@ GL_INCLUDE = '#include "amiga/amiga_gl.h"'       # (gl_*, fase E5: van con los d
 def try_one(name, b, tmp):
     """0 si no compila; 1 si compila; 2 si compila con intuition y graphics imitadas (amiga_gui.h, fase E4 de Dash
     3.0): van en el runtime de los programas con ventanas"""
-    # (TLS en el escritorio, solo por C de momento: en un runtime de un solo objeto, la tabla de limpiezas la deja
-    # viva en todos los programas, y todos pedirían libssl; en el Amiga lo evita hunk.c. Pendiente de E12c)
-    if HOST and (name.startswith("tls_") or name == "net_bg_open_tls"):
+    # (TLS en el escritorio: en un runtime de un solo objeto, la tabla de limpiezas la deja viva en todos los programas,
+    # y todos pedirían libssl; en el Amiga lo evita hunk.c. Va en un runtime aparte, el de los que la usan: 3. En
+    # Windows aún no hay OpenSSL)
+    tls = name.startswith("tls_") or name == "net_bg_open_tls"
+    if tls and (not HOST or HOST.startswith("windows")):
         return 0
     # (las fuentes web, en DashOS mismo no: runtime/fontweb aún no compila para él, y su limpieza al salir las pediría
     # en todos los programas)
@@ -55,7 +57,7 @@ def try_one(name, b, tmp):
     gui = GUI_INCLUDE in text or GL_INCLUDE in text
     extra = ["-I" + str(REPO / "runtime" / "anfitrion")] if gui else []
     r = subprocess.run([cc, *flags, *extra, "-c", str(c), "-o", str(d / "p.o")], capture_output=True)
-    return 0 if r.returncode else 2 if gui else 1
+    return 0 if r.returncode else 3 if tls else 2 if gui else 1
 
 
 def main():
@@ -68,6 +70,7 @@ def main():
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(ok) + "\n")
     out.with_name("portables_gui.txt").write_text("\n".join(gui) + "\n")
+    out.with_name("portables_tls.txt").write_text("".join(n + "\n" for n, v in sorted(res.items()) if v == 3))
     print(f"{len(ok)} de {len(bs)} builtins compilan para DashOS: {out}; {len(gui)} más con ventanas o gráficos")
 
 

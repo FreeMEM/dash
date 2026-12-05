@@ -136,6 +136,12 @@ _lib_lock = threading.Lock()
 # lo que una biblioteca de compiler/clibs.py pide además en el escritorio: libwebp (imgdec), un config.h vacío para que
 # no busque el SSE2 o el NEON del procesador (solo lleva su C)
 HOST_DEFINES = {"imgdec": ["-DHAVE_CONFIG_H", "-I" + str(REPO / "runtime" / "anfitrion" / "webp")],
+                # (las funciones de ryu con otro nombre: QuickJS trae su ryu con d2s y s2d, y Tachyon por el directo no
+                # enlazaba con las dos; Dash solo usa las suyas, dash_ryu_*)
+                "ryu": [f"-D{n}=_dash_ryu_{n}" for n in ("d2s", "d2s_buffered", "d2s_buffered_n", "s2d", "s2d_n",
+                                                         "d2fixed", "d2fixed_buffered", "d2fixed_buffered_n", "d2exp",
+                                                         "d2exp_buffered", "d2exp_buffered_n", "f2s", "f2s_buffered",
+                                                         "f2s_buffered_n", "s2f", "s2f_n")],
                 # font_from_ttf: un TextFont de la graphics imitada (E4), con exec/nodes.h y graphics/text.h de ahí
                 "fontweb": ["-I" + str(REPO / "runtime" / "anfitrion" / "fontweb"),
                             "-I" + str(REPO / "runtime" / "anfitrion")]}
@@ -402,7 +408,7 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
         kit = _direct_kit(o)                            # (mui_*: las ventanas del kit de DashOS, E12a)
         with _lib_lock:
             try:
-                rt = rt_build.build(memcheck, host=f"{sistema}-{cpu}", gui=gui)
+                rt = rt_build.build(memcheck, host=f"{sistema}-{cpu}", gui=gui, tls=_direct_tls(o))
             except SystemExit as e:
                 return False, f"{e}\n"
         plats = []
@@ -480,8 +486,8 @@ def _direct_kit(obj):
 
 
 def _direct_tls(obj):
-    """¿El objeto de dashc usa TLS? Entonces va con el OpenSSL del sistema (E12c). (Hoy el runtime del directo del
-    escritorio no la lleva: dashc/runtime/dashos/portables.py)"""
+    """¿El objeto de dashc usa TLS? Entonces va con el runtime que la lleva (dashc_rt_tls.a: los builtins de
+    portables_tls.txt) y el OpenSSL del sistema (E12c)"""
     r = subprocess.run(["llvm-nm", "-u", str(obj)], capture_output=True, text=True)
     return any(ln.split()[-1].startswith(("db_tls_", "db_net_bg_open_tls")) for ln in r.stdout.splitlines() if ln.strip())
 
