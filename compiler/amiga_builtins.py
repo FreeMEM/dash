@@ -6755,6 +6755,9 @@ DASHOS_MUI = {
     "mui_list_count", "mui_list_get", "mui_on_double", "mui_menu_begin", "mui_menu_item", "mui_menu_separator",
     "mui_menu_end", "mui_menu_check", "mui_menu_radio", "mui_submenu_begin", "mui_submenu_end", "mui_on_press",
     "mui_on_change", "mui_on_close", "mui_get_text", "mui_set_text", "mui_get_value", "mui_set_value", "mui_set_enabled", "mui_request", "mui_wait_event",
+    # E12a C4
+    "mui_set_visible", "mui_width", "mui_height", "mui_set_active", "mui_active_object", "mui_string_pos",
+    "mui_set_string_pos",
 }
 
 

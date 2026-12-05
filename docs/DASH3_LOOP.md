@@ -401,3 +401,9 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   bits, ya compila (`_func_value`). Test nuevo `tests/dashos/test_anfitrion_canvas.dash`, por los dos caminos. Batería
   del escritorio: por C 226 bien, directo 204, 0 fallos. DashOS lo fusionó en main (PR #93, 6ddfdbaa) tras sus
   baterías arranque-x86 y arranque-virt, las dos bien.
+- 2026-12-05, E12a (7): C4, primera tanda. DashOS (rama `kit-c4`, ca0c553f): `atr::OCULTO` en el kit (lo oculto no
+  se coloca) y una marca como primer hijo de cada grupo de kit-c, que es el número del grupo: ocultarla oculta el
+  grupo entero. kit-c: `dash_ui_set_visible`, `_get_size` (de un grupo, la caja de sus controles), `_set_active`,
+  `_active`, `_get_cursor` y `_set_cursor`. Dash: `mui_set_visible`, `mui_width`, `mui_height`, `mui_set_active`,
+  `mui_active_object`, `mui_string_pos` y `mui_set_string_pos` en el MUI de DashOS (con un kit-c de antes, nada y 0).
+  Test nuevo `tests/dashos/test_anfitrion_kit_c4.dash`: por C y por el directo, en Linux y con wine.

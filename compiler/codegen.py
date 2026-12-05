@@ -32414,6 +32414,12 @@ extern _DASH_UI void dash_ui_set_text(int, const char *);
 extern _DASH_UI int dash_ui_get_value(int);
 extern _DASH_UI void dash_ui_set_value(int, int);
 extern _DASH_UI void dash_ui_set_enabled(int, int);
+extern _DASH_UI void dash_ui_set_visible(int, int);
+extern _DASH_UI int dash_ui_get_size(int, int);
+extern _DASH_UI void dash_ui_set_active(int);
+extern _DASH_UI int dash_ui_active(int);
+extern _DASH_UI int dash_ui_get_cursor(int);
+extern _DASH_UI void dash_ui_set_cursor(int, int);
 extern _DASH_UI int dash_ui_request(int, const char *, const char *, const char *);
 extern _DASH_UI int dash_ui_wait_event(void);
 #define _DASH_UI_H(h) ((int)(_DashP)(h))
@@ -32491,6 +32497,20 @@ static void _dash_mui_set_text(APTR obj, STRPTR text) { dash_ui_set_text(_DASH_U
 static LONG _dash_mui_get_value(APTR obj) { return dash_ui_get_value(_DASH_UI_H(obj)); }
 static void _dash_mui_set_value(APTR obj, LONG value) { dash_ui_set_value(_DASH_UI_H(obj), value); }
 static void _dash_mui_set_enabled(APTR obj, LONG enabled) { dash_ui_set_enabled(_DASH_UI_H(obj), enabled); }
+/* (E12a C4: hide, size, focus and the cursor of a string; with a kit-c from before them, nothing and 0) */
+static void _dash_mui_set_visible(APTR obj, LONG visible) {
+    if (dash_ui_set_visible) dash_ui_set_visible(_DASH_UI_H(obj), visible != 0);
+}
+static LONG _dash_mui_size(APTR obj, LONG which) { return dash_ui_get_size ? dash_ui_get_size(_DASH_UI_H(obj), which) : 0; }
+static void _dash_mui_set_active(APTR win, APTR obj) {
+    (void)win;
+    if (dash_ui_set_active) dash_ui_set_active(_DASH_UI_H(obj));
+}
+static APTR _dash_mui_active_object(APTR win) { return dash_ui_active ? (APTR)(_DashP)dash_ui_active(_DASH_UI_H(win)) : 0; }
+static LONG _dash_mui_string_pos(APTR obj) { return dash_ui_get_cursor ? dash_ui_get_cursor(_DASH_UI_H(obj)) : 0; }
+static void _dash_mui_set_string_pos(APTR obj, LONG pos) {
+    if (dash_ui_set_cursor) dash_ui_set_cursor(_DASH_UI_H(obj), pos);
+}
 static LONG _dash_mui_request(APTR win, STRPTR title, STRPTR text, STRPTR buttons) {
     return dash_ui_request(_DASH_UI_H(win), _DASH_UI_S(title), _DASH_UI_S(text), _DASH_UI_S(buttons));
 }
