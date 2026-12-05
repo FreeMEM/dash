@@ -663,7 +663,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   `CertGetCertificateChain` con la política SSL y el nombre del servidor); si lo da por bueno, vale. Probado allí
   por los dos caminos con google y menéame (sí) y con badssl.com: autofirmado, otro nombre, caducado y raíz que no
   es de confianza (no).
-- 2026-12-05, E12d (3): Tachyon en Linux ARM64 por los dos caminos (captura de menéame en qemu-aarch64 enviada).
+- 2026-12-05, E12d (3, 3332409): Tachyon en Linux ARM64 por los dos caminos (captura de menéame en qemu-aarch64 enviada).
   `./dash --linux --arm64` ya no es solo el ELF estático de consola: con la libc, SDL3 y OpenSSL de ese Linux, como
   en x86-64 (el mismo `tools/anfitrion.py`, con `clang --target=aarch64-unknown-linux-gnu --sysroot`). Las
   bibliotecas las monta `tools/sysroot_linux.py` en `~/.cache/dash-anfitrion/linux-arm64` desde Arch Linux ARM
