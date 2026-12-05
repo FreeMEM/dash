@@ -614,6 +614,16 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   `tests/dashos/test_latin1_mayus.dash`. El runner del escritorio marca "puerto" (y sigue) un test de red cuyo
   puerto usa otra batería. Baterías del escritorio: por C 258 bien y 9 de TLS con el puerto ocupado por otra
   sesión; directo 231; sin fallos. Windows bien. Pendiente: los iconos de fuentes como Font Awesome (cuadros).
+- 2026-12-05, E12c (14): los iconos de Font Awesome en Tachyon de Linux (lo vio el usuario; captura de menéame
+  enviada). Tachyon no bajaba Font Awesome a propósito (700 KB en el Amiga: dibuja él los iconos más comunes). Builtin
+  nuevo `os_name()`: "AmigaOS", "DashOS", "Linux", "Windows" o "macOS" (por los dos caminos; test
+  `tests/test_os_name.dash`, bien en el A1200, el escritorio por los dos caminos y Windows); con él, Tachyon (rama
+  linux) la baja fuera del Amiga. Arreglos al bajarla: `_fw_crear` de `dash_fontweb.c` dejaba sin valor `igual[i]`
+  en los iconos que salta (se caía con Font Awesome); los builtins de fuentes pasan la dirección por `_DashUP` (no
+  compilaban en Linux) y el directo del escritorio enlaza `fontweb`. En DashOS mismo, las fuentes web siguen fuera
+  del runtime directo (`portables.py`: fontweb no compila allí y su limpieza la pedirían todos). Pendiente: un icono
+  escrito como carácter en el texto (`&#xf067;`, no en un `content:`) aún sale como cuadro. Baterías del escritorio:
+  por C 268 bien, directo 232, sin fallos; `unit/test_dash_linux` bien.
 - 2026-12-05, E12b (1-2): DashOS en x86-64 por los dos caminos. `./dash --dashos --x64` (y `--gcc`): plat.c con
   `syscall`, el reloj con rdtsc (la frecuencia la da el kernel en rdi al arrancar) y su `_start`; el reloj de
   `time_ms` y la raíz cuadrada de `sdl_nada.h` ya no son instrucciones de ARM en x86. El directo va con `dashc-x64

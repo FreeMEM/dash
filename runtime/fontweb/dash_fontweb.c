@@ -473,6 +473,7 @@ static struct TextFont *_fw_crear(UBYTE *datos, LONG largo, LONG tam, LONG ancho
         if (_fw_icono && c != 'A') {
             /* (una fuente para un icono: solo su "A"; las demás letras, vacías) */
             gl[i] = 0; ads[i] = 0; ws[i] = 0; xs[i] = 0;
+            igual[i] = -1;          /* (sin esto quedaba sin valor y se usaba de índice: caía con Font Awesome) */
             continue;
         }
         gl[i] = stbtt_FindGlyphIndex(&fi, _fw_icono ? _fw_icono : c);

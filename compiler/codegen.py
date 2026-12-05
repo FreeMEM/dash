@@ -7255,6 +7255,15 @@ static STRPTR _dash_chipset_model(void) {
     return _dash_str_dup((STRPTR)c, TRUE);
 }
 
+/* The system the program runs on (the same C serves DashOS, with its Amiga API) */
+static STRPTR _dash_os_name(void) {
+#ifdef _DASH_DASHOS
+    return _dash_str_dup((STRPTR)"DashOS", TRUE);
+#else
+    return _dash_str_dup((STRPTR)"AmigaOS", TRUE);
+#endif
+}
+
 static LONG _dash_library_version(STRPTR name) {
     struct Library *l;
     LONG v;
@@ -11474,9 +11483,11 @@ void dash_fontweb_free(void *f);
 void dash_fontweb_forget(const char *file);
 void dash_fontweb_cleanup(void);
 
-static LONG _dash_font_from_ttf(STRPTR file, LONG size, LONG width) { return (LONG)dash_fontweb_open((const char *)file, size, width); }
-static LONG _dash_font_ttf_icon(STRPTR file, LONG size, LONG code) { return (LONG)dash_fontweb_icon((const char *)file, size, code); }
-static void _dash_font_ttf_free(LONG f) { dash_fontweb_free((void *)f); }
+/* (an Int: on a 64-bit desktop the font is below 2 GB, in the memory of Dash's buffers; through _DashUP, the size of
+   a pointer) */
+static LONG _dash_font_from_ttf(STRPTR file, LONG size, LONG width) { return (LONG)(_DashUP)dash_fontweb_open((const char *)file, size, width); }
+static LONG _dash_font_ttf_icon(STRPTR file, LONG size, LONG code) { return (LONG)(_DashUP)dash_fontweb_icon((const char *)file, size, code); }
+static void _dash_font_ttf_free(LONG f) { dash_fontweb_free((void *)(_DashUP)(ULONG)f); }
 static void _dash_font_ttf_forget(STRPTR file) { dash_fontweb_forget((const char *)file); }
 static void _dash_fontweb_cleanup(void) { dash_fontweb_cleanup(); }
 
@@ -33106,6 +33117,15 @@ static STRPTR _dash_locale_language(void) {
 static LONG _dash_cpu_model(void) { return 0; }
 static LONG _dash_fpu_model(void) { return 0; }
 static STRPTR _dash_chipset_model(void) { return _dash_str_dup((STRPTR)"", TRUE); }
+static STRPTR _dash_os_name(void) {
+#if defined(_WIN32)
+    return _dash_str_dup((STRPTR)"Windows", TRUE);
+#elif defined(__APPLE__)
+    return _dash_str_dup((STRPTR)"macOS", TRUE);
+#else
+    return _dash_str_dup((STRPTR)"Linux", TRUE);
+#endif
+}
 static LONG _dash_library_version(STRPTR name) { (void)name; return -1; }
 static LONG _dash_library_revision(STRPTR name) { (void)name; return -1; }
 static LONG _dash_resident_version(STRPTR name) { (void)name; return -1; }

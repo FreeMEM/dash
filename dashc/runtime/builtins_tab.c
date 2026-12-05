@@ -1439,6 +1439,8 @@ const BuiltinInfo builtin_info[] = {
     {"number_create", 6, 1, 1, 0, 0, 0u, 0u},
     {"number_set", 2, 0, 1, 0, 0, 0u, 0u},
     {"number_set", 2, 0, 1, 0, 0, 0u, 0u},
+    {"os_name", 0, 3, 1, 0, 0, 0u, 0u},
+    {"os_name", 0, 3, 1, 0, 0, 0u, 0u},
     {"packet_reply", 3, 0, 1, 0, 2, 0u, 0u},
     {"packet_reply", 3, 0, 1, 0, 2, 0u, 0u},
     {"palette_create", 6, 1, 1, 0, 0, 0u, 0u},
@@ -2278,7 +2280,7 @@ const BuiltinInfo builtin_info[] = {
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u},
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u},
 };
-const int builtin_count = 2276;
+const int builtin_count = 2278;
 /* On Key "NOMBRE": su código de tecla (compiler/ast_nodes.py KEY_NAMES) */
 const KeyName key_names[] = {
     {"BACKSPACE", 65},

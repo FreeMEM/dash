@@ -416,7 +416,8 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             if r.returncode:
                 return False, r.stderr
             plats.append(str(po))
-        libs = [str(library(n, sistema, cpu)) for n in ("ryu", "imgdec", "fdlibm", "zlib")]   # (imgdec antes que fdlibm)
+        # (imgdec y fontweb antes que fdlibm y zlib; de una .a solo se saca lo que se usa: font_from_ttf...)
+        libs = [str(library(n, sistema, cpu)) for n in ("ryu", "imgdec", "fontweb", "fdlibm", "zlib")]
         extra = [str(win_resource(cpu)), f"-L{win_libz(cpu)}", "-lws2_32"] if sistema == "windows" else []
         if kit:
             # (las dash_ui_* son débiles en el runtime: sin pedirlas, el enlazador no saca nada de la biblioteca;

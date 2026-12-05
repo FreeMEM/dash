@@ -7,7 +7,7 @@
 Las marcadas **sin implementar** están declaradas pero no tienen código C:
 usarlas da el error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1138 funciones, 1138 implementadas, 0 sin implementar.
+Total: 1139 funciones, 1139 implementadas, 0 sin implementar.
 
 <a id="indice"></a>
 
@@ -42,7 +42,7 @@ Total: 1138 funciones, 1138 implementadas, 0 sin implementar.
 - [Simular teclado y ratón](#siminput_functions) (10 funciones)
 - [Portapapeles](#clip_functions) (5 funciones)
 - [Ordenar textos según el idioma](#collate_functions) (1 funciones)
-- [Sistema y programa](#sysprog_functions) (49 funciones)
+- [Sistema y programa](#sysprog_functions) (50 funciones)
 - [JSON leído en C (para lib/json.dash)](#json_functions) (6 funciones)
 - [Depurador (el programa depurado, con dash --debug)](#debugger_functions) (32 funciones)
 - [Imágenes decodificadas por el programa (sin datatypes)](#imgdec_functions) (11 funciones)
@@ -8946,6 +8946,7 @@ end
 | [`cpu_model()`](#cpu_model) | Int | El procesador: 68000, 68010, 68020, 68030, 68040 o 68060 |  |
 | [`fpu_model()`](#fpu_model) | Int | La FPU: 68881, 68882, 68040 o 68060 (la del procesador); 0 si no hay |  |
 | [`chipset_model()`](#chipset_model) | String | El chipset: "AGA", "ECS" u "OCS" |  |
+| [`os_name()`](#os_name) | String | El sistema en el que corre el programa: "AmigaOS", "DashOS", "Linux", "Windows" o "macOS" |  |
 | [`library_version(name)`](#library_version) | Int | La versión de una librería ("muimaster.library"), cargándola si no está en memoria; -1 si no está |  |
 | [`library_revision(name)`](#library_revision) | Int | La revisión de una librería (el 3 de 47.3), como library_version; -1 si no está |  |
 | [`resident_version(name)`](#resident_version) | Int | La versión de un módulo residente del sistema (FindResident: "MorphOS" dice que el programa corre en MorphOS); -1 si no hay |  |
@@ -9080,6 +9081,16 @@ A500 y A2000). Un A500 con Agnus de ECS y Denise antigua da `"ECS"`. Para avisar
 colores en un Amiga que no puede.
 
 Ver también: [`cpu_model`](#cpu_model), [`fpu_model`](#fpu_model).
+
+<a id="os_name"></a>
+
+### [`os_name()`](#sysprog_functions_table) → `String` · [índice](#indice)
+
+Devuelve el sistema en el que corre el programa: `"AmigaOS"` en un Amiga, `"DashOS"`, y en el escritorio `"Linux"`,
+`"Windows"` o `"macOS"`. Para lo que solo conviene en un sitio: Tachyon baja Font Awesome (700 KB) solo fuera del
+Amiga.
+
+Ver también: [`cpu_model`](#cpu_model), [`chipset_model`](#chipset_model).
 
 <a id="library_version"></a>
 

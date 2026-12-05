@@ -35,6 +35,10 @@ def try_one(name, b, tmp):
     # viva en todos los programas, y todos pedirían libssl; en el Amiga lo evita hunk.c. Pendiente de E12c)
     if HOST and (name.startswith("tls_") or name == "net_bg_open_tls"):
         return 0
+    # (las fuentes web, en DashOS mismo no: runtime/fontweb aún no compila para él, y su limpieza al salir las pediría
+    # en todos los programas)
+    if not HOST and (name == "font_from_ttf" or name.startswith("font_ttf_")):
+        return 0
     d = Path(tempfile.mkdtemp(dir=tmp))
     src = d / "p.dash"
     src.write_text("Main\n    " + f"{name}({', '.join('0' for _ in b.params)})\n" + "end\n", encoding="utf-8")
