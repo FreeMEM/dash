@@ -498,7 +498,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   Baterías: escritorio por C 254 bien (antes 237: los tests de red del Amiga) y directo 219, 0 fallos; DashOS por
   C 178 y directo 160, como antes; Amiga 863 de 863 (una pasada a la vez que las otras dio un fallo que no se
   repite: comparten build/).
-- 2026-12-05, E12c (3): Tachyon enlaza y abre páginas en Linux x86-64 por C (captura enviada al usuario). Dash:
+- 2026-12-05, E12c (3, d7df412): Tachyon enlaza y abre páginas en Linux x86-64 por C (captura enviada al usuario). Dash:
   `run_program`, `run_capture` y `run_start` por el intérprete del sistema (sh o cmd; `HOST_PROC_C`, en Windows
   `dash_win_spawn` de win32.c; la salida con fin de línea \n y en Latin-1); ARexx y las listas del sistema dicen que
   no hay (`HOST_SYSLIST_RUNTIME`: `rexx_rc()` -1, listas vacías). Tres fallos del compilador que sacó Tachyon: un
