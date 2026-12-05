@@ -165,6 +165,9 @@ desarrollar y probar en el PC sin emulador.
     Escenas, Git, Inferencia, Mapas, Sprites y Taller3D; `forja-disenador`): Linux, Windows, DashOS, x86-64 y ARM,
     con releases cuando funcionen. Cambia la decisión del 2026-11-16 de que Forja no estaría en DashOS. Va después
     de que Tachyon abra páginas en Linux; cada fallo que salga se arregla en Dash, como con Tachyon.
+    En curso (2026-12-05): Titán Kaizark en Linux x86-64 lo lleva la sesión titanforce-ae (worktree
+    `.worktrees/titan-linux`, rama titan-linux desde dash3 con la rama acabados de `lib/motor3d.dash`); lo que toque
+    del compilador o del runtime lo pasa a dash3 esta sesión. Windows, ARM, DashOS y Forja, aquí.
   - Qué gana cada programa de Dash: los arreglos van al compilador y al runtime, no a Tachyon. Un programa solo en
     Dash compila para el escritorio sin cambios; uno con su propio C (como `src_c` de Tachyon) necesita que ese C
     compile allí (ifdefs, sus librerías con `tools/build_anfitrion.sh`).
