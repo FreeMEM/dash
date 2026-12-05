@@ -225,9 +225,14 @@ def build(memcheck=False, be=False, host=None, gui=False, tls=False):
     if host:
         text += HOST_MAIN % (("    _dash_argc = argc;\n    _dash_argv = argv;\n" if "_dash_argc" in text else
                               "    (void)argc; (void)argv;\n") +
+                             # (tooltype lee NOMBRE=valor de los argumentos: HOST_CX_RUNTIME, E12e)
+                             ("    _dash_cx_argc = argc;\n    _dash_cx_argv = argv;\n" if "_dash_cx_argc" in text else "") +
                              # (GadTools, que ./dash abre al empezar: la imitada no falla ni abre nada más)
                              ('    GadToolsBase = OpenLibrary((CONST_STRPTR)"gadtools.library", 37);\n'
-                              if "struct Library *GadToolsBase" in text else ""))
+                              if "struct Library *GadToolsBase" in text else "") +
+                             # (graphics.library, que en el Amiga abre libnix: gfx_pens_draw mira su versión, E12e)
+                             ('    GfxBase = (struct GfxBase *)OpenLibrary((CONST_STRPTR)"graphics.library", 37);\n'
+                              if gui and "struct GfxBase *GfxBase" in text else ""))
     with tempfile.TemporaryDirectory() as tmp:
         c = Path(tmp) / "dashc_rt.c"
         c.write_text(text, encoding="utf-8")
