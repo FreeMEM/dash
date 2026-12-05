@@ -588,6 +588,14 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   `_dash_mui_ks_valor`; su valor va de 0 a total - visible, como en MUI. Test nuevo
   `tests/dashos/test_anfitrion_barra.dash`. Tests del escritorio 22 de 22 por los dos caminos; Windows (wine en
   pegaso) bien. Falta en Tachyon: el vídeo y el camino directo (su cabecera).
+- 2026-12-05, E12c (11, HASH): youtube.com ya no tira Tachyon en Linux (captura enviada al usuario: el aviso de cookies). Un
+  fallo de Dash por C, en todos los sistemas (también el Amiga): un parámetro diccionario al que la función asigna
+  otro (`r = nueva`, `_claves_con` de estilo.dash) se copiaba sin quedarse con él y nueva se liberaba al salir de su
+  bloque; luego `r[k]` escribía en memoria libre. Ahora el parámetro asignado es de la función, como los structs y
+  las listas (`_function_prologue`). El directo ya lo hacía bien. Test nuevo `test_dict_param_assign` (Amiga por
+  los dos caminos y escritorio). `DASH_CFLAGS` también en el escritorio (`-g` para gdb). Al día
+  `unit/test_cabecera_gcc` (la cabecera da `DL_P` desde E12c (3)). Baterías: Amiga 865 de 865; escritorio por C 266
+  bien y directo 230, sin fallos.
 - 2026-12-05, E12b (1-2): DashOS en x86-64 por los dos caminos. `./dash --dashos --x64` (y `--gcc`): plat.c con
   `syscall`, el reloj con rdtsc (la frecuencia la da el kernel en rdi al arrancar) y su `_start`; el reloj de
   `time_ms` y la raíz cuadrada de `sdl_nada.h` ya no son instrucciones de ARM en x86. El directo va con `dashc-x64

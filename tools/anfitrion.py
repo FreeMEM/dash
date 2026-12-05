@@ -35,7 +35,8 @@ LINK = ["-fuse-ld=lld", "-Wl,-z,noexecstack"]
 def cflags(sistema="linux", cpu="x64"):
     """Las opciones de clang para ese sistema y procesador (hoy, el del PC); en Windows, con las cabeceras de SDL3"""
     sdl = sdl3_mingw() if sistema == "windows" else None
-    return CFLAGS + ([f"-I{sdl / 'include'}"] if sdl else [])
+    # (DASH_CFLAGS añade opciones, como en el Amiga: -g para depurar con gdb, -fsanitize=address...)
+    return CFLAGS + ([f"-I{sdl / 'include'}"] if sdl else []) + os.environ.get("DASH_CFLAGS", "").split()
 
 
 def sdl3_mingw():
@@ -363,7 +364,7 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             libs = [x for x in libs if not (x[2:] in pedidas and linked and not system_lib(x[2:], sistema, cpu))]
         else:
             libs += own_libs(pedidas, linked, tmp, sistema, cpu)
-        r = subprocess.run([compiler, *link_flags(sistema), *objs, *libs, "-lm", "-o", str(exe)], capture_output=True,
+        r = subprocess.run([compiler, *link_flags(sistema), *os.environ.get("DASH_CFLAGS", "").split(), *objs, *libs, "-lm", "-o", str(exe)], capture_output=True,
                            text=True)
         if r.returncode:
             return False, r.stderr

@@ -36566,7 +36566,7 @@ static {ret_type} {method_name}({params_str}) {{
                 self.uses_strings = True
                 code += f"    {name} = _dash_str_dup({name}, FALSE);\n"
                 self.context.own(name)
-            elif vt.startswith("struct:") or vt.startswith("array"):
+            elif vt.startswith("struct:") or vt.startswith("array") or vt == "dict" or vt.startswith("dict:"):
                 # a hold, not a retain: a temporary of the caller stays one (a retain took it out of the
                 # temporaries, and the release at the end freed it while the caller still used it)
                 code += f"    _dash_hold({name});\n"
