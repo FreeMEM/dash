@@ -630,7 +630,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   ReAction y MUI 3.8) lleva el cursor al principio o al final. `tests/test_gt_paste.dash` (3.1 y 3.2, por C y por el
   directo) y `tests/test_reaction_paste.dash` (3.2) lo prueban. Además, E12b (4): la prueba de ventanas de kit-c
   (`dash-ventana`) enlaza otra vez en x86 tras E12c (14), y dashos-29 pasó sus 19 pasos con main de DashOS (f7b9de9f).
-- 2026-12-05, E12c (16): Tachyon de Linux por el directo (`./dash --linux` sin `--gcc`): enlaza y abre menéame. Tres
+- 2026-12-05, E12c (16, 284e832): Tachyon de Linux por el directo (`./dash --linux` sin `--gcc`): enlaza y abre menéame. Tres
   cosas: (a) el directo del escritorio tiene TLS en un runtime aparte (`dashc_rt_tls.a`, con los builtins de
   `portables_tls.txt`), el de los programas que la usan, con el OpenSSL del sistema; en Windows aún no. (b)
   `dos_requesters` no hace nada en un escritorio (no hay avisos de "Inserta el volumen"). (c) La ryu de Dash, en el
