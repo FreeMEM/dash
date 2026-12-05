@@ -702,3 +702,10 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   los mismos tests (con la plataforma de DashOS compilan 232 en los dos); directo, 168 bien (ARM, 163). En kit-c4,
   `dash_ui_tsc` (los temporizadores del kit en x86) solo para DashOS: en el escritorio no compilaba y tiraba 7 tests
   de ventanas del escritorio. Escritorio con kit 21 de 21 por los dos caminos.
+- 2026-12-05, E12e (lo vio Titán Kaizark: 1385 juntas del mapa frente a 1361): un Float por un literal decimal dentro
+  de una cuenta de Double (`floor(b * 50.0)`) daba otro valor por el directo que por C. En C el literal es `50.0`
+  (double) y la cuenta va en double; el directo la hacía en Float y pasaba el resultado. Ahora `dbl_value` la hace en
+  Double (`_dl_d_op`) cuando lleva un literal decimal, en los tres directos (68k, x86-64, ARM64). En el escritorio, C
+  con `-ffp-contract=off`: clang juntaba `z * 50.0 + 40.0` en una FMA y daba otro valor que el 68k.
+  `tests/test_float_literal_double.dash`, igual en el Amiga emulado por los dos caminos y en el escritorio x86-64 y
+  ARM64 por los dos. El mapa de Titán: suma 886474 y 2 juntas por los dos caminos.

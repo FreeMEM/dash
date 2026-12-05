@@ -1,0 +1,25 @@
+# Test: un Float por un literal decimal dentro de floor() u otra función de Double se calcula como en C (el Float pasa
+# a Double y la cuenta va en Double), en el directo igual que por C; y sin FMA en el escritorio (Dash 3.0, E12e: lo vio
+# Titán Kaizark con las juntas del mapa)
+# expect-out: 1 11
+# expect-out: 2 12
+# expect-out: 3 11
+# expect-out: 4 11
+# expect-out: 5 0
+# expect-out: 6 12
+# expect-out: g 0
+Main
+    b = 0.24
+    Print "1 #{Int(floor(b * 50.0))}"
+    d = b * 50.0
+    Print "2 #{Int(floor(d))}"
+    var e: Double = b * 50.0
+    Print "3 #{Int(floor(e))}"
+    var f: Double = b
+    Print "4 #{Int(floor(f * 50.0))}"
+    Print "5 #{Int(b * 50.0 * 1000000.0) - 12000000}"
+    Print "6 #{Int(floor(b * 50))}"
+    a = Float(-700) * 0.0013
+    z = a + 0.11
+    Print "g #{Int((z * 50.0 + 40.0) * 1000000000000.0)}"
+end

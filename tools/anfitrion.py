@@ -21,7 +21,8 @@ REPO = Path(__file__).resolve().parent.parent
 RT = REPO / "runtime" / "dashos"
 sys.path.insert(0, str(REPO))
 
-CFLAGS = ["-O2", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks", "-fwrapv",
+# (-ffp-contract=off: sin FMA, como el 68k y el directo; si no, clang junta z * 50.0 + 40.0 y el Float da otro valor)
+CFLAGS = ["-O2", "-ffp-contract=off", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks", "-fwrapv",
           "-Wno-unknown-attributes", "-Wno-pointer-sign", "-Wno-dangling-else", "-Wno-parentheses",
           "-Werror=implicit-function-declaration", "-Werror=int-conversion",
           "-Werror=pointer-to-int-cast", "-Werror=int-to-pointer-cast", "-Werror=incompatible-pointer-types",
