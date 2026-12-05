@@ -709,3 +709,6 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   con `-ffp-contract=off`: clang juntaba `z * 50.0 + 40.0` en una FMA y daba otro valor que el 68k.
   `tests/test_float_literal_double.dash`, igual en el Amiga emulado por los dos caminos y en el escritorio x86-64 y
   ARM64 por los dos. El mapa de Titán: suma 886474 y 2 juntas por los dos caminos.
+- 2026-12-05, E12e cerrada: Titán Kaizark da 1361 juntas por los dos caminos con f206f84, y el usuario oyó bien el
+  sonido de Paula sobre SDL3 en Linux. La rama `titan-linux` está unida en `acabados` (d893daa, solo en local) y
+  borrada. Solo queda fuera de dash3 la parte de `lib/motor3d_c.c` de fc3b188, que va con `acabados`.
