@@ -187,16 +187,17 @@ class DashASTBuilder(Transformer):
     }
 
     def _const_value(self, node, name: str):
-        """The value of a const: a literal (also -1.5), or an integer expression of numbers and
-        constants declared before it, folded to a number (32 bits, as a LONG)."""
+        """The value of a const: a literal (also -1.5), an integer expression of numbers and
+        constants declared before it, folded to a number (32 bits, as a LONG), or any other expression."""
         if isinstance(node, (NumberLiteral, FloatLiteral, StringLiteral, BoolLiteral)):
             return node
         if (isinstance(node, UnaryOp) and node.operator == "-" and isinstance(node.operand, FloatLiteral)):
             return FloatLiteral(value=-node.operand.value)
         value = self._fold_int(node)
         if value is None:
-            raise ValueError(f"const {name}: the value must be a literal or an integer expression "
-                             f"of numbers and earlier constants")
+            # any other expression (a list, a dict, a call...): the analyzer puts it in each place where the
+            # const is used, as ./dash does (inline_expr_consts)
+            return node
         value &= 0xFFFFFFFF
         return NumberLiteral(value=value - 0x100000000 if value & 0x80000000 else value)
 
