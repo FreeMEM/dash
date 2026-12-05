@@ -33078,6 +33078,10 @@ static LONG _dash_cx_wait(LONG ms) {
     HOST_ICONSAVE_RUNTIME = r"""
 /* icon_save (desktop): no icons; the tooltypes, one per line, to path + ".tooltypes" (the file tooltype reads);
    tooltypes "" copies those of base + ".tooltypes". type and tool are only for the Amiga. TRUE if it was written. */
+static BOOL _dash_icon_es_info(const char *p) {          /* ".info", en mayúsculas o minúsculas */
+    return p[0] == '.' && (p[1] | 0x20) == 'i' && (p[2] | 0x20) == 'n' && (p[3] | 0x20) == 'f' && (p[4] | 0x20) == 'o' && !p[5];
+}
+
 static BOOL _dash_icon_save(STRPTR path, STRPTR base, LONG type, STRPTR tool, STRPTR tooltypes) {
     char name[600], text[4096];
     const char *t = tooltypes ? (const char *)tooltypes : "";
@@ -33087,7 +33091,7 @@ static BOOL _dash_icon_save(STRPTR path, STRPTR base, LONG type, STRPTR tool, ST
     if (!path || !*path || type < 0 || type > 5) return FALSE;
     if (!*t && base && *base) {
         n = strlen((char *)base);
-        snprintf(name, sizeof name, "%.*s.tooltypes", (int)(n > 5 && _dash_cx_same((char *)base + n - 5, ".info", 5) ? n - 5 : n), (char *)base);
+        snprintf(name, sizeof name, "%.*s.tooltypes", (int)(n > 5 && _dash_icon_es_info((char *)base + n - 5) ? n - 5 : n), (char *)base);
         if ((fh = Open((CONST_STRPTR)name, MODE_OLDFILE))) {
             len = Read(fh, text, sizeof(text) - 1);
             Close(fh);
