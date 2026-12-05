@@ -692,9 +692,12 @@ static int fn_param_base(int nregs) { (void)nregs; return 0; }
 
 static int param_off(int i)
 {
-    if (i >= 8) a64_todo("una función con más de 8 parámetros");
     if (i + 1 > fn_nparams) fn_nparams = i + 1;
-    mem64(0, i, 29, -8 * (i + 1));                     /* el parámetro, a su hueco */
+    if (i >= 8) {                                      /* del noveno en adelante, de la pila del que llama */
+        mem64(1, XT, 29, 16 + 8 * (i - 8));
+        mem64(0, XT, 29, -8 * (i + 1));
+    } else
+        mem64(0, i, 29, -8 * (i + 1));                 /* el parámetro, a su hueco */
     return -8 * (i + 1);
 }
 
@@ -711,7 +714,9 @@ static void fn_prologue(int frameless, int used)
     ins(0xA9BF7BFD);                                   /* stp x29, x30, [sp, #-16]! */
     ins(0x910003FD);                                   /* mov x29, sp */
     fn_frame_at = (uint32_t)obj->code.n;
-    ins(0xD1000000 | 31 << 5 | 31);                    /* sub sp, sp, #marco (se pone al final) */
+    /* el marco, en dos: los de 4 KB (Tachyon tiene funciones con más de 500 variables) y el resto */
+    ins(0xD1400000 | 31 << 5 | 31);                    /* sub sp, sp, #marco >> 12, lsl #12 (se pone al final) */
+    ins(0xD1000000 | 31 << 5 | 31);                    /* sub sp, sp, #marco & 4095 */
     for (r = 0; r < 16; r++)
         if (used & 1 << r) {
             if (prev < 0) prev = XREG(r);
@@ -744,8 +749,9 @@ static void fn_epilogue(int frameless, int used, int nframe)
     ins(0xD65F03C0);                                   /* ret */
     x0_dirty = 0;
     frame = (8 * (fn_nparams + nframe) + 15) & ~15;
-    if (frame > 4095) fatal("demasiadas variables en una función (dashc para DashOS)");
-    ins_put(fn_frame_at, ins_at(fn_frame_at) | (uint32_t)frame << 10);
+    if (frame > 0xFFFFFF) fatal("demasiadas variables en una función (dashc para DashOS)");
+    ins_put(fn_frame_at, ins_at(fn_frame_at) | (uint32_t)(frame >> 12) << 10);
+    ins_put(fn_frame_at + 4, ins_at(fn_frame_at + 4) | (uint32_t)(frame & 4095) << 10);
 }
 
 static void clear_global(long off)

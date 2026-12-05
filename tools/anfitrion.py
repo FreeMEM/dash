@@ -6,7 +6,7 @@ clang del sistema y su libc (runtime/anfitrion: DASH_PLAT_POSIX), y lo ejecuta.
     python3 tools/anfitrion.py prog.dash -o prog    # además deja el ejecutable
 
 El C es el mismo que el de DashOS (DASH_TARGET=dashos: punteros de 64 bits, textos en UTF-8); cambia la plataforma
-de debajo. Por ahora, Linux x86-64 (el del PC)."""
+de debajo: Linux (x86-64 y ARM64; desde un PC, ARM64 con tools/sysroot_linux.py) y Windows."""
 import argparse
 import os
 import re
@@ -37,8 +37,75 @@ def cflags(sistema="linux", cpu="x64"):
     sdl = sdl3_mingw() if sistema == "windows" else None
     ssl = openssl_mingw() if sistema == "windows" else None        # (las cabeceras de OpenSSL, E12d)
     # (DASH_CFLAGS añade opciones, como en el Amiga: -g para depurar con gdb, -fsanitize=address...)
-    return CFLAGS + ([f"-I{sdl / 'include'}"] if sdl else []) + ([f"-I{ssl / 'include'}"] if ssl else []) + \
+    viejo = glibc_viejo(cpu) if sistema == "linux" else None
+    return CFLAGS + cross(sistema, cpu) + ([f"-I{sdl / 'include'}"] if sdl else []) + \
+        ([f"-I{ssl / 'include'}"] if ssl else []) + (["-include", str(viejo)] if viejo else []) + \
         os.environ.get("DASH_CFLAGS", "").split()
+
+
+GLIBC_MIN = (2, 34)     # (Ubuntu 22.04 trae la 2.35; Debian 12 y Raspberry Pi OS, la 2.36)
+
+
+def glibc_viejo(cpu="x64"):
+    """Que lo hecho aquí arranque con una glibc más vieja que la de este PC (E12d): las funciones de libm que una glibc
+    nueva rehízo con otra versión (acosf de la 2.43, hypot de la 2.35...: mismo prototipo, otros detalles de errno o
+    redondeo) se piden con la suya de antes, la de GLIBC_MIN o anterior. Una cabecera con sus .symver, que va en
+    todo el C (-include); None si no hay libm de glibc"""
+    with _viejo_lock:          # (no _lib_lock: cflags se llama con él tomado, desde library)
+        out = out_dir("linux", cpu) / "glibc_viejo.h"
+        s = sysroot("linux", cpu)
+        r = subprocess.run(["clang", *([f"--target={TRIPLES[cpu]}", f"--sysroot={s}"] if s else []),
+                            "-print-file-name=libm.so.6"], capture_output=True, text=True)
+        libm = Path(r.stdout.strip())
+        if not libm.is_absolute() or not libm.exists():
+            return None
+        if out.exists() and out.stat().st_mtime >= libm.stat().st_mtime:
+            return out
+        vers = {}
+        dump = subprocess.run(["llvm-readelf", "--dyn-syms", str(libm)], capture_output=True, text=True).stdout
+        for line in dump.splitlines():
+            p = line.split()
+            m = re.match(r"(\w+)(@@?)GLIBC_([\d.]+)$", p[7]) if len(p) >= 8 and p[6] != "UND" else None
+            if m:
+                vers.setdefault(m.group(1), {})[tuple(map(int, m.group(3).split(".")))] = m.group(2) == "@@"
+        pins = []
+        for n, v in sorted(vers.items()):
+            nueva = [k for k, d in v.items() if d]
+            viejas = [k for k in v if k <= GLIBC_MIN]
+            # (fromfp y ufromfp cambiaron de prototipo en C23: esas no)
+            if nueva and nueva[0] > GLIBC_MIN and viejas and "fromfp" not in n:
+                pins.append(f'__asm__(".symver {n}, {n}@GLIBC_{".".join(map(str, max(viejas)))}");\n')
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text("/* hecho por tools/anfitrion.py (glibc_viejo): las de libm, con su versión de antes */\n" +
+                       "".join(pins))
+        return out
+
+
+TRIPLES = {"x64": "x86_64-pc-linux-gnu", "arm64": "aarch64-unknown-linux-gnu"}
+
+
+def cpu_pc():
+    import platform
+    return "arm64" if platform.machine() in ("aarch64", "arm64") else "x64"
+
+
+def sysroot(sistema="linux", cpu="x64"):
+    """Linux de otro procesador (E12d: ARM64 desde un PC): las bibliotecas de ese Linux (glibc, SDL3, OpenSSL), que
+    monta tools/sysroot_linux.py; None si no hace falta (el del PC, o Windows)"""
+    if sistema != "linux" or cpu == cpu_pc():
+        return None
+    sys.path.insert(0, str(REPO / "tools"))
+    import sysroot_linux
+    s = sysroot_linux.destino() / "sysroot"
+    if not (s / "usr" / "lib" / "libc.so").exists():
+        raise FileNotFoundError(f"faltan las bibliotecas de Linux {cpu} ({s}): python3 tools/sysroot_linux.py")
+    return s
+
+
+def cross(sistema="linux", cpu="x64"):
+    """Las opciones de clang para compilar y enlazar para Linux de otro procesador"""
+    s = sysroot(sistema, cpu)
+    return [f"--target={TRIPLES[cpu]}", f"--sysroot={s}"] if s else []
 
 
 def sdl3_mingw():
@@ -78,12 +145,13 @@ def cc(sistema="linux", cpu="x64"):
         if not c:
             raise FileNotFoundError("falta llvm-mingw (x86_64-w64-mingw32-clang; o DASH_MINGW): docs/DASH3_LOOP.md, E6")
         return c
+    sysroot(sistema, cpu)       # (Linux de otro procesador: sin sus bibliotecas, el error que dice cómo tenerlas)
     return "clang"
 
 
-def link_flags(sistema="linux"):
+def link_flags(sistema="linux", cpu="x64"):
     """Las opciones del enlace (en Windows, el lld de llvm-mingw lee las librerías de #pragma comment)"""
-    return [] if sistema == "windows" else LINK
+    return [] if sistema == "windows" else LINK + cross(sistema, cpu)
 
 
 def win_resource(cpu="x64"):
@@ -134,6 +202,7 @@ def out_dir(sistema="linux", cpu="x64"):
 
 
 _lib_lock = threading.Lock()
+_viejo_lock = threading.Lock()
 
 # lo que una biblioteca de compiler/clibs.py pide además en el escritorio: libwebp (imgdec), un config.h vacío para que
 # no busque el SSE2 o el NEON del procesador (solo lleva su C)
@@ -181,7 +250,7 @@ def library(name, sistema="linux", cpu="x64"):
 def system_lib(name, sistema="linux", cpu="x64"):
     """¿Tiene el sistema la librería lib<name> (la de @extern("name"))?"""
     for ext in ((".a", ".dll.a") if sistema == "windows" else (".so", ".a")):
-        r = subprocess.run([cc(sistema, cpu), f"-print-file-name=lib{name}{ext}"], capture_output=True, text=True)
+        r = subprocess.run([cc(sistema, cpu), *cross(sistema, cpu), f"-print-file-name=lib{name}{ext}"], capture_output=True, text=True)
         f = r.stdout.strip()
         if os.path.isabs(f) and os.path.isfile(f):
             return True
@@ -239,7 +308,7 @@ def link_inputs(files, tmp, sistema="linux", cpu="x64"):
             out.append(f)
             continue
         o = Path(tmp) / f"link{i}_{Path(f).stem}.o"
-        r = subprocess.run([cc(sistema, cpu), "-O2", f"-I{Path(f).parent}", "-c", f, "-o", str(o)],
+        r = subprocess.run([cc(sistema, cpu), *cross(sistema, cpu), "-O2", f"-I{Path(f).parent}", "-c", f, "-o", str(o)],
                            capture_output=True, text=True)
         if r.returncode:
             return False, r.stderr
@@ -290,7 +359,59 @@ def kit_c(sistema="linux", cpu="x64"):
                             "--target-dir", str(d / "target")], capture_output=True, text=True)
         if r.returncode:
             raise FileNotFoundError("el kit de DashOS no compila para el escritorio:\n" + r.stderr[-3000:])
-        return d / "target" / target / "release" / "libkit_c.a"
+        return _kit_viejo(d / "target" / target / "release" / "libkit_c.a", sistema, cpu)
+
+
+def viejo_libs(sistema="linux", cpu="x64"):
+    """Para el enlace en Linux: libglibc_viejo.a (runtime/anfitrion/glibc_viejo.c, las __isoc23_* de la glibc 2.38
+    con las de siempre), a la que solo se le saca lo que se pide"""
+    if sistema != "linux":
+        return []
+    src = REPO / "runtime" / "anfitrion" / "glibc_viejo.c"
+    with _viejo_lock:
+        out = out_dir(sistema, cpu) / "libglibc_viejo.a"
+        if not out.exists() or out.stat().st_mtime < src.stat().st_mtime:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            o = out.with_suffix(".o")
+            subprocess.run(["clang", *cross(sistema, cpu), "-O2", "-c", str(src), "-o", str(o)], check=True)
+            out.unlink(missing_ok=True)
+            subprocess.run(["llvm-ar", "rcs", str(out), str(o)], check=True)
+    return [str(out)]
+
+
+# las funciones de libm que el Rust del kit puede pedir y glibc_viejo fija: (devuelve, parámetros)
+_VIEJO_PROTOS = {**{n: ("double", "double a, double b") for n in ("fmod", "hypot", "atan2", "remainder", "pow")},
+                 **{n + "f": ("float", "float a, float b") for n in ("fmod", "hypot", "atan2", "remainder", "pow")},
+                 **{n: ("double", "double a") for n in ("exp10", "exp", "log", "log2", "log10", "exp2")},
+                 **{n + "f": ("float", "float a") for n in ("acos", "asin", "acosh", "atanh", "cosh", "sinh", "exp10",
+                                                              "exp", "log", "log2", "log10", "exp2")}}
+
+
+def _kit_viejo(lib, sistema, cpu):
+    """El kit es Rust: no pasa por la cabecera de glibc_viejo. Lo que pide de libm con versión nueva (fmod de la
+    2.38...) va, en una copia de la biblioteca, a _dash_v_<nombre>, de C y compilada con esa cabecera (E12d)"""
+    h = glibc_viejo(cpu) if sistema == "linux" else None
+    if not h:
+        return lib
+    fijadas = set(re.findall(r"\.symver (\w+),", h.read_text()))
+    nm = subprocess.run(["llvm-nm", str(lib)], capture_output=True, text=True).stdout
+    pide = {l.split()[-1] for l in nm.splitlines() if l.strip().startswith("U ")}
+    names = sorted(fijadas & pide & _VIEJO_PROTOS.keys())
+    if not names:
+        return lib
+    out = lib.with_name("libkit_c_viejo.a")
+    if out.exists() and out.stat().st_mtime >= max(lib.stat().st_mtime, h.stat().st_mtime):
+        return out
+    shim = lib.with_name("kit_viejo.c")
+    shim.write_text("#include <math.h>\n" + "".join(
+        f"{_VIEJO_PROTOS[n][0]} _dash_v_{n}({_VIEJO_PROTOS[n][1]}) "
+        f"{{ return {n}({'a, b' if ', ' in _VIEJO_PROTOS[n][1] else 'a'}); }}\n" for n in names))
+    tmp = out.with_suffix(".tmp")
+    subprocess.run(["llvm-objcopy", *[f"--redefine-sym={n}=_dash_v_{n}" for n in names], str(lib), str(tmp)], check=True)
+    subprocess.run([cc(sistema, cpu), *cflags(sistema, cpu), "-c", str(shim), "-o", str(shim.with_suffix(".o"))], check=True)
+    subprocess.run(["llvm-ar", "rs", str(tmp), str(shim.with_suffix(".o"))], check=True, capture_output=True)
+    tmp.replace(out)
+    return out
 
 
 # intuition y graphics imitadas sobre SDL3 (E4), y GadTools con su motor "amiga" (E8: amiga_motor.h)
@@ -389,7 +510,7 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             libs = [x for x in libs if not (x[2:] in pedidas and linked and not system_lib(x[2:], sistema, cpu))]
         else:
             libs += own_libs(pedidas, linked, tmp, sistema, cpu)
-        r = subprocess.run([compiler, *link_flags(sistema), *os.environ.get("DASH_CFLAGS", "").split(), *objs, *libs, "-lm", "-o", str(exe)], capture_output=True,
+        r = subprocess.run([compiler, *link_flags(sistema, cpu), *os.environ.get("DASH_CFLAGS", "").split(), *objs, *libs, *viejo_libs(sistema, cpu), "-lm", "-o", str(exe)], capture_output=True,
                            text=True)
         if r.returncode:
             return False, r.stderr
@@ -402,7 +523,7 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
     mensajes)"""
     sys.path.insert(0, str(REPO / "dashc" / "runtime" / "dashos"))
     import build as rt_build
-    dashc = REPO / "dashc" / f"dashc-{cpu}"
+    dashc = REPO / "dashc" / ("dashc-a64" if cpu == "arm64" else f"dashc-{cpu}")
     if not dashc.exists():
         return False, f"falta {dashc.name}: make -C dashc {dashc.name}\n"
     try:
@@ -414,7 +535,8 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
         links = Path(tmp) / "enlaces.txt"     # (lo de @link, que dashc escribe ahí)
         r = subprocess.run([str(dashc), str(src), "-o", str(o), "--enlaces", str(links),
                             *(["--memcheck"] if memcheck else []),
-                            *(["--windows"] if sistema == "windows" else [])], cwd=REPO, capture_output=True, text=True)
+                            *(["--windows"] if sistema == "windows" else []),
+                            *(["--escritorio"] if cpu == "arm64" else [])], cwd=REPO, capture_output=True, text=True)
         if r.returncode:
             return False, r.stdout + r.stderr
         ok, linked = link_inputs([str(REPO / f) for f in links.read_text().split("\n")[:-1]] if links.exists() else [],
@@ -434,7 +556,7 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
         primero = []
         amiga = REPO / "runtime" / "anfitrion" / "amiga"
         for p in (plat_sources(sistema) + ([REPO / "runtime" / "anfitrion" / "kit_ventanas.c"] if kit else []) +
-                  (gui_sources(sistema) + [amiga / "amiga_gl.c", amiga / "amiga_faltan.c"] if gui else [])):
+                  (gui_sources(sistema) + [amiga / "amiga_gl.c", amiga / "amiga_faltan.c", amiga / "amiga_audio.c"] if gui else [])):
             po = Path(tmp) / (p.stem + ".o")
             r = subprocess.run([compiler, *cflags(sistema, cpu), "-I" + str(REPO / "runtime" / "anfitrion"), "-c",
                                 str(p), "-o", str(po)], capture_output=True, text=True)
@@ -482,8 +604,8 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
         # (en Windows también: @extern("js") de Tachyon pide libjs.a, que no existe; su C va en lo de @link)
         extra += own_libs(deplibs(o, sistema), linked, tmp, sistema, cpu)
         # (--gc-sections: sin lo del runtime que el programa no usa: dashc/runtime/dashos/build.py)
-        r = subprocess.run([compiler, *link_flags(sistema), "-Wl,--gc-sections", str(o), *primero, *linked, str(rt), *plats, *libs, str(rt),
-                            *extra, "-lm",
+        r = subprocess.run([compiler, *link_flags(sistema, cpu), "-Wl,--gc-sections", str(o), *primero, *linked, str(rt), *plats, *libs, str(rt),
+                            *extra, *viejo_libs(sistema, cpu), "-lm",
                             "-o", str(exe)], capture_output=True, text=True)
         if r.returncode:
             return False, r.stderr
@@ -681,24 +803,55 @@ def run(exe, timeout=30, cwd=None, env=None, args=()):
     """Lo ejecuta (con esos argumentos): (código, salida, errores)"""
     if str(exe).endswith(".exe"):
         return run_windows(exe, timeout, cwd, env, args)
-    r = subprocess.run([str(Path(exe).resolve()), *args], capture_output=True, timeout=timeout, preexec_fn=_no_core,
-                       cwd=cwd, env=dict(os.environ, **(env or {})))
-    return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
+    env = dict(os.environ, **(env or {}))
+    cmd = [str(Path(exe).resolve()), *args]
+    with open(exe, "rb") as f:
+        arm64 = f.read(20)[18:20] == b"\xb7\x00"       # (e_machine de ELF: EM_AARCH64)
+    if arm64 and cpu_pc() != "arm64":
+        # (ARM64 en un PC: con qemu-aarch64 y las bibliotecas de tools/sysroot_linux.py)
+        env.setdefault("QEMU_LD_PREFIX", str(sysroot("linux", "arm64")))
+        cmd = ["qemu-aarch64", *cmd]
+    # (la salida, a ficheros y no a tuberías, y en un grupo de procesos propio: lo que el programa lanza y deja vivo,
+    # como el "objetivo" de test_mui_canvas_drag_lento, hereda su salida; con tuberías, esperarlas colgaba la batería.
+    # Al acabar el programa, o al pasarse de tiempo, se cierra todo el grupo)
+    import signal
+    with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:
+        p = subprocess.Popen(cmd, stdout=fo, stderr=fe, preexec_fn=_no_core, start_new_session=True, cwd=cwd, env=env)
+        try:
+            p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+            raise
+        finally:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        fo.seek(0)
+        fe.seek(0)
+        return p.returncode, fo.read().decode("utf-8", "replace"), fe.read().decode("utf-8", "replace")
 
 
 def main():
+    if sys.argv[1:2] == ["--glibc-viejo"]:
+        # (para el C de otros, como el de Tachyon: tools/build_anfitrion.sh; "linux-arm64" o "linux-x64")
+        h = glibc_viejo(sys.argv[2].split("-")[1] if len(sys.argv) > 2 else cpu_pc())
+        print(f"-include {h}" if h else "")
+        return
     ap = argparse.ArgumentParser()
     ap.add_argument("src")
     ap.add_argument("-o")
     ap.add_argument("--memcheck", action="store_true")
     ap.add_argument("--directo", action="store_true", help="por el compilador directo (dashc-x64), sin C")
     ap.add_argument("--windows", action="store_true", help="un .exe de Windows (llvm-mingw), ejecutado con wine")
+    ap.add_argument("--arm64", action="store_true", help="Linux ARM64 (en un PC, con qemu-aarch64)")
     a = ap.parse_args()
     sistema = "windows" if a.windows else "linux"
     with tempfile.TemporaryDirectory() as tmp:
         exe = Path(a.o) if a.o else Path(tmp) / ("prog.exe" if a.windows else "prog")
         ok, msg = (build_direct if a.directo else build)(Path(a.src).resolve(), exe.resolve(), memcheck=a.memcheck,
-                                                         sistema=sistema)
+                                                         sistema=sistema, cpu="arm64" if a.arm64 else cpu_pc())
         if not ok:
             sys.exit(msg)
         rc, out, err = run(exe)

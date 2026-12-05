@@ -1,6 +1,7 @@
 # Otros programas en el escritorio (Dash 3.0, E12c): run_capture, run_start y run_program por el intérprete del
 # sistema (sh, o cmd en Windows). Para el tiempo agotado se lanza a sí mismo: la copia ve el fichero de aviso y espera.
 # El ARexx no hay: rexx_send da "" y rexx_rc() -1.
+# qemu-skip: en un PC, el ARM64 que se lanza a sí mismo por sh no arranca sin binfmt de qemu
 # anfitrion-only: los programas de DashOS mismo llegarán con su lanzador
 # expect-out: hola
 # expect-out: 0

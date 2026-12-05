@@ -165,6 +165,9 @@ desarrollar y probar en el PC sin emulador.
     Escenas, Git, Inferencia, Mapas, Sprites y Taller3D; `forja-disenador`): Linux, Windows, DashOS, x86-64 y ARM,
     con releases cuando funcionen. Cambia la decisión del 2026-11-16 de que Forja no estaría en DashOS. Va después
     de que Tachyon abra páginas en Linux; cada fallo que salga se arregla en Dash, como con Tachyon.
+    En curso (2026-12-05): Titán Kaizark en Linux x86-64 lo lleva la sesión titanforce-ae (worktree
+    `.worktrees/titan-linux`, rama titan-linux desde dash3 con la rama acabados de `lib/motor3d.dash`); lo que toque
+    del compilador o del runtime lo pasa a dash3 esta sesión. Windows, ARM, DashOS y Forja, aquí.
   - Qué gana cada programa de Dash: los arreglos van al compilador y al runtime, no a Tachyon. Un programa solo en
     Dash compila para el escritorio sin cambios; uno con su propio C (como `src_c` de Tachyon) necesita que ese C
     compile allí (ifdefs, sus librerías con `tools/build_anfitrion.sh`).
@@ -660,6 +663,36 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   `CertGetCertificateChain` con la política SSL y el nombre del servidor); si lo da por bueno, vale. Probado allí
   por los dos caminos con google y menéame (sí) y con badssl.com: autofirmado, otro nombre, caducado y raíz que no
   es de confianza (no).
+- 2026-12-05, E12d (3, 3332409): Tachyon en Linux ARM64 por los dos caminos (captura de menéame en qemu-aarch64 enviada).
+  `./dash --linux --arm64` ya no es solo el ELF estático de consola: con la libc, SDL3 y OpenSSL de ese Linux, como
+  en x86-64 (el mismo `tools/anfitrion.py`, con `clang --target=aarch64-unknown-linux-gnu --sysroot`). Las
+  bibliotecas las monta `tools/sysroot_linux.py` en `~/.cache/dash-anfitrion/linux-arm64` desde Arch Linux ARM
+  (glibc, gcc solo por crtbegin y libgcc.a, libgcc, openssl con zlib, brotli y zstd, sdl3), con su firma comprobada;
+  sin ellas, el estático de antes. En una Raspberry no hace falta. El directo, `dashc-a64 --escritorio` (los
+  builtins del escritorio, `.deplibs` de `@extern`). Para Tachyon, en `dashc-a64`: más de 8 argumentos (los de más,
+  a la pila como pide AAPCS64, también al llamar a C; `test_muchos_argumentos`) y marcos de más de 4 KB (dos `sub`).
+  `tests/dashos_tests.py --anfitrion --arm64` corre con qemu-aarch64; `# qemu-skip:` salta lo que en qemu no puede
+  ir (OpenGL, lanzarse a sí mismo sin binfmt). Lo de `@link` también se compila para ARM64. En Tachyon, libwebp sin
+  NEON en ARM64 (53e7b6a).
+  Lo hecho aquí pedía la glibc de este PC (2.43-2.44) y no arrancaba en Ubuntu 22.04, Debian 12 ni Raspberry Pi
+  OS. Ahora pide la 2.34: `glibc_viejo.h` (en todo el C con `-include`; `--glibc-viejo` para el C de otros) fija
+  con `.symver` la versión de antes de las funciones de libm que glibc rehízo (acosf, hypot, fmod, cosh...); el
+  kit (Rust) va en una copia que las llama por envolturas de C; y `runtime/anfitrion/glibc_viejo.c` da las
+  `__isoc23_*` (strtol, sscanf...) con las de siempre. Tachyon x86-64 y ARM64: 2.34 por los dos caminos.
+  La batería del escritorio ya no se cuelga con un programa que deja vivo a otro que hereda su salida
+  (`test_mui_canvas_drag_lento`): ficheros en vez de tuberías y su grupo de procesos, cerrado al acabar.
+  Baterías (de 522): Linux x86-64 por C 263 (6 con el puerto ocupado), directo 244; ARM64 por C 259, directo 233,
+  y `test_anfitrion_*` 20 de 20 por los dos (la diferencia con x86-64: los `test_gl*`, sin OpenGL de ARM en qemu).
+  DashOS ARM64 directo 169 (antes 163); `test_path_free_kb` da otra salida también por C (no es de esto).
+- 2026-12-05, E12e (titanforce-ae, Titán Kaizark en Linux; 894555d, 5ffd846, a94e864): pantallas propias en el
+  escritorio, como lo pidió el usuario: OpenScreenTags abre una ventana a pantalla completa sin cambiar el modo del
+  monitor (escala entera si cabe, si no con bandas), con su paleta, su bitmap y su doble búfer; Alt+Intro la pasa a
+  ventana y `DASH_SCREEN_WINDOW=1` la abre en ventana (pruebas); las ventanas de `WA_CustomScreen` pintan en ella.
+  `sound_*` con los cuatro canales de Paula sobre SDL3 (`amiga_audio.c`), `tooltype` de los argumentos y de
+  `<programa>.tooltypes`, `screen_save_png`. De la rama `titan-linux`, sin `lib/motor3d_c.c` (va con la rama
+  `acabados`, solo en local). Por el directo, `sound_*` en el runtime de ventanas (`portables.py` mira
+  `amiga_audio.h`). Baterías (de 522; ARM64, 520): x86-64 por C 286, directo 257; ARM64 por C 276, directo 247;
+  ninguna peor que antes. Tests sin emulador 868 de 868.
 - 2026-12-05, E12b (1-2): DashOS en x86-64 por los dos caminos. `./dash --dashos --x64` (y `--gcc`): plat.c con
   `syscall`, el reloj con rdtsc (la frecuencia la da el kernel en rdi al arrancar) y su `_start`; el reloj de
   `time_ms` y la raíz cuadrada de `sdl_nada.h` ya no son instrucciones de ARM en x86. El directo va con `dashc-x64

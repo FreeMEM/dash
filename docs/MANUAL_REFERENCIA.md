@@ -5470,6 +5470,12 @@ Para Windows hace falta llvm-mingw (`x86_64-w64-mingw32-clang` en el PATH, o `DA
 SDL3 para mingw (el paquete `SDL3-devel-...-mingw` de libsdl.org en `~/.local/opt/sdl3-mingw`, o
 `DASH_SDL3_MINGW`). `SDL3.dll` queda junto al `.exe` y hay que llevarla con él.
 
+Para ARM64 desde un PC hacen falta las bibliotecas de ese Linux (glibc, SDL3 y OpenSSL, de Arch Linux ARM, con su
+firma comprobada): `python3 tools/sysroot_linux.py` las deja en `~/.cache/dash-anfitrion/linux-arm64`. Sin ellas,
+`--arm64` hace un ejecutable estático solo de consola. En el PC se prueba con
+`QEMU_LD_PREFIX=~/.cache/dash-anfitrion/linux-arm64/sysroot qemu-aarch64 ./programa`. En una Raspberry Pi no hace
+falta nada de esto.
+
 Qué hay ya:
 
 - Programas de consola: textos, listas, ficheros, fechas, catálogos, red...

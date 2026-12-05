@@ -36,7 +36,13 @@ class Linux(unittest.TestCase):
                 head = f.read(20)
             self.assertEqual(head[:4], b"\x7fELF")
             self.assertEqual(int.from_bytes(head[18:20], "little"), machine)      # EM_AARCH64, EM_X86_64
-            r = subprocess.run([*run, exe], capture_output=True, text=True, timeout=60)
+            env = dict(os.environ)
+            if machine == 183:      # (con las bibliotecas de tools/sysroot_linux.py, ARM64 es dinámico: E12d)
+                try:
+                    env["QEMU_LD_PREFIX"] = str(anfitrion.sysroot("linux", "arm64") or "/")
+                except FileNotFoundError:
+                    pass            # (sin ellas, el ELF estático de antes)
+            r = subprocess.run([*run, exe], capture_output=True, text=True, timeout=60, env=env)
             self.assertEqual((r.returncode, r.stdout), (0, "Hola desde Linux: 55\n"))
 
     @unittest.skipUnless(os.path.exists(os.path.join(ROOT, "dashc", "dashc-a64")), "falta make -C dashc dashc-a64")

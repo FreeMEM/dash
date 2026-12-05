@@ -2847,7 +2847,10 @@ static int gen_dash_builtin(Node *n)
         fatal_node(n, "%s aún no está en DashOS%s", n->name,
                    strncmp(n->name, "mui_", 4) ? "" : " (de las ventanas mui_*, solo algunas)");
 #else
-    if (builtin_info[b].dashos >= 2)
+    /* con --escritorio (Linux ARM64 con su libc, E12d), como dashc-x64 sin --dashos */
+    if (a64_escritorio && builtin_info[b].dashos == 1) fatal_node(n, "%s es solo de DashOS (./dash --dashos)", n->name);
+    if (a64_escritorio && builtin_info[b].dashos == 2) fatal_node(n, "%s aún no está en el escritorio (Dash 3.0)", n->name);
+    if (!a64_escritorio && builtin_info[b].dashos >= 2)
         fatal_node(n, "%s aún no está en DashOS%s", n->name,
                    strncmp(n->name, "mui_", 4) ? "" : " (de las ventanas mui_*, solo algunas)");
 #endif
@@ -7618,9 +7621,12 @@ void gen_program(Program *p, Obj *o)
             e.off = (uint32_t)labels.v[func_label[i]];
             VEC_PUSH(obj->exports, e);
         }
-#ifdef DASH_X64
+#if defined(DASH_X64) || defined(DASH_A64)
     /* el escritorio (Dash 3.0, E3): las librerías del sistema de @extern("nombre"), para el enlazador (.deplibs,
-       como -lnombre); las de Amiga (.library), las cabeceras (x.h) y "" no */
+       como -lnombre); las de Amiga (.library), las cabeceras (x.h) y "" no. En ARM64, con --escritorio (E12d) */
+#ifndef DASH_X64
+    if (a64_escritorio)
+#endif
     for (i = 0; i < p->funcs.n; i++) {
         const char *lib = p->funcs.v[i].lib;
         size_t ln;
@@ -7629,7 +7635,9 @@ void gen_program(Program *p, Obj *o)
         ln = strlen(lib);
         if (ln > 8 && !strcmp(lib + ln - 8, ".library")) continue;
         if (ln > 2 && !strcmp(lib + ln - 2, ".h")) continue;   /* (una cabecera, como por C: no es una librería) */
+#ifdef DASH_X64
         if (x64_win && !strcmp(lib, "c")) continue;   /* (Windows: la libc es la ucrt, que siempre va) */
+#endif
         for (j = 0; j < obj->deplibs.n && strcmp(obj->deplibs.v[j], lib); j++) ;
         if (j == obj->deplibs.n) VEC_PUSH(obj->deplibs, lib);
     }
