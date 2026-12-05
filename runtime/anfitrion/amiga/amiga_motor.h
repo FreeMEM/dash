@@ -110,6 +110,7 @@ void dash_gui_capa(struct Window *w, struct BitMap *bm, const struct Rectangle *
 
 /* un chunky de w x h (para lo que el motor pinta aparte); FreeBitMap lo libera */
 struct BitMap *dash_gui_bitmap(LONG w, LONG h);
+struct BitMap *dash_gui_bitmap_rgb(LONG w, LONG h);
 
 /* de amiga_gadtools.c, para el motor */
 void dash_gt_bisel(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, int hundido);

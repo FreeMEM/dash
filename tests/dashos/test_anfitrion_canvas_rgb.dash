@@ -1,0 +1,58 @@
+# mui_canvas con color directo (Dash 3.0, E12a, C5): el lienzo es un bitmap de 32 bits, como uno de tarjeta gráfica.
+# Las mezclas, las imágenes RGB24 y los lápices dan su color exacto, sin buscar el más parecido de la paleta.
+# anfitrion-only: ventanas de SDL3, solo en el escritorio
+# anfitrion-env: DASH_EVENTS=close@800
+# expect-out: mezcla exacta: 1193046
+# expect-out: a medias: 9018027
+# expect-out: imagen: 1193047 16711935
+# expect-out: lápiz rojo: 16711680, se lee su lápiz: true
+# expect-out: fin
+
+const ID_CERRAR = 1
+
+var veces: Int = 0
+var rojo: Int = 0
+var img: Int = 0
+
+func pinta(x, y, ancho, alto)
+    if veces == 0
+        gfx_blend_rect(0, 0, 39, 39, 0x123456, 255)
+        Print "mezcla exacta: #{gfx_pixel_rgb(30, 30)}"
+        gfx_blend_rect(0, 0, 9, 9, 0xFFFFFF, 128)
+        Print "a medias: #{gfx_pixel_rgb(3, 3)}"
+        gfx_rgb_draw(img, 2, 1, 50, 50)
+        Print "imagen: #{gfx_pixel_rgb(50, 50)} #{gfx_pixel_rgb(51, 50)}"
+        gfx_pen(rojo)
+        gfx_rect(60, 10, 70, 20)
+        Print "lápiz rojo: #{gfx_pixel_rgb(65, 15)}, se lee su lápiz: #{gfx_pixel_read(65, 15) == rojo}"
+    end
+    veces = veces + 1
+end
+
+Main
+    if mui_app_begin("Lienzo RGB", "LIENZORGB") == 0
+        Print "sin ventanas"
+        return
+    end
+    rojo = color_pen(255, 0, 0)
+    img = buffer_alloc(6)
+    buffer_set_byte(img, 0, 0x12)
+    buffer_set_byte(img, 1, 0x34)
+    buffer_set_byte(img, 2, 0x57)
+    buffer_set_byte(img, 3, 0xFF)
+    buffer_set_byte(img, 4, 0x00)
+    buffer_set_byte(img, 5, 0xFF)
+    win = mui_window_begin("Lienzo RGB", 0)
+        lienzo = mui_canvas(160, 100)
+    mui_window_end()
+    mui_canvas_on_draw(lienzo, pinta)
+    mui_on_close(win, ID_CERRAR)
+    mui_window_open(win)
+    ev = mui_wait_event()
+    while ev != -1 and ev != ID_CERRAR
+        ev = mui_wait_event()
+    end
+    mui_app_end()
+    buffer_free(img)
+    Print "fin"
+end

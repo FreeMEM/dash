@@ -246,6 +246,7 @@ struct Hook {
 #define LAYERS_BACKFILL ((struct Hook *)0)
 #define LAYERS_NOBACKFILL ((struct Hook *)1)
 #define DASH_BM_CHUNKY 0x44415348UL   /* (Flags privado de amiga_gui.c: bitmap de 8 bits por píxel) */
+#define DASH_BM_RGB 0x52474233UL      /* (el de color directo: un 0x00RRGGBB por píxel) */
 
 struct Rectangle { WORD MinX, MinY, MaxX, MaxY; };
 struct RegionRectangle { struct RegionRectangle *Next, *Prev; struct Rectangle bounds; };
@@ -1013,7 +1014,7 @@ LONG MapANSI(CONST_STRPTR s, LONG n, STRPTR buf, LONG len, const void *keymap);
 UWORD PeekQualifier(void);
 
 /* ---------------------------------------------------------------------------------------------------------------
-   diskfont, cybergraphics, datatypes: no hay (dan NULL); las constantes, para que el runtime compile */
+   diskfont y datatypes: no hay (dan NULL); cybergraphics, sobre los bitmaps de color directo (amiga_gui.c) */
 struct TextFont *OpenDiskFont(struct TextAttr *ta);
 
 #define CYBRMATTR_XMOD 0x80000001UL
@@ -1030,6 +1031,9 @@ struct TextFont *OpenDiskFont(struct TextAttr *ta);
 #define RECTFMT_ARGB 2
 #define RECTFMT_LUT8 3
 #define RECTFMT_GREY8 4
+#ifndef RECTFMT_RAW
+#define RECTFMT_RAW 5UL
+#endif
 extern struct Library *CyberGfxBase;
 ULONG GetCyberMapAttr(struct BitMap *bm, ULONG attr);
 ULONG ReadRGBPixel(struct RastPort *rp, UWORD x, UWORD y);
@@ -1039,6 +1043,8 @@ ULONG ReadPixelArray(APTR dst, UWORD dx, UWORD dy, UWORD dmod, struct RastPort *
 ULONG WritePixelArray(APTR src, UWORD sx, UWORD sy, UWORD smod, struct RastPort *rp, UWORD dx, UWORD dy, UWORD w,
                       UWORD h, UBYTE fmt);
 ULONG FillPixelArray(struct RastPort *rp, UWORD x, UWORD y, UWORD w, UWORD h, ULONG argb);
+ULONG ScalePixelArray(APTR src, UWORD sw, UWORD sh, UWORD smod, struct RastPort *rp, UWORD dx, UWORD dy, UWORD dw,
+                      UWORD dh, UBYTE fmt);
 
 #define DTA_Dummy (TAG_USER + 0x1000)
 #define DTA_GroupID (DTA_Dummy + 31)

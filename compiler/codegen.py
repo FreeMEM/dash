@@ -32550,9 +32550,9 @@ static ULONG _dash_mui_signals(void) { return 0; }
 
     # mui_canvas on DashOS and on a desktop (Dash 3.0, E12a): a drawing area of the kit (kit-c: dash_ui_canvas). The
     # program draws with gfx_ in a RastPort of the Amiga graphics imitated on the desktop (runtime/anfitrion/amiga,
-    # E4), over a bitmap of the area's size with the palette of the public screen; the bitmap goes to the area's ARGB
-    # pixels after each drawing. On DashOS itself there is no graphics.library yet (C3 of docs/DASH3_LOOP.md): the
-    # area is there, with its events, and the drawing function is not called.
+    # E4, also on DashOS itself: C3 of docs/DASH3_LOOP.md), over a direct colour bitmap of the area's size (C5: pens
+    # take the public screen's colours, pictures and blends keep theirs); the bitmap goes to the area's ARGB pixels
+    # after each drawing.
     DASHOS_MUI_CANVAS_RUNTIME = """\
 /* Dash MUI drawing area (DashOS: kit-c) */
 extern _DASH_UI int dash_ui_canvas(int, int);
@@ -32562,7 +32562,7 @@ extern _DASH_UI int dash_ui_canvas_info(int, int);
 extern _DASH_UI void dash_ui_canvas_take_tab(int, int);
 
 #ifdef DASH_AMIGA_GUI_H
-struct BitMap *dash_gui_bitmap(LONG w, LONG h);          /* (runtime/anfitrion/amiga/amiga_gui.c) */
+struct BitMap *dash_gui_bitmap_rgb(LONG w, LONG h);      /* (runtime/anfitrion/amiga/amiga_gui.c) */
 #endif
 #define _DASH_KZ_MAX 16
 #define _DASH_KZ_ID 0x7ffe0000          /* + the area's number: "paint it" (inside kit-c's range of its own) */
@@ -32594,14 +32594,11 @@ static void _dash_kz_pintar(struct _DashKz *z, BOOL update) {
 #ifdef DASH_AMIGA_GUI_H
     if (z->draw) {
         struct RastPort *antes = _dash_rp;
-        struct Screen *scr;
-        ULONG rgb[256 * 3];
         LONG i, n = (LONG)w * h;
-        UBYTE *c;
-        ULONG tabla[256];
+        ULONG *c;
         if (!z->bm || z->w != w || z->hh != h) {
             if (z->bm) FreeBitMap(z->bm);
-            z->bm = dash_gui_bitmap(w, h);              /* (one byte a pixel, like the window's) */
+            z->bm = dash_gui_bitmap_rgb(w, h);          /* (0x00RRGGBB a pixel, like an RTG one) */
             if (!z->bm) return;
             InitRastPort(&z->rp);
             z->rp.BitMap = z->bm;
@@ -32614,17 +32611,8 @@ static void _dash_kz_pintar(struct _DashKz *z, BOOL update) {
         ((_DashP (*)(_DashP, _DashP, _DashP, _DashP))z->draw)(0, 0, w, h);   /* (a Func of DashOS: _func_value) */
         _dash_canvas_updating = FALSE;
         _dash_rp = antes;
-        /* the pens' colours: those of the public screen (color_pen takes them from it) */
-        if ((scr = LockPubScreen(NULL))) {
-            GetRGB32(scr->ViewPort.ColorMap, 0, 256, rgb);
-            UnlockPubScreen(NULL, scr);
-            for (i = 0; i < 256; i++)
-                tabla[i] = 0xff000000u | (rgb[i * 3] >> 24) << 16 | (rgb[i * 3 + 1] >> 24) << 8 | (rgb[i * 3 + 2] >> 24);
-        } else {
-            for (i = 0; i < 256; i++) tabla[i] = 0xff000000u | (ULONG)i * 0x010101u;
-        }
-        c = z->bm->Planes[0];
-        for (i = 0; i < n; i++) px[i] = tabla[c[i]];
+        c = (ULONG *)(void *)z->bm->Planes[0];
+        for (i = 0; i < n; i++) px[i] = 0xff000000u | c[i];
     }
 #else
     (void)update;

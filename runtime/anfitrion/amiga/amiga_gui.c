@@ -633,31 +633,69 @@ void ReleasePen(struct ColorMap *cm, ULONG n)
 
 /* ---------------------------------------------------------------------------------------------------------------
    bitmaps: los nuestros, de un byte por píxel; los de planos (InitBitMap con planos del programa) se leen y escriben
-   píxel a píxel */
+   píxel a píxel; los de color directo (como los de una tarjeta gráfica, de más de 8 bits: AllocBitMap) llevan un
+   0x00RRGGBB por píxel y un lápiz se pinta con su color de ese momento. Un valor de píxel es un lápiz en los demás */
 static int es_chunky(const struct BitMap *bm) { return bm && bm->chunky == DASH_BM_CHUNKY; }
+static int es_rgb(const struct BitMap *bm) { return bm && bm->chunky == DASH_BM_RGB; }
+#define RGB_PX(bm, x, y) (((ULONG *)(void *)(bm)->Planes[0])[(size_t)(y) * (size_t)(bm)->width + (size_t)(x)])
+
+/* el color de un lápiz y el lápiz más cercano a un color (con una tabla de 32768 colores, rehecha si cambia la
+   paleta) */
+static ULONG lapiz_rgb(ULONG pen) { return wb_pal.rgb[pen & 255] & 0xFFFFFF; }
+static UBYTE rgb_lapiz(ULONG rgb)
+{
+    static UBYTE *tabla = NULL;
+    static ULONG tabla_gen = 0;
+    ULONG k = (rgb >> 9 & 0x7C00) | (rgb >> 6 & 0x3E0) | (rgb >> 3 & 0x1F);
+    if (!tabla && !(tabla = malloc(32768 * 2))) return 1;
+    if (tabla_gen != pal_gen) { memset(tabla, 0, 32768 * 2); tabla_gen = pal_gen; }
+    if (!tabla[32768 + k]) {
+        LONG r = (LONG)(rgb >> 16 & 255), g = (LONG)(rgb >> 8 & 255), b = (LONG)(rgb & 255), mejor = 0, dm = -1;
+        int i;
+        for (i = 0; i < 256; i++) {
+            ULONG c = wb_pal.rgb[i];
+            LONG dr = r - (LONG)(c >> 16 & 255), dg = g - (LONG)(c >> 8 & 255), db = b - (LONG)(c & 255);
+            LONG d = dr * dr + dg * dg + db * db;
+            if (i >= 8 && !wb_pal.uso[i]) continue;                /* (solo los que se usan) */
+            if (dm < 0 || d < dm) { dm = d; mejor = i; }
+        }
+        tabla[k] = (UBYTE)mejor;
+        tabla[32768 + k] = 1;
+    }
+    return tabla[k];
+}
+
+/* un valor de píxel de un bitmap al de otro (lápiz o color) */
+static ULONG valor_a(const struct BitMap *de, const struct BitMap *a, ULONG v)
+{
+    if (es_rgb(de) == es_rgb(a)) return v;
+    return es_rgb(a) ? lapiz_rgb(v) : rgb_lapiz(v);
+}
 
 static LONG bm_ancho(const struct BitMap *bm)
 {
-    if (es_chunky(bm)) return bm->width;
+    if (es_chunky(bm) || es_rgb(bm)) return bm->width;
     if (bm->Depth > 1 && bm->Planes[1] > bm->Planes[0] && (ULONG)(bm->Planes[1] - bm->Planes[0]) < bm->BytesPerRow)
         return bm->BytesPerRow / bm->Depth * 8;                    /* (entrelazado) */
     return bm->BytesPerRow * 8;
 }
 
-static UBYTE bm_leer(const struct BitMap *bm, LONG x, LONG y)
+static ULONG bm_leer(const struct BitMap *bm, LONG x, LONG y)
 {
-    UBYTE v = 0;
+    ULONG v = 0;
     int i;
+    if (es_rgb(bm)) return RGB_PX(bm, x, y);
     if (es_chunky(bm)) return bm->Planes[0][y * bm->BytesPerRow + x];
     for (i = 0; i < bm->Depth && i < 8; i++)
         if (bm->Planes[i] && (bm->Planes[i][y * bm->BytesPerRow + (x >> 3)] & (0x80 >> (x & 7)))) v |= 1 << i;
     return v;
 }
 
-static void bm_poner(struct BitMap *bm, LONG x, LONG y, UBYTE v)
+static void bm_poner(struct BitMap *bm, LONG x, LONG y, ULONG v)
 {
     int i;
-    if (es_chunky(bm)) { bm->Planes[0][y * bm->BytesPerRow + x] = v; return; }
+    if (es_rgb(bm)) { RGB_PX(bm, x, y) = v & 0xFFFFFF; return; }
+    if (es_chunky(bm)) { bm->Planes[0][y * bm->BytesPerRow + x] = (UBYTE)v; return; }
     for (i = 0; i < bm->Depth && i < 8; i++) {
         UBYTE *p;
         if (!bm->Planes[i] || bm->Planes[i] == (PLANEPTR)-1) continue;
@@ -684,6 +722,22 @@ static int bm_chunky_init(struct BitMap *bm, LONG w, LONG h, LONG depth)
     return 1;
 }
 
+/* uno de color directo: un ULONG 0x00RRGGBB por píxel */
+static int bm_rgb_init(struct BitMap *bm, LONG w, LONG h)
+{
+    memset(bm, 0, sizeof *bm);
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    if (!(bm->Planes[0] = calloc((size_t)w * (size_t)h, 4))) return 0;
+    bm->BytesPerRow = (UWORD)(w * 4 > 0xFFFF ? 0xFFFF : w * 4);
+    bm->Rows = (UWORD)h;
+    bm->Depth = 32;
+    bm->chunky = DASH_BM_RGB;
+    bm->width = w;
+    bm->gen = 1;
+    return 1;
+}
+
 /* AllocBitMap da uno de planos, como el de un Amiga sin tarjeta gráfica: los runtimes leen y escriben sus planos
    (IFF, BOBs); el de la ventana es el único de un byte por píxel */
 #define DASH_BM_PLANOS 0x504C414EUL
@@ -692,8 +746,13 @@ struct BitMap *AllocBitMap(ULONG w, ULONG h, ULONG depth, ULONG flags, const str
     struct BitMap *bm;
     UBYTE *planos;
     ULONG bpr = ((w + 15) >> 4) << 1, i;
-    (void)amiga;
-    if (depth == 0 || depth > 8 || w == 0 || h == 0 || w > 32767 || h > 32767) return NULL;   /* (no hay RTG) */
+    if (w == 0 || h == 0 || w > 32767 || h > 32767) return NULL;
+    if (depth > 8 || (depth == 0 && es_rgb(amiga))) {             /* (de color directo, como los de RTG) */
+        if (!(bm = malloc(sizeof *bm))) return NULL;
+        if (!bm_rgb_init(bm, (LONG)w, (LONG)h)) { free(bm); return NULL; }
+        return bm;
+    }
+    if (depth == 0) return NULL;
     if (!(bm = malloc(sizeof *bm))) return NULL;
     if (!(planos = calloc(1, (size_t)bpr * h * depth))) { free(bm); return NULL; }
     InitBitMap(bm, (LONG)depth, (LONG)w, (LONG)h);
@@ -706,7 +765,7 @@ struct BitMap *AllocBitMap(ULONG w, ULONG h, ULONG depth, ULONG flags, const str
 
 void FreeBitMap(struct BitMap *bm)
 {
-    if (!bm || (!es_chunky(bm) && bm->chunky != DASH_BM_PLANOS)) return;
+    if (!bm || (!es_chunky(bm) && !es_rgb(bm) && bm->chunky != DASH_BM_PLANOS)) return;
     free(bm->Planes[0]);
     free(bm);
 }
@@ -732,7 +791,7 @@ ULONG GetBitMapAttr(const struct BitMap *bm, ULONG attr)
     case BMA_DEPTH: return bm->Depth;
     case BMA_WIDTH: return (ULONG)bm_ancho(bm);
     case BMA_FLAGS:
-        if (es_chunky(bm)) return 0;
+        if (es_chunky(bm) || es_rgb(bm)) return 0;
         return BMF_STANDARD | (bm_ancho(bm) != bm->BytesPerRow * 8 ? BMF_INTERLEAVED : 0);
     }
     return 0;
@@ -798,11 +857,16 @@ static void punto(Lienzo *l, LONG x, LONG y, UBYTE pen, int complemento)
     x += l->ox;
     y += l->oy;
     if (x < l->x0 || x > l->x1 || y < l->y0 || y > l->y1) return;
+    if (es_rgb(l->bm)) {                                            /* (la máscara de planos no cuenta) */
+        ULONG *p = &RGB_PX(l->bm, x, y);
+        *p = complemento ? *p ^ 0xFFFFFF : lapiz_rgb(pen);
+        return;
+    }
     if (es_chunky(l->bm)) {
         UBYTE *p = &l->bm->Planes[0][y * l->bm->BytesPerRow + x];
         *p = complemento ? *p ^ l->mascara : (UBYTE)((*p & ~l->mascara) | (pen & l->mascara));
     } else {
-        UBYTE v = bm_leer(l->bm, x, y);
+        UBYTE v = (UBYTE)bm_leer(l->bm, x, y);
         bm_poner(l->bm, x, y, complemento ? v ^ l->mascara : (UBYTE)((v & ~l->mascara) | (pen & l->mascara)));
     }
 }
@@ -835,6 +899,11 @@ static void tramo(Lienzo *l, LONG x0, LONG x1, LONG y, UBYTE pen, int complement
     if (x0 > x1) return;
     if (es_chunky(l->bm) && !complemento && l->mascara == 0xFF) {
         memset(&l->bm->Planes[0][y * l->bm->BytesPerRow + x0], pen, (size_t)(x1 - x0 + 1));
+        return;
+    }
+    if (es_rgb(l->bm) && !complemento) {
+        ULONG c = lapiz_rgb(pen), *p = &RGB_PX(l->bm, x0, y);
+        for (x = x0; x <= x1; x++) *p++ = c;
         return;
     }
     for (x = x0; x <= x1; x++) punto(l, x - l->ox, y - l->oy, pen, complemento);
@@ -937,7 +1006,7 @@ LONG ReadPixel(struct RastPort *rp, LONG x, LONG y)
     x += l.ox;
     y += l.oy;
     if (x < l.x0 || x > l.x1 || y < l.y0 || y > l.y1) return -1;
-    return bm_leer(l.bm, x, y);
+    return es_rgb(l.bm) ? rgb_lapiz(bm_leer(l.bm, x, y)) : (LONG)bm_leer(l.bm, x, y);
 }
 
 void DrawEllipse(struct RastPort *rp, LONG cx, LONG cy, LONG a, LONG b)
@@ -980,8 +1049,10 @@ void ScrollRaster(struct RastPort *rp, LONG dx, LONG dy, LONG x1, LONG y1, LONG 
 {
     Lienzo l;
     LONG w, h, x, y, bx1, by1, bx2, by2;
-    UBYTE *copia;
+    ULONG *copia, fondo, m;
     if (x1 > x2 || y1 > y2 || !lienzo(rp, &l)) return;
+    fondo = es_rgb(l.bm) ? lapiz_rgb((UBYTE)rp->BgPen) : (UBYTE)rp->BgPen;
+    m = es_rgb(l.bm) ? 0xFFFFFF : l.mascara;
     bx1 = x1 + l.ox; by1 = y1 + l.oy; bx2 = x2 + l.ox; by2 = y2 + l.oy;
     if (bx1 < l.x0) bx1 = l.x0;
     if (by1 < l.y0) by1 = l.y0;
@@ -990,15 +1061,15 @@ void ScrollRaster(struct RastPort *rp, LONG dx, LONG dy, LONG x1, LONG y1, LONG 
     if (bx1 > bx2 || by1 > by2) return;
     w = bx2 - bx1 + 1;
     h = by2 - by1 + 1;
-    if (!(copia = malloc((size_t)w * (size_t)h))) return;
+    if (!(copia = malloc(sizeof(ULONG) * (size_t)w * (size_t)h))) return;
     for (y = 0; y < h; y++)
         for (x = 0; x < w; x++) copia[y * w + x] = bm_leer(l.bm, bx1 + x, by1 + y);
     for (y = 0; y < h; y++)
         for (x = 0; x < w; x++) {
             LONG sx = x + dx, sy = y + dy;
-            UBYTE v = sx >= 0 && sx < w && sy >= 0 && sy < h ? copia[sy * w + sx] : (UBYTE)rp->BgPen;
-            UBYTE viejo = bm_leer(l.bm, bx1 + x, by1 + y);
-            bm_poner(l.bm, bx1 + x, by1 + y, (UBYTE)((viejo & ~l.mascara) | (v & l.mascara)));
+            ULONG v = sx >= 0 && sx < w && sy >= 0 && sy < h ? copia[sy * w + sx] : fondo;
+            ULONG viejo = bm_leer(l.bm, bx1 + x, by1 + y);
+            bm_poner(l.bm, bx1 + x, by1 + y, (viejo & ~m) | (v & m));
         }
     free(copia);
 }
@@ -1133,8 +1204,10 @@ BOOL Flood(struct RastPort *rp, ULONG modo, LONG x, LONG y)
 {
     Lienzo l;
     LONG w, h, *pila, n = 0, cap;
-    UBYTE *visto, objetivo, borde = (UBYTE)rp->AOlPen;
+    UBYTE *visto;
+    ULONG objetivo, borde = (UBYTE)rp->AOlPen;
     if (!lienzo(rp, &l)) return FALSE;
+    if (es_rgb(l.bm)) borde = lapiz_rgb(borde);
     x += l.ox;
     y += l.oy;
     if (x < l.x0 || x > l.x1 || y < l.y0 || y > l.y1) return FALSE;
@@ -1148,7 +1221,7 @@ BOOL Flood(struct RastPort *rp, ULONG modo, LONG x, LONG y)
     pila[n++] = (y - l.y0) * w + (x - l.x0);
     while (n) {
         LONG k = pila[--n], px = k % w + l.x0, py = k / w + l.y0;
-        UBYTE v;
+        ULONG v;
         if (visto[k]) continue;
         v = bm_leer(l.bm, px, py);
         if (modo ? v != objetivo : v == borde) continue;
@@ -1278,7 +1351,7 @@ static void blit(const struct BitMap *src, LONG sx, LONG sy, Lienzo *l, LONG dx,
                  ULONG minterm, const UBYTE *mask, LONG mask_bpr)
 {
     LONG x, y, sw = bm_ancho(src), sh = src->Rows;
-    UBYTE *tmp;
+    ULONG *tmp, m = es_rgb(l->bm) ? 0xFFFFFF : l->mascara;
     if (sx < 0) { dx -= sx; w += sx; sx = 0; }
     if (sy < 0) { dy -= sy; h += sy; sy = 0; }
     if (sx + w > sw) w = sw - sx;
@@ -1289,18 +1362,19 @@ static void blit(const struct BitMap *src, LONG sx, LONG sy, Lienzo *l, LONG dx,
     if (dy + h - 1 > l->y1) h = l->y1 - dy + 1;
     if (w <= 0 || h <= 0) return;
     /* la fuente, aparte (puede ser el mismo bitmap) */
-    if (!(tmp = malloc((size_t)w * (size_t)h))) return;
+    if (!(tmp = malloc(sizeof(ULONG) * (size_t)w * (size_t)h))) return;
     for (y = 0; y < h; y++)
-        if (es_chunky(src)) memcpy(tmp + y * w, src->Planes[0] + (sy + y) * src->BytesPerRow + sx, (size_t)w);
-        else for (x = 0; x < w; x++) tmp[y * w + x] = bm_leer(src, sx + x, sy + y);
+        for (x = 0; x < w; x++) tmp[y * w + x] = valor_a(src, l->bm, bm_leer(src, sx + x, sy + y));
     for (y = 0; y < h; y++)
         for (x = 0; x < w; x++) {
-            UBYTE b = tmp[y * w + x], c, r;
+            ULONG b = tmp[y * w + x], c, r;
             if (mask && !(mask[(sy + y) * mask_bpr + ((sx + x) >> 3)] & (0x80 >> ((sx + x) & 7)))) continue;
-            if ((minterm & 0xF0) == 0xC0 || (mask && (minterm & 0xE0) == 0xE0)) r = b;
-            else { c = bm_leer(l->bm, dx + x, dy + y); r = minterm_aplica(minterm, b, c); }
             c = bm_leer(l->bm, dx + x, dy + y);
-            bm_poner(l->bm, dx + x, dy + y, (UBYTE)((c & ~l->mascara) | (r & l->mascara)));
+            if ((minterm & 0xF0) == 0xC0 || (mask && (minterm & 0xE0) == 0xE0)) r = b;
+            else r = (ULONG)minterm_aplica(minterm, (UBYTE)b, (UBYTE)c)            /* (byte a byte: B, G, R) */
+                     | (ULONG)minterm_aplica(minterm, (UBYTE)(b >> 8), (UBYTE)(c >> 8)) << 8
+                     | (ULONG)minterm_aplica(minterm, (UBYTE)(b >> 16), (UBYTE)(c >> 16)) << 16;
+            bm_poner(l->bm, dx + x, dy + y, (c & ~m) | (r & m));
         }
     free(tmp);
 }
@@ -1336,7 +1410,7 @@ void BltMaskBitMapRastPort(const struct BitMap *src, LONG sx, LONG sy, struct Ra
     Lienzo l;
     LONG mbpr;
     if (!src || !lienzo(rp, &l)) return;
-    mbpr = es_chunky(src) ? ((src->width + 15) >> 4) << 1 : bm_ancho(src) >> 3;
+    mbpr = es_chunky(src) || es_rgb(src) ? ((src->width + 15) >> 4) << 1 : bm_ancho(src) >> 3;
     blit(src, sx, sy, &l, dx + l.ox, dy + l.oy, w, h, minterm, mask, mbpr);
 }
 
@@ -1401,7 +1475,7 @@ ULONG BitMapScale(struct BitScaleArgs *a)
             LONG sy = a->bsa_SrcY + y * a->bsa_SrcHeight / (dh ? dh : 1);
             LONG tx = a->bsa_DestX + x, ty = a->bsa_DestY + y;
             if (tx < bm_ancho(d) && ty < d->Rows && sx < bm_ancho(a->bsa_SrcBitMap) && sy < a->bsa_SrcBitMap->Rows)
-                bm_poner(d, tx, ty, bm_leer(a->bsa_SrcBitMap, sx, sy));
+                bm_poner(d, tx, ty, valor_a(a->bsa_SrcBitMap, d, bm_leer(a->bsa_SrcBitMap, sx, sy)));
         }
     return (ULONG)dw;
 }
@@ -1651,7 +1725,8 @@ struct Library *OpenLibrary(CONST_STRPTR nombre, ULONG version)
     if (!strcmp(n, "utility.library")) return &lib_utility;
     if (!strcmp(n, "exec.library")) return &exec_lib.LibNode;
     if (!strcmp(n, "gadtools.library")) { static struct Library gt; gt.lib_Version = 40; return &gt; }
-    return NULL;                                   /* (datatypes, cybergraphics...: no hay) */
+    if (!strcmp(n, "cybergraphics.library")) { static struct Library cgx; cgx.lib_Version = 41; return &cgx; }
+    return NULL;                                   /* (datatypes, Picasso96API...: no hay) */
 }
 
 void CloseLibrary(struct Library *lib) { (void)lib; }
@@ -1692,6 +1767,14 @@ struct BitMap *dash_gui_bitmap(LONG w, LONG h)
 {
     struct BitMap *bm = malloc(sizeof *bm);
     if (bm && !bm_chunky_init(bm, w, h, 8)) { free(bm); bm = NULL; }
+    return bm;
+}
+
+/* uno de color directo (el lienzo de mui_canvas: imágenes y mezclas sin paleta) */
+struct BitMap *dash_gui_bitmap_rgb(LONG w, LONG h)
+{
+    struct BitMap *bm = malloc(sizeof *bm);
+    if (bm && !bm_rgb_init(bm, w, h)) { free(bm); bm = NULL; }
     return bm;
 }
 
@@ -2838,24 +2921,169 @@ IPTR DoDTMethod(Object *o, struct Window *w, struct Requester *r, ...) { (void)o
 IPTR DoMethodA(Object *o, APTR m) { (void)o; (void)m; return 0; }
 IPTR DoMethod(Object *o, ...) { (void)o; return 0; }
 
-ULONG GetCyberMapAttr(struct BitMap *bm, ULONG a) { (void)bm; (void)a; return 0; }
-/* cybergraphics.library: no la hay (OpenLibrary da NULL y el runtime no llega aquí; la pantalla es de 8 bits) */
-ULONG ReadRGBPixel(struct RastPort *rp, UWORD x, UWORD y) { (void)rp; (void)x; (void)y; return 0; }
-LONG WriteRGBPixel(struct RastPort *rp, UWORD x, UWORD y, ULONG argb) { (void)rp; (void)x; (void)y; (void)argb; return -1; }
+/* cybergraphics.library (Dash 3.0, C5): sobre los bitmaps de color directo (AllocBitMap de más de 8 bits) y, con el
+   lápiz más cercano, sobre los de 8. Los formatos de RECTFMT_RAW: un ULONG 0x00RRGGBB por píxel (el del bitmap) o un
+   byte (lápiz) */
+#define CGX_PIXFMT_LUT8 0
+#define CGX_PIXFMT_ARGB32 11
+ULONG GetCyberMapAttr(struct BitMap *bm, ULONG a)
+{
+    if (!bm) return 0;
+    switch (a) {
+    case CYBRMATTR_ISCYBERGFX:
+    case CYBRMATTR_ISLINEARMEM: return es_rgb(bm) || es_chunky(bm);
+    case CYBRMATTR_DEPTH: return es_rgb(bm) ? 32 : bm->Depth;
+    case CYBRMATTR_WIDTH: return (ULONG)bm_ancho(bm);
+    case CYBRMATTR_HEIGHT: return bm->Rows;
+    case CYBRMATTR_BPPIX: return es_rgb(bm) ? 4 : 1;
+    case CYBRMATTR_XMOD: return es_rgb(bm) ? (ULONG)bm->width * 4 : bm->BytesPerRow;
+    case CYBRMATTR_PIXFMT: return es_rgb(bm) ? CGX_PIXFMT_ARGB32 : CGX_PIXFMT_LUT8;
+    }
+    return 0;                                                       /* (DISPADR: no hay memoria de vídeo) */
+}
+
+/* un punto de un color (0x00RRGGBB) en coordenadas del RastPort, recortado */
+static void punto_rgb(Lienzo *l, LONG x, LONG y, ULONG rgb)
+{
+    x += l->ox;
+    y += l->oy;
+    if (x < l->x0 || x > l->x1 || y < l->y0 || y > l->y1) return;
+    if (es_rgb(l->bm)) RGB_PX(l->bm, x, y) = rgb & 0xFFFFFF;
+    else bm_poner(l->bm, x, y, rgb_lapiz(rgb));
+}
+
+/* el color de un punto (0 fuera) */
+static ULONG leer_rgb(const Lienzo *l, LONG x, LONG y)
+{
+    ULONG v;
+    x += l->ox;
+    y += l->oy;
+    if (x < l->x0 || x > l->x1 || y < l->y0 || y > l->y1) return 0;
+    v = bm_leer(l->bm, x, y);
+    return es_rgb(l->bm) ? v : lapiz_rgb(v);
+}
+
+ULONG ReadRGBPixel(struct RastPort *rp, UWORD x, UWORD y)
+{
+    Lienzo l;
+    ULONG v;
+    if (!lienzo(rp, &l)) return 0;
+    l.bm->gen--;
+    v = leer_rgb(&l, x, y);
+    return v;
+}
+
+LONG WriteRGBPixel(struct RastPort *rp, UWORD x, UWORD y, ULONG argb)
+{
+    Lienzo l;
+    if (!lienzo(rp, &l)) return -1;
+    punto_rgb(&l, x, y, argb);
+    return 0;
+}
+
+/* el píxel n de una fila en un formato, como color (lut: un lápiz, en *lapiz) */
+static ULONG px_de(const UBYTE *p, UBYTE fmt, const Lienzo *l, int *lapiz)
+{
+    *lapiz = 0;
+    switch (fmt) {
+    case RECTFMT_RGB: return (ULONG)p[0] << 16 | (ULONG)p[1] << 8 | p[2];
+    case RECTFMT_RGBA: return (ULONG)p[0] << 16 | (ULONG)p[1] << 8 | p[2];
+    case RECTFMT_ARGB: return (ULONG)p[1] << 16 | (ULONG)p[2] << 8 | p[3];
+    case RECTFMT_GREY8: return (ULONG)p[0] * 0x010101UL;
+    case RECTFMT_LUT8: *lapiz = 1; return p[0];
+    case 5:                                                         /* RECTFMT_RAW */
+        if (es_rgb(l->bm)) { ULONG v; memcpy(&v, p, 4); return v & 0xFFFFFF; }
+        *lapiz = 1;
+        return p[0];
+    }
+    return 0;
+}
+
+static int px_bytes(UBYTE fmt, const Lienzo *l)
+{
+    switch (fmt) {
+    case RECTFMT_RGB: return 3;
+    case RECTFMT_RGBA: case RECTFMT_ARGB: return 4;
+    case 5: return es_rgb(l->bm) ? 4 : 1;
+    }
+    return 1;
+}
+
+static void px_pon(UBYTE *p, UBYTE fmt, const Lienzo *l, ULONG rgb, ULONG crudo)
+{
+    UBYTE r = (UBYTE)(rgb >> 16), g = (UBYTE)(rgb >> 8), b = (UBYTE)rgb;
+    switch (fmt) {
+    case RECTFMT_RGB: p[0] = r; p[1] = g; p[2] = b; break;
+    case RECTFMT_RGBA: p[0] = r; p[1] = g; p[2] = b; p[3] = 0; break;
+    case RECTFMT_ARGB: p[0] = 0; p[1] = r; p[2] = g; p[3] = b; break;
+    case RECTFMT_GREY8: p[0] = (UBYTE)((r * 77 + g * 150 + b * 29) >> 8); break;
+    case RECTFMT_LUT8: p[0] = es_rgb(l->bm) ? rgb_lapiz(rgb) : (UBYTE)crudo; break;
+    case 5:
+        if (es_rgb(l->bm)) memcpy(p, &rgb, 4);
+        else p[0] = (UBYTE)crudo;
+        break;
+    }
+}
+
 ULONG ReadPixelArray(APTR dst, UWORD dx, UWORD dy, UWORD dmod, struct RastPort *rp, UWORD sx, UWORD sy, UWORD w,
                      UWORD h, UBYTE fmt)
 {
-    (void)dst; (void)dx; (void)dy; (void)dmod; (void)rp; (void)sx; (void)sy; (void)w; (void)h; (void)fmt;
-    return 0;
+    Lienzo l;
+    LONG x, y, n;
+    if (!dst || !lienzo(rp, &l)) return 0;
+    l.bm->gen--;
+    n = px_bytes(fmt, &l);
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            LONG bx = sx + x + l.ox, by = sy + y + l.oy;
+            ULONG crudo = bx >= l.x0 && bx <= l.x1 && by >= l.y0 && by <= l.y1 ? bm_leer(l.bm, bx, by) : 0;
+            px_pon((UBYTE *)dst + (size_t)(dy + y) * dmod + (size_t)(dx + x) * (size_t)n, fmt, &l,
+                   es_rgb(l.bm) ? crudo : lapiz_rgb(crudo), crudo);
+        }
+    return (ULONG)w * h;
 }
+
 ULONG WritePixelArray(APTR src, UWORD sx, UWORD sy, UWORD smod, struct RastPort *rp, UWORD dx, UWORD dy, UWORD w,
                       UWORD h, UBYTE fmt)
 {
-    (void)src; (void)sx; (void)sy; (void)smod; (void)rp; (void)dx; (void)dy; (void)w; (void)h; (void)fmt;
-    return 0;
+    Lienzo l;
+    LONG x, y, n;
+    if (!src || !lienzo(rp, &l)) return 0;
+    n = px_bytes(fmt, &l);
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            int lapiz;
+            ULONG v = px_de((const UBYTE *)src + (size_t)(sy + y) * smod + (size_t)(sx + x) * (size_t)n, fmt, &l, &lapiz);
+            if (lapiz) punto(&l, dx + x, dy + y, (UBYTE)v, 0);
+            else punto_rgb(&l, dx + x, dy + y, v);
+        }
+    return (ULONG)w * h;
 }
+
 ULONG FillPixelArray(struct RastPort *rp, UWORD x, UWORD y, UWORD w, UWORD h, ULONG argb)
 {
-    (void)rp; (void)x; (void)y; (void)w; (void)h; (void)argb;
-    return 0;
+    Lienzo l;
+    LONG i, j;
+    if (!lienzo(rp, &l)) return 0;
+    for (j = 0; j < h; j++)
+        for (i = 0; i < w; i++) punto_rgb(&l, x + i, y + j, argb);
+    return (ULONG)w * h;
+}
+
+ULONG ScalePixelArray(APTR src, UWORD sw, UWORD sh, UWORD smod, struct RastPort *rp, UWORD dx, UWORD dy, UWORD dw,
+                      UWORD dh, UBYTE fmt)
+{
+    Lienzo l;
+    LONG x, y, n;
+    if (!src || !sw || !sh || !lienzo(rp, &l)) return 0;
+    n = px_bytes(fmt, &l);
+    for (y = 0; y < dh; y++)
+        for (x = 0; x < dw; x++) {
+            int lapiz;
+            const UBYTE *p = (const UBYTE *)src + (size_t)(y * sh / dh) * smod + (size_t)(x * sw / dw) * (size_t)n;
+            ULONG v = px_de(p, fmt, &l, &lapiz);
+            if (lapiz) punto(&l, dx + x, dy + y, (UBYTE)v, 0);
+            else punto_rgb(&l, dx + x, dy + y, v);
+        }
+    return (ULONG)dw * dh;
 }
