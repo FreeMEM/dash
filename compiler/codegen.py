@@ -14893,6 +14893,7 @@ static LONG _dash_tls_state[_DASH_TLS_MAX];
 static LONG _dash_tls_polled[_DASH_TLS_MAX];     /* when tls_connect_poll looked last */
 static BOOL _dash_tls_shaking[_DASH_TLS_MAX];
 static BYTE _dash_tls_saved[_DASH_TLS_MAX];      /* its session is in the cache (or cannot be) */
+static long _dash_tls_vr[_DASH_TLS_MAX];         /* how its chain verified (after the handshake) */
 
 /* Sessions to resume, one per server (host and port): a connection to a server already met skips
    the key exchange (dashweb D55). TLS 1.3 sends them after the handshake, so a session is kept when
@@ -14901,6 +14902,7 @@ static BYTE _dash_tls_saved[_DASH_TLS_MAX];      /* its session is in the cache 
 static SSL_SESSION *_dash_tls_sess[_DASH_TLS_SESS_MAX];
 static char _dash_tls_sess_host[_DASH_TLS_SESS_MAX][64];
 static UWORD _dash_tls_sess_port[_DASH_TLS_SESS_MAX];
+static long _dash_tls_sess_vr[_DASH_TLS_SESS_MAX];   /* how the chain of its connection verified */
 static LONG _dash_tls_sess_next = 0;
 static STRPTR _dash_tls_host[_DASH_TLS_MAX];     /* copies of the hosts of the connections */
 
@@ -14934,6 +14936,7 @@ static void _dash_tls_sess_keep(LONG t) {
     if (i < 0) { i = _dash_tls_sess_next; _dash_tls_sess_next = (_dash_tls_sess_next + 1) % _DASH_TLS_SESS_MAX; }
     if (_dash_tls_sess[i]) SSL_SESSION_free(_dash_tls_sess[i]);
     _dash_tls_sess[i] = sess;
+    _dash_tls_sess_vr[i] = _dash_tls_vr[t];
     strcpy(_dash_tls_sess_host[i], (char *)_dash_tls_host[t]);
     _dash_tls_sess_port[i] = port;
 }
@@ -14944,8 +14947,12 @@ static void _dash_tls_sess_use(LONG t, SSL *ssl, STRPTR host) {
     _dash_tls_saved[t] = 0;
     _dash_tls_host[t] = (STRPTR)AllocVec(n + 1, MEMF_ANY);
     if (_dash_tls_host[t]) CopyMem(host, _dash_tls_host[t], n + 1);
+    _dash_tls_vr[t] = X509_V_OK;
     i = _dash_tls_sess_find(host, _dash_tls_peer_port(ssl));
-    if (i >= 0) SSL_set_session(ssl, _dash_tls_sess[i]);
+    if (i >= 0) {
+        SSL_set_session(ssl, _dash_tls_sess[i]);
+        _dash_tls_vr[t] = _dash_tls_sess_vr[i];   /* (if the server resumes it) */
+    }
 }
 
 /* Connection t is over: its session kept if it can be resumed, its host freed */
@@ -15206,6 +15213,252 @@ static int _dash_tls_verify(int ok, X509_STORE_CTX *x) {
 
 static void _dash_tls_sess_drop(LONG t, SSL *ssl);
 
+/* Certificates already verified (TLS on a 68020). On a 68020 checking a server's chain takes long: ECDSA signatures, 4 s
+   with P-256 and 9 s with P-384 (api.github.com, 13 s in FS-UAE at full speed), and servers do not wait: GitHub
+   hangs up if the client's Finished takes more than 10 s after its answer, Google 7 s. So the chain is checked after the handshake (the handshake itself checks only the server's
+   signature, which proves it holds the certificate's key), and what verified is remembered, in ENV:Dash and
+   ENVARC:Dash (tls_verificados), for 30 days: the server's own certificate for its name (that one does not need
+   its chain again) and the intermediate CAs (another server of the same CA checks only its own signature). The
+   dates of the certificates still count. A text file, a line each: "day SHA-256 host", "*" for a CA. */
+#define _DASH_TLS_OK_MAX 48
+#define _DASH_TLS_OK_DAYS 30
+typedef struct { UBYTE md[32]; LONG day; char host[64]; BYTE no_rsa; } _DashTlsOk;   /* no_rsa: see _dash_tls_rsa_first */
+static _DashTlsOk _dash_tls_ok[_DASH_TLS_OK_MAX];
+static LONG _dash_tls_nok = 0;
+static BOOL _dash_tls_ok_read = FALSE;
+
+static LONG _dash_tls_today(void) {
+    struct DateStamp ds;
+    DateStamp(&ds);
+    return ds.ds_Days;
+}
+
+/* host "" for a CA; md NULL and no_rsa for a server without an RSA certificate */
+static LONG _dash_tls_ok_find(const UBYTE *md, const char *host, BYTE no_rsa) {
+    LONG i, today = _dash_tls_today();
+    for (i = 0; i < _dash_tls_nok; i++)
+        if (_dash_tls_ok[i].no_rsa == no_rsa && (no_rsa || !memcmp(_dash_tls_ok[i].md, md, 32)) &&
+            !strcmp(_dash_tls_ok[i].host, host) &&
+            today >= _dash_tls_ok[i].day && today - _dash_tls_ok[i].day <= _DASH_TLS_OK_DAYS) return i;
+    return -1;
+}
+
+static BOOL _dash_tls_ok_put(const UBYTE *md, const char *host, LONG day, BYTE no_rsa) {
+    LONG i, old = 0;
+    if (strlen(host) > 63) return FALSE;
+    for (i = 0; i < _dash_tls_nok; i++) {
+        if (_dash_tls_ok[i].no_rsa == no_rsa && (no_rsa || !memcmp(_dash_tls_ok[i].md, md, 32)) &&
+            !strcmp(_dash_tls_ok[i].host, host)) break;
+        if (_dash_tls_ok[i].day < _dash_tls_ok[old].day) old = i;
+    }
+    if (i < _dash_tls_nok) {
+        if (_dash_tls_ok[i].day == day) return FALSE;
+    } else if (_dash_tls_nok < _DASH_TLS_OK_MAX) i = _dash_tls_nok++;
+    else i = old;   /* (full: the oldest goes) */
+    if (no_rsa) memset(_dash_tls_ok[i].md, 0, 32);
+    else CopyMem((APTR)md, _dash_tls_ok[i].md, 32);
+    strcpy(_dash_tls_ok[i].host, host);
+    _dash_tls_ok[i].day = day;
+    _dash_tls_ok[i].no_rsa = no_rsa;
+    return TRUE;
+}
+
+static void _dash_tls_ok_load(void) {
+    static const char *files[] = { "ENV:Dash/tls_verificados", "ENVARC:Dash/tls_verificados" };
+    char *buf, *line, *next;
+    LONG f, i, n = 0, day;
+    BPTR fh = 0;
+    UBYTE md[32];
+    if (_dash_tls_ok_read) return;
+    _dash_tls_ok_read = TRUE;
+    for (f = 0; f < 2 && !fh; f++) fh = Open((CONST_STRPTR)files[f], MODE_OLDFILE);
+    if (!fh) return;
+    buf = (char *)AllocVec(_DASH_TLS_OK_MAX * 110 + 1, MEMF_ANY);
+    if (buf) n = Read(fh, buf, _DASH_TLS_OK_MAX * 110);
+    Close(fh);
+    if (!buf) return;
+    if (n < 0) n = 0;
+    buf[n] = 0;
+    for (line = buf; *line; line = next) {
+        char *hex, *host;
+        for (next = line; *next && *next != '\\n'; next++) ;
+        if (*next) *next++ = 0;
+        day = 0;
+        for (hex = line; *hex >= '0' && *hex <= '9'; hex++) day = day * 10 + (*hex - '0');
+        if (*hex++ != ' ') continue;
+        for (host = hex; *host && *host != ' '; host++) ;
+        if (*host != ' ') continue;
+        *host++ = 0;
+        for (i = 0; host[i] > ' '; i++) ;
+        host[i] = 0;
+        if (!strcmp(hex, "ecdsa")) _dash_tls_ok_put(NULL, host, day, 1);
+        else if (_dash_tls_fp_parse((STRPTR)hex, md)) _dash_tls_ok_put(md, strcmp(host, "*") ? host : "", day, 0);
+    }
+    FreeVec(buf);
+}
+
+static void _dash_tls_ok_save(void) {
+    static const char *dirs[] = { "ENV:Dash", "ENVARC:Dash" };
+    char *buf, *o;
+    LONG d, i, j;
+    BPTR fh;
+    buf = (char *)AllocVec(_DASH_TLS_OK_MAX * 110 + 1, MEMF_ANY);
+    if (!buf) return;
+    for (o = buf, i = 0; i < _dash_tls_nok; i++) {
+        sprintf(o, "%ld ", (long)_dash_tls_ok[i].day);
+        o += strlen(o);
+        if (_dash_tls_ok[i].no_rsa) { strcpy(o, "ecdsa"); o += 5; }
+        else for (j = 0; j < 32; j++) { sprintf(o, "%02x", (unsigned)_dash_tls_ok[i].md[j]); o += 2; }
+        sprintf(o, " %s\\n", _dash_tls_ok[i].host[0] ? _dash_tls_ok[i].host : "*");
+        o += strlen(o);
+    }
+    for (d = 0; d < 2; d++) {
+        char name[48];
+        BPTR lock = Lock((CONST_STRPTR)dirs[d], ACCESS_READ);
+        if (!lock) lock = CreateDir((CONST_STRPTR)dirs[d]);
+        if (!lock) continue;
+        UnLock(lock);
+        sprintf(name, "%s/tls_verificados", dirs[d]);
+        if ((fh = Open((CONST_STRPTR)name, MODE_NEWFILE))) {
+            Write(fh, buf, o - buf);
+            Close(fh);
+        }
+    }
+    FreeVec(buf);
+}
+
+/* > 0 if time t is still to come, < 0 if it has passed (0: now, or it could not tell) */
+static LONG _dash_tls_from_now(const ASN1_TIME *t) {
+    int days = 0, secs = 0;
+    if (!t || !ASN1_TIME_diff(&days, &secs, NULL, t)) return 0;
+    return days ? days : secs;
+}
+
+/* RSA before ECDSA on a slow CPU. The server proves it holds its certificate's key with a signature that the
+   client checks before its Finished, and its chain has more: on a 68020 an RSA signature verifies in 0.8 s (2048
+   bits) or 2 s (4096) and an ECDSA one in 4 s (P-256) or 9 s (P-384). GitHub and Google have both certificates
+   but give the RSA one only to a client that does not take ECDSA (api.github.com: 7.8 s instead of 11, and it
+   hangs up at 10). So a 68000-68030 asks for RSA only; a server without an RSA certificate (Let's Encrypt's ECDSA
+   ones: hangar.freemem.space) fails, and the handshake starts again with every signature on a new connection to
+   the same address, put in the same socket number (Dup2Socket), and that server is remembered with the verified
+   certificates. A 68040 or 68060 checks ECDSA fast enough. */
+#define _DASH_TLS_RSA_SIGALGS "rsa_pss_rsae_sha256:rsa_pss_rsae_sha384:rsa_pss_rsae_sha512:RSA+SHA256:RSA+SHA384:RSA+SHA512"
+static BYTE _dash_tls_rsa[_DASH_TLS_MAX];                 /* 1 asked for RSA only, 2 again without it */
+static struct sockaddr_in _dash_tls_addr[_DASH_TLS_MAX];  /* the server's address, to connect again */
+
+static BOOL _dash_tls_rsa_first(STRPTR host) {
+    if (SysBase->AttnFlags & AFF_68040) return FALSE;
+    _dash_tls_ok_load();
+    return _dash_tls_ok_find(NULL, (const char *)host, 1) < 0;
+}
+
+/* The server of connection t, connected again in the same socket (the server hung up after its refusal) */
+static BOOL _dash_tls_reconnect(LONG t, LONG sock) {
+    LONG s2;
+    BOOL ok;
+    if ((s2 = socket(AF_INET, SOCK_STREAM, 0)) < 0) return FALSE;
+    _dash_net_watch(s2);
+    ok = connect(s2, (struct sockaddr *)&_dash_tls_addr[t], sizeof(struct sockaddr_in)) == 0 && Dup2Socket(s2, sock) >= 0;
+    CloseSocket(s2);
+    return ok;
+}
+
+/* A new TLS connection over sock for slot t: host, the session to resume and the signatures it takes. NULL if
+   there is no memory */
+static void _dash_tls_name(SSL *ssl, STRPTR host);
+static SSL *_dash_tls_new(LONG t, LONG sock, STRPTR host, BOOL again) {
+    SSL *ssl = SSL_new(_dash_tls_ctx);
+    socklen_t len = sizeof(struct sockaddr_in);
+    if (!ssl) return NULL;
+    SSL_set_fd(ssl, sock);
+    _dash_tls_name(ssl, host);
+    _dash_tls_sess_use(t, ssl, host);
+    _dash_tls_rsa[t] = again ? 2 : 0;
+    if (!again && _dash_tls_rsa_first(host) && getpeername(sock, (struct sockaddr *)&_dash_tls_addr[t], &len) == 0 &&
+        SSL_set1_sigalgs_list(ssl, _DASH_TLS_RSA_SIGALGS))
+        _dash_tls_rsa[t] = 1;
+    _dash_tls_let[t] = 0;
+    return ssl;
+}
+
+/* The handshake of slot t went through: a server that needed ECDSA is remembered */
+static void _dash_tls_no_rsa(LONG t) {
+    if (_dash_tls_rsa[t] == 2 && _dash_tls_host[t] && _dash_tls_ok_put(NULL, (const char *)_dash_tls_host[t], _dash_tls_today(), 1))
+        _dash_tls_ok_save();
+    _dash_tls_rsa[t] = 0;
+}
+
+/* During the handshake OpenSSL checks no chain: _dash_tls_chain does after it */
+static int _dash_tls_later(X509_STORE_CTX *x, void *arg) {
+    return 1;
+}
+
+/* The chain of connection t, once its handshake is done: how it verified (X509_V_OK...). A certificate already
+   verified for this host goes on without its chain; with a CA the server sends already verified, the chain stops
+   there (and if that fails, the whole chain is checked) */
+static long _dash_tls_chain(LONG t, SSL *ssl) {
+    X509 *leaf = SSL_get0_peer_certificate(ssl);
+    STACK_OF(X509) *sent = SSL_get_peer_cert_chain(ssl), *known = NULL, *got;
+    X509_STORE_CTX *x;
+    const char *host = _dash_tls_host[t] ? (const char *)_dash_tls_host[t] : "";
+    UBYTE md[32], leaf_md[32];
+    BOOL have_md, changed = FALSE;
+    LONG i, n, pass, today = _dash_tls_today();
+    long v = X509_V_ERR_UNSPECIFIED;
+    int ok;
+    if (!leaf) return v;
+    _dash_tls_ok_load();
+    have_md = _dash_tls_digest(leaf, leaf_md);
+    if (have_md && *host && _dash_tls_ok_find(leaf_md, host, 0) >= 0 &&
+        _dash_tls_from_now(X509_get0_notBefore(leaf)) < 0 && _dash_tls_from_now(X509_get0_notAfter(leaf)) > 0)
+        return X509_V_OK;
+    n = sent ? sk_X509_num(sent) : 0;
+    for (i = 0; i < n; i++) {
+        X509 *c = sk_X509_value(sent, i);
+        if (c != leaf && _dash_tls_digest(c, md) && _dash_tls_ok_find(md, "", 0) >= 0 && (known || (known = sk_X509_new_null())))
+            sk_X509_push(known, c);
+    }
+    if (!(x = X509_STORE_CTX_new())) { if (known) sk_X509_free(known); return v; }
+    for (pass = known ? 0 : 1; pass < 2; pass++) {
+        if (!X509_STORE_CTX_init(x, SSL_CTX_get_cert_store(_dash_tls_ctx), leaf, sent)) break;
+        X509_STORE_CTX_set_default(x, "ssl_server");
+        X509_VERIFY_PARAM_set1(X509_STORE_CTX_get0_param(x), SSL_get0_param(ssl));
+        if (pass == 0) {   /* (quiet: a failure goes on to the whole chain) */
+            X509_STORE_CTX_set0_trusted_stack(x, known);
+            X509_STORE_CTX_set_flags(x, X509_V_FLAG_PARTIAL_CHAIN);
+        } else X509_STORE_CTX_set_verify_cb(x, _dash_tls_verify);
+        ok = X509_verify_cert(x);
+        v = X509_STORE_CTX_get_error(x);
+        if (ok > 0 && v == X509_V_OK) {
+            if (pass == 1 && (got = X509_STORE_CTX_get0_chain(x)))   /* its CAs (not the root, which is in the store) */
+                for (i = 1; i < sk_X509_num(got) - 1; i++)
+                    if (_dash_tls_digest(sk_X509_value(got, i), md) && _dash_tls_ok_put(md, "", today, 0)) changed = TRUE;
+            if (have_md && *host && _dash_tls_ok_put(leaf_md, host, today, 0)) changed = TRUE;
+            X509_STORE_CTX_cleanup(x);
+            break;
+        }
+        X509_STORE_CTX_cleanup(x);
+        if (pass == 0) v = X509_V_ERR_UNSPECIFIED;
+    }
+    X509_STORE_CTX_free(x);
+    if (known) sk_X509_free(known);
+    if (changed) _dash_tls_ok_save();
+    return v;
+}
+
+/* SSL_connect said 1: the chain checked and then _dash_tls_accepted. A resumed session brings how its chain
+   verified when it was made */
+static BOOL _dash_tls_accepted(LONG t, SSL *ssl);
+static BOOL _dash_tls_done(LONG t, SSL *ssl) {
+    if (!SSL_session_reused(ssl)) {
+        _dash_tls_cur = t;
+        _dash_tls_vr[t] = _dash_tls_chain(t, ssl);
+        _dash_tls_cur = -1;
+    }
+    SSL_set_verify_result(ssl, _dash_tls_vr[t]);
+    return _dash_tls_accepted(t, ssl);
+}
+
 /* Once the handshake is done: a certificate that did not verify goes on only if it is trusted now. A resumed
    session does not go through the callback (it brings the certificate of the session it resumes, and its
    verification): it is checked here, so a tls_untrust counts for it too. FALSE: net_error says why */
@@ -15261,6 +15514,7 @@ static BOOL _dash_tls_init(void) {
     if (!_dash_tls_ctx) { _dash_net_err = "error de TLS"; return FALSE; }
     SSL_CTX_set_default_verify_paths(_dash_tls_ctx);
     SSL_CTX_set_verify(_dash_tls_ctx, SSL_VERIFY_PEER, _dash_tls_verify);
+    SSL_CTX_set_cert_verify_callback(_dash_tls_ctx, _dash_tls_later, NULL);   /* (the chain, after it: _dash_tls_chain) */
     /* Only the classic key exchanges (dashweb D87). AmiSSL 5.27 (OpenSSL 3.5) offers X25519MLKEM768 first,
        with a 1.2 KB key share, and the servers that speak it (Cloudflare: example.com, dash.freemem.space)
        take it: on a 68020 making and opening that key takes tens of seconds and the server hangs up while
@@ -15291,6 +15545,8 @@ static void _dash_tls_cleanup(void) {
     }
     for (i = 0; i < _DASH_TLS_SESS_MAX; i++) if (_dash_tls_sess[i]) { SSL_SESSION_free(_dash_tls_sess[i]); _dash_tls_sess[i] = NULL; }
     if (_dash_tls_ctx) { SSL_CTX_free(_dash_tls_ctx); _dash_tls_ctx = NULL; }
+    _dash_tls_ok_read = FALSE;   /* (the next one reads the verified certificates again) */
+    _dash_tls_nok = 0;
     if (_dash_tls_open) { CloseAmiSSL(); _dash_tls_open = FALSE; }
     if (AmiSSLMasterBase) { CloseLibrary(AmiSSLMasterBase); AmiSSLMasterBase = NULL; }
 }
@@ -15322,16 +15578,20 @@ static LONG _dash_tls_connect(LONG sock, STRPTR host) {
     if (sock < 0 || !host || !_dash_tls_init()) return -1;
     for (slot = 0; slot < _DASH_TLS_MAX && _dash_tls_ssl[slot]; slot++) ;
     if (slot == _DASH_TLS_MAX) { _dash_net_err = "demasiadas conexiones TLS"; return -1; }
-    ssl = SSL_new(_dash_tls_ctx);
+    ssl = _dash_tls_new(slot, sock, host, FALSE);
     if (!ssl) { _dash_net_err = "error de TLS"; return -1; }
-    SSL_set_fd(ssl, sock);
-    _dash_tls_name(ssl, host);
-    _dash_tls_sess_use(slot, ssl, host);
-    _dash_tls_let[slot] = 0;
     _dash_tls_cur = slot;
     r = SSL_connect(ssl);
+    if (r != 1 && _dash_tls_rsa[slot] == 1) {   /* (no RSA certificate: again with ECDSA) */
+        _dash_tls_forget(slot, FALSE);
+        SSL_free(ssl);
+        if (!_dash_tls_reconnect(slot, sock)) { _dash_tls_cur = -1; _dash_net_err = "fallo al negociar TLS"; return -1; }
+        if (!(ssl = _dash_tls_new(slot, sock, host, TRUE))) { _dash_tls_cur = -1; _dash_net_err = "error de TLS"; return -1; }
+        r = SSL_connect(ssl);
+    }
     _dash_tls_cur = -1;
-    if (r != 1 || !_dash_tls_accepted(slot, ssl)) {
+    if (r == 1) _dash_tls_no_rsa(slot);
+    if (r != 1 || !_dash_tls_done(slot, ssl)) {
         if (r != 1) _dash_net_err = _dash_tls_failed(slot, ssl);
         _dash_tls_forget(slot, FALSE);
         SSL_free(ssl);
@@ -15355,16 +15615,12 @@ static LONG _dash_tls_connect_start(LONG sock, STRPTR host, LONG timeout_ms) {
     if (sock < 0 || !host || !_dash_tls_init()) return -1;
     for (slot = 0; slot < _DASH_TLS_MAX && _dash_tls_ssl[slot]; slot++) ;
     if (slot == _DASH_TLS_MAX) { _dash_net_err = "demasiadas conexiones TLS"; return -1; }
-    ssl = SSL_new(_dash_tls_ctx);
+    ssl = _dash_tls_new(slot, sock, host, FALSE);
     if (!ssl) { _dash_net_err = "error de TLS"; return -1; }
     IoctlSocket(sock, FIONBIO, (char *)&on);
-    SSL_set_fd(ssl, sock);
-    _dash_tls_name(ssl, host);
-    _dash_tls_sess_use(slot, ssl, host);
     SSL_set_connect_state(ssl);
     _dash_tls_ssl[slot] = ssl;
     _dash_tls_shaking[slot] = TRUE;
-    _dash_tls_let[slot] = 0;
     _dash_tls_timeout[slot] = timeout_ms;
     _dash_tls_deadline[slot] = _dash_net_now() + timeout_ms;
     _dash_tls_state[slot] = -1;
@@ -15389,13 +15645,37 @@ static LONG _dash_tls_connect_poll(LONG t) {
     _dash_tls_cur = t;
     r = SSL_connect(ssl);
     _dash_tls_cur = -1;
-    if (r == 1 && _dash_tls_accepted(t, ssl)) {
+    if (r != 1 && _dash_tls_rsa[t] == 1 && (e = SSL_get_error(ssl, r)) != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE) {
+        /* no RSA certificate: again with ECDSA, on a new connection (that waits: it is quick) */
+        LONG sock = SSL_get_fd(ssl), on = 1;
+        STRPTR host = _dash_tls_host[t];
+        _dash_tls_host[t] = NULL;   /* (kept for the new one) */
+        _dash_tls_forget(t, FALSE);
+        SSL_free(ssl);
+        _dash_tls_ssl[t] = NULL;
+        IoctlSocket(sock, FIONBIO, (char *)&off);
+        if (!host || !_dash_tls_reconnect(t, sock) || !(ssl = _dash_tls_new(t, sock, host, TRUE))) {
+            if (host) FreeVec(host);
+            _dash_tls_shaking[t] = FALSE;
+            _dash_net_err = "fallo al negociar TLS";
+            return -1;
+        }
+        FreeVec(host);
+        IoctlSocket(sock, FIONBIO, (char *)&on);
+        SSL_set_connect_state(ssl);
+        _dash_tls_ssl[t] = ssl;
+        _dash_tls_state[t] = -1;
+        _dash_tls_deadline[t] = _dash_net_now() + _dash_tls_timeout[t];
+        return 0;
+    }
+    if (r == 1) _dash_tls_no_rsa(t);
+    if (r == 1 && _dash_tls_done(t, ssl)) {
         IoctlSocket(SSL_get_fd(ssl), FIONBIO, (char *)&off);
         _dash_tls_shaking[t] = FALSE;
         _dash_tls_sess_keep(t);
         return 1;
     }
-    if (r == 1) ;   /* (a certificate no longer trusted: _dash_tls_accepted said why) */
+    if (r == 1) ;   /* (a certificate that did not verify or is no longer trusted: _dash_tls_accepted said why) */
     else if ((e = SSL_get_error(ssl, r)) == SSL_ERROR_WANT_READ || e == SSL_ERROR_WANT_WRITE) {
         LONG state = (LONG)SSL_get_state(ssl);
         if (state != _dash_tls_state[t]) {

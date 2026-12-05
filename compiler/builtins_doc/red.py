@@ -49,6 +49,15 @@ conexión, como debe. Para aceptarlo después de avisar al usuario, como hacen l
 da sus datos para enseñarlos, y si el usuario lo acepta, `tls_trust(tls_last_fingerprint(host))`. Desde ahí se acepta
 ese certificado, y solo ese, también por `net_bg_open_tls`. Dura lo que dure el programa: para recordarlo, el programa
 guarda la huella en sus ajustes y llama a `tls_trust` al arrancar.
+
+**En un Amiga lento.** En un 68020 comprobar la cadena de certificados de un servidor puede llevar 15 s (las firmas
+ECDSA), y servidores como api.github.com cuelgan si la negociación tarda más de 10 s. Por eso la cadena se comprueba
+al acabar la negociación, y lo que se comprobó se apunta en `ENV:Dash/tls_verificados` (y en `ENVARC:`) durante 30
+días: el certificado de cada servidor para su nombre y las CA intermedias. La siguiente conexión, de este programa o de
+otro, no repite esa cuenta. Un 68000-68030 pide además certificados RSA, que se comprueban hasta 5 veces más deprisa;
+con un servidor que solo tiene ECDSA, negocia otra vez y lo apunta. Borrar el fichero obliga a comprobarlo todo de
+nuevo; quien puede escribir en él puede hacer pasar un certificado por bueno, como quien puede escribir en
+`AmiSSL:Certs`.
 """,
         "en": """\
 Encrypted connections (TLS, what HTTPS uses) with AmiSSL, which must be installed. Connect the socket with
@@ -60,6 +69,14 @@ as it should. To accept it after warning the user, as browsers do: `tls_last_cer
 and if the user accepts it, `tls_trust(tls_last_fingerprint(host))`. From then on that certificate, and only that one,
 is accepted, also through `net_bg_open_tls`. It lasts while the program runs: to remember it, the program keeps the
 fingerprint in its settings and calls `tls_trust` at start.
+
+**On a slow Amiga.** On a 68020 checking a server's certificate chain can take 15 s (ECDSA signatures), and servers
+such as api.github.com hang up if the handshake takes more than 10 s. So the chain is checked once the handshake is
+done, and what verified is written down in `ENV:Dash/tls_verificados` (and in `ENVARC:`) for 30 days: each server's
+certificate for its name and the intermediate CAs. The next connection, from this program or another one, does not
+repeat that work. A 68000-68030 also asks for RSA certificates, which verify up to 5 times faster; with a server that
+only has ECDSA, it negotiates again and writes that down. Deleting the file makes everything be checked again; whoever
+can write to it can make a certificate pass as good, like whoever can write to `AmiSSL:Certs`.
 """,
     },
     "NETBG_FUNCTIONS": {

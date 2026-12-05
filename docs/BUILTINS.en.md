@@ -5836,6 +5836,14 @@ and if the user accepts it, `tls_trust(tls_last_fingerprint(host))`. From then o
 is accepted, also through `net_bg_open_tls`. It lasts while the program runs: to remember it, the program keeps the
 fingerprint in its settings and calls `tls_trust` at start.
 
+**On a slow Amiga.** On a 68020 checking a server's certificate chain can take 15 s (ECDSA signatures), and servers
+such as api.github.com hang up if the handshake takes more than 10 s. So the chain is checked once the handshake is
+done, and what verified is written down in `ENV:Dash/tls_verificados` (and in `ENVARC:`) for 30 days: each server's
+certificate for its name and the intermediate CAs. The next connection, from this program or another one, does not
+repeat that work. A 68000-68030 also asks for RSA certificates, which verify up to 5 times faster; with a server that
+only has ECDSA, it negotiates again and writes that down. Deleting the file makes everything be checked again; whoever
+can write to it can make a certificate pass as good, like whoever can write to `AmiSSL:Certs`.
+
 <a id="tls_functions_table"></a>
 
 | Function | Returns | Description | Status |

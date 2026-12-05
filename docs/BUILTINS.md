@@ -10558,6 +10558,15 @@ da sus datos para enseñarlos, y si el usuario lo acepta, `tls_trust(tls_last_fi
 ese certificado, y solo ese, también por `net_bg_open_tls`. Dura lo que dure el programa: para recordarlo, el programa
 guarda la huella en sus ajustes y llama a `tls_trust` al arrancar.
 
+**En un Amiga lento.** En un 68020 comprobar la cadena de certificados de un servidor puede llevar 15 s (las firmas
+ECDSA), y servidores como api.github.com cuelgan si la negociación tarda más de 10 s. Por eso la cadena se comprueba
+al acabar la negociación, y lo que se comprobó se apunta en `ENV:Dash/tls_verificados` (y en `ENVARC:`) durante 30
+días: el certificado de cada servidor para su nombre y las CA intermedias. La siguiente conexión, de este programa o de
+otro, no repite esa cuenta. Un 68000-68030 pide además certificados RSA, que se comprueban hasta 5 veces más deprisa;
+con un servidor que solo tiene ECDSA, negocia otra vez y lo apunta. Borrar el fichero obliga a comprobarlo todo de
+nuevo; quien puede escribir en él puede hacer pasar un certificado por bueno, como quien puede escribir en
+`AmiSSL:Certs`.
+
 <a id="tls_functions_table"></a>
 
 | Función | Devuelve | Descripción | Estado |

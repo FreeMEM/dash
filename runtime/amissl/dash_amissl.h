@@ -9,6 +9,8 @@
 
 #undef ASN1_STRING_get0_data
 #define ASN1_STRING_get0_data(___x) (_dash_tls_v4 ? LP1(0x4cbc, const unsigned char *, ASN1_STRING_get0_data , const ASN1_STRING *, ___x, a0, , AMISSL_BASE_NAME) : LP1(0x722a, const unsigned char *, ASN1_STRING_get0_data , const ASN1_STRING *, ___x, a0, , AMISSL_BASE_NAME))
+#undef ASN1_TIME_diff
+#define ASN1_TIME_diff(___pday, ___psec, ___from, ___to) (_dash_tls_v4 ? LP4(0x3d9e, int, ASN1_TIME_diff , int *, ___pday, a0, int *, ___psec, a1, const ASN1_TIME *, ___from, a2, const ASN1_TIME *, ___to, a3, , AMISSL_BASE_NAME) : LP4(0x5bf8, int, ASN1_TIME_diff , int *, ___pday, a0, int *, ___psec, a1, const ASN1_TIME *, ___from, a2, const ASN1_TIME *, ___to, a3, , AMISSL_BASE_NAME))
 #undef ASN1_TIME_to_tm
 #define ASN1_TIME_to_tm(___s, ___tm) (_dash_tls_v4 ? LP2(0x51ae, int, ASN1_TIME_to_tm , const ASN1_TIME *, ___s, a0, struct tm *, ___tm, a1, , AMISSL_BASE_NAME) : LP2(0x777c, int, ASN1_TIME_to_tm , const ASN1_TIME *, ___s, a0, struct tm *, ___tm, a1, , AMISSL_BASE_NAME))
 #undef EVP_sha256
@@ -69,8 +71,12 @@
 #define SSL_CTX_ctrl(___ctx, ___cmd, ___larg, ___parg) (_dash_tls_v4 ? LP4(0x19e6, long, SSL_CTX_ctrl , SSL_CTX *, ___ctx, a0, int, ___cmd, d0, long, ___larg, d1, void *, ___parg, a1, , AMISSL_BASE_NAME) : LP4(0x22a4, long, SSL_CTX_ctrl , SSL_CTX *, ___ctx, a0, int, ___cmd, d0, long, ___larg, d1, void *, ___parg, a1, , AMISSL_BASE_NAME))
 #undef SSL_CTX_free
 #define SSL_CTX_free(___a) (_dash_tls_v4 ? LP1NR(0x17be, SSL_CTX_free , SSL_CTX *, ___a, a0, , AMISSL_BASE_NAME) : LP1NR(0x2016, SSL_CTX_free , SSL_CTX *, ___a, a0, , AMISSL_BASE_NAME))
+#undef SSL_CTX_get_cert_store
+#define SSL_CTX_get_cert_store(___a) (_dash_tls_v4 ? LP1(0x17d0, X509_STORE *, SSL_CTX_get_cert_store , const SSL_CTX *, ___a, a0, , AMISSL_BASE_NAME) : LP1(0x2028, X509_STORE *, SSL_CTX_get_cert_store , const SSL_CTX *, ___a, a0, , AMISSL_BASE_NAME))
 #undef SSL_CTX_new
 #define SSL_CTX_new(___meth) (_dash_tls_v4 ? LP1(0x17b8, SSL_CTX *, SSL_CTX_new , const SSL_METHOD *, ___meth, a0, , AMISSL_BASE_NAME) : LP1(0x2010, SSL_CTX *, SSL_CTX_new , const SSL_METHOD *, ___meth, a0, , AMISSL_BASE_NAME))
+#undef SSL_CTX_set_cert_verify_callback
+#define SSL_CTX_set_cert_verify_callback(___ctx, ___cb, ___arg) (_dash_tls_v4 ? LP3NRFP(0x1956, SSL_CTX_set_cert_verify_callback , SSL_CTX *, ___ctx, a0, __fpt, ___cb, a1, void *, ___arg, a2, , AMISSL_BASE_NAME, int (*__fpt)(X509_STORE_CTX *,void *)) : LP3NRFP(0x2208, SSL_CTX_set_cert_verify_callback , SSL_CTX *, ___ctx, a0, __fpt, ___cb, a1, void *, ___arg, a2, , AMISSL_BASE_NAME, int (*__fpt)(X509_STORE_CTX *,void *)))
 #undef SSL_CTX_set_default_verify_paths
 #define SSL_CTX_set_default_verify_paths(___ctx) (_dash_tls_v4 ? LP1(0x1abe, int, SSL_CTX_set_default_verify_paths , SSL_CTX *, ___ctx, a0, , AMISSL_BASE_NAME) : LP1(0x23d0, int, SSL_CTX_set_default_verify_paths , SSL_CTX *, ___ctx, a0, , AMISSL_BASE_NAME))
 #undef SSL_CTX_set_verify
@@ -95,6 +101,8 @@
 #define SSL_get_error(___s, ___ret_code) (_dash_tls_v4 ? LP2(0x19f2, int, SSL_get_error , const SSL *, ___s, a0, int, ___ret_code, d0, , AMISSL_BASE_NAME) : LP2(0x22b0, int, SSL_get_error , const SSL *, ___s, a0, int, ___ret_code, d0, , AMISSL_BASE_NAME))
 #undef SSL_get_fd
 #define SSL_get_fd(___s) (_dash_tls_v4 ? LP1(0x1800, int, SSL_get_fd , const SSL *, ___s, a0, , AMISSL_BASE_NAME) : LP1(0x207c, int, SSL_get_fd , const SSL *, ___s, a0, , AMISSL_BASE_NAME))
+#undef SSL_get_peer_cert_chain
+#define SSL_get_peer_cert_chain(___s) (_dash_tls_v4 ? LP1(0x1932, STACK_OF(X509) *, SSL_get_peer_cert_chain , const SSL *, ___s, a0, , AMISSL_BASE_NAME) : LP1(0x21e4, STACK_OF(X509) *, SSL_get_peer_cert_chain , const SSL *, ___s, a0, , AMISSL_BASE_NAME))
 #undef SSL_get_state
 #define SSL_get_state(___ssl) (_dash_tls_v4 ? LP1(0x464a, OSSL_HANDSHAKE_STATE, SSL_get_state , const SSL *, ___ssl, a0, , AMISSL_BASE_NAME) : LP1(0x68a6, OSSL_HANDSHAKE_STATE, SSL_get_state , const SSL *, ___ssl, a0, , AMISSL_BASE_NAME))
 #undef SSL_get_verify_result
@@ -113,6 +121,8 @@
 #define SSL_set_fd(___s, ___fd) (_dash_tls_v4 ? LP2(0x182a, int, SSL_set_fd , SSL *, ___s, a0, int, ___fd, d0, , AMISSL_BASE_NAME) : LP2(0x20a6, int, SSL_set_fd , SSL *, ___s, a0, int, ___fd, d0, , AMISSL_BASE_NAME))
 #undef SSL_set_session
 #define SSL_set_session(___to, ___session) (_dash_tls_v4 ? LP2(0x1902, int, SSL_set_session , SSL *, ___to, a0, SSL_SESSION *, ___session, a1, , AMISSL_BASE_NAME) : LP2(0x21b4, int, SSL_set_session , SSL *, ___to, a0, SSL_SESSION *, ___session, a1, , AMISSL_BASE_NAME))
+#undef SSL_set_verify_result
+#define SSL_set_verify_result(___ssl, ___v) (_dash_tls_v4 ? LP2NR(0x1ae8, SSL_set_verify_result , SSL *, ___ssl, a0, long, ___v, d0, , AMISSL_BASE_NAME) : LP2NR(0x2400, SSL_set_verify_result , SSL *, ___ssl, a0, long, ___v, d0, , AMISSL_BASE_NAME))
 #undef SSL_shutdown
 #define SSL_shutdown(___s) (_dash_tls_v4 ? LP1(0x1a16, int, SSL_shutdown , SSL *, ___s, a0, , AMISSL_BASE_NAME) : LP1(0x2322, int, SSL_shutdown , SSL *, ___s, a0, , AMISSL_BASE_NAME))
 #undef SSL_write
@@ -127,10 +137,32 @@
 #define X509_NAME_get_index_by_NID(___name, ___nid, ___lastpos) (_dash_tls_v4 ? LP3(0x2256, int, X509_NAME_get_index_by_NID , const X509_NAME *, ___name, a0, int, ___nid, d0, int, ___lastpos, d1, , AMISSL_BASE_NAME) : LP3(0x2c82, int, X509_NAME_get_index_by_NID , const X509_NAME *, ___name, a0, int, ___nid, d0, int, ___lastpos, d1, , AMISSL_BASE_NAME))
 #undef X509_NAME_oneline
 #define X509_NAME_oneline(___a, ___buf, ___size) (_dash_tls_v4 ? LP3(0x20f4, char *, X509_NAME_oneline , const X509_NAME *, ___a, a0, char *, ___buf, a1, int, ___size, d0, , AMISSL_BASE_NAME) : LP3(0x2ae4, char *, X509_NAME_oneline , const X509_NAME *, ___a, a0, char *, ___buf, a1, int, ___size, d0, , AMISSL_BASE_NAME))
+#undef X509_STORE_CTX_cleanup
+#define X509_STORE_CTX_cleanup(___ctx) (_dash_tls_v4 ? LP1NR(0x253e, X509_STORE_CTX_cleanup , X509_STORE_CTX *, ___ctx, a0, , AMISSL_BASE_NAME) : LP1NR(0x2f82, X509_STORE_CTX_cleanup , X509_STORE_CTX *, ___ctx, a0, , AMISSL_BASE_NAME))
+#undef X509_STORE_CTX_free
+#define X509_STORE_CTX_free(___ctx) (_dash_tls_v4 ? LP1NR(0x252c, X509_STORE_CTX_free , X509_STORE_CTX *, ___ctx, a0, , AMISSL_BASE_NAME) : LP1NR(0x2f70, X509_STORE_CTX_free , X509_STORE_CTX *, ___ctx, a0, , AMISSL_BASE_NAME))
 #undef X509_STORE_CTX_get0_cert
 #define X509_STORE_CTX_get0_cert(___ctx) (_dash_tls_v4 ? LP1(0x4a58, X509 *, X509_STORE_CTX_get0_cert , const X509_STORE_CTX *, ___ctx, a0, , AMISSL_BASE_NAME) : LP1(0x6f90, X509 *, X509_STORE_CTX_get0_cert , const X509_STORE_CTX *, ___ctx, a0, , AMISSL_BASE_NAME))
+#undef X509_STORE_CTX_get0_chain
+#define X509_STORE_CTX_get0_chain(___ctx) (_dash_tls_v4 ? LP1(0x25e0, STACK_OF(X509) *, X509_STORE_CTX_get0_chain , const X509_STORE_CTX *, ___ctx, a0, , AMISSL_BASE_NAME) : LP1(0x302a, STACK_OF(X509) *, X509_STORE_CTX_get0_chain , const X509_STORE_CTX *, ___ctx, a0, , AMISSL_BASE_NAME))
+#undef X509_STORE_CTX_get0_param
+#define X509_STORE_CTX_get0_param(___ctx) (_dash_tls_v4 ? LP1(0x3234, X509_VERIFY_PARAM *, X509_STORE_CTX_get0_param , const X509_STORE_CTX *, ___ctx, a0, , AMISSL_BASE_NAME) : LP1(0x4dee, X509_VERIFY_PARAM *, X509_STORE_CTX_get0_param , const X509_STORE_CTX *, ___ctx, a0, , AMISSL_BASE_NAME))
 #undef X509_STORE_CTX_get_error
 #define X509_STORE_CTX_get_error(___ctx) (_dash_tls_v4 ? LP1(0x25c8, int, X509_STORE_CTX_get_error , const X509_STORE_CTX *, ___ctx, a0, , AMISSL_BASE_NAME) : LP1(0x3012, int, X509_STORE_CTX_get_error , const X509_STORE_CTX *, ___ctx, a0, , AMISSL_BASE_NAME))
+#undef X509_STORE_CTX_init
+#define X509_STORE_CTX_init(___ctx, ___trust_store, ___target, ___untrusted) (_dash_tls_v4 ? LP4(0x2532, int, X509_STORE_CTX_init , X509_STORE_CTX *, ___ctx, a0, X509_STORE *, ___trust_store, a1, X509 *, ___target, a2, STACK_OF(X509) *, ___untrusted, a3, , AMISSL_BASE_NAME) : LP4(0x2f76, int, X509_STORE_CTX_init , X509_STORE_CTX *, ___ctx, a0, X509_STORE *, ___trust_store, a1, X509 *, ___target, a2, STACK_OF(X509) *, ___untrusted, a3, , AMISSL_BASE_NAME))
+#undef X509_STORE_CTX_new
+#define X509_STORE_CTX_new() (_dash_tls_v4 ? LP0(0x2520, X509_STORE_CTX *, X509_STORE_CTX_new , , AMISSL_BASE_NAME) : LP0(0x2f64, X509_STORE_CTX *, X509_STORE_CTX_new , , AMISSL_BASE_NAME))
+#undef X509_STORE_CTX_set0_trusted_stack
+#define X509_STORE_CTX_set0_trusted_stack(___ctx, ___sk) (_dash_tls_v4 ? LP2NR(0x2538, X509_STORE_CTX_set0_trusted_stack , X509_STORE_CTX *, ___ctx, a0, STACK_OF(X509) *, ___sk, a1, , AMISSL_BASE_NAME) : LP2NR(0x2f7c, X509_STORE_CTX_set0_trusted_stack , X509_STORE_CTX *, ___ctx, a0, STACK_OF(X509) *, ___sk, a1, , AMISSL_BASE_NAME))
+#undef X509_STORE_CTX_set_default
+#define X509_STORE_CTX_set_default(___ctx, ___name) (_dash_tls_v4 ? LP2(0x3294, int, X509_STORE_CTX_set_default , X509_STORE_CTX *, ___ctx, a0, const char *, ___name, a1, , AMISSL_BASE_NAME) : LP2(0x4e66, int, X509_STORE_CTX_set_default , X509_STORE_CTX *, ___ctx, a0, const char *, ___name, a1, , AMISSL_BASE_NAME))
+#undef X509_STORE_CTX_set_flags
+#define X509_STORE_CTX_set_flags(___ctx, ___flags) (_dash_tls_v4 ? LP2NR(0x2604, X509_STORE_CTX_set_flags , X509_STORE_CTX *, ___ctx, a0, unsigned long, ___flags, d0, , AMISSL_BASE_NAME) : LP2NR(0x304e, X509_STORE_CTX_set_flags , X509_STORE_CTX *, ___ctx, a0, unsigned long, ___flags, d0, , AMISSL_BASE_NAME))
+#undef X509_STORE_CTX_set_verify_cb
+#define X509_STORE_CTX_set_verify_cb(___ctx, ___verify_cb) (_dash_tls_v4 ? LP2NRFP(0x2610, X509_STORE_CTX_set_verify_cb , X509_STORE_CTX *, ___ctx, a0, __fpt, ___verify_cb, a1, , AMISSL_BASE_NAME, int (*__fpt)(int,X509_STORE_CTX *)) : LP2NRFP(0x305a, X509_STORE_CTX_set_verify_cb , X509_STORE_CTX *, ___ctx, a0, __fpt, ___verify_cb, a1, , AMISSL_BASE_NAME, int (*__fpt)(int,X509_STORE_CTX *)))
+#undef X509_VERIFY_PARAM_set1
+#define X509_VERIFY_PARAM_set1(___to, ___from) (_dash_tls_v4 ? LP2(0x329a, int, X509_VERIFY_PARAM_set1 , X509_VERIFY_PARAM *, ___to, a0, const X509_VERIFY_PARAM *, ___from, a1, , AMISSL_BASE_NAME) : LP2(0x4e6c, int, X509_VERIFY_PARAM_set1 , X509_VERIFY_PARAM *, ___to, a0, const X509_VERIFY_PARAM *, ___from, a1, , AMISSL_BASE_NAME))
 #undef X509_VERIFY_PARAM_set1_host
 #define X509_VERIFY_PARAM_set1_host(___param, ___name, ___namelen) (_dash_tls_v4 ? LP3(0x3ed6, int, X509_VERIFY_PARAM_set1_host , X509_VERIFY_PARAM *, ___param, a0, const char *, ___name, a1, size_t, ___namelen, d0, , AMISSL_BASE_NAME) : LP3(0x5dc6, int, X509_VERIFY_PARAM_set1_host , X509_VERIFY_PARAM *, ___param, a0, const char *, ___name, a1, size_t, ___namelen, d0, , AMISSL_BASE_NAME))
 #undef X509_VERIFY_PARAM_set1_ip
@@ -145,6 +177,8 @@
 #define X509_get_issuer_name(___a) (_dash_tls_v4 ? LP1(0x2124, X509_NAME *, X509_get_issuer_name , const X509 *, ___a, a0, , AMISSL_BASE_NAME) : LP1(0x2b26, X509_NAME *, X509_get_issuer_name , const X509 *, ___a, a0, , AMISSL_BASE_NAME))
 #undef X509_get_subject_name
 #define X509_get_subject_name(___a) (_dash_tls_v4 ? LP1(0x2130, X509_NAME *, X509_get_subject_name , const X509 *, ___a, a0, , AMISSL_BASE_NAME) : LP1(0x2b32, X509_NAME *, X509_get_subject_name , const X509 *, ___a, a0, , AMISSL_BASE_NAME))
+#undef X509_verify_cert
+#define X509_verify_cert(___ctx) (_dash_tls_v4 ? LP1(0x2418, int, X509_verify_cert , X509_STORE_CTX *, ___ctx, a0, , AMISSL_BASE_NAME) : LP1(0x2e44, int, X509_verify_cert , X509_STORE_CTX *, ___ctx, a0, , AMISSL_BASE_NAME))
 #undef X509_verify_cert_error_string
 #define X509_verify_cert_error_string(___n) (_dash_tls_v4 ? LP1(0x1ce6, const char *, X509_verify_cert_error_string , long, ___n, d0, , AMISSL_BASE_NAME) : LP1(0x2664, const char *, X509_verify_cert_error_string , long, ___n, d0, , AMISSL_BASE_NAME))
 

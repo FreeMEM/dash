@@ -1,0 +1,86 @@
+# Test: certificados ya verificados y RSA antes que ECDSA (TLS lento en un 68020). La cadena se comprueba tras
+# la negociación y lo verificado se apunta en ENV:Dash/tls_verificados: el certificado del servidor para su nombre
+# y las CA intermedias. El servidor de eco de 40871 tiene un certificado firmado por una intermedia de la CA de
+# pruebas: tras la primera conexión, "localhost" (otro nombre, el mismo servidor) se comprueba solo hasta la
+# intermedia ya verificada, y un nombre que no es el suyo sigue fallando. Un certificado apuntado en el fichero vale
+# sin su cadena, pero solo para su servidor. El de 40883 solo tiene un certificado ECDSA: en un 68000-68030 se pide
+# RSA y, al no tenerlo, se negocia otra vez con ECDSA en una conexión nueva (falla por autofirmado, no al negociar).
+# emu-net-tls: 40871
+# emu-net-tls-cert: 40881 tests/certs/autofirmado_a.pem
+# emu-net-tls-cert: 40883 tests/certs/autofirmado_ec.pem
+# emu-needs: amisslmaster.library
+# memcheck
+# expect-out: 127.0.0.1: eco: uno
+# expect-out: apuntado 127.0.0.1: true
+# expect-out: apuntada la intermedia: true
+# expect-out: localhost: eco: dos
+# expect-out: apuntado localhost: true
+# expect-out: otro nombre: fallo hostname mismatch
+# expect-out: autofirmado: fallo self-signed certificate
+# expect-out: autofirmado apuntado: eco: tres
+# expect-out: apuntado para otro nombre: fallo self-signed certificate
+# expect-out: ecdsa: fallo self-signed certificate
+# expect-out: ecdsa de confianza: eco: cuatro
+# expect-out: ecdsa otra vez: eco: cinco
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+
+const FICHERO = "ENV:Dash/tls_verificados"
+
+func sino(b: Bool) -> String
+    if b
+        return "true"
+    end
+    return "false"
+end
+
+func probar(nombre: String, puerto: Int, host: String, texto: String)
+    s = net_connect("127.0.0.1", puerto, 5000)
+    t = tls_connect(s, host)
+    if t < 0
+        Print nombre + ": fallo " + net_error()
+    else
+        tls_send(t, texto + "\n")
+        r = tls_recv(t, 100, 5000)
+        Print nombre + ": " + str_trim(r)
+        tls_close(t)
+    end
+    net_close(s)
+end
+
+# ¿Hay una línea del fichero que acabe en " fin"?
+func apuntado(fin: String) -> Bool
+    texto = file_read_text(FICHERO)
+    if texto == nil
+        return false
+    end
+    for linea in str_split(texto, "\n")
+        if str_ends(linea, " " + fin)
+            return true
+        end
+    end
+    return false
+end
+
+Main
+    probar("127.0.0.1", 40871, "127.0.0.1", "uno")
+    Print "apuntado 127.0.0.1: " + sino(apuntado("127.0.0.1"))
+    Print "apuntada la intermedia: " + sino(apuntado("*"))
+    probar("localhost", 40871, "localhost", "dos")
+    Print "apuntado localhost: " + sino(apuntado("localhost"))
+    probar("otro nombre", 40871, "otro.ejemplo", "x")
+
+    # Un certificado autofirmado no se apunta; apuntado a mano (el día, el de las líneas que ya hay), vale sin cadena
+    probar("autofirmado", 40881, "127.0.0.1", "x")
+    texto = file_read_text(FICHERO)
+    dia = str_split(texto, " ")[0]
+    file_write_text(FICHERO, texto + dia + " 92864c8eed2cac97a77bd4f53c9e523e363b8fd126e2da1371054069cfc4bb77 127.0.0.1\n")
+    net_release()   # (lo vuelve a leer la siguiente conexión)
+    probar("autofirmado apuntado", 40881, "127.0.0.1", "tres")
+    probar("apuntado para otro nombre", 40881, "localhost", "x")
+
+    probar("ecdsa", 40883, "127.0.0.1", "x")
+    tls_trust("08:38:19:CB:FB:15:11:F5:73:B1:80:9E:5A:4D:B7:49:6E:22:F2:42:2E:81:AF:C1:70:A7:0C:20:AC:62:B5:B4")
+    probar("ecdsa de confianza", 40883, "127.0.0.1", "cuatro")
+    net_release()
+    probar("ecdsa otra vez", 40883, "127.0.0.1", "cinco")
+end
