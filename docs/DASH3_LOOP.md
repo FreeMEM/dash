@@ -145,6 +145,11 @@ desarrollar y probar en el PC sin emulador.
   - E12d (lo pidió el usuario, 2026-12-05): Tachyon también en ARM (Linux AArch64 y DashOS AArch64) y en Windows.
     Cuando cada versión funcione, su release en GitHub (FreeMEM/tachyon) y en la web de Tachyon, con el visto bueno
     del usuario.
+  - E12e (lo pidió el usuario, 2026-12-05): lo mismo con Titán Kaizark (`~/Projects/titanforce`, antes Titan Force:
+    3D con MiniGL, los `gl_*` de E5) y todo el set de Forja (`~/Projects/forja` con sus extensiones Contar, Demos,
+    Escenas, Git, Inferencia, Mapas, Sprites y Taller3D; `forja-disenador`): Linux, Windows, DashOS, x86-64 y ARM,
+    con releases cuando funcionen. Cambia la decisión del 2026-11-16 de que Forja no estaría en DashOS. Va después
+    de que Tachyon abra páginas en Linux; cada fallo que salga se arregla en Dash, como con Tachyon.
   - Qué gana cada programa de Dash: los arreglos van al compilador y al runtime, no a Tachyon. Un programa solo en
     Dash compila para el escritorio sin cambios; uno con su propio C (como `src_c` de Tachyon) necesita que ese C
     compile allí (ifdefs, sus librerías con `tools/build_anfitrion.sh`).
@@ -544,8 +549,13 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   superficie, y `dash_ui_canvas_fixed`. Test nuevo `tests/dashos/test_anfitrion_imagen.dash` (bien en Linux por los
   dos caminos y en Windows); `test_mui_image` pasa ya en el escritorio por C. Tests del escritorio con kit 20 de 20 por
   los dos caminos; Windows 5 de 5. Falta `mui_poll_event` en el escritorio (lo pide `test_mui_image_cambio`).
-- 2026-12-05, E12c (7): las imágenes de las páginas de Tachyon en Linux (captura enviada al usuario: los iconos de
+- 2026-12-05, E12c (7, 44460fb): las imágenes de las páginas de Tachyon en Linux (captura enviada al usuario: los iconos de
   la familia y el logo de dash.freemem.space). `image_from_rgb`/`image_from_decoded` en el escritorio hacen siempre
   un bitmap de color directo (la pantalla imitada es de 8 bits y el camino de RTG no lo daba; los datatypes no
   están): `_host_gui`. `mui_poll_event` en el escritorio y en DashOS, con `dash_ui_poll_event` de kit-c (rama `kit-c4`,
   c26e9f9b); `test_anfitrion_imagen` lo usa. Tests del escritorio con kit 20 de 20 por los dos caminos; Windows bien.
+- 2026-12-05, E12c (8): las fuentes web a su tamaño en el escritorio (Topaz de dash.freemem.space a 100 px).
+  `Text`, `TextLength`, `TextExtent` y `TextFit` de amiga_gui.c pintaban siempre la topaz de 8 aunque `rp->Font`
+  fuera otra; ahora pintan cualquier TextFont del Amiga (`tf_CharData`, `tf_CharLoc`, proporcional con
+  `tf_CharSpace` y `tf_CharKern`, negrita con `tf_BoldSmear`), como graphics.library. Tests del escritorio: 20 de 20
+  con kit por los dos caminos; los de texto, fuentes y gráficos sin cambios.

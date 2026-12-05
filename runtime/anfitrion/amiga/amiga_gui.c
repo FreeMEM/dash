@@ -1271,21 +1271,49 @@ ULONG SetSoftStyle(struct RastPort *rp, ULONG estilo, ULONG cuales)
 
 ULONG AskSoftStyle(struct RastPort *rp) { (void)rp; return FSF_BOLD | FSF_ITALIC | FSF_UNDERLINED; }
 
+/* Otra fuente que la topaz de 8 (Dash 3.0, E12c: las fuentes web de Tachyon, runtime/fontweb): una TextFont del
+   Amiga con sus glifos en tf_CharData (una tira de bits por fila, tf_Modulo bytes), tf_CharLoc (bit de inicio << 16 |
+   ancho), y si es proporcional tf_CharSpace y tf_CharKern. Lo que no tiene, el glifo de después del último. */
+static const struct TextFont *otra_fuente(const struct RastPort *rp)
+{
+    const struct TextFont *f = rp ? rp->Font : NULL;
+    return f && f != &topaz && f->tf_CharData && f->tf_CharLoc && f->tf_YSize > 0 && f->tf_HiChar >= f->tf_LoChar
+        ? f : NULL;
+}
+static LONG fglifo(const struct TextFont *f, ULONG c)
+{
+    return c < f->tf_LoChar || c > f->tf_HiChar ? f->tf_HiChar - f->tf_LoChar + 1 : (LONG)(c - f->tf_LoChar);
+}
+static LONG glifo_kern(const struct TextFont *f, LONG i) { return f->tf_CharKern ? ((const WORD *)f->tf_CharKern)[i] : 0; }
+static LONG glifo_avance(const struct TextFont *f, LONG i)
+{
+    return glifo_kern(f, i) + ((f->tf_Flags & FPF_PROPORTIONAL) && f->tf_CharSpace ? ((const WORD *)f->tf_CharSpace)[i]
+                                                                                    : f->tf_XSize);
+}
+static LONG fuente_ancho(const struct TextFont *f, CONST_STRPTR s, ULONG n)
+{
+    const UBYTE *p = s, *fin = s + n;
+    LONG w = 0;
+    while (p < fin) w += glifo_avance(f, fglifo(f, utf8_sig(&p, fin)));
+    return w;
+}
+
 WORD TextLength(struct RastPort *rp, CONST_STRPTR s, ULONG n)
 {
-    (void)rp;
-    return (WORD)(caracteres(s, n) * 8);
+    const struct TextFont *f = otra_fuente(rp);
+    return (WORD)(f ? fuente_ancho(f, s, n) : caracteres(s, n) * 8);
 }
 
 WORD TextExtent(struct RastPort *rp, CONST_STRPTR s, LONG n, struct TextExtent *te)
 {
-    LONG w = TextLength(rp, s, (ULONG)n);
+    const struct TextFont *f = otra_fuente(rp);
+    LONG w = TextLength(rp, s, (ULONG)n), alto = f ? f->tf_YSize : 8, base = f ? f->tf_Baseline : 6;
     te->te_Width = (UWORD)w;
-    te->te_Height = 8;
+    te->te_Height = (UWORD)alto;
     te->te_Extent.MinX = 0;
-    te->te_Extent.MinY = -6;
-    te->te_Extent.MaxX = (WORD)(w + ((rp->AlgoStyle & FSF_BOLD) ? 1 : 0) - 1);
-    te->te_Extent.MaxY = 1;
+    te->te_Extent.MinY = (WORD)-base;
+    te->te_Extent.MaxX = (WORD)(w + ((rp->AlgoStyle & FSF_BOLD) ? (f ? f->tf_BoldSmear : 1) : 0) - 1);
+    te->te_Extent.MaxY = (WORD)(alto - 1 - base);
     return (WORD)w;
 }
 
@@ -1293,10 +1321,21 @@ ULONG TextFit(struct RastPort *rp, CONST_STRPTR s, ULONG n, struct TextExtent *t
               ULONG ancho, ULONG alto)
 {
     const UBYTE *p = s, *fin = s + n;
+    const struct TextFont *f = otra_fuente(rp);
     ULONG k = 0;
     (void)ce; (void)dir;
-    if (alto < 8) return 0;
-    while (p < fin && (k + 1) * 8 <= ancho) { utf8_sig(&p, fin); k++; }
+    if (alto < (ULONG)(f ? f->tf_YSize : 8)) return 0;
+    if (f) {
+        LONG w = 0;
+        while (p < fin) {
+            const UBYTE *q = p;
+            LONG a = glifo_avance(f, fglifo(f, utf8_sig(&q, fin)));
+            if (w + a > (LONG)ancho) break;
+            w += a;
+            p = q;
+        }
+    } else
+        while (p < fin && (k + 1) * 8 <= ancho) { utf8_sig(&p, fin); k++; }
     if (te) TextExtent(rp, s, (LONG)(p - s), te);
     return (ULONG)(p - s);
 }
@@ -1310,8 +1349,39 @@ LONG Text(struct RastPort *rp, CONST_STRPTR s, ULONG n)
     LONG x = rp->cp_x, arriba = rp->cp_y - topaz.tf_Baseline;
     UBYTE fg = (UBYTE)(inv ? rp->BgPen : rp->FgPen), bg = (UBYTE)(inv ? rp->FgPen : rp->BgPen);
     int ok;
+    const struct TextFont *f = otra_fuente(rp);
     if (!iniciado) fuente_init();
     ok = lienzo(rp, &l);
+    if (f) {
+        LONG alto = f->tf_YSize, smear = f->tf_BoldSmear ? f->tf_BoldSmear : 1, fil, b;
+        const UBYTE *datos = (const UBYTE *)f->tf_CharData;
+        arriba = rp->cp_y - f->tf_Baseline;
+        while (ok && p < fin) {
+            LONG i = fglifo(f, utf8_sig(&p, fin)), avance = glifo_avance(f, i), x0 = x + glifo_kern(f, i);
+            ULONG loc = ((const ULONG *)f->tf_CharLoc)[i];
+            LONG bit0 = (LONG)(loc >> 16), ancho = (LONG)(loc & 0xFFFF);
+            if (jam2)
+                for (fil = 0; fil < alto; fil++)
+                    for (b = 0; b < avance; b++) punto(&l, x + b, arriba + fil, bg, 0);
+            for (fil = 0; fil < alto; fil++) {
+                const UBYTE *fila = datos + (size_t)fil * f->tf_Modulo;
+                int desp = (rp->AlgoStyle & FSF_ITALIC) ? (f->tf_Baseline - fil) / 2 : 0;
+                for (b = 0; b < ancho; b++) {
+                    LONG k = bit0 + b, s2;
+                    if (!(fila[k >> 3] & (0x80 >> (k & 7)))) continue;
+                    punto(&l, x0 + b + desp, arriba + fil, fg, comp);
+                    if (rp->AlgoStyle & FSF_BOLD)
+                        for (s2 = 1; s2 <= smear; s2++) punto(&l, x0 + b + desp + s2, arriba + fil, fg, comp);
+                }
+            }
+            if ((rp->AlgoStyle & FSF_UNDERLINED) && f->tf_Baseline + 1 < alto)
+                for (b = 0; b < avance; b++) punto(&l, x + b, arriba + f->tf_Baseline + 1, fg, comp);
+            x += avance;
+        }
+        if (!ok) x += fuente_ancho(f, s, n);
+        rp->cp_x = (WORD)x;
+        return 0;
+    }
     while (p < fin) {
         ULONG c = utf8_sig(&p, fin);
         const UBYTE *g = glifos[c < 256 ? c : 0x7F];
