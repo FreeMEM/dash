@@ -187,6 +187,9 @@ static inline const bool *SDL_GetKeyboardState(int *n) { static const bool nada[
 static inline SDL_Keycode SDL_GetKeyFromScancode(SDL_Scancode s, SDL_Keymod m, bool e) { (void)s; (void)m; (void)e; return 0; }
 static inline SDL_DisplayID SDL_GetPrimaryDisplay(void) { return 0; }
 static inline const SDL_DisplayMode *SDL_GetCurrentDisplayMode(SDL_DisplayID d) { (void)d; return NULL; }
+static inline char *SDL_GetClipboardText(void) { return NULL; }
+static inline bool SDL_SetClipboardText(const char *t) { (void)t; return false; }
+static inline void SDL_free(void *p) { (void)p; }
 static inline SDL_Window *SDL_CreateWindow(const char *t, int w, int h, SDL_WindowFlags f) { (void)t; (void)w; (void)h; (void)f; return NULL; }
 static inline void SDL_DestroyWindow(SDL_Window *w) { (void)w; }
 static inline SDL_WindowID SDL_GetWindowID(SDL_Window *w) { (void)w; return 0; }

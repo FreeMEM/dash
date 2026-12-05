@@ -1,0 +1,55 @@
+# MUI en el escritorio con el kit de DashOS (Dash 3.0, E12a, lo que pedía la barra de Tachyon): botón con imagen
+# (sale con el nombre del fichero), hueco, imagen, barra de progreso, peso, tamaño de ventana, Intro en un campo y
+# menú contextual (sus opciones no van a los menús de la ventana; el kit aún no tiene menú contextual).
+# anfitrion-only: ventanas de SDL3, solo en el escritorio
+# expect-out: atras
+# expect-out: pulsado
+# expect-out: fin
+
+const ID_TIC = 5
+const ID_BOTON = 6
+const ID_CAMPO = 7
+const ID_CTX = 8
+
+Main
+    mui_app_begin("Prueba", "PRUEBA")
+    win = mui_window_begin("C4c", 0)
+        mui_menu_begin("Archivo")
+            mui_menu_item("Salir", "Q", 1)
+        mui_menu_end()
+        mui_hgroup_begin()
+            boton = mui_image_button("PROGDIR:iconos/atras.ilbm")
+            mui_space()
+            img = mui_image("PROGDIR:iconos/logo.ilbm")
+            barra = mui_gauge(100)
+            mui_weight(barra, 200)
+            campo = mui_string("", 80)
+        mui_group_end()
+    mui_window_end()
+    ctx = mui_context_menu_begin("Página")
+        mui_menu_item("Copiar", "", ID_CTX)
+        mui_menu_check("Marca", "", ID_CTX + 1, 1)
+        mui_submenu_begin("Más")
+            mui_menu_item("Otra", "", ID_CTX + 2)
+        mui_submenu_end()
+    mui_menu_end()
+    mui_set_context_menu(campo, ctx)
+    mui_window_size(win, 50, 50)
+    mui_on_press(boton, ID_BOTON)
+    mui_on_ack(campo, ID_CAMPO)
+    mui_window_open(win)
+    Print mui_get_text(boton)
+    mui_timer(100, ID_TIC)
+    ev = mui_wait_event()
+    while ev != -1
+        if ev == ID_TIC
+            mui_press(boton)
+        elif ev == ID_BOTON
+            Print "pulsado"
+            break
+        end
+        ev = mui_wait_event()
+    end
+    mui_app_end()
+    Print "fin"
+end

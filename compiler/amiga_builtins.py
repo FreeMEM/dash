@@ -6760,6 +6760,9 @@ DASHOS_MUI = {
     "mui_set_string_pos", "mui_timer", "mui_press", "mui_window_active", "mui_balance", "mui_help", "mui_on_drop",
     "mui_window_move", "mui_window_fullscreen", "mui_window_screen", "mui_app_icon", "mui_app_iconify",
     "mui_app_iconified", "mui_wait_event_signals", "mui_signals",
+    # (Tachyon's toolbar: an image button is a button with the file's name, a space an empty label, until the kit has them)
+    "mui_image_button", "mui_space", "mui_image", "mui_gauge", "mui_weight", "mui_window_size", "mui_on_ack",
+    "mui_context_menu_begin", "mui_set_context_menu",
 }
 
 

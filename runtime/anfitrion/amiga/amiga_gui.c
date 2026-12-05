@@ -1771,6 +1771,24 @@ struct BitMap *dash_gui_bitmap(LONG w, LONG h)
 }
 
 /* uno de color directo (el lienzo de mui_canvas: imágenes y mezclas sin paleta) */
+/* El portapapeles del sistema para clip_* (E12a, Tachyon; el runtime de Dash lo llama si está, ver HOST_CLIP_IO de
+   codegen): su texto en UTF-8, en memoria de AllocVec, o NULL sin pantalla ni texto */
+char *dash_gui_clip_get(void)
+{
+    char *t, *r = NULL;
+    iniciar();
+    if (!con_sdl || !(t = SDL_GetClipboardText())) return NULL;
+    if (*t && (r = (char *)AllocVec(strlen(t) + 1, MEMF_ANY))) strcpy(r, t);
+    SDL_free(t);
+    return r;
+}
+
+void dash_gui_clip_set(const char *utf8)
+{
+    iniciar();
+    if (con_sdl) SDL_SetClipboardText(utf8);
+}
+
 struct BitMap *dash_gui_bitmap_rgb(LONG w, LONG h)
 {
     struct BitMap *bm = malloc(sizeof *bm);

@@ -31631,10 +31631,143 @@ static LONG _dash_event_window_handle(void) {{
         # 3D on a desktop (Dash 3.0, E5): gl_* over the system's OpenGL (runtime/anfitrion/amiga/amiga_gl.c), not MiniGL
         if self.host and CTemplates.GL_RUNTIME in program:
             program = program.replace(CTemplates.GL_RUNTIME, self.HOST_GL_RUNTIME, 1)
+        # The clipboard on a desktop and on DashOS (E12a, Tachyon): clipboard.device is the program's memory, and unit
+        # 0's text is also the system's (SDL3, when the program has windows)
+        if self.target == "dashos" and CTemplates.CLIP_RUNTIME in program:
+            program = program.replace(CTemplates.CLIP_RUNTIME, self._host_clip(), 1)
         # (also on DashOS itself, E12a C3: the same graphics without a screen, amiga_gui.c with DASH_SIN_SDL)
         if self.target == "dashos" and re.search(r"\bstruct (?:Window|Screen|RastPort|BitMap|IntuiMessage)\b", program):
             program = self._host_gui(program)
         return program
+
+    HOST_CLIP_IO = """\
+/* (a desktop and DashOS: no clipboard.device. Each unit is a block of the program's memory; unit 0's text is also
+   the system's when there is one, dash_gui_clip_get and _set of amiga_gui.c over SDL3: its UTF-8 goes in and out
+   of the FTXT as Latin-1) */
+struct MsgPort;
+struct IOClipReq { UWORD io_Command; STRPTR io_Data; ULONG io_Length, io_Offset, io_Actual; LONG io_ClipID, unit; };
+#define CMD_READ 2
+#define CMD_WRITE 3
+#define CMD_UPDATE 4
+extern __attribute__((weak)) char *dash_gui_clip_get(void);
+extern __attribute__((weak)) void dash_gui_clip_set(const char *utf8);
+static struct { UBYTE *buf; ULONG len, cap; } _dash_clip_mem[256];
+static char *_dash_clip_sys;            /* the system's text the last time unit 0 matched it (UTF-8) */
+
+static struct IOClipReq *_dash_clip_open(LONG unit, struct MsgPort **port) {
+    struct IOClipReq *io;
+    *port = NULL;
+    if (unit < 0 || unit > 255 || !(io = (struct IOClipReq *)AllocVec(sizeof(*io), MEMF_CLEAR))) return NULL;
+    io->unit = unit;
+    return io;
+}
+
+static void _dash_clip_close(struct IOClipReq *io, struct MsgPort *port) { (void)port; FreeVec(io); }
+
+static BOOL _dash_clip_room(LONG unit, ULONG n) {
+    UBYTE *b;
+    if (n <= _dash_clip_mem[unit].cap) return TRUE;
+    if (!(b = (UBYTE *)AllocVec(n + 256, MEMF_ANY))) return FALSE;
+    if (_dash_clip_mem[unit].buf) {
+        CopyMem(_dash_clip_mem[unit].buf, b, _dash_clip_mem[unit].len);
+        FreeVec(_dash_clip_mem[unit].buf);
+    }
+    _dash_clip_mem[unit].buf = b;
+    _dash_clip_mem[unit].cap = n + 256;
+    return TRUE;
+}
+
+/* Unit 0 from the system's text, if it changed since (another program copied) */
+static void _dash_clip_from_sys(void) {
+    char *t = dash_gui_clip_get ? dash_gui_clip_get() : NULL;
+    ULONG n = 0, i, size;
+    UBYTE *o;
+    if (!t) return;
+    if (_dash_clip_sys && strcmp(t, _dash_clip_sys) == 0) { FreeVec(t); return; }
+    if (_dash_clip_sys) FreeVec(_dash_clip_sys);
+    _dash_clip_sys = t;
+    for (i = 0; t[i]; i++) if (((UBYTE)t[i] & 0xC0) != 0x80) n++;
+    size = 4 + 8 + n + (n & 1);
+    _dash_clip_mem[0].len = 0;
+    if (!n || !_dash_clip_room(0, 8 + size)) return;
+    o = _dash_clip_mem[0].buf;
+    ((ULONG *)o)[0] = _DASH_CLIP_ID('F', 'O', 'R', 'M'); ((ULONG *)o)[1] = size;
+    ((ULONG *)o)[2] = _DASH_CLIP_ID('F', 'T', 'X', 'T');
+    ((ULONG *)o)[3] = _DASH_CLIP_ID('C', 'H', 'R', 'S'); ((ULONG *)o)[4] = n;
+    o += 20;
+    for (i = 0; t[i]; ) {                /* UTF-8 to Latin-1: what does not fit, "?" */
+        UBYTE c = (UBYTE)t[i++];
+        ULONG cp = c;
+        if (c >= 0xC0) {
+            int k = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : 1;
+            cp = c & (0x3F >> k);
+            while (k-- && ((UBYTE)t[i] & 0xC0) == 0x80) cp = (cp << 6) | ((UBYTE)t[i++] & 0x3F);
+        }
+        *o++ = cp < 256 ? (UBYTE)cp : '?';
+    }
+    if (n & 1) *o = 0;
+    _dash_clip_mem[0].len = 8 + size;
+}
+
+/* Unit 0's text to the system: its CHRS chunks, Latin-1 to UTF-8 */
+static void _dash_clip_to_sys(void) {
+    UBYTE *b = _dash_clip_mem[0].buf, *d;
+    ULONG len = _dash_clip_mem[0].len, at = 12, k = 0, i;
+    char *t;
+    if (!dash_gui_clip_set || len < 12 || ((ULONG *)b)[0] != _DASH_CLIP_ID('F', 'O', 'R', 'M')
+        || ((ULONG *)b)[2] != _DASH_CLIP_ID('F', 'T', 'X', 'T') || !(t = (char *)AllocVec(2 * len + 1, MEMF_ANY)))
+        return;
+    while (at + 8 <= len) {
+        ULONG id = ((ULONG *)(b + at))[0], size = ((ULONG *)(b + at))[1];
+        if (size > len - at - 8) break;
+        d = b + at + 8;
+        if (id == _DASH_CLIP_ID('C', 'H', 'R', 'S'))
+            for (i = 0; i < size; i++)
+                if (d[i] >= 0x80) { t[k++] = (char)(0xC0 | (d[i] >> 6)); t[k++] = (char)(0x80 | (d[i] & 0x3F)); }
+                else if (d[i]) t[k++] = (char)d[i];
+        at += 8 + size + (size & 1);
+    }
+    t[k] = 0;
+    dash_gui_clip_set(t);
+    if (_dash_clip_sys) FreeVec(_dash_clip_sys);
+    _dash_clip_sys = t;                  /* (what the system has now: no need to read it back) */
+}
+
+static BYTE _dash_clip_io(struct IOClipReq *io) {
+    LONG u = io->unit;
+    ULONG n;
+    io->io_Actual = 0;
+    if (io->io_Command == CMD_WRITE) {
+        if (io->io_Offset == 0) _dash_clip_mem[u].len = 0;
+        if (!_dash_clip_room(u, io->io_Offset + io->io_Length)) return -1;
+        CopyMem(io->io_Data, _dash_clip_mem[u].buf + io->io_Offset, io->io_Length);
+        if (io->io_Offset + io->io_Length > _dash_clip_mem[u].len) _dash_clip_mem[u].len = io->io_Offset + io->io_Length;
+        io->io_Offset += io->io_Length;
+        io->io_Actual = io->io_Length;
+    } else if (io->io_Command == CMD_UPDATE) {
+        if (u == 0) _dash_clip_to_sys();
+    } else if (io->io_Command == CMD_READ) {
+        if (u == 0 && io->io_Offset == 0) _dash_clip_from_sys();
+        n = io->io_Offset < _dash_clip_mem[u].len ? _dash_clip_mem[u].len - io->io_Offset : 0;
+        if (n > io->io_Length) n = io->io_Length;
+        if (n) CopyMem(_dash_clip_mem[u].buf + io->io_Offset, io->io_Data, n);
+        io->io_Offset += n;
+        io->io_Actual = n;
+    }
+    return 0;
+}
+"""
+
+    def _host_clip(self) -> str:
+        """CLIP_RUNTIME with clipboard.device in the program's memory (HOST_CLIP_IO)"""
+        rt = CTemplates.CLIP_RUNTIME
+        head = rt.index("#include <devices/clipboard.h>")
+        start = rt.index("static struct IOClipReq *_dash_clip_open")
+        end = rt.index("/* A fingerprint of what unit 0 holds now")
+        ident = rt.index("#define _DASH_CLIP_ID")
+        ident_end = rt.index("\n", ident) + 1
+        rt = rt[:head] + rt[ident:ident_end] + "\n" + self.HOST_CLIP_IO + "\n" + rt[end:]
+        return rt.replace("DoIO((struct IORequest *)io)", "_dash_clip_io(io)")
 
     # The headers of the NDK that the runtimes of windows and graphics include; on a desktop, amiga_gui.h has it all
     _HOST_GUI_INCLUDE = re.compile(r"^#include <(?:proto|clib|exec|graphics|intuition|devices|hardware|libraries|"
@@ -32475,29 +32608,37 @@ static void _dash_mui_list_clear(APTR list) { dash_ui_list_clear(_DASH_UI_H(list
 static LONG _dash_mui_list_count(APTR list) { return dash_ui_list_count(_DASH_UI_H(list)); }
 static STRPTR _dash_mui_list_get(APTR list, LONG pos) { return (STRPTR)dash_ui_list_get(_DASH_UI_H(list), pos); }
 static void _dash_mui_on_double(APTR list, LONG id) { dash_ui_on(_DASH_UI_H(list), 3, id); }
+/* (a context menu: the kit has none yet, so its options, from mui_context_menu_begin to its mui_menu_end, are left
+   out instead of going to the window's menus) */
+static int _dash_mui_ctx;
+static _DashP _dash_mui_context_menu_begin(STRPTR title) { (void)title; _dash_mui_ctx = 1; return 1; }
+static void _dash_mui_set_context_menu(APTR obj, APTR menu) { (void)obj; (void)menu; }
 static _DashP _dash_mui_menu_begin(STRPTR title) { return dash_ui_menu_begin(_DASH_UI_S(title)); }
 static _DashP _dash_mui_menu_item(STRPTR title, STRPTR key, LONG id) {
+    if (_dash_mui_ctx) return 0;
     return dash_ui_menu_item(_DASH_UI_S(title), _DASH_UI_S(key), id);
 }
-static _DashP _dash_mui_menu_separator(void) { dash_ui_menu_separator(); return 0; }
-static void _dash_mui_menu_end(void) { dash_ui_menu_end(); }
+static _DashP _dash_mui_menu_separator(void) { if (!_dash_mui_ctx) dash_ui_menu_separator(); return 0; }
+static void _dash_mui_menu_end(void) { if (_dash_mui_ctx) _dash_mui_ctx = 0; else dash_ui_menu_end(); }
 /* (S10, dashos_menus_v1 of DashOS: a check, an option, a submenu; mui_get_value / mui_set_value on them, the mark.
    A kit-c from before them: plain items, and the submenu's items in its menu) */
 static _DashP _dash_mui_menu_check(STRPTR title, STRPTR key, LONG id, LONG checked) {
-    if (!dash_ui_menu_check) return _dash_mui_menu_item(title, key, id);
+    if (_dash_mui_ctx || !dash_ui_menu_check) return _dash_mui_menu_item(title, key, id);
     return dash_ui_menu_check(_DASH_UI_S(title), _DASH_UI_S(key), id, checked != 0);
 }
 static _DashP _dash_mui_menu_radio(STRPTR title, STRPTR key, LONG id, LONG checked) {
-    if (!dash_ui_menu_radio) return _dash_mui_menu_item(title, key, id);
+    if (_dash_mui_ctx || !dash_ui_menu_radio) return _dash_mui_menu_item(title, key, id);
     return dash_ui_menu_radio(_DASH_UI_S(title), _DASH_UI_S(key), id, checked != 0);
 }
 static _DashP _dash_mui_submenu_begin(STRPTR title) {
-    return dash_ui_menu_sub_begin ? dash_ui_menu_sub_begin(_DASH_UI_S(title)) : 0;
+    return !_dash_mui_ctx && dash_ui_menu_sub_begin ? dash_ui_menu_sub_begin(_DASH_UI_S(title)) : 0;
 }
-static void _dash_mui_submenu_end(void) { if (dash_ui_menu_sub_end) dash_ui_menu_sub_end(); }
+static void _dash_mui_submenu_end(void) { if (!_dash_mui_ctx && dash_ui_menu_sub_end) dash_ui_menu_sub_end(); }
 static void _dash_mui_on_press(APTR obj, LONG id) { dash_ui_on(_DASH_UI_H(obj), 0, id); }
 static void _dash_mui_on_change(APTR obj, LONG id) { dash_ui_on(_DASH_UI_H(obj), 1, id); }
 static void _dash_mui_on_close(APTR win, LONG id) { dash_ui_on(_DASH_UI_H(win), 2, id); }
+/* (Intro in a field of the kit is a click: E12a C4) */
+static void _dash_mui_on_ack(APTR obj, LONG id) { dash_ui_on(_DASH_UI_H(obj), 0, id); }
 static STRPTR _dash_mui_get_text(APTR obj) { return (STRPTR)dash_ui_get_text(_DASH_UI_H(obj)); }
 static void _dash_mui_set_text(APTR obj, STRPTR text) { dash_ui_set_text(_DASH_UI_H(obj), _DASH_UI_S(text)); }
 static LONG _dash_mui_get_value(APTR obj) { return dash_ui_get_value(_DASH_UI_H(obj)); }
@@ -32525,6 +32666,24 @@ static void _dash_mui_press(APTR obj) { if (dash_ui_press) dash_ui_press(_DASH_U
 static LONG _dash_mui_window_active(APTR win) { return dash_ui_window_active ? dash_ui_window_active(_DASH_UI_H(win)) : 1; }
 static _DashP _dash_mui_balance(void) { return dash_ui_balance ? dash_ui_balance() : 0; }
 static void _dash_mui_help(APTR obj, STRPTR text) { (void)obj; (void)text; }
+/* (the kit has no image in a button yet: the file's name without its drawer or extension, "atras" for
+   PROGDIR:iconos/atras.ilbm; nor a space that stretches: an empty label) */
+static _DashP _dash_mui_image_button(STRPTR file) {
+    char name[64];
+    STRPTR p = _DASH_UI_S(file), b = p;
+    LONG k = 0;
+    for (; *p; p++) if (*p == '/' || *p == ':' || *p == '\\\\') b = p + 1;
+    while (b[k] && b[k] != '.' && k < (LONG)sizeof name - 1) { name[k] = b[k]; k++; }
+    name[k] = 0;
+    return dash_ui_button(name);
+}
+static _DashP _dash_mui_space(void) { return dash_ui_label(""); }
+/* (nor an image, a bar of progress, weights or a size for a window: an empty label for the first two, and
+   nothing) */
+static _DashP _dash_mui_image(STRPTR file) { (void)file; return dash_ui_label(""); }
+static _DashP _dash_mui_gauge(LONG max) { (void)max; return dash_ui_label(""); }
+static void _dash_mui_weight(APTR obj, LONG weight) { (void)obj; (void)weight; }
+static void _dash_mui_window_size(APTR win, LONG w, LONG h) { (void)win; (void)w; (void)h; }
 static void _dash_mui_on_drop(APTR obj, LONG id) { (void)obj; (void)id; }
 static void _dash_mui_window_move(APTR win, LONG dx, LONG dy) { (void)win; (void)dx; (void)dy; }
 static void _dash_mui_window_fullscreen(APTR win) { (void)win; }

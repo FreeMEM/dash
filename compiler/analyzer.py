@@ -1617,7 +1617,10 @@ class SemanticAnalyzer(ASTVisitor):
         if isinstance(expr, VarRef):
             symbol = self.lookup_symbol(expr.name)
             return symbol.list_type if symbol else None
-        if isinstance(expr, ArrayAccess):   # an element of a list of lists
+        if isinstance(expr, ArrayAccess):   # an element of a list of lists, or a value of a {K: [T]}
+            value = self._dict_value_of(expr.array)
+            if value is not None:
+                return value if list_elem_type(value) is not None else None
             inner = list_elem_type(self._declared_list_type(expr.array))
             return inner if list_elem_type(inner) is not None else None
         if isinstance(expr, ArrayLiteral):

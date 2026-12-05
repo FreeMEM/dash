@@ -449,3 +449,18 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   Para probar el kit en el escritorio hace falta `DASH_DASHOS` con un DashOS que tenga la zona (C1). El checkout
   de serie, `~/Projects/dashos`, está por detrás de main: sin ella, los `dash_ui_canvas*` quedan sin enlazar y el
   lienzo no sale.
+- 2026-12-05, E12a (11): Tachyon por C para Linux, primera pasada. `./dash --linux --gcc src/dashweb.dash` daba 37
+  errores de análisis; ahora ninguno. Uno era de Dash en todos los sistemas: `for v in d[k]` con `d: {K: [String]}`
+  daba `v` Int por C (`_declared_list_type` no miraba los valores de un diccionario); test
+  `tests/test_dict_list_for.dash`. Los otros, 9 `mui_` de la barra y los menús de Tachyon, en el MUI del kit:
+  `mui_on_ack` (Intro en un campo del kit es un clic) y, mientras el kit no los tenga, `mui_image_button` (un botón
+  con el nombre del fichero), `mui_space`, `mui_image` y `mui_gauge` (una etiqueta vacía), `mui_weight` y
+  `mui_window_size` (nada), `mui_context_menu_begin` y `mui_set_context_menu` (sus opciones no van a los menús de la
+  ventana). El portapapeles (`clip_*`) en el escritorio y en DashOS: clipboard.device es memoria del programa
+  (`HOST_CLIP_IO`), y con ventanas el texto de la unidad 0 es también el del sistema (`dash_gui_clip_get` y `_set`
+  sobre SDL3, de UTF-8 a Latin-1 y vuelta). Probado en memoria por los dos caminos; el del sistema, que no rompe
+  (xvfb), sin probar el intercambio con otro programa. Tests nuevos `tests/dashos/test_dashos_clip.dash` y
+  `tests/dashos/test_anfitrion_kit_c4c.dash`, por C y directo en Linux y con wine. Baterías: escritorio por C 235
+  bien y directo 213, 0 fallos; DashOS por C 178 y directo 160 (con kit-c), el único fallo, `test_path_free_kb`, el
+  de antes; Amiga 863 de 863. Lo que le queda a Tachyon en C es la red: `sys/filio.h`,
+  `dos/dostags.h` y bsdsocket (E12c), y después su propio C (`src_c`, QuickJS, imágenes, vídeo).
