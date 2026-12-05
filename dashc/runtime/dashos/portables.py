@@ -26,6 +26,7 @@ HOST = sys.argv[sys.argv.index("--anfitrion") + 1] if "--anfitrion" in sys.argv 
 
 GUI_INCLUDE = '#include "amiga/amiga_gui.h"'
 GL_INCLUDE = '#include "amiga/amiga_gl.h"'       # (gl_*, fase E5: van con los de ventanas)
+AUDIO_INCLUDE = '#include "amiga/amiga_audio.h"'  # (sound_*, E12e: Paula sobre SDL3, también con los de ventanas)
 
 
 def try_one(name, b, tmp):
@@ -54,7 +55,7 @@ def try_one(name, b, tmp):
     cc = anfitrion.cc(*HOST.split("-")) if HOST else "clang"         # (Windows: el de llvm-mingw)
     text = c.read_text(encoding="latin-1")
     # (en DashOS mismo también, sin pantalla: E12a C3)
-    gui = GUI_INCLUDE in text or GL_INCLUDE in text
+    gui = GUI_INCLUDE in text or GL_INCLUDE in text or AUDIO_INCLUDE in text
     extra = ["-I" + str(REPO / "runtime" / "anfitrion")] if gui else []
     r = subprocess.run([cc, *flags, *extra, "-c", str(c), "-o", str(d / "p.o")], capture_output=True)
     return 0 if r.returncode else 3 if tls else 2 if gui else 1

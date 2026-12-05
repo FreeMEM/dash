@@ -684,6 +684,15 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   Baterías (de 522): Linux x86-64 por C 263 (6 con el puerto ocupado), directo 244; ARM64 por C 259, directo 233,
   y `test_anfitrion_*` 20 de 20 por los dos (la diferencia con x86-64: los `test_gl*`, sin OpenGL de ARM en qemu).
   DashOS ARM64 directo 169 (antes 163); `test_path_free_kb` da otra salida también por C (no es de esto).
+- 2026-12-05, E12e (titanforce-ae, Titán Kaizark en Linux; 894555d, 5ffd846, a94e864): pantallas propias en el
+  escritorio, como lo pidió el usuario: OpenScreenTags abre una ventana a pantalla completa sin cambiar el modo del
+  monitor (escala entera si cabe, si no con bandas), con su paleta, su bitmap y su doble búfer; Alt+Intro la pasa a
+  ventana y `DASH_SCREEN_WINDOW=1` la abre en ventana (pruebas); las ventanas de `WA_CustomScreen` pintan en ella.
+  `sound_*` con los cuatro canales de Paula sobre SDL3 (`amiga_audio.c`), `tooltype` de los argumentos y de
+  `<programa>.tooltypes`, `screen_save_png`. De la rama `titan-linux`, sin `lib/motor3d_c.c` (va con la rama
+  `acabados`, solo en local). Por el directo, `sound_*` en el runtime de ventanas (`portables.py` mira
+  `amiga_audio.h`). Baterías (de 522; ARM64, 520): x86-64 por C 286, directo 257; ARM64 por C 276, directo 247;
+  ninguna peor que antes. Tests sin emulador 868 de 868.
 - 2026-12-05, E12b (1-2): DashOS en x86-64 por los dos caminos. `./dash --dashos --x64` (y `--gcc`): plat.c con
   `syscall`, el reloj con rdtsc (la frecuencia la da el kernel en rdi al arrancar) y su `_start`; el reloj de
   `time_ms` y la raíz cuadrada de `sdl_nada.h` ya no son instrucciones de ARM en x86. El directo va con `dashc-x64

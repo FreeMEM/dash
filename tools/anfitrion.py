@@ -556,7 +556,7 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
         primero = []
         amiga = REPO / "runtime" / "anfitrion" / "amiga"
         for p in (plat_sources(sistema) + ([REPO / "runtime" / "anfitrion" / "kit_ventanas.c"] if kit else []) +
-                  (gui_sources(sistema) + [amiga / "amiga_gl.c", amiga / "amiga_faltan.c"] if gui else [])):
+                  (gui_sources(sistema) + [amiga / "amiga_gl.c", amiga / "amiga_faltan.c", amiga / "amiga_audio.c"] if gui else [])):
             po = Path(tmp) / (p.stem + ".o")
             r = subprocess.run([compiler, *cflags(sistema, cpu), "-I" + str(REPO / "runtime" / "anfitrion"), "-c",
                                 str(p), "-o", str(po)], capture_output=True, text=True)
