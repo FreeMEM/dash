@@ -124,6 +124,18 @@ desarrollar y probar en el PC sin emulador.
   propio C (QuickJS, vídeo, lienzo). Partes:
   - E12a. MUI en el escritorio y en DashOS: los 82 `mui_` (Tachyon usa 38 que aún no hay). Por eso va antes que los
     motores GTK y Qt de GadTools: MUI se adelanta dentro de E8.
+    Los 37 que faltan (2026-12-05): sobre todo `mui_canvas*` (la página se pinta ahí, con `gfx_*`, `SetAPen`,
+    `RectFill`, `BltBitMapRastPort` y `gfx_rgb_draw_scaled`), más tamaño, visible, activo, temporizador, ayuda,
+    soltar ficheros y ventana (mover, pantalla completa, icono). En DashOS nativo no hay `gfx_` (no hay
+    graphics.library); en el escritorio, la imitada de E4 (bitmaps de 8 bits con paleta). Pasos:
+    - C1. Kit: un control "zona" (DashOS: kit y kit-c) con su búfer de píxeles y sus eventos (clic, rueda, teclas,
+      movimiento, puntero dentro), en una rama de DashOS.
+    - C2. Escritorio: `mui_canvas_*` en el runtime de MUI de DashOS: la función de dibujo pinta con `gfx_` en un
+      RastPort de E4 (bitmap del tamaño de la zona) y se pasa a ARGB al búfer de la zona.
+    - C3. DashOS nativo: la parte de gráficos de E4 (`amiga_gui.c` sin SDL: RastPort, bitmaps, paleta, texto)
+      también para DashOS, para que haya `gfx_` en la zona.
+    - C4. Los demás `mui_*` que faltan.
+    - C5. Bitmaps de 32 bits (lo de RTG: color directo, imágenes sin paleta).
   - E12b. `./dash --dashos --x64`: DashOS en x86-64 (S30 de DashOS: "los builtins de DashOS en x86, sesiones de
     Dash"). Directo con el generador `tx64`, y por C con clang; la entrada al kernel por `syscall`. Pruebas en el
     QEMU de x86 de DashOS.
