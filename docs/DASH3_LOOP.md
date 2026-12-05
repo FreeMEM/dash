@@ -416,3 +416,6 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   ventanas (las señales de la red, con E12c). Con esto, a Tachyon ya no le falta ningún `mui_` en el escritorio; en
   DashOS nativo, los `mui_canvas*` (C3). Test nuevo `tests/dashos/test_anfitrion_kit_c4b.dash`; los dos de C4, por C y directo, en Linux y wine.
   arranque-virt de DashOS con la primera tanda: bien (7 BIEN).
+  DashOS lo fusionó en main (PR #97, d80610a1) tras arranque-x86 (8 BIEN) y arranque-virt (7 BIEN; una primera pasada
+  falló en el desplegable de Ajustes, que no usa kit-c, con la máquina cargada; sola, bien). Batería del escritorio:
+  por C 229 bien, directo 207, 0 fallos.
