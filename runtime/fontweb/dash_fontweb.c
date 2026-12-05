@@ -68,6 +68,15 @@ double __ieee754_acos(double);
 #include "stb_truetype.h"
 
 static char _fw_nombre[] = "dash-web.font";
+/* (en un escritorio, Dash 3.0: además del plano de 1 bit, los glifos en grises, un byte por punto, justo detrás del
+   plano y con tf_Modulo * 8 bytes por fila; Text de amiga_gui.c los mezcla con el fondo en un bitmap de color
+   directo: bordes suaves, como en cualquier escritorio. Se reconoce por el nombre) */
+static char _fw_nombre_gris[] = "dash-web-gris.font";
+#ifdef __amigaos__
+#define _FW_GRIS 0
+#else
+#define _FW_GRIS 1
+#endif
 
 /* El fichero entero en memoria (AllocVec); NULL si no se puede */
 static UBYTE *_fw_leer(const char *fichero, LONG *largo) {
@@ -482,7 +491,8 @@ static struct TextFont *_fw_crear(UBYTE *datos, LONG largo, LONG tam, LONG ancho
     }
     modulo = ((total + 15) / 16) * 2;
     if (modulo < 2) modulo = 2;
-    tam_bloque = sizeof(struct TextFont) + _FW_N * (sizeof(ULONG) + 2 * sizeof(WORD)) + modulo * alto;
+    tam_bloque = sizeof(struct TextFont) + _FW_N * (sizeof(ULONG) + 2 * sizeof(WORD)) + modulo * alto
+                 + (_FW_GRIS ? modulo * 8 * alto : 0);
     bloque = (UBYTE *)_FW_BLOQUE(tam_bloque);
     if (!bloque) return NULL;
     tf = (struct TextFont *)bloque;
@@ -508,18 +518,20 @@ static struct TextFont *_fw_crear(UBYTE *datos, LONG largo, LONG tam, LONG ancho
                 for (yy = 0; yy < gh; yy++) {
                     int fila = base + gy0 + yy;
                     if (fila < 0 || fila >= alto) continue;
-                    for (xx = 0; xx < w; xx++)
+                    for (xx = 0; xx < w; xx++) {
                         if (_fw_tinta(gris, w, gh, xx, yy)) {
                             int bit = total + xx;
                             plano[fila * modulo + (bit >> 3)] |= 0x80 >> (bit & 7);
                         }
+                        if (_FW_GRIS) plano[modulo * alto + fila * modulo * 8 + total + xx] = gris[yy * w + xx];
+                    }
                 }
                 FreeVec(gris);
             }
         }
         total += w;
     }
-    tf->tf_Message.mn_Node.ln_Name = _fw_nombre;
+    tf->tf_Message.mn_Node.ln_Name = _FW_GRIS ? _fw_nombre_gris : _fw_nombre;
     tf->tf_Message.mn_Node.ln_Type = NT_FONT;
     tf->tf_YSize = alto;
     tf->tf_Style = 0;

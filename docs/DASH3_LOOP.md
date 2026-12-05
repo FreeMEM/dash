@@ -605,6 +605,15 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   de la página (también en el Amiga con teclado de PC). En los campos de texto del kit, Inicio y Fin ya iban con
   teclas simuladas; no se pudo comprobar con el teclado del usuario. Tests del escritorio 22 de 22 por los dos
   caminos; Windows bien. Pendiente: Inicio y Fin en el String de MUI del Amiga.
+- 2026-12-05, E12c (13, HASH): las fuentes web suavizadas en el escritorio (lo pidió el usuario; captura de menéame
+  enviada). font_from_ttf guarda en un escritorio, además del plano de 1 bit del Amiga, los glifos en grises de
+  stb_truetype (un byte por punto, detrás del plano; la fuente se llama "dash-web-gris.font"), y `Text` de
+  amiga_gui.c los mezcla con el fondo en un bitmap de color directo (la página de Tachyon); en uno de paleta, como
+  antes. Y `str_upper`/`str_lower` en DashOS y el escritorio: un byte desde 0xC0 que no empieza una secuencia de
+  UTF-8 es Latin-1 (Tachyon guarda sus páginas en Latin-1: "ASóMATE"). Test nuevo
+  `tests/dashos/test_latin1_mayus.dash`. El runner del escritorio marca "puerto" (y sigue) un test de red cuyo
+  puerto usa otra batería. Baterías del escritorio: por C 258 bien y 9 de TLS con el puerto ocupado por otra
+  sesión; directo 231; sin fallos. Windows bien. Pendiente: los iconos de fuentes como Font Awesome (cuadros).
 - 2026-12-05, E12b (1-2): DashOS en x86-64 por los dos caminos. `./dash --dashos --x64` (y `--gcc`): plat.c con
   `syscall`, el reloj con rdtsc (la frecuencia la da el kernel en rdi al arrancar) y su `_start`; el reloj de
   `time_ms` y la raíz cuadrada de `sdl_nada.h` ya no son instrucciones de ARM en x86. El directo va con `dashc-x64

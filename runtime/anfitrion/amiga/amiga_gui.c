@@ -1340,6 +1340,30 @@ ULONG TextFit(struct RastPort *rp, CONST_STRPTR s, ULONG n, struct TextExtent *t
     return (ULONG)(p - s);
 }
 
+/* Las fuentes web con sus grises (runtime/fontweb, en un escritorio): el byte de cobertura del punto (bit k de la fila
+   fil del plano de 1 bit), o -1 si la fuente no los tiene */
+static const UBYTE *fuente_grises(const struct TextFont *f)
+{
+    const char *nombre = f->tf_Message.mn_Node.ln_Name;
+    if (!nombre || strcmp(nombre, "dash-web-gris.font")) return NULL;
+    return (const UBYTE *)f->tf_CharData + (size_t)f->tf_Modulo * f->tf_YSize;
+}
+/* un punto de texto con su cobertura (0-255) sobre un bitmap de color directo: el color del lápiz mezclado con el
+   que hay */
+static void punto_mezcla(Lienzo *l, LONG x, LONG y, ULONG rgb, int a)
+{
+    ULONG *p, d;
+    x += l->ox;
+    y += l->oy;
+    if (a <= 0 || x < l->x0 || x > l->x1 || y < l->y0 || y > l->y1) return;
+    p = &RGB_PX(l->bm, x, y);
+    if (a >= 255) { *p = rgb & 0xFFFFFF; return; }
+    d = *p;
+    *p = ((((rgb >> 16) & 255) * a + ((d >> 16) & 255) * (255 - a)) / 255) << 16 |
+         ((((rgb >> 8) & 255) * a + ((d >> 8) & 255) * (255 - a)) / 255) << 8 |
+         (((rgb & 255) * a + (d & 255) * (255 - a)) / 255);
+}
+
 LONG Text(struct RastPort *rp, CONST_STRPTR s, ULONG n)
 {
     Lienzo l;
@@ -1355,6 +1379,8 @@ LONG Text(struct RastPort *rp, CONST_STRPTR s, ULONG n)
     if (f) {
         LONG alto = f->tf_YSize, smear = f->tf_BoldSmear ? f->tf_BoldSmear : 1, fil, b;
         const UBYTE *datos = (const UBYTE *)f->tf_CharData;
+        /* (con grises solo en color directo y pintando, no invirtiendo) */
+        const UBYTE *grises = ok && es_rgb(l.bm) && !comp ? fuente_grises(f) : NULL;
         arriba = rp->cp_y - f->tf_Baseline;
         while (ok && p < fin) {
             LONG i = fglifo(f, utf8_sig(&p, fin)), avance = glifo_avance(f, i), x0 = x + glifo_kern(f, i);
@@ -1363,6 +1389,21 @@ LONG Text(struct RastPort *rp, CONST_STRPTR s, ULONG n)
             if (jam2)
                 for (fil = 0; fil < alto; fil++)
                     for (b = 0; b < avance; b++) punto(&l, x + b, arriba + fil, bg, 0);
+            if (grises) {
+                LONG mod = (LONG)f->tf_Modulo * 8, extra = (rp->AlgoStyle & FSF_BOLD) ? smear : 0;
+                ULONG rgb = lapiz_rgb(fg);
+                for (fil = 0; fil < alto; fil++) {
+                    const UBYTE *fila = grises + (size_t)fil * mod + bit0;
+                    int desp = (rp->AlgoStyle & FSF_ITALIC) ? (f->tf_Baseline - fil) / 2 : 0;
+                    for (b = 0; b < ancho + extra; b++) {
+                        /* (la negrita: lo más oscuro del punto y de los que tiene a la izquierda, hasta smear) */
+                        LONG s2, a = 0;
+                        for (s2 = 0; s2 <= extra; s2++)
+                            if (b - s2 >= 0 && b - s2 < ancho && fila[b - s2] > a) a = fila[b - s2];
+                        punto_mezcla(&l, x0 + b + desp, arriba + fil, rgb, (int)a);
+                    }
+                }
+            } else
             for (fil = 0; fil < alto; fil++) {
                 const UBYTE *fila = datos + (size_t)fil * f->tf_Modulo;
                 int desp = (rp->AlgoStyle & FSF_ITALIC) ? (f->tf_Baseline - fil) / 2 : 0;

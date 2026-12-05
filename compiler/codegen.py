@@ -15605,14 +15605,23 @@ static STRPTR _dash_str_case(STRPTR s, BOOL upper) {
         UBYTE c = s[i];
 #ifdef _DASH_DASHOS
         /* UTF-8: the same letters, as 0xC3 and a second byte (0xA0-0xBE / 0x80-0x9E) */
-        if (c == 0xC3 && i + 1 < len) {
+        if (c == 0xC3 && i + 1 < len && (s[i + 1] & 0xC0) == 0x80) {
             UBYTE d = s[i + 1];
             if (upper ? (d >= 0xA0 && d <= 0xBE && d != 0xB7) : (d >= 0x80 && d <= 0x9E && d != 0x97)) d ^= 0x20;
             r[i++] = c;
             r[i] = d;
             continue;
         }
-        if (upper) { if (c >= 'a' && c <= 'z') c -= 32; } else if (c >= 'A' && c <= 'Z') c += 32;
+        /* (another sequence of UTF-8 goes as it is; a byte from 0xC0 that starts none is Latin-1, as in a program
+           that keeps its texts in Latin-1 like the Amiga's: Tachyon's pages, "ASÓMATE") */
+        if (c >= 0xC0 && i + 1 < len && (s[i + 1] & 0xC0) == 0x80) {
+            r[i] = c;
+            while (i + 1 < len && (s[i + 1] & 0xC0) == 0x80) { i++; r[i] = s[i]; }
+            continue;
+        }
+        if (upper) {
+            if ((c >= 'a' && c <= 'z') || (c >= 0xE0 && c <= 0xFE && c != 0xF7)) c -= 32;
+        } else if ((c >= 'A' && c <= 'Z') || (c >= 0xC0 && c <= 0xDE && c != 0xD7)) c += 32;
 #else
         if (upper) {
             if ((c >= 'a' && c <= 'z') || (c >= 0xE0 && c <= 0xFE && c != 0xF7)) c -= 32;

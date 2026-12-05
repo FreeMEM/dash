@@ -189,7 +189,10 @@ def _one(f, tmp):
             if SISTEMA == "linux" and "# emu-net" in text or "# emu-http:" in text:
                 # (los puertos son fijos: un test de red a la vez; la CA de las pruebas, la del Amiga emulado)
                 with _NET_LOCK:
-                    servers = _servers(f)
+                    try:
+                        servers = _servers(f)
+                    except OSError as e:     # (los usa otra batería, como los del Amiga emulado: no es un fallo)
+                        return "puerto", f"puerto ocupado: {e}"
                     env["SSL_CERT_FILE"] = os.path.expanduser("~/.cache/dash-amissl/testca/ca.pem")
                     try:
                         rc, out, err = anfitrion.run(exe, timeout=30, cwd=cwd, env=env, args=args)
