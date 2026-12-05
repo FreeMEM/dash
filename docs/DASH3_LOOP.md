@@ -351,8 +351,9 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   core de Rust del kit). La memoria fija va con VirtualAlloc, y el acento, del registro (DWM). `test_anfitrion_kit`
   pasa con wine en pegaso. Pendiente: verlo en el escritorio de Windows 11 (la VM estaba parada mientras DashOS
   pasaba sus pruebas de QEMU x86).
-- 2026-12-05, E12a (4): el kit también por el directo (`./dash` sin C). Si el objeto pide `db_mui_*`,
+- 2026-12-05, E12a (4, 0d37ed9): el kit también por el directo (`./dash` sin C). Si el objeto pide `db_mui_*`,
   `tools/anfitrion.py` enlaza `kit_ventanas.c`, kit-c y SDL3, como el camino por C. En Windows las `dash_ui_*` del
   runtime son "weak externals" de COFF y lld no saca el kit con `-u`: va un objeto que las pide de verdad, antes que
   el runtime. `test_anfitrion_kit` pasa por los dos caminos en Linux y con wine (pegaso); la batería del escritorio
-  por el directo, sin fallos (203 bien, 299 de fases posteriores).
+  por el directo, sin fallos (203 bien, 299 de fases posteriores). En el Windows 11 emulado también pasa por los
+  dos caminos, y en su escritorio (`DASH_WINDOWS_DESKTOP=1`) se ve con el acento del sistema.
