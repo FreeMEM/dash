@@ -648,6 +648,9 @@ void _dash_keys_at_start(void)
 #endif
 }
 long dash_plat_windows_key(void) { return keys_at_start == 3 ? 3 : 1; }
+/* La ruta del programa (tooltype: PROGDIR:<programa>.tooltypes): DashOS aún no se la da (ni argumentos ni nombre), así
+   que 0, y tooltype busca PROGDIR:programa.tooltypes */
+long dash_plat_program_path(char *out, long cap) { if (cap > 0) out[0] = 0; return 0; }
 void _dash_start_c(void) __attribute__((noreturn, used));
 void _dash_start_c(void) { exit(main()); }
 #endif

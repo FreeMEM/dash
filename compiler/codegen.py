@@ -31657,9 +31657,12 @@ static LONG _dash_event_window_handle(void) {{
         # dos_requesters on a desktop: there are no "Insert volume" requesters there, nothing to switch off
         if self.host and CTemplates.DOSREQ_RUNTIME in program:
             program = program.replace(CTemplates.DOSREQ_RUNTIME, self.HOST_DOSREQ_RUNTIME, 1)
-        # tooltype and cx_* on a desktop (E12e): the arguments and a tooltypes file, no Exchange
-        if self.host and CTemplates.CX_RUNTIME in program:
-            program = program.replace(CTemplates.CX_RUNTIME, self.HOST_CX_RUNTIME, 1)
+        # tooltype and cx_* on a desktop (E12e): the arguments and a tooltypes file, no Exchange. In DashOS itself too
+        # (Titán Kaizark nativo), with the file alone: a program there has no arguments yet
+        if CTemplates.CX_RUNTIME in program:
+            program = program.replace(CTemplates.CX_RUNTIME, self.HOST_CX_RUNTIME if self.host else
+                                      self.DASHOS_SNPRINTF + self.HOST_CX_RUNTIME.replace("snprintf(", "_dash_snprintf("), 1)
+        if self.host and self.HOST_CX_RUNTIME in program:
             if "int main() {" in program:
                 program = program.replace("int main() {", "int main(int argc, char **argv) {", 1)
             program = program.replace("int main(int argc, char **argv) {",
@@ -31670,8 +31673,9 @@ static LONG _dash_event_window_handle(void) {{
         # screen_save_png on a desktop (E12e): the window in front (amiga_gui.c)
         if self.host and CTemplates.SHOT_RUNTIME in program:
             program = program.replace(CTemplates.SHOT_RUNTIME, self._host_shot(), 1)
-        if self.host and CTemplates.ICONSAVE_RUNTIME in program:
-            program = program.replace(CTemplates.ICONSAVE_RUNTIME, self.HOST_ICONSAVE_RUNTIME, 1)
+        if CTemplates.ICONSAVE_RUNTIME in program:
+            program = program.replace(CTemplates.ICONSAVE_RUNTIME, self.HOST_ICONSAVE_RUNTIME if self.host else
+                                      self.DASHOS_SNPRINTF + self.HOST_ICONSAVE_RUNTIME.replace("snprintf(", "_dash_snprintf("), 1)
         # The program's arguments on a desktop (Dash 3.0): argc and argv of main, no Workbench
         if self.host and CTemplates.ARGS_RUNTIME in program:
             program = program.replace(CTemplates.ARGS_RUNTIME, self.HOST_ARGS_RUNTIME, 1)
@@ -31686,6 +31690,13 @@ static LONG _dash_event_window_handle(void) {{
         # 3D on a desktop (Dash 3.0, E5): gl_* over the system's OpenGL (runtime/anfitrion/amiga/amiga_gl.c), not MiniGL
         if self.host and CTemplates.GL_RUNTIME in program:
             program = program.replace(CTemplates.GL_RUNTIME, self.HOST_GL_RUNTIME, 1)
+        # In DashOS itself, what it has not got yet does nothing (DASHOS_STUBBED): gl_open gives false, as on an
+        # Amiga without minigl.library (Titán Kaizark draws by software then), the network does not connect...
+        if not self.host:
+            for t, (what, give, *only) in self.DASHOS_STUBBED.items():
+                if getattr(CTemplates, t) in program:
+                    program = program.replace(getattr(CTemplates, t),
+                                              self._dashos_stubs(getattr(CTemplates, t), what, give, *only), 1)
         # The network on a desktop (E12c): the system's sockets (runtime/anfitrion/red.c)
         if self.host and CTemplates.NET_RUNTIME in program:
             program = program.replace(CTemplates.NET_RUNTIME, self.HOST_NET_RUNTIME, 1)
@@ -32846,6 +32857,76 @@ static void _dash_tls_unlock(void) {
             assert old in text, old
             text = text.replace(old, new)
         return text
+
+    @staticmethod
+    def _dashos_stubs(template: str, what: str, give: dict = None, only: set = None) -> str:
+        """A runtime that DashOS itself does not have yet (MiniGL, the network, sound, ARexx...): each of its functions,
+        with the same signature, doing nothing and giving 0 (or what give says: {"net_connect": "-1"}, a C expression;
+        "{...}" is the whole body). With only, just those functions (and the runtime's cleanup): a program that calls
+        another of its builtins does not compile, as before, instead of getting nothing without knowing"""
+        import re
+        give = give or {}
+        stubs = []
+        for ret, name, params in re.findall(r"^static ([\w ]+?\**)\s*_dash_(\w+)\(([^)]*)\) \{", template, re.M):
+            if only is not None and name not in only and "cleanup" not in name:
+                continue
+            ret = ret.strip()
+            params = " ".join(params.split())
+            # (the runtime's own types are not there: a pointer to one is a void *, a struct by value an Int)
+            params = re.sub(r"\b(struct\s+)?_Dash\w+\s*\*", "void *", params)
+            params = re.sub(r"\bstruct \w+ (?=\w)", "LONG ", params)
+            if re.match(r"(struct\s+)?_Dash\w+\s*\*", ret):
+                ret = "void *"
+            v = give.get(name)
+            if v and v.startswith("{"):
+                body = v
+            elif ret == "void":
+                body = "{ }"
+            else:
+                body = "{ return %s; }" % (v or "0")
+            stubs.append(f"static inline {ret} _dash_{name}({params}) {body}")
+        return f"/* {what} in DashOS: not there yet (each function does nothing) */\n" + "\n".join(stubs) + "\n\n"
+
+    # snprintf for the tooltypes in DashOS itself (its C library has none): just %s and %.*s, what they use
+    DASHOS_SNPRINTF = r"""
+#ifndef _DASH_SNPRINTF
+#define _DASH_SNPRINTF
+static int _dash_snprintf(char *b, size_t n, const char *f, ...) {
+    va_list ap;
+    size_t k = 0;
+    va_start(ap, f);
+    for (; *f; f++) {
+        const char *s;
+        int m = -1;
+        if (*f != '%') { if (k + 1 < n) b[k] = *f; k++; continue; }
+        f++;
+        if (f[0] == '.' && f[1] == '*') { m = va_arg(ap, int); f += 2; }
+        s = *f == 's' ? va_arg(ap, const char *) : "";
+        for (; s && *s && m != 0; s++, m--) { if (k + 1 < n) b[k] = *s; k++; }
+    }
+    va_end(ap);
+    if (n) b[k < n ? k : n - 1] = 0;
+    return (int)k;
+}
+#endif
+"""
+
+    # The runtimes that DashOS itself does not have yet (Titán Kaizark nativo): what each function gives there
+    DASHOS_STUBBED = {
+        "GL_RUNTIME": ("Dash MiniGL Runtime (gl_open gives false)", {}),
+        "NET_RUNTIME": ("Dash Net Runtime (no network: net_connect gives -1)",
+                        {"net_connect": "-1", "net_listen": "-1", "net_accept": "-1", "net_send": "-1"}),
+        "SYSINFO_RUNTIME": ("Dash System Runtime (run_command gives -1; the rest does not compile yet)",
+                            {"run_command": "-1", "program_exit": "{ _dash_exit((int)rc); }",
+                             "os_name": '_dash_str_dup((STRPTR)"DashOS", TRUE)'},
+                            {"run_command", "program_exit", "os_name"}),
+        "SYSLIST_RUNTIME": ("Dash System Lists Runtime (no ARexx: rexx_rc gives 20; the rest does not compile yet)",
+                            {"rexx_rc": "20"}, {"rexx_send", "rexx_rc"}),
+        "SHOT_RUNTIME": ("Dash Screen Shot Runtime", {}),
+        "IMGDEC_RUNTIME": ("Dash Image Decode Runtime (image_decode gives 0)", {}),
+        "SOUND_RUNTIME": ("Dash Sound Runtime (silent: sound_load gives 0)", {}),
+        "TASK_RUNTIME": ("Dash Task Runtime (no tasks: task_start gives 0)", {}),
+    }
 
     @staticmethod
     def _dashos_catalog() -> str:

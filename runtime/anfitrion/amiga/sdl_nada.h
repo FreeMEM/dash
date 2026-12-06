@@ -1,6 +1,13 @@
-/* Sin SDL (DashOS nativo, Dash 3.0 E12a C3): lo de SDL3 que nombra amiga_gui.c, sin pantalla. SDL_Init falla, así
-   que amiga_gui.c sigue como "sin pantalla": los bitmaps, los RastPort, el dibujo, el texto y la paleta funcionan;
-   las ventanas no se enseñan ni dan eventos. Lo demás de aquí no llega a llamarse; si se llama, no hace nada. */
+/* SDL en DashOS mismo (Dash 3.0, E12a C3; las ventanas, en Titán Kaizark nativo): lo de SDL3 que nombra amiga_gui.c,
+   sobre las zonas de dibujo de kit-c (sdl_kit.c). Una ventana o una pantalla de amiga_gui.c es una ventana de kit-c
+   con una zona (dash_ui_canvas) que la llena; SDL_RenderPresent copia la textura en sus píxeles, a su medida, y la
+   enseña. Los eventos de la zona (ratón y teclas, con el código de Linux de cada tecla) pasan a eventos de SDL.
+
+   Sin kit-c enlazado (sus dash_ui_* son débiles) o sin compositor, SDL_Init falla y amiga_gui.c sigue como "sin
+   pantalla": los bitmaps, los RastPort, el dibujo, el texto y la paleta funcionan; las ventanas no se enseñan.
+
+   Los números de tecla (SDL_Scancode) son los de SDL3 (los de USB). Lo que no tiene kit-c no hace nada: el
+   portapapeles, la pantalla completa, mover o cambiar de tamaño una ventana desde el programa. */
 #ifndef DASH_SDL_NADA_H
 #define DASH_SDL_NADA_H
 #include <stdbool.h>
@@ -18,111 +25,31 @@ typedef struct SDL_Window SDL_Window;
 typedef struct SDL_Renderer SDL_Renderer;
 typedef struct SDL_Texture SDL_Texture;
 typedef struct { int w, h; float refresh_rate; } SDL_DisplayMode;
+typedef struct { int x, y, w, h; } SDL_Rect;
 typedef enum {
     SDL_SCANCODE_UNKNOWN = 0,
-    SDL_SCANCODE_0,
-    SDL_SCANCODE_1,
-    SDL_SCANCODE_2,
-    SDL_SCANCODE_3,
-    SDL_SCANCODE_4,
-    SDL_SCANCODE_5,
-    SDL_SCANCODE_6,
-    SDL_SCANCODE_7,
-    SDL_SCANCODE_8,
-    SDL_SCANCODE_9,
-    SDL_SCANCODE_A,
-    SDL_SCANCODE_APOSTROPHE,
-    SDL_SCANCODE_B,
-    SDL_SCANCODE_BACKSLASH,
-    SDL_SCANCODE_BACKSPACE,
-    SDL_SCANCODE_C,
-    SDL_SCANCODE_CAPSLOCK,
-    SDL_SCANCODE_COMMA,
-    SDL_SCANCODE_D,
-    SDL_SCANCODE_DELETE,
-    SDL_SCANCODE_DOWN,
-    SDL_SCANCODE_E,
-    SDL_SCANCODE_END,
-    SDL_SCANCODE_EQUALS,
-    SDL_SCANCODE_ESCAPE,
-    SDL_SCANCODE_F,
-    SDL_SCANCODE_F1,
-    SDL_SCANCODE_F10,
-    SDL_SCANCODE_F11,
-    SDL_SCANCODE_F12,
-    SDL_SCANCODE_F2,
-    SDL_SCANCODE_F3,
-    SDL_SCANCODE_F4,
-    SDL_SCANCODE_F5,
-    SDL_SCANCODE_F6,
-    SDL_SCANCODE_F7,
-    SDL_SCANCODE_F8,
-    SDL_SCANCODE_F9,
-    SDL_SCANCODE_G,
-    SDL_SCANCODE_GRAVE,
-    SDL_SCANCODE_H,
-    SDL_SCANCODE_HOME,
-    SDL_SCANCODE_I,
-    SDL_SCANCODE_INSERT,
-    SDL_SCANCODE_J,
-    SDL_SCANCODE_K,
-    SDL_SCANCODE_KP_0,
-    SDL_SCANCODE_KP_1,
-    SDL_SCANCODE_KP_2,
-    SDL_SCANCODE_KP_3,
-    SDL_SCANCODE_KP_4,
-    SDL_SCANCODE_KP_5,
-    SDL_SCANCODE_KP_6,
-    SDL_SCANCODE_KP_7,
-    SDL_SCANCODE_KP_8,
-    SDL_SCANCODE_KP_9,
-    SDL_SCANCODE_KP_DIVIDE,
-    SDL_SCANCODE_KP_ENTER,
-    SDL_SCANCODE_KP_MINUS,
-    SDL_SCANCODE_KP_MULTIPLY,
-    SDL_SCANCODE_KP_PERIOD,
-    SDL_SCANCODE_KP_PLUS,
-    SDL_SCANCODE_L,
-    SDL_SCANCODE_LALT,
-    SDL_SCANCODE_LCTRL,
-    SDL_SCANCODE_LEFT,
-    SDL_SCANCODE_LEFTBRACKET,
-    SDL_SCANCODE_LGUI,
-    SDL_SCANCODE_LSHIFT,
-    SDL_SCANCODE_M,
-    SDL_SCANCODE_MINUS,
-    SDL_SCANCODE_N,
-    SDL_SCANCODE_NONUSBACKSLASH,
-    SDL_SCANCODE_NONUSHASH,
-    SDL_SCANCODE_NUMLOCKCLEAR,
-    SDL_SCANCODE_O,
-    SDL_SCANCODE_P,
-    SDL_SCANCODE_PAGEDOWN,
-    SDL_SCANCODE_PAGEUP,
-    SDL_SCANCODE_PERIOD,
-    SDL_SCANCODE_Q,
-    SDL_SCANCODE_R,
-    SDL_SCANCODE_RALT,
-    SDL_SCANCODE_RCTRL,
-    SDL_SCANCODE_RETURN,
-    SDL_SCANCODE_RGUI,
-    SDL_SCANCODE_RIGHT,
-    SDL_SCANCODE_RIGHTBRACKET,
-    SDL_SCANCODE_RSHIFT,
-    SDL_SCANCODE_S,
-    SDL_SCANCODE_SCROLLLOCK,
-    SDL_SCANCODE_SEMICOLON,
-    SDL_SCANCODE_SLASH,
-    SDL_SCANCODE_SPACE,
-    SDL_SCANCODE_T,
-    SDL_SCANCODE_TAB,
-    SDL_SCANCODE_U,
-    SDL_SCANCODE_UP,
-    SDL_SCANCODE_V,
-    SDL_SCANCODE_W,
-    SDL_SCANCODE_X,
-    SDL_SCANCODE_Y,
-    SDL_SCANCODE_Z,
+    SDL_SCANCODE_A = 4, SDL_SCANCODE_B, SDL_SCANCODE_C, SDL_SCANCODE_D, SDL_SCANCODE_E, SDL_SCANCODE_F, SDL_SCANCODE_G,
+    SDL_SCANCODE_H, SDL_SCANCODE_I, SDL_SCANCODE_J, SDL_SCANCODE_K, SDL_SCANCODE_L, SDL_SCANCODE_M, SDL_SCANCODE_N,
+    SDL_SCANCODE_O, SDL_SCANCODE_P, SDL_SCANCODE_Q, SDL_SCANCODE_R, SDL_SCANCODE_S, SDL_SCANCODE_T, SDL_SCANCODE_U,
+    SDL_SCANCODE_V, SDL_SCANCODE_W, SDL_SCANCODE_X, SDL_SCANCODE_Y, SDL_SCANCODE_Z,
+    SDL_SCANCODE_1 = 30, SDL_SCANCODE_2, SDL_SCANCODE_3, SDL_SCANCODE_4, SDL_SCANCODE_5, SDL_SCANCODE_6,
+    SDL_SCANCODE_7, SDL_SCANCODE_8, SDL_SCANCODE_9, SDL_SCANCODE_0,
+    SDL_SCANCODE_RETURN = 40, SDL_SCANCODE_ESCAPE, SDL_SCANCODE_BACKSPACE, SDL_SCANCODE_TAB, SDL_SCANCODE_SPACE,
+    SDL_SCANCODE_MINUS, SDL_SCANCODE_EQUALS, SDL_SCANCODE_LEFTBRACKET, SDL_SCANCODE_RIGHTBRACKET,
+    SDL_SCANCODE_BACKSLASH, SDL_SCANCODE_NONUSHASH, SDL_SCANCODE_SEMICOLON, SDL_SCANCODE_APOSTROPHE,
+    SDL_SCANCODE_GRAVE, SDL_SCANCODE_COMMA, SDL_SCANCODE_PERIOD, SDL_SCANCODE_SLASH, SDL_SCANCODE_CAPSLOCK,
+    SDL_SCANCODE_F1 = 58, SDL_SCANCODE_F2, SDL_SCANCODE_F3, SDL_SCANCODE_F4, SDL_SCANCODE_F5, SDL_SCANCODE_F6,
+    SDL_SCANCODE_F7, SDL_SCANCODE_F8, SDL_SCANCODE_F9, SDL_SCANCODE_F10, SDL_SCANCODE_F11, SDL_SCANCODE_F12,
+    SDL_SCANCODE_PRINTSCREEN = 70, SDL_SCANCODE_SCROLLLOCK, SDL_SCANCODE_PAUSE, SDL_SCANCODE_INSERT,
+    SDL_SCANCODE_HOME, SDL_SCANCODE_PAGEUP, SDL_SCANCODE_DELETE, SDL_SCANCODE_END, SDL_SCANCODE_PAGEDOWN,
+    SDL_SCANCODE_RIGHT, SDL_SCANCODE_LEFT, SDL_SCANCODE_DOWN, SDL_SCANCODE_UP, SDL_SCANCODE_NUMLOCKCLEAR,
+    SDL_SCANCODE_KP_DIVIDE = 84, SDL_SCANCODE_KP_MULTIPLY, SDL_SCANCODE_KP_MINUS, SDL_SCANCODE_KP_PLUS,
+    SDL_SCANCODE_KP_ENTER, SDL_SCANCODE_KP_1, SDL_SCANCODE_KP_2, SDL_SCANCODE_KP_3, SDL_SCANCODE_KP_4,
+    SDL_SCANCODE_KP_5, SDL_SCANCODE_KP_6, SDL_SCANCODE_KP_7, SDL_SCANCODE_KP_8, SDL_SCANCODE_KP_9,
+    SDL_SCANCODE_KP_0, SDL_SCANCODE_KP_PERIOD, SDL_SCANCODE_NONUSBACKSLASH, SDL_SCANCODE_APPLICATION,
+    SDL_SCANCODE_LCTRL = 224, SDL_SCANCODE_LSHIFT, SDL_SCANCODE_LALT, SDL_SCANCODE_LGUI, SDL_SCANCODE_RCTRL,
+    SDL_SCANCODE_RSHIFT, SDL_SCANCODE_RALT, SDL_SCANCODE_RGUI,
+    SDL_SCANCODE_COUNT = 512
 } SDL_Scancode;
 enum {
     SDL_EVENT_NADA = 0,
@@ -139,30 +66,36 @@ enum {
     SDL_EVENT_WINDOW_FOCUS_LOST,
     SDL_EVENT_WINDOW_MOVED,
     SDL_EVENT_WINDOW_RESIZED,
+    SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED,
 };
 #define SDL_KMOD_LSHIFT 0x0001u
 #define SDL_KMOD_RSHIFT 0x0002u
-#define SDL_KMOD_LCTRL 0x0004u
-#define SDL_KMOD_RCTRL 0x0008u
-#define SDL_KMOD_LALT 0x0010u
-#define SDL_KMOD_RALT 0x0020u
-#define SDL_KMOD_LGUI 0x0040u
-#define SDL_KMOD_RGUI 0x0080u
-#define SDL_KMOD_NUM 0x0100u
-#define SDL_KMOD_CAPS 0x0200u
-#define SDL_KMOD_MODE 0x0400u
+#define SDL_KMOD_LCTRL 0x0040u
+#define SDL_KMOD_RCTRL 0x0080u
+#define SDL_KMOD_LALT 0x0100u
+#define SDL_KMOD_RALT 0x0200u
+#define SDL_KMOD_LGUI 0x0400u
+#define SDL_KMOD_RGUI 0x0800u
+#define SDL_KMOD_NUM 0x1000u
+#define SDL_KMOD_CAPS 0x2000u
+#define SDL_KMOD_MODE 0x4000u
 #define SDL_KMOD_SHIFT (SDL_KMOD_LSHIFT | SDL_KMOD_RSHIFT)
 #define SDL_KMOD_CTRL (SDL_KMOD_LCTRL | SDL_KMOD_RCTRL)
 #define SDL_KMOD_ALT (SDL_KMOD_LALT | SDL_KMOD_RALT)
 #define SDL_KMOD_GUI (SDL_KMOD_LGUI | SDL_KMOD_RGUI)
 #define SDL_INIT_VIDEO 0x20u
-#define SDL_WINDOW_RESIZABLE 0x20u
+#define SDL_WINDOW_FULLSCREEN 0x1u
 #define SDL_WINDOW_HIDDEN 0x8u
 #define SDL_WINDOW_BORDERLESS 0x10u
+#define SDL_WINDOW_RESIZABLE 0x20u
 #define SDL_TEXTUREACCESS_STREAMING 1
 #define SDL_PIXELFORMAT_XRGB8888 0x16161804u
 #define SDL_SCALEMODE_NEAREST 0
 #define SDL_SCALEMODE_PIXELART 2
+#define SDL_LOGICAL_PRESENTATION_DISABLED 0
+#define SDL_LOGICAL_PRESENTATION_STRETCH 1
+#define SDL_LOGICAL_PRESENTATION_LETTERBOX 2
+#define SDL_LOGICAL_PRESENTATION_INTEGER_SCALE 4
 #define SDL_PROP_WINDOW_WIN32_HWND_POINTER "SDL.window.win32.hwnd"
 
 typedef union SDL_Event {
@@ -178,39 +111,49 @@ typedef union SDL_Event {
 } SDL_Event;
 #define SDL_zero(x) memset(&(x), 0, sizeof(x))
 
-static inline bool SDL_Init(SDL_InitFlags f) { (void)f; return false; }
-static inline const char *SDL_GetCurrentVideoDriver(void) { return NULL; }
-static inline bool SDL_PushEvent(SDL_Event *e) { (void)e; return false; }
-static inline bool SDL_PollEvent(SDL_Event *e) { (void)e; return false; }
-static inline bool SDL_WaitEventTimeout(SDL_Event *e, int32_t ms) { (void)e; (void)ms; return false; }
-static inline const bool *SDL_GetKeyboardState(int *n) { static const bool nada[512]; if (n) *n = 512; return nada; }
-static inline SDL_Keycode SDL_GetKeyFromScancode(SDL_Scancode s, SDL_Keymod m, bool e) { (void)s; (void)m; (void)e; return 0; }
-static inline SDL_DisplayID SDL_GetPrimaryDisplay(void) { return 0; }
-static inline const SDL_DisplayMode *SDL_GetCurrentDisplayMode(SDL_DisplayID d) { (void)d; return NULL; }
-static inline char *SDL_GetClipboardText(void) { return NULL; }
-static inline bool SDL_SetClipboardText(const char *t) { (void)t; return false; }
-static inline void SDL_free(void *p) { (void)p; }
-static inline SDL_Window *SDL_CreateWindow(const char *t, int w, int h, SDL_WindowFlags f) { (void)t; (void)w; (void)h; (void)f; return NULL; }
-static inline void SDL_DestroyWindow(SDL_Window *w) { (void)w; }
-static inline SDL_WindowID SDL_GetWindowID(SDL_Window *w) { (void)w; return 0; }
-static inline SDL_PropertiesID SDL_GetWindowProperties(SDL_Window *w) { (void)w; return 0; }
-static inline void *SDL_GetPointerProperty(SDL_PropertiesID p, const char *n, void *d) { (void)p; (void)n; return d; }
-static inline float SDL_GetWindowDisplayScale(SDL_Window *w) { (void)w; return 1.0f; }
-static inline bool SDL_SetWindowTitle(SDL_Window *w, const char *t) { (void)w; (void)t; return false; }
-static inline bool SDL_SetWindowSize(SDL_Window *w, int a, int b) { (void)w; (void)a; (void)b; return false; }
-static inline bool SDL_SetWindowMinimumSize(SDL_Window *w, int a, int b) { (void)w; (void)a; (void)b; return false; }
-static inline bool SDL_SetWindowPosition(SDL_Window *w, int a, int b) { (void)w; (void)a; (void)b; return false; }
-static inline bool SDL_ShowWindow(SDL_Window *w) { (void)w; return false; }
-static inline bool SDL_RaiseWindow(SDL_Window *w) { (void)w; return false; }
-static inline SDL_Renderer *SDL_CreateRenderer(SDL_Window *w, const char *n) { (void)w; (void)n; return NULL; }
-static inline void SDL_DestroyRenderer(SDL_Renderer *r) { (void)r; }
-static inline bool SDL_RenderClear(SDL_Renderer *r) { (void)r; return false; }
-static inline bool SDL_RenderPresent(SDL_Renderer *r) { (void)r; return false; }
-static inline bool SDL_RenderTexture(SDL_Renderer *r, SDL_Texture *t, const void *a, const void *b) { (void)r; (void)t; (void)a; (void)b; return false; }
-static inline SDL_Texture *SDL_CreateTexture(SDL_Renderer *r, uint32_t f, int a, int w, int h) { (void)r; (void)f; (void)a; (void)w; (void)h; return NULL; }
-static inline void SDL_DestroyTexture(SDL_Texture *t) { (void)t; }
-static inline bool SDL_UpdateTexture(SDL_Texture *t, const void *r, const void *p, int n) { (void)t; (void)r; (void)p; (void)n; return false; }
-static inline bool SDL_SetTextureScaleMode(SDL_Texture *t, int m) { (void)t; (void)m; return false; }
+/* (sdl_kit.c) */
+bool SDL_Init(SDL_InitFlags f);
+const char *SDL_GetCurrentVideoDriver(void);
+bool SDL_PushEvent(SDL_Event *e);
+bool SDL_PollEvent(SDL_Event *e);
+bool SDL_WaitEventTimeout(SDL_Event *e, int32_t ms);
+const bool *SDL_GetKeyboardState(int *n);
+SDL_Keycode SDL_GetKeyFromScancode(SDL_Scancode s, SDL_Keymod m, bool e);
+SDL_DisplayID SDL_GetPrimaryDisplay(void);
+const SDL_DisplayMode *SDL_GetCurrentDisplayMode(SDL_DisplayID d);
+bool SDL_GetDisplayUsableBounds(SDL_DisplayID d, SDL_Rect *r);
+char *SDL_GetClipboardText(void);
+bool SDL_SetClipboardText(const char *t);
+void SDL_free(void *p);
+SDL_Window *SDL_CreateWindow(const char *t, int w, int h, SDL_WindowFlags f);
+void SDL_DestroyWindow(SDL_Window *w);
+SDL_WindowID SDL_GetWindowID(SDL_Window *w);
+SDL_WindowFlags SDL_GetWindowFlags(SDL_Window *w);
+SDL_PropertiesID SDL_GetWindowProperties(SDL_Window *w);
+void *SDL_GetPointerProperty(SDL_PropertiesID p, const char *n, void *d);
+float SDL_GetWindowDisplayScale(SDL_Window *w);
+bool SDL_SetWindowTitle(SDL_Window *w, const char *t);
+bool SDL_SetWindowSize(SDL_Window *w, int a, int b);
+bool SDL_SetWindowMinimumSize(SDL_Window *w, int a, int b);
+bool SDL_SetWindowPosition(SDL_Window *w, int a, int b);
+bool SDL_SetWindowFullscreen(SDL_Window *w, bool si);
+bool SDL_ShowWindow(SDL_Window *w);
+bool SDL_RaiseWindow(SDL_Window *w);
+SDL_Renderer *SDL_CreateRenderer(SDL_Window *w, const char *n);
+void SDL_DestroyRenderer(SDL_Renderer *r);
+bool SDL_SetRenderDrawColor(SDL_Renderer *r, uint8_t cr, uint8_t g, uint8_t b, uint8_t a);
+bool SDL_RenderClear(SDL_Renderer *r);
+bool SDL_RenderPresent(SDL_Renderer *r);
+bool SDL_RenderTexture(SDL_Renderer *r, SDL_Texture *t, const void *a, const void *b);
+bool SDL_GetRenderOutputSize(SDL_Renderer *r, int *w, int *h);
+bool SDL_SetRenderLogicalPresentation(SDL_Renderer *r, int w, int h, int modo);
+bool SDL_ConvertEventToRenderCoordinates(SDL_Renderer *r, SDL_Event *e);
+SDL_Texture *SDL_CreateTexture(SDL_Renderer *r, uint32_t f, int a, int w, int h);
+void SDL_DestroyTexture(SDL_Texture *t);
+bool SDL_UpdateTexture(SDL_Texture *t, const void *r, const void *p, int n);
+bool SDL_LockTexture(SDL_Texture *t, const void *r, void **px, int *paso);
+void SDL_UnlockTexture(SDL_Texture *t);
+bool SDL_SetTextureScaleMode(SDL_Texture *t, int m);
 
 /* Lo de la biblioteca de C que usa amiga_gui.c y la de DashOS no tiene (runtime/dashos: lo justo del runtime de Dash):
    sin entorno ni ficheros (DASH_EVENTS y DASH_SHOT no van), el reloj desde el arranque. */
