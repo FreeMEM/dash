@@ -130,6 +130,9 @@ struct M3dMalla
     # (comprobar: tambien por el camino largo, y tn_errores cuenta cuantas caras dan otro tono)
     tn_comprobar: Bool
     tn_errores: Int
+    # con MiniGL, el brillo de cada esquina (256 = el de la cara; vacio, todas a 256): m3d_luz_altura oscurece lo que
+    # toca el suelo; se pinta en degradado
+    vluz: [Int]
 end
 
 struct M3d
@@ -200,6 +203,10 @@ struct M3d
     rac_comprobar: Bool
     rac_quitados: Int
     rac_errores: Int
+    # el brillo de las tres esquinas de cada triangulo de la lista (de vluz de su malla; 256 = el de la cara)
+    l0: [Int]
+    l1: [Int]
+    l2: [Int]
 end
 
 # ---------------- matrices ----------------
@@ -284,7 +291,7 @@ func m3d_nuevo(ancho: Int, alto: Int, prof: Int, pixel: Int, trama: Bool) -> M3d
     var vg: [Int] = []
     m = M3d(ancho / pixel, alto / pixel, pixel, prof, 0, 0, 0, trama, 110.0, 260.0, 200.0, vf, 1.0,
             0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, -0.42, 0.8, 0.43, 0.0, 0.0, 0.0,
-            [], [], [], [], [], [], [], [], [], [], [], 0, [], vi, false, vg, M3D_LISO, 0, 0, -1, 0, 0, false, false, 0, 0, 0, false, false, false, 0, 0)
+            [], [], [], [], [], [], [], [], [], [], [], 0, [], vi, false, vg, M3D_LISO, 0, 0, -1, 0, 0, false, false, 0, 0, 0, false, false, false, 0, 0, [], [], [])
     if trama
         m.acabado = M3D_TRAMA
     end
@@ -1118,7 +1125,7 @@ end
 # ---------------- modelos ----------------
 
 func m3d_malla() -> M3dMalla
-    return M3dMalla([], [], [], [], [], [], [], [], [], [], [], 8, -1, 0.0, [], [], [], [], 0, 0, 0, 0, [], [], [], [], [], [], false, [], [], [], [], [], [], [], [], [], [], [], [], false, 0)
+    return M3dMalla([], [], [], [], [], [], [], [], [], [], [], 8, -1, 0.0, [], [], [], [], 0, 0, 0, 0, [], [], [], [], [], [], false, [], [], [], [], [], [], [], [], [], [], [], [], false, 0, [])
 end
 
 # Una esquina (en el sistema de su hueso; -1: en el mundo); devuelve su numero
@@ -1575,6 +1582,27 @@ func m3d_poner(m: M3d, ml: M3dMalla, t_ini: Int, t_fin: Int, doble: Bool, interi
     end
 end
 
+# Con MiniGL, las esquinas [v_ini, v_fin] mas oscuras cuanto mas cerca del suelo (y en metros del modelo): a ras de
+# suelo, minimo (de 0 a 1), y desde alto ya con su luz. Como la luz por esquina de OpenLara: los edificios se asientan
+# en el suelo y ganan volumen. Sin MiniGL no cambia nada.
+func m3d_luz_altura(ml: M3dMalla, v_ini: Int, v_fin: Int, alto: Float, minimo: Float)
+    while ml.vluz.length < ml.vx.length
+        ml.vluz.push(256)
+    end
+    for v in (v_ini..v_fin)
+        t = ml.vy[v] / alto
+        if t < 0.0
+            t = 0.0
+        end
+        if t > 1.0
+            t = 1.0
+        end
+        # (suave: mas cambio cerca del suelo)
+        t = t * (2.0 - t)
+        ml.vluz[v] = Int(256.0 * (minimo + (1.0 - minimo) * t))
+    end
+end
+
 # Las normales de los triangulos en los ejes de su hueso (de largo 1, hacia fuera), para la luz rapida de m3d_poner:
 # con las tres esquinas en un hueso, la normal gira con el y la luz son seis productos, sin la raiz ni las divisiones
 # de cada fotograma. Despues de m3d_racimos (que cambia el orden) y otra vez si se mueven las esquinas (abolladuras).
@@ -1993,6 +2021,18 @@ func _m3d_anadir(m: M3d, x0: Int, y0: Int, x1: Int, y1: Int, x2: Int, y2: Int, l
             m.uv.push(0)
         end
         m.siguiente.push(-1)
+        m.l0.push(256)
+        m.l1.push(256)
+        m.l2.push(256)
+    end
+    if ml.vluz.length > 0 and ml.vluz.length >= ml.vx.length and k >= 0 and k < ml.ta.length
+        m.l0[q] = ml.vluz[ml.ta[k]]
+        m.l1[q] = ml.vluz[ml.tb[k]]
+        m.l2[q] = ml.vluz[ml.tc[k]]
+    else
+        m.l0[q] = 256
+        m.l1[q] = 256
+        m.l2[q] = 256
     end
     m.x0[q] = x0
     m.y0[q] = y0
@@ -2507,6 +2547,78 @@ end
 
 # Un poligono del suelo con MiniGL (esquinas en dieciseisavos de pixel): sin niebla, de una vez; con trama, en franjas
 # de 4 filas, cada una con la niebla de su fila del medio (MiniGL no mezcla igual en todas partes: sin transparencias)
+# Con MiniGL, la sombra de verdad de una malla con huesos (huesos[h], su matriz en el mundo): cada triangulo
+# [t_ini, t_fin] llevado al suelo por la direccion de la luz (m3d_luz), negra con lo oscura que sea (de 0 a 100), todo
+# de una vez, despues del suelo y antes de m3d_pintar. Sin MiniGL no hace nada (el motor por software no puede con tantos).
+func m3d_sombra(m: M3d, ml: M3dMalla, huesos: [[Float]], t_ini: Int, t_fin: Int, oscura: Int)
+    if not m.gl or m.ly < 0.05
+        return
+    end
+    vista = m.vista
+    an = Float(m.an * 8)
+    al = Float(m.al * 8)
+    fo = 16.0 * m.foco
+    kx = m.lx / m.ly
+    kz = m.lz / m.ly
+    var sx: [Float] = []
+    var sy: [Float] = []
+    var ok: [Bool] = []
+    for v in (0..ml.vx.length - 1)
+        x = ml.vx[v]
+        y = ml.vy[v]
+        z = ml.vz[v]
+        h = ml.vh[v]
+        if h >= 0 and h < huesos.length
+            b = huesos[h]
+            wx = b[0] * x + b[1] * y + b[2] * z + b[3]
+            wy = b[4] * x + b[5] * y + b[6] * z + b[7]
+            wz = b[8] * x + b[9] * y + b[10] * z + b[11]
+            x = wx
+            y = wy
+            z = wz
+        end
+        if y < 0.0
+            y = 0.0
+        end
+        # (al suelo, a 3 cm, por la luz)
+        gx = x - kx * y
+        gz = z - kz * y
+        px = vista[0] * gx + vista[1] * 0.03 + vista[2] * gz + vista[3]
+        py = vista[4] * gx + vista[5] * 0.03 + vista[6] * gz + vista[7]
+        pz = vista[8] * gx + vista[9] * 0.03 + vista[10] * gz + vista[11]
+        if pz > M3D_CERCA
+            sx.push((an + fo * px / pz) / 16.0)
+            sy.push((al - fo * py / pz) / 16.0)
+            ok.push(true)
+        else
+            sx.push(0.0)
+            sy.push(0.0)
+            ok.push(false)
+        end
+    end
+    # (negra y translucida, con la prueba de profundidad: cada pixel se oscurece una vez aunque se pisen los
+    # triangulos; hace falta gl_clear al empezar el fotograma)
+    gl_texture_bind(0)
+    gl_enable(M3D_GL_PROFUNDIDAD)
+    gl_enable(0x0BE2)
+    gl_blend_func(0x0302, 0x0303)
+    gl_begin(M3D_GL_TRIANGULOS)
+    gl_color_alpha(0.0, 0.0, 0.0, Float(oscura) / 100.0)
+    for k in (t_ini..t_fin)
+        a0 = ml.ta[k]
+        a1 = ml.tb[k]
+        a2 = ml.tc[k]
+        if ok[a0] and ok[a1] and ok[a2]
+            gl_vertex(sx[a0], sy[a0], 0.0)
+            gl_vertex(sx[a1], sy[a1], 0.0)
+            gl_vertex(sx[a2], sy[a2], 0.0)
+        end
+    end
+    gl_end()
+    gl_disable(0x0BE2)
+    gl_disable(M3D_GL_PROFUNDIDAD)
+end
+
 func _m3d_gl_suelo(m: M3d, xs: [Int], ys: [Int], lapiz: Int)
     n = xs.length
     if n < 3
@@ -2613,21 +2725,35 @@ func _m3d_gl_pintar(m: M3d)
                 abierto = true
                 actual = tex
             end
+            iguales = m.l0[q] == 256 and m.l1[q] == 256 and m.l2[q] == 256
             if m.tex[q] != 0
-                # la luz de la cara: el tono (0 a 7) de las tablas de m3d_cargar
+                # la luz de la cara: el tono (0 a 7) de las tablas de m3d_cargar (por el brillo de cada esquina)
                 f = (0.55 + 0.75 * Float(m.lapiz[q]) / 7.0) / 1.3
-                gl_color(f, f, f)
                 esc = 1.0 / Float(64 << m.lado[q])
                 u = q * 6
+                gl_color(f * Float(m.l0[q]) / 256.0, f * Float(m.l0[q]) / 256.0, f * Float(m.l0[q]) / 256.0)
                 gl_tex_coord(Float(m.uv[u]) * esc, Float(m.uv[u + 1]) * esc)
                 gl_vertex(Float(m.x0[q]) / 16.0, Float(m.y0[q]) / 16.0, 0.0)
+                if not iguales
+                    gl_color(f * Float(m.l1[q]) / 256.0, f * Float(m.l1[q]) / 256.0, f * Float(m.l1[q]) / 256.0)
+                end
                 gl_tex_coord(Float(m.uv[u + 2]) * esc, Float(m.uv[u + 3]) * esc)
                 gl_vertex(Float(m.x1[q]) / 16.0, Float(m.y1[q]) / 16.0, 0.0)
+                if not iguales
+                    gl_color(f * Float(m.l2[q]) / 256.0, f * Float(m.l2[q]) / 256.0, f * Float(m.l2[q]) / 256.0)
+                end
                 gl_tex_coord(Float(m.uv[u + 4]) * esc, Float(m.uv[u + 5]) * esc)
                 gl_vertex(Float(m.x2[q]) / 16.0, Float(m.y2[q]) / 16.0, 0.0)
-            else
+            elif iguales
                 _m3d_gl_lapiz(m, m.lapiz[q], 1.0)
                 _m3d_gl_tri(m.x0[q], m.y0[q], m.x1[q], m.y1[q], m.x2[q], m.y2[q])
+            else
+                _m3d_gl_lapiz(m, m.lapiz[q], Float(m.l0[q]) / 256.0)
+                gl_vertex(Float(m.x0[q]) / 16.0, Float(m.y0[q]) / 16.0, 0.0)
+                _m3d_gl_lapiz(m, m.lapiz[q], Float(m.l1[q]) / 256.0)
+                gl_vertex(Float(m.x1[q]) / 16.0, Float(m.y1[q]) / 16.0, 0.0)
+                _m3d_gl_lapiz(m, m.lapiz[q], Float(m.l2[q]) / 256.0)
+                gl_vertex(Float(m.x2[q]) / 16.0, Float(m.y2[q]) / 16.0, 0.0)
             end
             q = m.siguiente[q]
         end
