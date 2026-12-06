@@ -133,6 +133,13 @@ struct M3dMalla
     # con MiniGL, el brillo de cada esquina (256 = el de la cara; vacio, todas a 256): m3d_luz_altura oscurece lo que
     # toca el suelo; se pinta en degradado
     vluz: [Int]
+    # luz suave (m3d_gouraud, con MiniGL): la normal de cada esquina (la media de sus caras, en los ejes de su hueso) y,
+    # por triangulo, que esquinas la usan (bits 0 a 2; en una arista viva, la de la cara)
+    gouraud: Bool
+    vnx: [Float]
+    vny: [Float]
+    vnz: [Float]
+    tgou: [Int]
 end
 
 struct M3d
@@ -1168,7 +1175,7 @@ end
 # ---------------- modelos ----------------
 
 func m3d_malla() -> M3dMalla
-    return M3dMalla([], [], [], [], [], [], [], [], [], [], [], 8, -1, 0.0, [], [], [], [], 0, 0, 0, 0, [], [], [], [], [], [], false, [], [], [], [], [], [], [], [], [], [], [], [], false, 0, [])
+    return M3dMalla([], [], [], [], [], [], [], [], [], [], [], 8, -1, 0.0, [], [], [], [], 0, 0, 0, 0, [], [], [], [], [], [], false, [], [], [], [], [], [], [], [], [], [], [], [], false, 0, [], false, [], [], [], [])
 end
 
 # Una esquina (en el sistema de su hueso; -1: en el mundo); devuelve su numero
@@ -1428,6 +1435,28 @@ func m3d_transformar(m: M3d, ml: M3dMalla, huesos: [[Float]], v_ini: Int, v_fin:
             ml.hluz[h * 6 + 5] = (c[2] * m.ux + c[6] * m.uy + c[10] * m.uz) / sc
         end
     end
+    if ml.gouraud and ml.hluz.length > 0 and ml.vnx.length == ml.vx.length
+        # la luz suave: la de cada esquina con su normal (como la de una cara: 0.3 + 0.55 de la luz + 0.25 de arriba),
+        # en vluz como 512 + el brillo de la textura (256 = entero)
+        for i in (v_ini..v_fin)
+            h = ml.vh[i] * 6
+            if h >= 0 and h + 5 < ml.hluz.length
+                dl = ml.vnx[i] * ml.hluz[h] + ml.vny[i] * ml.hluz[h + 1] + ml.vnz[i] * ml.hluz[h + 2]
+                dc = ml.vnx[i] * ml.hluz[h + 3] + ml.vny[i] * ml.hluz[h + 4] + ml.vnz[i] * ml.hluz[h + 5]
+                if dl < 0.0
+                    dl = 0.0
+                end
+                if dc < 0.0
+                    dc = 0.0
+                end
+                luz = 0.3 + 0.55 * dl + 0.25 * dc
+                if luz > 1.0
+                    luz = 1.0
+                end
+                ml.vluz[i] = 512 + Int(256.0 * (0.55 + 0.79 * luz) / 1.3)
+            end
+        end
+    end
     vs = m.vista
     for i in (v_ini..v_fin)
         mm = vs
@@ -1683,6 +1712,70 @@ func m3d_normales(ml: M3dMalla)
     ml.tny = ny
     ml.tnz = nz
     ml.tmixto = mixto
+    if ml.gouraud
+        _m3d_normales_esquina(ml)
+    end
+end
+
+# Con MiniGL, luz suave en una malla con huesos (despues de m3d_normales): cada esquina con su luz, en degradado por la
+# cara (Gouraud), salvo en las aristas vivas. m3d_transformar le pone a cada esquina su luz en vluz (512 + brillo)
+func m3d_gouraud(ml: M3dMalla)
+    ml.gouraud = true
+    if ml.tnx.length == 0
+        m3d_normales(ml)
+    else
+        _m3d_normales_esquina(ml)
+    end
+end
+
+func _m3d_normales_esquina(ml: M3dMalla)
+    var nx: [Float] = []
+    var ny: [Float] = []
+    var nz: [Float] = []
+    for v in (0..ml.vx.length - 1)
+        nx.push(0.0)
+        ny.push(0.0)
+        nz.push(0.0)
+    end
+    for k in (0..ml.ta.length - 1)
+        if not ml.tmixto[k]
+            for a in [ml.ta[k], ml.tb[k], ml.tc[k]]
+                nx[a] = nx[a] + ml.tnx[k]
+                ny[a] = ny[a] + ml.tny[k]
+                nz[a] = nz[a] + ml.tnz[k]
+            end
+        end
+    end
+    for v in (0..ml.vx.length - 1)
+        ln = Float(sqrt(nx[v] * nx[v] + ny[v] * ny[v] + nz[v] * nz[v]))
+        if ln > 0.0
+            nx[v] = nx[v] / ln
+            ny[v] = ny[v] / ln
+            nz[v] = nz[v] / ln
+        end
+    end
+    var tg: [Int] = []
+    for k in (0..ml.ta.length - 1)
+        b = 0
+        if not ml.tmixto[k]
+            i = 0
+            for a in [ml.ta[k], ml.tb[k], ml.tc[k]]
+                # (a menos de 50 grados de la cara: suave; si no, arista viva y la luz de la cara)
+                if nx[a] * ml.tnx[k] + ny[a] * ml.tny[k] + nz[a] * ml.tnz[k] > 0.64
+                    b = b | (1 << i)
+                end
+                i = i + 1
+            end
+        end
+        tg.push(b)
+    end
+    ml.vnx = nx
+    ml.vny = ny
+    ml.vnz = nz
+    ml.tgou = tg
+    while ml.vluz.length < ml.vx.length
+        ml.vluz.push(256)
+    end
 end
 
 # El lapiz de una cara con su luz (0.3 a 1) y su nivel (0 a 7): con textura, el nivel (la tabla de luz); en manga, la
@@ -2142,7 +2235,25 @@ func _m3d_anadir(m: M3d, x0: Int, y0: Int, x1: Int, y1: Int, x2: Int, y2: Int, l
         end
         m.calor[q] = Int(cal * 256.0)
     end
-    if ml.vluz.length > 0 and k >= 0 and k < ml.ta.length
+    if ml.gouraud and k >= 0 and k < ml.tgou.length
+        # luz suave: las esquinas suaves con la suya (512 + brillo), las de arista viva y sin textura, la de la cara
+        g = ml.tgou[k]
+        if tt < 0
+            g = 0
+        end
+        m.l0[q] = 256
+        m.l1[q] = 256
+        m.l2[q] = 256
+        if g & 1 != 0
+            m.l0[q] = _m3d_vluz(ml, ml.ta[k])
+        end
+        if g & 2 != 0
+            m.l1[q] = _m3d_vluz(ml, ml.tb[k])
+        end
+        if g & 4 != 0
+            m.l2[q] = _m3d_vluz(ml, ml.tc[k])
+        end
+    elif ml.vluz.length > 0 and k >= 0 and k < ml.ta.length
         m.l0[q] = _m3d_vluz(ml, ml.ta[k])
         m.l1[q] = _m3d_vluz(ml, ml.tb[k])
         m.l2[q] = _m3d_vluz(ml, ml.tc[k])
@@ -2943,6 +3054,28 @@ func _m3d_gl_pintar(m: M3d)
     gl_texture_bind(0)
 end
 
+# El color de una esquina con textura: f, la luz de la cara; l, su brillo (256 entero) o, con luz suave, 512 + el suyo;
+# con _m3d_calor, mas clara y hacia el naranja (con textura el color multiplica y no pasa de 1)
+func _m3d_gl_tex_color(f: Float, l: Int)
+    a = f * Float(l) / 256.0
+    if l >= 512
+        a = Float(l - 512) / 256.0
+    end
+    if _m3d_calor > 0.0
+        cr = a + _m3d_calor * 1.2
+        if cr > 1.0
+            cr = 1.0
+        end
+        cg = a + _m3d_calor * 0.5
+        if cg > 1.0
+            cg = 1.0
+        end
+        gl_color(cr, cg, a * (1.0 - 0.5 * _m3d_calor))
+    else
+        gl_color(a, a, a)
+    end
+end
+
 # Una esquina de la lista (x, y en dieciseisavos de pixel): con profundidad iz (> 0), por gl_vertex_w con w = 1 / iz
 # (la distancia), para que la textura y los colores vayan en perspectiva; sin ella, en plano
 func _m3d_gl_v(x: Int, y: Int, iz: Float)
@@ -2993,34 +3126,21 @@ func _m3d_gl_pasada(m: M3d, zbuf: Bool, cual: Int)
             iguales = m.l0[q] == 256 and m.l1[q] == 256 and m.l2[q] == 256
             _m3d_calor = Float(m.calor[q]) / 256.0
             if m.tex[q] != 0
-                # la luz de la cara: el tono (0 a 7) de las tablas de m3d_cargar (por el brillo de cada esquina); con
-                # calor (explosiones), mas claro y naranja (con textura el color multiplica y no pasa de 1)
+                # la luz de la cara: el tono (0 a 7) de las tablas de m3d_cargar; cada esquina con su brillo (vluz) o,
+                # con luz suave, con la suya (512 + brillo); con calor (explosiones), mas claro y naranja
                 f = (0.55 + 0.75 * Float(m.lapiz[q]) / 7.0) / 1.3
                 esc = 1.0 / Float(64 << m.lado[q])
                 u = q * 6
-                if _m3d_calor > 0.0
-                    cr = f + _m3d_calor * 1.2
-                    if cr > 1.0
-                        cr = 1.0
-                    end
-                    cg = f + _m3d_calor * 0.5
-                    if cg > 1.0
-                        cg = 1.0
-                    end
-                    gl_color(cr, cg, f * (1.0 - 0.5 * _m3d_calor))
-                    iguales = true
-                else
-                    gl_color(f * Float(m.l0[q]) / 256.0, f * Float(m.l0[q]) / 256.0, f * Float(m.l0[q]) / 256.0)
-                end
+                _m3d_gl_tex_color(f, m.l0[q])
                 gl_tex_coord(Float(m.uv[u]) * esc, Float(m.uv[u + 1]) * esc)
                 _m3d_gl_v(m.x0[q], m.y0[q], z0)
                 if not iguales
-                    gl_color(f * Float(m.l1[q]) / 256.0, f * Float(m.l1[q]) / 256.0, f * Float(m.l1[q]) / 256.0)
+                    _m3d_gl_tex_color(f, m.l1[q])
                 end
                 gl_tex_coord(Float(m.uv[u + 2]) * esc, Float(m.uv[u + 3]) * esc)
                 _m3d_gl_v(m.x1[q], m.y1[q], z1)
                 if not iguales
-                    gl_color(f * Float(m.l2[q]) / 256.0, f * Float(m.l2[q]) / 256.0, f * Float(m.l2[q]) / 256.0)
+                    _m3d_gl_tex_color(f, m.l2[q])
                 end
                 gl_tex_coord(Float(m.uv[u + 4]) * esc, Float(m.uv[u + 5]) * esc)
                 _m3d_gl_v(m.x2[q], m.y2[q], z2)
