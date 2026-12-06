@@ -6893,6 +6893,8 @@ static void undo(Mark *m)
     obj->srelocs.n = m->srelocs_n;
     sec_fix.n = m->secfix_n;
     asm_aligns.n = m->aligns_n;
+    /* lo que se sabía de d0 y de los códigos de condición es de código que ya no está */
+    d0_loaded = d0_stored = flags_at = (uint32_t)-1;
 #endif
 }
 
