@@ -274,6 +274,7 @@ static int16_t abrir(int32_t w, int32_t h, int propia)
 {
     static int funciones = 0;
     const char *e;
+    int muestras;
     cerrar();
     if (w <= 0 || h <= 0) return 0;
     if (!sdl_iniciado) {
@@ -283,31 +284,45 @@ static int16_t abrir(int32_t w, int32_t h, int propia)
         if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) return 0;
         sdl_iniciado = 1;
     }
-    SDL_GL_ResetAttributes();
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_COMPATIBILITY);
-    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 16);
-    SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
-    SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
-    SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
-    pantalla = propia;
-    if (!(ventana = SDL_CreateWindow("Dash", w, h, SDL_WINDOW_OPENGL | (propia ? SDL_WINDOW_RESIZABLE : 0))))
-        return 0;
-    if (!(ctx = SDL_GL_CreateContext(ventana)) || !SDL_GL_MakeCurrent(ventana, ctx) ||
-        (!funciones && !(funciones = cargar_funciones()))) {
-        if (ctx) SDL_GL_DestroyContext(ctx);
-        ctx = NULL;
-        SDL_DestroyWindow(ventana);
-        ventana = NULL;
-        return 0;
+    /* (con la tarjeta, los bordes suavizados: 4 muestras por pixel, o DASH_GL_MSAA=n, 0 sin; si no se puede, sin) */
+    muestras = (e = getenv("DASH_GL_MSAA")) ? atoi(e) : 4;
+    for (;;) {
+        SDL_GL_ResetAttributes();
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_COMPATIBILITY);
+        SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+        SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 16);
+        SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
+        SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
+        SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
+        if (muestras > 0) {
+            SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1);
+            SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, muestras);
+        }
+        pantalla = propia;
+        if (!(ventana = SDL_CreateWindow("Dash", w, h, SDL_WINDOW_OPENGL | (propia ? SDL_WINDOW_RESIZABLE : 0)))) {
+            if (muestras > 0) { muestras = 0; continue; }
+            return 0;
+        }
+        if (!(ctx = SDL_GL_CreateContext(ventana)) || !SDL_GL_MakeCurrent(ventana, ctx) ||
+            (!funciones && !(funciones = cargar_funciones()))) {
+            if (ctx) SDL_GL_DestroyContext(ctx);
+            ctx = NULL;
+            SDL_DestroyWindow(ventana);
+            ventana = NULL;
+            if (muestras > 0) { muestras = 0; continue; }
+            return 0;
+        }
+        break;
     }
+    if (muestras > 0) gl_Enable(0x809D);  /* (GL_MULTISAMPLE) */
     ventana_id = SDL_GetWindowID(ventana);
     ancho = w;
     alto = h;
     cerrada = 0;
     n_teclas = 0;
     SDL_StartTextInput(ventana);
-    SDL_GL_SetSwapInterval(1);            /* (gl_vsync: la espera al refresco, puesta) */
+    /* (gl_vsync: la espera al refresco, puesta; DASH_GL_VSYNC=0 la quita, para medir) */
+    SDL_GL_SetSwapInterval(getenv("DASH_GL_VSYNC") && !strcmp(getenv("DASH_GL_VSYNC"), "0") ? 0 : 1);
     gl_Viewport(0, 0, w, h);
     gl_MatrixMode(GL_PROJECTION);
     gl_LoadIdentity();
