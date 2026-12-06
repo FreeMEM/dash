@@ -194,18 +194,23 @@ pequeños. Los píxeles, en búferes, que viajan como número.
 ## Cómo se hace por dentro
 
 - **El montón:** las globales de la memoria (listas de bloques libres, bloques grandes, pool, pila de temporales,
-  contador, lista de objetos temporales) pasan a un struct. Hay un puntero al montón de la tarea que corre. El
-  código lo usa a través de ese puntero. El camino directo ya llega al contador de temporales por un puntero
-  (`_dl_tmp_serial_p`), así que su código casi no cambia.
-- **En el Amiga:** exec puede avisar cada vez que una tarea entra a correr (`tc_Launch`, con `TF_LAUNCH`). Ahí se
-  cambia el puntero al montón de esa tarea: unos pocos ciclos por cambio de tarea. Los canales, con
-  `Forbid`/`Permit` cortos y una señal por tarea para esperar.
-- **En el escritorio:** el puntero, en memoria propia de cada hilo (`__thread`). Hilos de pthreads, y en Windows
-  `CreateThread`, como hoy. Canales con un cerrojo y una variable de condición.
-- **En DashOS:** lo mismo que en el escritorio, con lo que dé su núcleo para la memoria de cada hilo. Se habla con
-  la sesión de DashOS antes.
-- **El precio para un programa sin tareas:** una lectura más de memoria en algunas operaciones de textos y listas.
-  Se mide con las pruebas de velocidad que ya hay. Si en el 68000 pasa del 3 %, se busca otra forma.
+  contador, lista de objetos temporales) pasan a un struct, `_dash_hh`, en una dirección fija como antes. Es el montón
+  de la tarea que corre. El código no sigue ningún puntero: lee y escribe ahí igual que antes.
+- **En el Amiga:** exec puede llamar a un trozo de código cuando una tarea deja la CPU (`tc_Switch`) y cuando la
+  coge (`tc_Launch`). Las tareas del programa los tienen: al salir guardan `_dash_hh` en su copia, al entrar cargan
+  la suya. Son unos 300 bytes por cambio entre tareas del programa. Main los recibe al crear la primera tarea y los
+  pierde al acabar. Un programa sin tareas no paga nada. Los canales, con `Forbid`/`Permit` cortos y una señal por
+  tarea para esperar.
+- **En el escritorio:** `_dash_hh` es memoria propia de cada hilo (`__thread`). Hilos de pthreads, y en Windows
+  `CreateThread`, como hoy. Canales con un cerrojo y una variable de condición. En el directo de escritorio, el
+  código ya no mira en línea si hubo temporales: lo mira `dl_tmp_release` (una llamada por vuelta).
+- **En DashOS:** de momento sus tareas comparten el montón, como hasta ahora (solo C y números). Para darle uno a
+  cada una hace falta saber cómo da DashOS la memoria de cada hilo: se habla con la sesión de DashOS.
+- **El precio para un programa sin tareas:** medido el 2026-12-06 en A500 y A1200 (`tools/bench.py` y
+  `dashc/bench/bench_run.py`, que gana `bench_memoria.dash`), por C y por el directo: todo entre -2 % y +2 %, el ruido
+  de estas medidas. La única subida que se repite, +4 % en `struct_new` por C en el A1200, sale con el mismo código
+  de gcc que antes, solo en otra dirección: es la caché de instrucciones del 68020. Una primera versión con un puntero
+  al montón costaba hasta un 9 % en el A500; por eso se cambió a esta.
 
 ## Fases
 

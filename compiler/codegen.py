@@ -536,7 +536,85 @@ void _dash_trap_recover(void) {
     MEMORY_RUNTIME = """\
 /* Dash Memory Runtime */
 #define _DASH_MEMORY_RUNTIME 1
-static APTR _dash_pool = NULL;
+
+/* The heap of a task (docs/TAREAS_DISEÑO.md): everything the memory runtime keeps between calls. Each task of
+   task_start has one of its own and shares nothing with the others, so no lock is needed. _dash_hh is the heap of the
+   task that runs, at a fixed address as before (no pointer to follow): on the Amiga exec saves it and loads the next
+   task's at each switch between tasks of the program (tc_Switch and tc_Launch, TASK_RUNTIME); on a desktop each
+   thread has its own (__thread). Without tasks nothing of that runs. The program's names (_dash_pool, _dash_ts...) are
+   its fields. The stack of temporaries starts in the heap's _dash_ts_first (on the Amiga apart, to copy less). */
+#define _DASH_SMALL_CLASSES 16
+#define _DASH_CLASSES 32           /* the small ones and the medium ones (_dash_cls_size) */
+#define _DASH_TS_FIRST 32
+struct _DashSlab;
+struct _DashStrHdr;
+struct _Dash_RefHeader;
+typedef struct { struct _DashStrHdr *h; ULONG serial; } _DashTmp;
+#ifdef DASH_MEMCHECK
+#define _DASH_MC_HOLD 64
+#endif
+#if defined(__m68k__) || defined(mc68000) || defined(_DASH_DASHOS)
+#define _DASH_HEAP_GLOBAL 1
+#endif
+typedef struct _DashHeap {
+    ULONG tmp_serial;
+    LONG ts_n, ts_cap;           /* (ts_cap 0: the stack is not there yet, _dash_ts_grow puts it in ts_first) */
+    _DashTmp *ts;
+    ULONG tmp_marked;
+    struct _Dash_RefHeader *otmp, *free_pending;
+    APTR small_free[_DASH_CLASSES];
+    APTR small_rsv[_DASH_CLASSES];          /* (blocks of nearly empty slabs: mem_trim) */
+    APTR pool;
+    struct _DashSlab *slabs;
+    UBYTE *slab_next[_DASH_CLASSES], *slab_end[_DASH_CLASSES];
+    UWORD slab_blocks[_DASH_CLASSES];
+    struct _DashSlab **trim_tab;            /* (while mem_trim runs) */
+    ULONG trim_mask;
+    BOOL str_quiet;
+#ifdef DASH_MEMCHECK
+    LONG mc_objs, mc_strs, mc_obj_esc, mc_str_esc, mc_next;
+    APTR mc_held[_DASH_MC_HOLD];
+    ULONG mc_held_size[_DASH_MC_HOLD];
+#endif
+#ifdef _DASH_HEAP_GLOBAL
+    _DashTmp *ts_first;
+#else
+    _DashTmp ts_first[_DASH_TS_FIRST];
+#endif
+} _DashHeap;
+#ifdef _DASH_HEAP_GLOBAL
+static _DashTmp _dash_ts_first0[_DASH_TS_FIRST];
+static _DashHeap _dash_hh = { .ts_first = _dash_ts_first0 };
+#else
+static __thread _DashHeap _dash_hh;
+#endif
+#define _dash_tmp_serial (_dash_hh.tmp_serial)
+#define _dash_ts_n (_dash_hh.ts_n)
+#define _dash_ts_cap (_dash_hh.ts_cap)
+#define _dash_ts (_dash_hh.ts)
+#define _dash_ts_first (_dash_hh.ts_first)
+#define _dash_tmp_marked (_dash_hh.tmp_marked)
+#define _dash_otmp (_dash_hh.otmp)
+#define _dash_free_pending (_dash_hh.free_pending)
+#define _dash_small_free (_dash_hh.small_free)
+#define _dash_small_rsv (_dash_hh.small_rsv)
+#define _dash_trim_tab (_dash_hh.trim_tab)
+#define _dash_trim_mask (_dash_hh.trim_mask)
+#define _dash_pool (_dash_hh.pool)
+#define _dash_slabs (_dash_hh.slabs)
+#define _dash_slab_next (_dash_hh.slab_next)
+#define _dash_slab_end (_dash_hh.slab_end)
+#define _dash_slab_blocks (_dash_hh.slab_blocks)
+#define _dash_str_quiet (_dash_hh.str_quiet)
+#ifdef DASH_MEMCHECK
+#define _dash_mc_objs (_dash_hh.mc_objs)
+#define _dash_mc_strs (_dash_hh.mc_strs)
+#define _dash_mc_obj_esc (_dash_hh.mc_obj_esc)
+#define _dash_mc_str_esc (_dash_hh.mc_str_esc)
+#define _dash_mc_next (_dash_hh.mc_next)
+#define _dash_mc_held (_dash_hh.mc_held)
+#define _dash_mc_held_size (_dash_hh.mc_held_size)
+#endif
 
 #ifdef DASH_MEMCHECK
 /* --memcheck: a field read or written through nil goes to this zeroed area
@@ -567,14 +645,11 @@ static void *_dash_mc_nn(void *p) {
    so a freed object or string is recognised (its count or size reads
    _DASH_MC_DEAD). Errors are printed as they happen; a summary at exit. */
 #define _DASH_MC_DEAD 0xDBDBDBDBUL
-#define _DASH_MC_HOLD 64
-static LONG _dash_mc_objs, _dash_mc_strs, _dash_mc_obj_esc, _dash_mc_str_esc, _dash_mc_errors;
-static APTR _dash_mc_held[_DASH_MC_HOLD];
-static ULONG _dash_mc_held_size[_DASH_MC_HOLD];
-static LONG _dash_mc_next;
+static LONG _dash_mc_errors;
 
 /* the Dash statement running: "file.dash:line" (set before each statement in --memcheck builds), so an
    error says where it happened and the editor puts it on the code */
+/* (one for all the tasks: with several, it may say another task's statement) */
 static const char *_dash_mc_where = NULL;
 #define _DASH_MC_WHERE(w) (_dash_mc_where = (w))
 
@@ -644,12 +719,8 @@ static BOOL _dash_mem_puddle(LONG bytes) {
    list and the last slab have nothing, so that those slabs empty and go back. Getting and freeing a block stay as
    they were: each slab keeping its own count made them up to 18 % slower (struct_new_field, 2026-12-07).
    With little memory at the start (under 1.5 MB: an A500), the medium blocks stay in the pool, as before */
-#define _DASH_SMALL_CLASSES 16
 #define _DASH_SMALL_MAX (8 * _DASH_SMALL_CLASSES)
 #define _DASH_MID_MAX 2048
-#define _DASH_CLASSES 32
-static APTR _dash_small_free[_DASH_CLASSES];
-static APTR _dash_small_rsv[_DASH_CLASSES];         /* (blocks of nearly empty slabs: mem_trim) */
 static const UWORD _dash_cls_size[_DASH_CLASSES] = {
     8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128,
     160, 192, 224, 256, 320, 384, 448, 512, 640, 768, 896, 1024, 1280, 1536, 1792, 2048 };
@@ -669,9 +740,6 @@ typedef struct _DashSlab {
     UWORD rsv;                  /* (mem_trim: those in the reserve) */
     UBYTE cls, pad;             /* (16 bytes: the blocks stay 8-aligned) */
 } _DashSlab;
-static _DashSlab *_dash_slabs;
-static UBYTE *_dash_slab_next[_DASH_CLASSES], *_dash_slab_end[_DASH_CLASSES];
-static UWORD _dash_slab_blocks[_DASH_CLASSES];
 
 /* a block of class c when its free list is empty: the next one of its slab, one of the reserve or a new slab */
 static __attribute__((noinline)) APTR _dash_small_more(ULONG c) {
@@ -759,8 +827,6 @@ static APTR _dash_block_get_clear(ULONG size) {
    for every page it touches (4 at most); the probes from the page's slot meet every slab that touches it before an
    empty slot, and the one that holds the block is it (1 or 2 probes). Without memory for the table, a binary search
    in the slabs sorted by address (some 15 steps with 25000 slabs, the most of mem_trim on a 68000) */
-static _DashSlab **_dash_trim_tab;
-static ULONG _dash_trim_mask;
 
 /* (the pages of the slabs are mostly consecutive: they must be spread, or linear probing makes one long run of the
    table. Two 16-bit multiplications, mulu.w on a 68000; a 32-bit one there is a call to __mulsi3) */
@@ -993,16 +1059,15 @@ static __inline__ _DASH_NOASAN BOOL _dash_str_ours(CONST_STRPTR p) {
     (STRPTR)_dash_k.t; })
 
 /* The stack of temporaries: the first 32 in place, more in a block of the pool that doubles */
-typedef struct { _DashStrHdr *h; ULONG serial; } _DashTmp;
-#define _DASH_TS_FIRST 32
-static _DashTmp _dash_ts_first[_DASH_TS_FIRST];
-static _DashTmp *_dash_ts = _dash_ts_first;
-static LONG _dash_ts_n = 0, _dash_ts_cap = _DASH_TS_FIRST;
-static ULONG _dash_tmp_serial = 0;
 
 /* (apart, not in line: in _dash_str_alloc it made every call save 8 registers) */
 static __attribute__((noinline, optimize("Os"))) BOOL _dash_ts_grow(void) {
     LONG cap = _dash_ts_cap * 2;
+    if (!cap) {                         /* the first temporary of this heap */
+        _dash_ts = _dash_ts_first;
+        _dash_ts_cap = _DASH_TS_FIRST;
+        return TRUE;
+    }
     _DashTmp *t = (_DashTmp *)_dash_block_get(cap * sizeof(_DashTmp));
     if (!t) return FALSE;
     memcpy(t, _dash_ts, _dash_ts_n * sizeof(_DashTmp));
@@ -1019,7 +1084,6 @@ static void _dash_ts_push(_DashStrHdr *h) {
     h->size |= _DASH_STR_TEMP;
 }
 
-static BOOL _dash_str_quiet = FALSE;   /* _dash_str_append trying a bigger size first */
 static __inline__ __attribute__((always_inline)) STRPTR _dash_str_alloc_in(ULONG len, BOOL temp) {
     ULONG size = sizeof(_DashStrHdr) + len + 1;
     _DashStrHdr *h;
@@ -1097,7 +1161,6 @@ static __inline__ void _dash_str_setlen(STRPTR s, LONG len) {
 }
 
 /* Marks are serial numbers: removing a temporary from the stack never breaks them */
-static ULONG _dash_tmp_marked = 0;     /* the last mark handed out (see _dash_tmp_take) */
 static ULONG _dash_tmp_mark(void) {
     return _dash_tmp_marked = _dash_tmp_serial;
 }
@@ -1307,7 +1370,6 @@ typedef struct _Dash_RefHeader {
 #define _DASH_GET_HEADER(ptr) ((_Dash_RefHeader *)((UBYTE *)(ptr) - sizeof(_Dash_RefHeader)))
 #define _DASH_FROM_HEADER(hdr) ((void *)((UBYTE *)(hdr) + sizeof(_Dash_RefHeader)))
 
-static _Dash_RefHeader *_dash_otmp = NULL;
 
 /* Was an object temporary made since the mark? */
 static BOOL _dash_otmp_newer(ULONG mark) {
@@ -1372,7 +1434,6 @@ static void *_dash_rc_alloc(LONG size) {
    the stack. So destroy() functions release with _dash_release_child(), which
    only queues an object whose count reaches 0 (linked through next, unused once
    it is not a temporary), and _dash_obj_free() frees the queue in a loop. */
-static _Dash_RefHeader *_dash_free_pending = NULL;
 
 static void _dash_obj_free(_Dash_RefHeader *h) {
     do {
@@ -1532,6 +1593,25 @@ static void _dash_otmp_release(ULONG mark) {
     }
 }
 
+/* Everything the heap that runs (_dash_hh) holds goes back to the system at once, whatever is still alive in it; the
+   heap stays empty and usable. A task's at its end, the program's at exit */
+static void _dash_heap_empty(void) {
+#ifdef DASH_MEMCHECK
+    { LONG i; for (i = 0; i < _DASH_MC_HOLD; i++) _dash_mc_held[i] = NULL; }
+#endif
+    if (_dash_pool) {
+        DeletePool(_dash_pool);
+        _dash_pool = NULL;
+    }
+    _dash_slabs_free();
+    _dash_ts = NULL;                    /* (a bigger stack was in the pool; the first one, made again on use) */
+    _dash_ts_n = 0;
+    _dash_ts_cap = 0;
+    _dash_otmp = NULL;
+    _dash_free_pending = NULL;
+    memset(_dash_small_free, 0, sizeof(_dash_small_free));
+}
+
 static void _dash_mem_cleanup(void) {
 #ifdef DASH_MEMCHECK
     static BOOL reported = FALSE;
@@ -1540,20 +1620,25 @@ static void _dash_mem_cleanup(void) {
         Printf((CONST_STRPTR)"memcheck: vivos %ld objetos y %ld strings (escapados %ld y %ld), errores %ld\\n",
                _dash_mc_objs, _dash_mc_strs, _dash_mc_obj_esc, _dash_mc_str_esc, _dash_mc_errors);
     }
-    { LONG i; for (i = 0; i < _DASH_MC_HOLD; i++) _dash_mc_held[i] = NULL; }
 #endif
-    if (_dash_pool) {
-        DeletePool(_dash_pool);
-        _dash_pool = NULL;
-    }
-    _dash_slabs_free();
-    _dash_ts = _dash_ts_first;          /* (a bigger stack was in the pool) */
-    _dash_ts_n = 0;
-    _dash_ts_cap = _DASH_TS_FIRST;
-    _dash_otmp = NULL;
-    _dash_free_pending = NULL;
-    memset(_dash_small_free, 0, sizeof(_dash_small_free));
+    _dash_heap_empty();
 }
+
+/* A heap of its own for a task of task_start (TASK_RUNTIME), empty, to be loaded in _dash_hh when the task runs (on
+   the Amiga, with its stack of temporaries after it); NULL without memory. _dash_heap_dispose gives it back */
+#ifdef _DASH_HEAP_GLOBAL
+#define _DASH_HEAP_BYTES (sizeof(_DashHeap) + _DASH_TS_FIRST * sizeof(_DashTmp))
+#else
+#define _DASH_HEAP_BYTES sizeof(_DashHeap)
+#endif
+static _DashHeap *_dash_heap_new(void) {
+    _DashHeap *h = (_DashHeap *)AllocMem(_DASH_HEAP_BYTES, MEMF_ANY | MEMF_CLEAR);
+#ifdef _DASH_HEAP_GLOBAL
+    if (h) h->ts_first = (_DashTmp *)(h + 1);
+#endif
+    return h;
+}
+#define _dash_heap_dispose(h) FreeMem((h), _DASH_HEAP_BYTES)
 
 """
 
@@ -2497,6 +2582,35 @@ static void _dash_irq_cleanup(void) {
    Print. The process starts above the program's priority, takes its job and drops to the
    priority asked for; the program waits for every one still running when it ends. */
 #include <dos/dostags.h>
+/* Each task has a heap of its own (docs/TAREAS_DISEÑO.md): the one in use is _dash_hh, and exec swaps it at each switch
+   between tasks of the program (their tc_Switch saves it, their tc_Launch loads the next one's). The program gets its
+   hooks with the first task; without tasks nothing changes. Not in DashOS (its tasks share the heap: only C and
+   numbers there, as before) */
+#if defined(_DASH_MEMORY_RUNTIME) && !defined(_DASH_DASHOS)
+#define _DASH_TASK_HEAPS 1
+/* exec calls tc_Switch when a task loses the CPU and tc_Launch when it gets it, in supervisor mode: a few bytes of
+   code per task (_dash_hook_code) keep d0-d1/a0-a1 and call these with the task's heap */
+static void __attribute__((used)) _dash_heap_save(_DashHeap *h) { *h = _dash_hh; }
+static void __attribute__((used)) _dash_heap_load(_DashHeap *h) { _dash_hh = *h; }
+static void _dash_hook_code(UWORD *c, _DashHeap *h, void (*f)(_DashHeap *)) {
+    c[0] = 0x48E7; c[1] = 0xC0C0;    /* movem.l d0-d1/a0-a1,-(sp) */
+    c[2] = 0x4879;                   /* pea h */
+    c[3] = (UWORD)((ULONG)h >> 16);
+    c[4] = (UWORD)(ULONG)h;
+    c[5] = 0x4EB9;                   /* jsr f */
+    c[6] = (UWORD)((ULONG)f >> 16);
+    c[7] = (UWORD)(ULONG)f;
+    c[8] = 0x588F;                   /* addq.l #4,sp */
+    c[9] = 0x4CDF; c[10] = 0x0303;   /* movem.l (sp)+,d0-d1/a0-a1 */
+    c[11] = 0x4E75;                  /* rts */
+}
+/* the program's heap while a task runs, and its hooks (put with the first task, taken off at the exit) */
+static _DashHeap _dash_heap_main;
+static UWORD _dash_main_hooks[24];
+static APTR _dash_main_oldswitch, _dash_main_oldlaunch;
+static UBYTE _dash_main_oldflags;
+static struct Task *_dash_main_task;
+#endif
 struct _DashTask {
     LONG (*func)(LONG);
     struct Task *self;               /* its process (task_wake finds its _DashTask by it) */
@@ -2506,6 +2620,10 @@ struct _DashTask {
     struct _DashTask *next;          /* all of them, for the exit */
     ULONG sp;                        /* (the stack where its function was called: Ctrl-C ends it there) */
     void (*drop)(LONG result, LONG arg);   /* at the exit, for one the program never took: frees its result */
+#ifdef _DASH_TASK_HEAPS
+    _DashHeap *heap;                 /* its memory while another runs, given back whole when its function ends */
+    UWORD hooks[24];                 /* its tc_Switch and tc_Launch */
+#endif
 };
 static struct _DashTask *_dash_tasks = NULL;
 static struct _DashTask *_dash_task_next = NULL;
@@ -2561,6 +2679,14 @@ __asm__(
 static void _dash_task_proc(void) {
     struct _DashTask *t = _dash_task_next;
     t->self = FindTask(NULL);
+#ifdef _DASH_TASK_HEAPS
+    Forbid();                        /* (its hooks and its heap in _dash_hh before anything switches) */
+    t->self->tc_Switch = (APTR)t->hooks;
+    t->self->tc_Launch = (APTR)(t->hooks + 12);
+    t->self->tc_Flags |= TF_SWITCH | TF_LAUNCH;
+    _dash_heap_load(t->heap);
+    Permit();
+#endif
 #ifndef _DASH_DASHOS
     if (_dash_brk_task) {
         _dash_brk_subquit = _dash_task_quit;
@@ -2576,7 +2702,15 @@ static void _dash_task_proc(void) {
 #ifdef _DASH_NET_RUNTIME
     _dash_net_release();  /* the network, if it was this task's: closed by its own process (D69) */
 #endif
+#ifdef _DASH_TASK_HEAPS
+    _dash_heap_empty();   /* all its memory at once, whatever is still alive there */
+#endif
     Forbid();             /* done only once this process has left the program's code */
+#ifdef _DASH_TASK_HEAPS
+    t->self->tc_Flags &= ~(TF_SWITCH | TF_LAUNCH);
+    _dash_heap_dispose(t->heap);
+    t->heap = NULL;
+#endif
     t->done = 1;
     if (_dash_task_sigmask) Signal(t->owner, _dash_task_sigmask);
 }
@@ -2606,6 +2740,29 @@ static LONG _dash_task_start_with(APTR func, LONG arg, LONG stack, LONG pri) {
     if (!func) return 0;
     if (stack < 8192) stack = 131072;
     if (!(t = (struct _DashTask *)AllocVec(sizeof(struct _DashTask), MEMF_PUBLIC | MEMF_CLEAR))) return 0;
+#ifdef _DASH_TASK_HEAPS
+    if (!(t->heap = _dash_heap_new())) {
+        FreeVec(t);
+        return 0;
+    }
+    _dash_hook_code(t->hooks, t->heap, _dash_heap_save);
+    _dash_hook_code(t->hooks + 12, t->heap, _dash_heap_load);
+    if (!_dash_main_task) {          /* the first task: the program gets its hooks too */
+        _dash_hook_code(_dash_main_hooks, &_dash_heap_main, _dash_heap_save);
+        _dash_hook_code(_dash_main_hooks + 12, &_dash_heap_main, _dash_heap_load);
+        CacheClearU();               /* (code just written) */
+        Forbid();
+        _dash_main_task = me;
+        _dash_main_oldswitch = me->tc_Switch;
+        _dash_main_oldlaunch = me->tc_Launch;
+        _dash_main_oldflags = me->tc_Flags & (TF_SWITCH | TF_LAUNCH);
+        me->tc_Switch = (APTR)_dash_main_hooks;
+        me->tc_Launch = (APTR)(_dash_main_hooks + 12);
+        me->tc_Flags |= TF_SWITCH | TF_LAUNCH;
+        Permit();
+    }
+    CacheClearU();                   /* (the task's hooks, code just written) */
+#endif
     t->func = (LONG (*)(LONG))func;
     t->arg = arg;
     t->pri = me->tc_Node.ln_Pri + pri;
@@ -2616,6 +2773,9 @@ static LONG _dash_task_start_with(APTR func, LONG arg, LONG stack, LONG pri) {
     if (!CreateNewProcTags(NP_Entry, (ULONG)_dash_task_proc, NP_Name, (ULONG)"dash_task",
                            NP_Priority, me->tc_Node.ln_Pri + 1, NP_StackSize, stack, TAG_DONE)) {
         _dash_tasks = t->next;
+#ifdef _DASH_TASK_HEAPS
+        _dash_heap_dispose(t->heap);
+#endif
         FreeVec(t);
         return 0;
     }
@@ -2662,6 +2822,16 @@ static void _dash_task_cleanup(void) {
         _dash_task_free((LONG)t);
     }
     if (_dash_task_sigbit >= 0) { FreeSignal(_dash_task_sigbit); _dash_task_sigbit = -1; _dash_task_sigmask = 0; }
+#ifdef _DASH_TASK_HEAPS
+    if (_dash_main_task) {           /* (every task has ended: the program's heap is the only one) */
+        Forbid();
+        _dash_main_task->tc_Switch = _dash_main_oldswitch;
+        _dash_main_task->tc_Launch = _dash_main_oldlaunch;
+        _dash_main_task->tc_Flags = (_dash_main_task->tc_Flags & ~(TF_SWITCH | TF_LAUNCH)) | _dash_main_oldflags;
+        _dash_main_task = NULL;
+        Permit();
+    }
+#endif
 }
 """
 
@@ -33649,6 +33819,9 @@ static BYTE _dash_task_sigbit = -1;
 static void *_dash_task_proc(void *p) {
     struct _DashTask *t = (struct _DashTask *)p;
     t->result = t->func(t->arg);
+#ifdef _DASH_MEMORY_RUNTIME
+    _dash_heap_empty();              /* all the memory of this thread's heap at once */
+#endif
     __atomic_store_n(&t->done, 1, __ATOMIC_RELEASE);
 #ifdef DASH_AMIGA_GUI_H
     if (_dash_task_sigmask) Signal(FindTask(NULL), _dash_task_sigmask);
