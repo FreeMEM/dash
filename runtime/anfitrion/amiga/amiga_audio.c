@@ -9,7 +9,11 @@
    Los datos no se copian: el runtime de Dash los tiene hasta que el canal para (sound_free para antes). Sin sonido
    (SDL no lo abre: SDL_AUDIO_DRIVER=dummy lo deja abrir sin tarjeta) todo se hace igual, pero el tiempo de cada
    sonido no se cuenta: dash_paula_sonando da 0. */
+#ifdef DASH_SIN_SDL                 /* DashOS: la corriente de sdl_kit.c, el servicio de sonido (kit-c) */
+#include "sdl_nada.h"
+#else
 #include <SDL3/SDL.h>
+#endif
 #include <string.h>
 #include "amiga_audio.h"
 

@@ -31690,6 +31690,9 @@ static LONG _dash_event_window_handle(void) {{
         # 3D on a desktop (Dash 3.0, E5): gl_* over the system's OpenGL (runtime/anfitrion/amiga/amiga_gl.c), not MiniGL
         if self.host and CTemplates.GL_RUNTIME in program:
             program = program.replace(CTemplates.GL_RUNTIME, self.HOST_GL_RUNTIME, 1)
+        # Sound in DashOS itself: the desktop's (amiga_audio.c), over sdl_kit.c's stream on DashOS's sound service (kit-c)
+        if not self.host and CTemplates.SOUND_RUNTIME in program:
+            program = program.replace(CTemplates.SOUND_RUNTIME, self._host_sound(), 1)
         # In DashOS itself, what it has not got yet does nothing (DASHOS_STUBBED): gl_open gives false, as on an
         # Amiga without minigl.library (Titán Kaizark draws by software then), the network does not connect...
         if not self.host:
@@ -32924,7 +32927,6 @@ static int _dash_snprintf(char *b, size_t n, const char *f, ...) {
                             {"rexx_rc": "20"}, {"rexx_send", "rexx_rc"}),
         "SHOT_RUNTIME": ("Dash Screen Shot Runtime", {}),
         "IMGDEC_RUNTIME": ("Dash Image Decode Runtime (image_decode gives 0)", {}),
-        "SOUND_RUNTIME": ("Dash Sound Runtime (silent: sound_load gives 0)", {}),
         "TASK_RUNTIME": ("Dash Task Runtime (no tasks: task_start gives 0)", {}),
     }
 

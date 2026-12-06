@@ -85,6 +85,13 @@ def _library(name, be):
     return lib
 
 
+def _nombre(exe):
+    """El nombre del programa para plat.c (dash_plat_program_path: PROGDIR:<nombre>.tooltypes de tooltype): el del
+    ejecutable, que DashOS aún no le dice al programa"""
+    n = re.sub(r"[^A-Za-z0-9_.+-]", "", Path(exe).name)
+    return [f'-DDASH_PROGRAMA="{n}"'] if n else []
+
+
 def link_flags(entry, stack, pie):
     """Las opciones de ld.lld: un ELF estático en 0x400000 (lo que carga hoy DashOS) o, con pie, un PIE estático
     (ET_DYN sin enlazador dinámico) que se reubica solo al arrancar (_dash_relocate de plat.c) y funciona cargado en
@@ -140,10 +147,11 @@ def build(src, exe, linux=True, memcheck=False, pie=False, be=False):
         # (con gráficos: intuition y graphics imitadas de E4, sin pantalla: amiga_gui.c con DASH_SIN_SDL; E12a C3)
         gui = '#include "amiga/amiga_gui.h"' in text
         extra = ["-I" + str(ANF)] if gui else []
-        fuentes = [(c, ["-DDASH_MEMCHECK"] if memcheck else []), (RT / "plat.c", ["-DDASH_PLAT_LINUX"] if linux else [])]
+        fuentes = [(c, ["-DDASH_MEMCHECK"] if memcheck else []), (RT / "plat.c", (["-DDASH_PLAT_LINUX"] if linux else []) + _nombre(exe))]
         if gui:
             fuentes.append((ANF / "amiga" / "amiga_gui.c", ["-DDASH_SIN_SDL"]))
             fuentes.append((ANF / "amiga" / "sdl_kit.c", ["-DDASH_SIN_SDL"]))
+            fuentes.append((ANF / "amiga" / "amiga_audio.c", ["-DDASH_SIN_SDL"]))   # (el sonido: sdl_kit.c sobre kit-c)
         for f, defs in fuentes:
             o = Path(tmp) / (f.stem + ".o")
             r = subprocess.run(["clang", *cflags(be), *extra, *defs, "-c", str(f), "-o", str(o)], capture_output=True, text=True)
@@ -171,7 +179,7 @@ def build(src, exe, linux=True, memcheck=False, pie=False, be=False):
 
 
 # (lo de E4 que va en DashOS; las ventanas y las pantallas, con sdl_kit.c sobre kit-c)
-GUI_SOURCES = ("amiga_gui.c", "amiga_gadtools.c", "amiga_motor_amiga.c", "amiga_faltan.c", "sdl_kit.c")
+GUI_SOURCES = ("amiga_gui.c", "amiga_gadtools.c", "amiga_motor_amiga.c", "amiga_faltan.c", "sdl_kit.c", "amiga_audio.c")
 
 
 def _kit_c_gui(be):
@@ -246,7 +254,7 @@ def build_direct(src, exe, linux=True, memcheck=False, pie=False, be=False):
         with _lib_lock:
             rt = rt_build.build(memcheck, be)
         plat = Path(tmp) / "plat.o"
-        r = subprocess.run(["clang", *cflags(be), *(["-DDASH_PLAT_LINUX"] if linux else []), "-c", str(RT / "plat.c"),
+        r = subprocess.run(["clang", *cflags(be), *(["-DDASH_PLAT_LINUX"] if linux else []), *_nombre(exe), "-c", str(RT / "plat.c"),
                             "-o", str(plat)], capture_output=True, text=True)
         if r.returncode:
             return False, r.stderr

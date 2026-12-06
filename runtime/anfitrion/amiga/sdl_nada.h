@@ -84,6 +84,15 @@ enum {
 #define SDL_KMOD_ALT (SDL_KMOD_LALT | SDL_KMOD_RALT)
 #define SDL_KMOD_GUI (SDL_KMOD_LGUI | SDL_KMOD_RGUI)
 #define SDL_INIT_VIDEO 0x20u
+#define SDL_INIT_AUDIO 0x10u
+#define SDLCALL
+typedef int16_t Sint16;
+typedef uint32_t SDL_AudioDeviceID;
+typedef enum { SDL_AUDIO_UNKNOWN = 0, SDL_AUDIO_S16 = 0x8010u } SDL_AudioFormat;
+typedef struct { SDL_AudioFormat format; int channels, freq; } SDL_AudioSpec;
+typedef struct SDL_AudioStream SDL_AudioStream;
+typedef void (SDLCALL *SDL_AudioStreamCallback)(void *userdata, SDL_AudioStream *stream, int additional_amount, int total_amount);
+#define SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK ((SDL_AudioDeviceID)0xFFFFFFFFu)
 #define SDL_WINDOW_FULLSCREEN 0x1u
 #define SDL_WINDOW_HIDDEN 0x8u
 #define SDL_WINDOW_BORDERLESS 0x10u
@@ -113,6 +122,13 @@ typedef union SDL_Event {
 
 /* (sdl_kit.c) */
 bool SDL_Init(SDL_InitFlags f);
+bool SDL_InitSubSystem(SDL_InitFlags flags);
+SDL_AudioStream *SDL_OpenAudioDeviceStream(SDL_AudioDeviceID devid, const SDL_AudioSpec *spec, SDL_AudioStreamCallback callback, void *userdata);
+bool SDL_ResumeAudioStreamDevice(SDL_AudioStream *stream);
+bool SDL_PutAudioStreamData(SDL_AudioStream *stream, const void *buf, int len);
+bool SDL_LockAudioStream(SDL_AudioStream *stream);
+bool SDL_UnlockAudioStream(SDL_AudioStream *stream);
+void SDL_DestroyAudioStream(SDL_AudioStream *stream);
 const char *SDL_GetCurrentVideoDriver(void);
 bool SDL_PushEvent(SDL_Event *e);
 bool SDL_PollEvent(SDL_Event *e);

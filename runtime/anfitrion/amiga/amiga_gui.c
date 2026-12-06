@@ -1803,8 +1803,19 @@ static int hw_pagina(unsigned long at)
     return 1;
 }
 #elif defined(DASH_SIN_SDL)
-/* (DashOS nativo: sin registros del chipset imitados) */
-static int hw_pagina(unsigned long at) { (void)at; return 0; }
+/* DashOS nativo: una página de memoria en la dirección del Amiga (plat.c), como en Windows de 64 KB en 64 KB */
+int dash_dashos_map_fixed(unsigned long at, unsigned long bytes) __attribute__((weak));
+static int hw_pagina(unsigned long at)
+{
+    static unsigned long hechos[8];
+    unsigned long b = at & ~0xFFFFUL;
+    int i;
+    for (i = 0; i < 8 && hechos[i]; i++)
+        if (hechos[i] == b) return 1;
+    if (i == 8 || !dash_dashos_map_fixed || !dash_dashos_map_fixed(b, 0x10000)) return 0;
+    hechos[i] = b;
+    return 1;
+}
 #else
 static int hw_pagina(unsigned long at)
 {
@@ -1853,6 +1864,14 @@ __attribute__((constructor)) static void amiga_gui_arranque(void)
     exec_lib.AttnFlags = AFF_68010 | AFF_68020 | AFF_68030 | AFF_68040 | AFF_68881 | AFF_68882 | AFF_FPU40;
     ibase.LibNode.lib_Version = 40;
     IntuitionBase = (APTR)&ibase;
+#ifdef DASH_SIN_SDL
+    /* (DashOS: el runtime no abre bibliotecas; la graphics imitada, como la intuition, desde el arranque) */
+    gfx_lib.LibNode.lib_Version = 40;
+    {
+        extern struct GfxBase *GfxBase __attribute__((weak));   /* (un programa sin graphics no lo tiene) */
+        if (&GfxBase && !GfxBase) GfxBase = &gfx_lib;
+    }
+#endif
 }
 
 struct Library *OpenLibrary(CONST_STRPTR nombre, ULONG version)

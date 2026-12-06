@@ -409,6 +409,12 @@ static unsigned long dashos_map(unsigned long at, unsigned long bytes)
     return done;
 }
 
+/* Una página fija (amiga_gui.c: los registros del chipset imitados, en 0xBFE000 y 0xDFF000): 1 si quedó proyectada */
+int dash_dashos_map_fixed(unsigned long at, unsigned long bytes)
+{
+    return dashos_map(at, bytes) == bytes;
+}
+
 long dash_os_call(long n, long a, long b, long c, long d, long e, long out[2])
 {
 #if defined(__x86_64__)
@@ -646,11 +652,31 @@ void _dash_keys_at_start(void)
     /* (memoria_tamano da -2 sin esa llave) */
     while (keys_at_start < 8 && dash_os_call(27, keys_at_start + 1, 0, 0, 0, 0, out) != -2) keys_at_start++;
 #endif
+    /* Los constructores (.init_array, ya reubicados): nadie más los llama, y amiga_gui.c pone en el suyo IntuitionBase
+       y la exec.library imitada (sin él, screen_double_buffer lee la versión de intuition en la dirección 1) */
+    {
+        extern void (*const __init_array_start[])(void) __attribute__((weak, visibility("hidden")));
+        extern void (*const __init_array_end[])(void) __attribute__((weak, visibility("hidden")));
+        void (*const *f)(void);
+        for (f = __init_array_start; f && f < __init_array_end; f++) (*f)();
+    }
 }
 long dash_plat_windows_key(void) { return keys_at_start == 3 ? 3 : 1; }
-/* La ruta del programa (tooltype: PROGDIR:<programa>.tooltypes): DashOS aún no se la da (ni argumentos ni nombre), así
-   que 0, y tooltype busca PROGDIR:programa.tooltypes */
-long dash_plat_program_path(char *out, long cap) { if (cap > 0) out[0] = 0; return 0; }
+/* El nombre del programa (tooltype: PROGDIR:<nombre>.tooltypes): DashOS no se lo da a un programa que lanzan la barra o
+   el dock, así que es el del ejecutable al compilarlo (DASH_PROGRAMA, de tools/dashos_run.py); sin él, 0 (tooltype
+   busca PROGDIR:programa.tooltypes) */
+long dash_plat_program_path(char *out, long cap)
+{
+#ifdef DASH_PROGRAMA
+    long n = (long)sizeof(DASH_PROGRAMA) - 1;
+    if (n >= cap) return 0;
+    memcpy(out, DASH_PROGRAMA, (unsigned long)n + 1);
+    return n;
+#else
+    if (cap > 0) out[0] = 0;
+    return 0;
+#endif
+}
 void _dash_start_c(void) __attribute__((noreturn, used));
 void _dash_start_c(void) { exit(main()); }
 #endif

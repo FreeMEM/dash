@@ -15,7 +15,45 @@
 #define DOS_CAMINO 256
 
 typedef struct { long root; char path[DOS_CAMINO]; } DSitio;
-typedef struct { long size, date, type, prot; char comment[80]; } DInfo;   /* type: 1 fichero, 2 cajón, 3 enlace */
+typedef struct { long size, date, type, prot; char comment[80]; } DInfo;
+
+/* DashOS: el cajón actual de quien lanzó el programa (el Shell, por su canal de arranque: dash_arranque de kit-c) es el
+   cajón actual al empezar, y PROGDIR: el cajón del programa (el del nombre con que se le llamó: "X/Prog" desde el
+   actual, "SYS:X/Prog" tal cual; sin cajón, el actual). Sin canal (la barra, el dock), los dos son la raíz. */
+#if !defined(DASH_PLAT_POSIX) && !defined(DASH_PLAT_LINUX)
+int dash_arranque(char *actual, int cap, char *llamada, int cap_llamada) __attribute__((weak));
+int dash_resolver(const char *camino, int capa, char *sub, int cap) __attribute__((weak));
+#endif
+static int dos_arranque_hecho = 0, dos_hay_inicio = 0, dos_hay_prog = 0;
+static DSitio dos_inicio, dos_prog;
+static int dos_sitio(const char *name, DSitio *s);
+
+static void dos_arranque(void)
+{
+#if !defined(DASH_PLAT_POSIX) && !defined(DASH_PLAT_LINUX)
+    static char a[DOS_CAMINO], l[DOS_CAMINO];
+    char *corte;
+    int i;
+    if (dos_arranque_hecho) return;
+    dos_arranque_hecho = 1;
+    if (!dash_arranque || dash_arranque(a, sizeof a, l, sizeof l) <= 0) return;
+    dos_hay_inicio = dos_sitio(a, &dos_inicio);
+    corte = NULL;
+    for (i = 0; l[i]; i++)
+        if (l[i] == '/') corte = l + i;
+        else if (l[i] == ':' && !corte) corte = l + i + 1;
+    if (corte) {
+        *corte = 0;
+        dos_hay_prog = dos_sitio(l, &dos_prog);
+    } else if (dos_hay_inicio) {
+        dos_prog = dos_inicio;
+        dos_hay_prog = 1;
+    }
+#else
+    dos_arranque_hecho = 1;
+#endif
+}
+   /* type: 1 fichero, 2 cajón, 3 enlace */
 
 /* La protección del Amiga (fib_Protection: 0-3 d e w r puestos = no se puede; 4 a, 5 p, 6 s, 7 h) desde los permisos de
    Unix del dueño y los bits del Amiga del servicio de archivos (1 a, 2 p, 4 s, 8 h, 16 no borrar), y al revés */
@@ -654,6 +692,23 @@ static int arch_abrir(void)
 
 static int dos_volumen(const char *vol, const char *resto, DSitio *s)
 {
+    if (!strcmp(vol, "PROGDIR") && dos_hay_prog) { s->root = dos_prog.root; return dos_juntar(dos_prog.path, resto, s->path); }
+#if !defined(DASH_PLAT_POSIX) && !defined(DASH_PLAT_LINUX)
+    /* Con la tabla de nombres del proceso (kit-c: la de sesiones), el primer sitio al que lleva: SYS: no es la raíz del
+       cliente (la asa 0 de un programa del Shell es otra), y así valen Home:, Work:, C:... */
+    if (dash_resolver && strcmp(vol, "PROGDIR") && strlen(vol) + 1 + strlen(resto) < DOS_CAMINO) {
+        char todo[DOS_CAMINO], sub[DOS_CAMINO];
+        long r;
+        strcpy(todo, vol);
+        strcat(todo, ":");
+        strcat(todo, resto);
+        if ((r = dash_resolver(todo, 0, sub, sizeof sub)) >= 0) {
+            s->root = r;
+            strcpy(s->path, sub);
+            return 1;
+        }
+    }
+#endif
     if (!strcmp(vol, "SYS") || !strcmp(vol, "PROGDIR")) s->root = 0;
     else if (!strcmp(vol, "LOCALE")) { s->root = 0; return dos_juntar("Locale", resto, s->path); }
     else if (!strcmp(vol, "CARPETA") && dos_carpeta) s->root = dos_carpeta;
@@ -945,6 +1000,7 @@ static int dos_sitio(const char *name, DSitio *s)
     char vol[32];
     unsigned long i;
     if (!name) return 0;
+    if (!dos_arranque_hecho) dos_arranque();
 #if defined(DASH_PLAT_POSIX) && defined(_WIN32)
     if (c == name + 1 && (c[1] == '/' || c[1] == '\\') && ((*name | 32) >= 'a' && (*name | 32) <= 'z')) c = NULL;   /* C:/x */
 #endif
@@ -967,6 +1023,7 @@ static int dos_sitio(const char *name, DSitio *s)
     }
 #endif
     if (dos_actual) { s->root = dos_actual->s.root; return dos_juntar(dos_actual->s.path, name, s->path); }
+    if (dos_hay_inicio) { s->root = dos_inicio.root; return dos_juntar(dos_inicio.path, name, s->path); }
 #ifdef DASH_PLAT_LINUX
     s->root = L_AT_FDCWD;
 #else

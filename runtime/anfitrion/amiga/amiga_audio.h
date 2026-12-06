@@ -2,7 +2,9 @@
    Lo usa el SOUND_RUNTIME del escritorio (compiler/codegen.py, HOST_SOUND_RUNTIME); amiga_audio.c lo explica. */
 #ifndef AMIGA_AUDIO_H
 #define AMIGA_AUDIO_H
+#if !defined(_DASH_DASHOS) && !defined(DASH_SIN_SDL)   /* (en DashOS, sdl_kit.c sobre kit-c) */
 #pragma comment(lib, "SDL3")
+#endif
 
 #define DASH_PAULA_RELOJ 3546895L      /* el reloj de Paula en un Amiga PAL: frecuencia = reloj / periodo */
 

@@ -27,10 +27,14 @@ uint32_t *dash_ui_canvas_pixels(int32_t zona, int32_t *ancho, int32_t *alto) W;
 void dash_ui_canvas_show(int32_t zona) W;
 int32_t dash_ui_canvas_info(int32_t zona, int32_t que) W;
 void dash_ui_canvas_take_tab(int32_t zona, int32_t si) W;
+void dash_ui_canvas_raw(int32_t zona, int32_t si) W;
 void dash_ui_on(int32_t objeto, int32_t clase, int32_t id) W;
 int32_t dash_ui_poll_event(void) W;
 int32_t dash_ui_wait_event(void) W;
 void dash_ui_timer(int32_t ms, int32_t id) W;
+int32_t dash_sonido_abrir(int32_t canales, int32_t hz, void (*rellenar)(void *dato, int32_t bytes), void *dato) W;
+int32_t dash_sonido_escribir(const void *datos, int32_t bytes) W;
+void dash_sonido_cerrar(void) W;
 #undef W
 
 #define EV0 0x5D00          /* (los números de los eventos de las ventanas: EV0 + 4 * k + 0..3) */
@@ -42,7 +46,7 @@ struct SDL_Window {
     int k;                  /* (su sitio en ventanas[]; su SDL_WindowID es k + 1) */
     SDL_WindowFlags flags;
     int abierta;
-    int boton;              /* (el botón que está pulsado, para soltarlo) */
+    int boton;              /* los botones pulsados, como los da SDL_MOUSE_BUTTON_MASK (1 izquierdo, 2 medio, 4 derecho) */
 };
 struct SDL_Renderer {
     SDL_Window *w;
@@ -112,6 +116,96 @@ bool SDL_Init(SDL_InitFlags f)
     return iniciado > 0;
 }
 
+bool SDL_InitSubSystem(SDL_InitFlags f)
+{
+    if (f & SDL_INIT_AUDIO) return dash_sonido_abrir != NULL;
+    return SDL_Init(f);
+}
+
+/* El sonido: una corriente, la del servicio de sonido de DashOS (kit-c, dash_sonido_*). Su hilo pide las muestras a la
+   función de quien la abrió, con el cerrojo de la corriente cogido (SDL_LockAudioStream), como SDL3. */
+struct SDL_AudioStream {
+    SDL_AudioStreamCallback rellenar;
+    void *dato;
+    volatile int cerrojo;
+    int marcha;
+};
+static SDL_AudioStream corriente_unica;
+
+static void cerrar_cerrojo(SDL_AudioStream *s)
+{
+    while (__atomic_test_and_set(&s->cerrojo, __ATOMIC_ACQUIRE))
+        while (s->cerrojo) {
+#if defined(__x86_64__)
+            __builtin_ia32_pause();
+#elif defined(__aarch64__)
+            __asm__ volatile("yield");
+#endif
+        }
+}
+
+static void abrir_cerrojo(SDL_AudioStream *s)
+{
+    __atomic_clear(&s->cerrojo, __ATOMIC_RELEASE);
+}
+
+static void pedir_muestras(void *dato, int32_t bytes)
+{
+    SDL_AudioStream *s = dato;
+    if (!s->marcha || !s->rellenar) return;
+    cerrar_cerrojo(s);
+    s->rellenar(s->dato, s, bytes, bytes);
+    abrir_cerrojo(s);
+}
+
+SDL_AudioStream *SDL_OpenAudioDeviceStream(SDL_AudioDeviceID d, const SDL_AudioSpec *spec, SDL_AudioStreamCallback f, void *dato)
+{
+    SDL_AudioStream *s = &corriente_unica;
+    (void)d;
+    if (!spec || spec->format != SDL_AUDIO_S16 || !dash_sonido_abrir || s->rellenar) return NULL;
+    s->rellenar = f;
+    s->dato = dato;
+    s->marcha = 0;
+    if (!dash_sonido_abrir(spec->channels, spec->freq, pedir_muestras, s)) {
+        s->rellenar = NULL;
+        return NULL;
+    }
+    return s;
+}
+
+bool SDL_ResumeAudioStreamDevice(SDL_AudioStream *s)
+{
+    if (s) s->marcha = 1;
+    return s != NULL;
+}
+
+bool SDL_PutAudioStreamData(SDL_AudioStream *s, const void *b, int n)
+{
+    return s && dash_sonido_escribir && dash_sonido_escribir(b, n) == n;
+}
+
+bool SDL_LockAudioStream(SDL_AudioStream *s)
+{
+    if (s) cerrar_cerrojo(s);
+    return s != NULL;
+}
+
+bool SDL_UnlockAudioStream(SDL_AudioStream *s)
+{
+    if (s) abrir_cerrojo(s);
+    return s != NULL;
+}
+
+void SDL_DestroyAudioStream(SDL_AudioStream *s)
+{
+    if (!s) return;
+    cerrar_cerrojo(s);
+    s->marcha = 0;
+    s->rellenar = NULL;
+    abrir_cerrojo(s);
+    if (dash_sonido_cerrar) dash_sonido_cerrar();
+}
+
 const char *SDL_GetCurrentVideoDriver(void) { return iniciado > 0 ? "dashos" : NULL; }
 
 bool SDL_PushEvent(SDL_Event *e)
@@ -156,14 +250,16 @@ static bool traducir(int32_t id, SDL_Event *e)
             e->key.key = SDL_GetKeyFromScancode(sc, e->key.mod, false);
             return true;
         }
-        if (que == 1 || que == 2) {                 /* (kit-c no dice qué botón: el izquierdo) */
+        if (que == 1 || que == 2) {                 /* el botón, en crudo (info 14: 1 izquierdo, 2 derecho, 3 medio) */
+            static const uint8_t de_kit[4] = { 1, 1, 3, 2 };
+            int k = dash_ui_canvas_info(z, 14), b = de_kit[k >= 0 && k < 4 ? k : 0];
             e->type = que == 1 ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
-            e->button.button = 1;
+            e->button.button = (uint8_t)b;
             e->button.down = que == 1;
             e->button.clicks = 1;
             e->button.x = (float)dash_ui_canvas_info(z, 1);
             e->button.y = (float)dash_ui_canvas_info(z, 2);
-            v->boton = que == 1;
+            if (que == 1) v->boton |= 1 << (b - 1); else v->boton &= ~(1 << (b - 1));
             return true;
         }
         if (que == 3) {                             /* arrastrar: moverse con el botón pulsado */
@@ -260,6 +356,7 @@ SDL_Window *SDL_CreateWindow(const char *t, int w, int h, SDL_WindowFlags f)
     v->zona = v->ventana ? dash_ui_canvas(w > 0 ? w : 1, h > 0 ? h : 1) : 0;
     if (v->zona) {
         dash_ui_canvas_take_tab(v->zona, 1);
+        if (dash_ui_canvas_raw) dash_ui_canvas_raw(v->zona, 1);   /* cada tecla al soltarla, cada botón; sin márgenes */
         dash_ui_on(v->zona, 4, base);
         dash_ui_on(v->zona, 5, base + 1);
         dash_ui_on(v->zona, 6, base + 2);
