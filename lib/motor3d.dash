@@ -2002,6 +2002,24 @@ func _m3d_metal(m: M3d, nx: Float, ny: Float, nz: Float, px: Float, py: Float, p
     return 0.3 + 0.25 * (0.0 - ry)
 end
 
+# El brillo (o, en negativo, la transparencia) de la esquina v: 256 si vluz no llega
+func _m3d_vluz(ml: M3dMalla, v: Int) -> Int
+    if v < ml.vluz.length
+        return ml.vluz[v]
+    end
+    return 256
+end
+
+# Con MiniGL, la transparencia de la esquina v de ml: a de 0 (no se ve) a 256 (opaca). Las caras con alguna esquina asi
+# se pintan mezcladas con lo de detras y en degradado (humo y fuego con el borde difuminado). Se guarda en vluz como
+# -(a + 1); sin MiniGL no se usa y se pintan opacas
+func m3d_alfa(ml: M3dMalla, v: Int, a: Int)
+    while ml.vluz.length <= v
+        ml.vluz.push(256)
+    end
+    ml.vluz[v] = 0 - (a + 1)
+end
+
 func _m3d_anadir(m: M3d, x0: Int, y0: Int, x1: Int, y1: Int, x2: Int, y2: Int, lapiz: Int, ml: M3dMalla, tt: Int,
                  k: Int, zm: Float)
     q = m.n
@@ -2025,10 +2043,10 @@ func _m3d_anadir(m: M3d, x0: Int, y0: Int, x1: Int, y1: Int, x2: Int, y2: Int, l
         m.l1.push(256)
         m.l2.push(256)
     end
-    if ml.vluz.length > 0 and ml.vluz.length >= ml.vx.length and k >= 0 and k < ml.ta.length
-        m.l0[q] = ml.vluz[ml.ta[k]]
-        m.l1[q] = ml.vluz[ml.tb[k]]
-        m.l2[q] = ml.vluz[ml.tc[k]]
+    if ml.vluz.length > 0 and k >= 0 and k < ml.ta.length
+        m.l0[q] = _m3d_vluz(ml, ml.ta[k])
+        m.l1[q] = _m3d_vluz(ml, ml.tb[k])
+        m.l2[q] = _m3d_vluz(ml, ml.tc[k])
     else
         m.l0[q] = 256
         m.l1[q] = 256
@@ -2524,6 +2542,20 @@ func _m3d_niebla_fila(m: M3d, y: Float) -> Int
 end
 
 # El color de un lapiz (o tramado) llevado hacia el de la niebla en nf / 16
+# El color de un lapiz con la transparencia de la esquina (l de vluz: negativo = -(alfa + 1), si no, brillo y opaco)
+func _m3d_gl_alfa(m: M3d, lapiz: Int, l: Int)
+    a = lapiz & 255
+    r = Float(buffer_get_byte(m.pal, a * 3)) / 255.0
+    g = Float(buffer_get_byte(m.pal, a * 3 + 1)) / 255.0
+    b = Float(buffer_get_byte(m.pal, a * 3 + 2)) / 255.0
+    if l < 0
+        gl_color_alpha(r, g, b, Float(0 - l - 1) / 256.0)
+    else
+        f = Float(l) / 256.0
+        gl_color_alpha(r * f, g * f, b * f, 1.0)
+    end
+end
+
 func _m3d_gl_lapiz_niebla(m: M3d, lapiz: Int, nf: Int)
     a = lapiz & 255
     r = Float(buffer_get_byte(m.pal, a * 3))
@@ -2783,6 +2815,12 @@ end
 
 # Los triangulos puestos con MiniGL, de lejos a cerca; un gl_begin por tramo seguido con la misma textura
 func _m3d_gl_pintar(m: M3d)
+    # fuera del Amiga, mezcla siempre puesta: lo opaco va con alfa 1 y lo de m3d_alfa se mezcla con lo de detras (en
+    # el Amiga mezclar cuesta: alli m3d_alfa no se usa)
+    if os_name() != "AmigaOS"
+        gl_enable(0x0BE2)
+        gl_blend_func(0x0302, 0x0303)
+    end
     actual = -1
     abierto = false
     b = M3D_CUBETAS - 1
@@ -2820,6 +2858,13 @@ func _m3d_gl_pintar(m: M3d)
                     gl_color(f * Float(m.l2[q]) / 256.0, f * Float(m.l2[q]) / 256.0, f * Float(m.l2[q]) / 256.0)
                 end
                 gl_tex_coord(Float(m.uv[u + 4]) * esc, Float(m.uv[u + 5]) * esc)
+                gl_vertex(Float(m.x2[q]) / 16.0, Float(m.y2[q]) / 16.0, 0.0)
+            elif m.l0[q] < 0 or m.l1[q] < 0 or m.l2[q] < 0
+                _m3d_gl_alfa(m, m.lapiz[q], m.l0[q])
+                gl_vertex(Float(m.x0[q]) / 16.0, Float(m.y0[q]) / 16.0, 0.0)
+                _m3d_gl_alfa(m, m.lapiz[q], m.l1[q])
+                gl_vertex(Float(m.x1[q]) / 16.0, Float(m.y1[q]) / 16.0, 0.0)
+                _m3d_gl_alfa(m, m.lapiz[q], m.l2[q])
                 gl_vertex(Float(m.x2[q]) / 16.0, Float(m.y2[q]) / 16.0, 0.0)
             elif iguales
                 _m3d_gl_lapiz(m, m.lapiz[q], 1.0)
