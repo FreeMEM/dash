@@ -7,7 +7,7 @@
 Las marcadas **sin implementar** están declaradas pero no tienen código C:
 usarlas da el error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1139 funciones, 1139 implementadas, 0 sin implementar.
+Total: 1146 funciones, 1146 implementadas, 0 sin implementar.
 
 <a id="indice"></a>
 
@@ -15,7 +15,7 @@ Total: 1139 funciones, 1139 implementadas, 0 sin implementar.
 
 - [Gráficos básicos](#graphics_basic) (30 funciones)
 - [Gráficos avanzados](#graphics_advanced) (112 funciones)
-- [Entrada (teclado, ratón, joystick)](#input_functions) (37 funciones)
+- [Entrada (teclado, ratón, joystick)](#input_functions) (40 funciones)
 - [GadTools](#gadtools_functions) (19 funciones)
 - [Menús](#menu_functions) (10 funciones)
 - [Requesters ASL](#asl_functions) (5 funciones)
@@ -54,7 +54,7 @@ Total: 1139 funciones, 1139 implementadas, 0 sin implementar.
 - [Intuition](#intuition_expanded) (60 funciones)
 - [RTG (CyberGraphX / Picasso96)](#rtg_functions) (21 funciones)
 - [MUI](#mui_functions) (126 funciones)
-- [3D con MiniGL](#gl_functions) (44 funciones)
+- [3D con MiniGL](#gl_functions) (48 funciones)
 - [DashOS (solo con ./dash --dashos)](#dashos_functions) (32 funciones)
 
 <a id="graphics_basic"></a>
@@ -2235,7 +2235,10 @@ end
 | [`key_text(keycode)`](#key_text) | String | Pasa un código de tecla a texto |  |
 | [`mouse_x()`](#mouse_x) | Int | La X del ratón dentro del interior de la ventana (0 sin ventana) |  |
 | [`mouse_y()`](#mouse_y) | Int | La Y del ratón dentro del interior de la ventana (0 sin ventana) |  |
-| [`mouse_button(btn)`](#mouse_button) | Bool | Mira un botón del ratón (0 izquierdo, 1 derecho) |  |
+| [`mouse_button(btn)`](#mouse_button) | Bool | Mira un botón del ratón (0 izquierdo, 1 derecho, 2 el del medio) |  |
+| [`mouse_dx()`](#mouse_dx) | Int | Lo que se movió el ratón a la derecha desde la última vez (a la izquierda, negativo), con los contadores del puerto |  |
+| [`mouse_dy()`](#mouse_dy) | Int | Lo que se movió el ratón hacia abajo desde la última vez (hacia arriba, negativo), con los contadores del puerto |  |
+| [`mouse_hide(hide)`](#mouse_hide) | — | Esconde el puntero en la ventana actual (true) o lo vuelve a poner (false); en un escritorio, la ventana de una pantalla propia se queda además con el ratón |  |
 | [`event_window()`](#event_window) | Int | En un EventLoop: la ventana de la que vino el evento (window_create), 0 para la del propio bucle |  |
 | [`window_check_close()`](#window_check_close) | Bool | Mira si se pulsó el botón de cerrar (sin esperar) |  |
 | [`close_window()`](#close_window) | — | Cierra la ventana actual |  |
@@ -2347,12 +2350,44 @@ Ver también: [`mouse_x`](#mouse_x).
 
 ### [`mouse_button(btn)`](#input_functions_table) → `Bool` · [índice](#indice)
 
-- `btn`: 0 el izquierdo, 1 el derecho.
+- `btn`: 0 el izquierdo, 1 el derecho, 2 el del medio (en un ratón de tres botones).
 
 Devuelve `true` si ese botón está pulsado ahora. Lee el hardware del puerto del ratón: no necesita ventana y ve
 los clics en cualquier sitio de la pantalla. En un programa con ventana, `On Click` es mejor.
 
 Ver también: [`mouse_x`](#mouse_x), [`check_lmb`](#check_lmb), [`wait_click`](#wait_click).
+
+<a id="mouse_dx"></a>
+
+### [`mouse_dx()`](#input_functions_table) → `Int` · [índice](#indice)
+
+Devuelve lo que se ha movido el ratón hacia la derecha desde la última llamada (hacia la izquierda, negativo). Lee
+los contadores del puerto del ratón, como los juegos del Amiga: cuentan aunque el puntero esté en el borde de la
+pantalla o escondido (`mouse_hide`), así que sirve para girar la vista con el ratón. La primera llamada da 0. Con
+más de 127 entre dos llamadas saldría al revés: basta con llamarla en cada fotograma. En un escritorio cuenta en
+píxeles de la pantalla del programa.
+
+Ver también: [`mouse_dy`](#mouse_dy), [`mouse_hide`](#mouse_hide), [`mouse_x`](#mouse_x).
+
+<a id="mouse_dy"></a>
+
+### [`mouse_dy()`](#input_functions_table) → `Int` · [índice](#indice)
+
+Devuelve lo que se ha movido el ratón hacia abajo desde la última llamada (hacia arriba, negativo), como `mouse_dx`.
+
+Ver también: [`mouse_dx`](#mouse_dx).
+
+<a id="mouse_hide"></a>
+
+### [`mouse_hide(hide)`](#input_functions_table) · [índice](#indice)
+
+- `hide`: `true` lo esconde, `false` lo vuelve a poner.
+
+Esconde el puntero en la ventana actual. En un escritorio (Linux, Windows), si la ventana es de una pantalla propia
+del programa, se queda además con el ratón mientras está activa: no sale de ella y `mouse_dx` y `mouse_dy` siguen
+contando, como en un Amiga. Sin ventana no hace nada.
+
+Ver también: [`mouse_dx`](#mouse_dx).
 
 <a id="event_window"></a>
 
@@ -14040,6 +14075,8 @@ end
 | [`gl_swap()`](#gl_swap) | — | Enseña lo dibujado (lo siguiente se dibuja en el otro búfer) |  |
 | `gl_vsync(on)` | — | Con true (lo normal), gl_swap espera al refresco de la pantalla: sin cortes, como mucho a su ritmo (50 a 60 por segundo); con false dibuja tan rápido como puede |  |
 | [`gl_closed()`](#gl_closed) | Bool | True desde que se pulsó el botón de cerrar de la ventana de MiniGL |  |
+| [`gl_side_open()`](#gl_side_open) | Int | En un escritorio, después de gl_open_screen: una ventana a pantalla completa en cada monitor de al lado (1 el de la izquierda, 2 el de la derecha, 3 los dos; 0 ninguno). En el Amiga, 0 |  |
+| [`gl_side(side)`](#gl_side) | — | Adónde va lo que se dibuja: -1 el monitor de la izquierda, 1 el de la derecha (gl_side_open), 0 la pantalla principal; gl_swap los enseña todos |  |
 | `gl_key()` | Int | La siguiente tecla pulsada en la ventana de MiniGL (su código de carácter), 0 si no hay |  |
 | `gl_enable(cap)` | — | Activa un estado de GL (glEnable): GL_DEPTH_TEST, GL_CULL_FACE, GL_BLEND, GL_FOG, GL_LIGHTING... (sus nombres con import "lib/amiga/gl.dash") |  |
 | `gl_disable(cap)` | — | Desactiva un estado de GL (glDisable) |  |
@@ -14065,11 +14102,13 @@ end
 | [`gl_draw_elements(mode, vertices, colors, nverts, indices, count)`](#gl_draw_elements) | — | Dibuja count esquinas de una vez por sus números (2 bytes cada uno), con las esquinas bloqueadas (glLockArrays) |  |
 | [`gl_mult_matrix(a, b, c, tx, d, e, f, ty, g, h, i, tz)`](#gl_mult_matrix) | — | Multiplica la matriz activa por una de 3x4 dada por filas (giro y desplazamiento) |  |
 | `gl_vertex(x, y, z)` | — | Una esquina, con el color, la normal y el punto de textura puestos los últimos |  |
+| `gl_vertex_w(x, y, z, w)` | — | Como gl_vertex, pero va como (x*w, y*w, z*w, w): con gl_ortho y w la distancia a la cámara, las esquinas ya proyectadas llevan la textura y los colores en perspectiva (sin estirarse por la pantalla) |  |
 | `gl_color(r, g, b)` | — | El color de las esquinas siguientes, cada parte de 0.0 a 1.0 |  |
 | `gl_color_alpha(r, g, b, a)` | — | Como gl_color, con la opacidad a (0.0 a 1.0; con GL_BLEND) |  |
 | `gl_normal(x, y, z)` | — | Hacia dónde miran las esquinas siguientes, para las luces (de largo 1) |  |
 | `gl_tex_coord(s, t)` | — | El punto de la textura (de 0.0 a 1.0 a lo ancho y hacia abajo) de la esquina siguiente |  |
 | [`gl_texture(d)`](#gl_texture) | Int | Una textura de una imagen decodificada con image_decode (llevada a potencias de dos, hasta 256 x 256): su número, o 0. La imagen decodificada se puede liberar después |  |
+| `gl_texture_rgba(buffer, width, height)` | Int | Una textura de un búfer de ancho x alto texels, de 4 bytes cada uno (rojo, verde, azul, alfa; alfa 0 es un hueco, con gl_enable(GL_ALPHA_TEST) o GL_BLEND): su número, o 0 |  |
 | `gl_texture_bind(texture)` | — | Dibuja las figuras siguientes con esa textura (0: sin textura) |  |
 | `gl_texture_free(texture)` | — | Libera una textura |  |
 | [`gl_light(n, x, y, z)`](#gl_light) | — | Enciende la luz n (0 a 7), que llega desde la dirección (x, y, z), y la iluminación: las figuras necesitan gl_normal; gl_color da su material |  |
@@ -14112,6 +14151,26 @@ Devuelve `true` desde que se pulsó el botón de cerrar de la ventana. Para el b
 `while not gl_closed()`. En `gl_open_screen` no hay botón: la salida va con `gl_key` o `key_down`.
 
 Ver también: `gl_key`, [`key_down`](#key_down).
+
+<a id="gl_side_open"></a>
+
+### [`gl_side_open()`](#gl_functions_table) → `Int` · [índice](#indice)
+
+Solo en un escritorio (Linux, Windows, macOS), después de `gl_open_screen`: abre una ventana a pantalla completa en el
+monitor pegado a la izquierda y otra en el de la derecha, si los hay, con el mismo contexto de GL. Da 1 si abrió la de
+la izquierda, 2 la de la derecha, 3 las dos y 0 ninguna (en el Amiga, siempre 0). Cada fotograma se dibuja tres veces,
+una por monitor, eligiendo con `gl_side`, con la cámara girada a cada lado para ganar visión.
+
+Ver también: [`gl_side`](#gl_side), `gl_open_screen`.
+
+<a id="gl_side"></a>
+
+### [`gl_side(side)`](#gl_functions_table) · [índice](#indice)
+
+Elige adónde va lo que se dibuja a continuación: -1 el monitor de la izquierda, 1 el de la derecha, 0 la pantalla
+principal. `gl_clear` borra solo esa. `gl_swap` enseña todas a la vez; después se dibuja otra vez en la principal.
+
+Ver también: [`gl_side_open`](#gl_side_open), [`gl_swap`](#gl_swap).
 
 <a id="gl_begin"></a>
 

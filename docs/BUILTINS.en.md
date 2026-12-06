@@ -7,7 +7,7 @@
 The ones marked **not implemented** are declared but have no C code:
 using them gives the error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1139 functions, 1139 implemented, 0 not implemented.
+Total: 1146 functions, 1146 implemented, 0 not implemented.
 
 <a id="index"></a>
 
@@ -15,7 +15,7 @@ Total: 1139 functions, 1139 implemented, 0 not implemented.
 
 - [Basic graphics](#graphics_basic) (30 functions)
 - [Advanced graphics](#graphics_advanced) (112 functions)
-- [Input (keyboard, mouse, joystick)](#input_functions) (37 functions)
+- [Input (keyboard, mouse, joystick)](#input_functions) (40 functions)
 - [GadTools](#gadtools_functions) (19 functions)
 - [Menus](#menu_functions) (10 functions)
 - [ASL requesters](#asl_functions) (5 functions)
@@ -54,7 +54,7 @@ Total: 1139 functions, 1139 implemented, 0 not implemented.
 - [Intuition](#intuition_expanded) (60 functions)
 - [RTG (CyberGraphX / Picasso96)](#rtg_functions) (21 functions)
 - [MUI](#mui_functions) (126 functions)
-- [3D with MiniGL](#gl_functions) (44 functions)
+- [3D with MiniGL](#gl_functions) (48 functions)
 - [DashOS (only with ./dash --dashos)](#dashos_functions) (32 functions)
 
 <a id="graphics_basic"></a>
@@ -2228,7 +2228,10 @@ end
 | [`key_text(keycode)`](#key_text) | String | Convert keycode to text |  |
 | [`mouse_x()`](#mouse_x) | Int | Mouse X position relative to window inner area (0 without a window) |  |
 | [`mouse_y()`](#mouse_y) | Int | Mouse Y position relative to window inner area (0 without a window) |  |
-| [`mouse_button(btn)`](#mouse_button) | Bool | Check mouse button (0=left, 1=right) |  |
+| [`mouse_button(btn)`](#mouse_button) | Bool | Check mouse button (0=left, 1=right, 2=middle) |  |
+| [`mouse_dx()`](#mouse_dx) | Int | How far the mouse moved to the right since the last call (left: negative), from the mouse port's counters |  |
+| [`mouse_dy()`](#mouse_dy) | Int | How far the mouse moved down since the last call (up: negative), from the mouse port's counters |  |
+| [`mouse_hide(hide)`](#mouse_hide) | — | Hides the pointer in the current window (true) or shows it again (false); on a desktop an own screen's window then keeps the mouse |  |
 | [`event_window()`](#event_window) | Int | In an EventLoop: handle of the window the event came from (window_create), 0 for the loop's own window |  |
 | [`window_check_close()`](#window_check_close) | Bool | Check if close button was clicked (non-blocking) |  |
 | [`close_window()`](#close_window) | — | Close the current window |  |
@@ -2339,12 +2342,43 @@ See also: [`mouse_x`](#mouse_x).
 
 ### [`mouse_button(btn)`](#input_functions_table) → `Bool` · [index](#index)
 
-- `btn`: 0 the left one, 1 the right one.
+- `btn`: 0 the left one, 1 the right one, 2 the middle one (on a three-button mouse).
 
 Returns `true` if that button is held now. It reads the mouse port's hardware: it needs no window and sees clicks
 anywhere on the screen. In a program with a window, `On Click` is better.
 
 See also: [`mouse_x`](#mouse_x), [`check_lmb`](#check_lmb), [`wait_click`](#wait_click).
+
+<a id="mouse_dx"></a>
+
+### [`mouse_dx()`](#input_functions_table) → `Int` · [index](#index)
+
+Returns how far the mouse moved to the right since the last call (to the left, negative). It reads the mouse port's
+counters, as Amiga games do: they count with the pointer at the edge of the screen or hidden (`mouse_hide`), so it
+can turn the view with the mouse. The first call gives 0. More than 127 between two calls would come back the other
+way: a call each frame is enough. On a desktop it counts in pixels of the program's screen.
+
+See also: [`mouse_dy`](#mouse_dy), [`mouse_hide`](#mouse_hide), [`mouse_x`](#mouse_x).
+
+<a id="mouse_dy"></a>
+
+### [`mouse_dy()`](#input_functions_table) → `Int` · [index](#index)
+
+Returns how far the mouse moved down since the last call (up, negative), like `mouse_dx`.
+
+See also: [`mouse_dx`](#mouse_dx).
+
+<a id="mouse_hide"></a>
+
+### [`mouse_hide(hide)`](#input_functions_table) · [index](#index)
+
+- `hide`: `true` hides it, `false` puts it back.
+
+Hides the pointer in the current window. On a desktop (Linux, Windows), if the window is on the program's own
+screen, it also keeps the mouse while active: it does not leave it and `mouse_dx` and `mouse_dy` go on counting, as
+on an Amiga. Without a window it does nothing.
+
+See also: [`mouse_dx`](#mouse_dx).
 
 <a id="event_window"></a>
 
@@ -14024,6 +14058,8 @@ end
 | [`gl_swap()`](#gl_swap) | — | Shows what was drawn (the other buffer is drawn next) |  |
 | `gl_vsync(on)` | — | With true (the default), gl_swap waits for the screen's refresh: no tearing, at most its rate (50 to 60 a second); false draws as fast as it can |  |
 | [`gl_closed()`](#gl_closed) | Bool | True once the close gadget of the MiniGL window was clicked |  |
+| [`gl_side_open()`](#gl_side_open) | Int | On a desktop, after gl_open_screen: a full screen window on each monitor next to it (1 the left one, 2 the right one, 3 both; 0 none). On the Amiga, 0 |  |
+| [`gl_side(side)`](#gl_side) | — | Where the next drawing goes: -1 the left monitor, 1 the right one (gl_side_open), 0 the main screen; gl_swap shows them all |  |
 | `gl_key()` | Int | The next key typed in the MiniGL window (its character code), 0 if none |  |
 | `gl_enable(cap)` | — | Turns on a GL state (glEnable): GL_DEPTH_TEST, GL_CULL_FACE, GL_BLEND, GL_FOG, GL_LIGHTING... (their names with import "lib/amiga/gl.dash") |  |
 | `gl_disable(cap)` | — | Turns off a GL state (glDisable) |  |
@@ -14049,11 +14085,13 @@ end
 | [`gl_draw_elements(mode, vertices, colors, nverts, indices, count)`](#gl_draw_elements) | — | Draws count corners at once by their numbers (glDrawElements): vertices and colors as in gl_draw_arrays, nverts of them; indices, 2 bytes each (0 is the first of vertices). The nverts corners are locked (glLockArrays), for a 3D card (with Wazp3D it was slower) |  |
 | [`gl_mult_matrix(a, b, c, tx, d, e, f, ty, g, h, i, tz)`](#gl_mult_matrix) | — | Multiplies the current matrix by a 3x4 one given by rows (a b c tx, d e f ty, g h i tz): a rotation and a translation in one call, as the bones of a model |  |
 | `gl_vertex(x, y, z)` | — | A corner, with the color, normal and texture point set last |  |
+| `gl_vertex_w(x, y, z, w)` | — | As gl_vertex, but sent as (x*w, y*w, z*w, w): with gl_ortho and w the distance to the camera, corners already projected get their texture and colors in perspective (not stretched across the screen) |  |
 | `gl_color(r, g, b)` | — | The color of the next corners, each part from 0.0 to 1.0 |  |
 | `gl_color_alpha(r, g, b, a)` | — | As gl_color, with the opacity a (0.0 to 1.0; with GL_BLEND) |  |
 | `gl_normal(x, y, z)` | — | The direction the next corners face, for the lights (of length 1) |  |
 | `gl_tex_coord(s, t)` | — | The point of the texture (0.0 to 1.0 across and down) of the next corner |  |
 | [`gl_texture(d)`](#gl_texture) | Int | A texture from an image decoded with image_decode (scaled to powers of two, up to 256 x 256): its number, or 0. The decoded image can be freed afterwards |  |
+| `gl_texture_rgba(buffer, width, height)` | Int | A texture from a buffer of width x height texels, 4 bytes each (red, green, blue, alpha; alpha 0 is a hole, with gl_enable(GL_ALPHA_TEST) or GL_BLEND): its number, or 0 |  |
 | `gl_texture_bind(texture)` | — | Draws the next shapes with that texture (0: without one) |  |
 | `gl_texture_free(texture)` | — | Frees a texture |  |
 | [`gl_light(n, x, y, z)`](#gl_light) | — | Turns on light n (0 to 7) shining from the direction (x, y, z), and the lighting: the shapes need gl_normal; gl_color gives their material |  |
@@ -14095,6 +14133,26 @@ Returns `true` once the close gadget of the window was clicked. For the drawing 
 `gl_open_screen` there is no gadget: leave with `gl_key` or `key_down`.
 
 See also: `gl_key`, [`key_down`](#key_down).
+
+<a id="gl_side_open"></a>
+
+### [`gl_side_open()`](#gl_functions_table) → `Int` · [index](#index)
+
+Only on a desktop (Linux, Windows, macOS), after `gl_open_screen`: opens a full screen window on the monitor next to
+the left and another on the one to the right, if there are, with the same GL context. Returns 1 if it opened the left
+one, 2 the right one, 3 both and 0 none (on the Amiga, always 0). Each frame is drawn three times, one per monitor,
+choosing with `gl_side`, with the camera turned to each side for a wider view.
+
+See also: [`gl_side`](#gl_side), `gl_open_screen`.
+
+<a id="gl_side"></a>
+
+### [`gl_side(side)`](#gl_functions_table) · [index](#index)
+
+Chooses where the next drawing goes: -1 the left monitor, 1 the right one, 0 the main screen. `gl_clear` clears only
+that one. `gl_swap` shows them all at once; after it, drawing goes to the main screen again.
+
+See also: [`gl_side_open`](#gl_side_open), [`gl_swap`](#gl_swap).
 
 <a id="gl_begin"></a>
 
