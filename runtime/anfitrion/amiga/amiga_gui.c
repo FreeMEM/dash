@@ -95,6 +95,7 @@ struct Pantalla {
     SDL_Renderer *ren;
     SDL_Texture *tex;
     const struct BitMap *bm_vista; /* lo último enseñado: el bitmap, su gen y la paleta */
+    const struct BitMap *bm_otro;  /* el segundo búfer de AllocScreenBuffer: se pinta con la paleta de la pantalla */
     ULONG gen_vista, pal_vista;
     int cerrar;                    /* veces que se pidió cerrar su ventana del sistema */
     struct Pantalla *sig;
@@ -669,7 +670,10 @@ static void paleta_para(const struct BitMap *bm)
     struct Pantalla *p;
     pal_uso = &wb_pal;
     for (p = pantallas; p; p = p->sig)
-        if (bm == &p->s.BitMap || bm == p->ri.BitMap || bm == p->s.RastPort.BitMap) { pal_uso = &p->pal; return; }
+        if (bm == &p->s.BitMap || bm == p->ri.BitMap || bm == p->s.RastPort.BitMap || bm == p->bm_otro) {
+            pal_uso = &p->pal;
+            return;
+        }
 }
 static ULONG lapiz_rgb(ULONG pen) { return pal_uso->rgb[pen & 255] & 0xFFFFFF; }
 static UBYTE rgb_lapiz(ULONG rgb)
@@ -3388,6 +3392,9 @@ struct ScreenBuffer *AllocScreenBuffer(struct Screen *s, struct BitMap *bm, ULON
         b->es_propio = 1;
         b->sb.sb_BitMap = &b->propio;
     }
+    /* (el que no es el de la pantalla: el programa pinta en él mientras se enseña el otro, y sus lápices son los de
+       la pantalla; sin esto iban con la paleta del Workbench y salían negros un fotograma de cada dos) */
+    if (b->sb.sb_BitMap != &s->BitMap) pantalla_de(s)->bm_otro = b->sb.sb_BitMap;
     return &b->sb;
 }
 
@@ -3398,6 +3405,7 @@ void FreeScreenBuffer(struct Screen *s, struct ScreenBuffer *sb)
     if (!sb) return;
     if (p && p->ri.BitMap == sb->sb_BitMap) p->ri.BitMap = &s->BitMap;
     if (p && s->RastPort.BitMap == sb->sb_BitMap) s->RastPort.BitMap = &s->BitMap;
+    if (p && p->bm_otro == sb->sb_BitMap) p->bm_otro = NULL;
     if (b->es_propio) free(b->propio.Planes[0]);
     free(b);
 }
