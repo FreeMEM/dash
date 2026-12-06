@@ -1721,7 +1721,8 @@ static void guion_leer(const char *s)
         guion[n_guion].tipo = !strcmp(tipo, "close") ? 'c' : !strcmp(tipo, "key") ? 'k' : !strcmp(tipo, "raw") ? 'r' :
                               !strcmp(tipo, "click") ? 'p' : !strcmp(tipo, "rclick") ? 'd' : !strcmp(tipo, "move") ? 'm' :
                               !strcmp(tipo, "down") ? '1' : !strcmp(tipo, "up") ? '2' : !strcmp(tipo, "rdown") ? '3' :
-                              !strcmp(tipo, "rup") ? '4' : !strcmp(tipo, "mdown") ? '5' : !strcmp(tipo, "mup") ? '6' : 0;
+                              !strcmp(tipo, "rup") ? '4' : !strcmp(tipo, "mdown") ? '5' : !strcmp(tipo, "mup") ? '6' :
+                              !strcmp(tipo, "rawdown") ? 'K' : !strcmp(tipo, "rawup") ? 'U' : 0;
         if (guion[n_guion].tipo) n_guion++;
     }
 }
@@ -2563,7 +2564,8 @@ static void guion_mirar(void)
         raton_boton(v, soltar_boton, 0, soltar_x, soltar_y);
         soltar_boton = 0;
     }
-    while (i_guion < n_guion && t >= guion[i_guion].ms && v) {
+    while (i_guion < n_guion && t >= guion[i_guion].ms &&
+           (v || guion[i_guion].tipo == 'K' || guion[i_guion].tipo == 'U')) {
         LONG a = guion[i_guion].a, b = guion[i_guion].b;
         switch (guion[i_guion].tipo) {
         case 'c': mensaje(v, IDCMP_CLOSEWINDOW, 0, NULL); break;
@@ -2596,6 +2598,10 @@ static void guion_mirar(void)
             raton_mueve(v, a, b);
             break;
         case '5': case '6': raton_boton(v, 2, guion[i_guion].tipo == '5', a, b); break;
+        case 'K': case 'U':                       /* (mantenida: key_down la ve, también sin ventanas) */
+            if (v) tecla(v, (int)(a & 0x7F), guion[i_guion].tipo == 'K', 0);
+            else tecla_abajo = guion[i_guion].tipo == 'K' ? (int)(a & 0x7F) : -1;
+            break;
         case '1': case '3': raton_boton(v, guion[i_guion].tipo == '1' ? 1 : 3, 1, a, b); break;
         case '2': case '4': raton_boton(v, guion[i_guion].tipo == '2' ? 1 : 3, 0, a, b); break;
         }
