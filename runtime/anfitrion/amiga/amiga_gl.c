@@ -40,6 +40,7 @@
     X(void, Begin, (GLenum)) \
     X(void, End, (void)) \
     X(void, Vertex3f, (GLfloat, GLfloat, GLfloat)) \
+    X(void, Vertex4f, (GLfloat, GLfloat, GLfloat, GLfloat)) \
     X(void, Color4f, (GLfloat, GLfloat, GLfloat, GLfloat)) \
     X(void, Normal3f, (GLfloat, GLfloat, GLfloat)) \
     X(void, TexCoord2f, (GLfloat, GLfloat)) \
@@ -674,6 +675,7 @@ void _dash_gl_mult_matrix(float a, float b, float c, float tx, float d, float e,
 }
 
 void _dash_gl_vertex(float x, float y, float z) { if (ctx) gl_Vertex3f(x, y, z); }
+void _dash_gl_vertex_w(float x, float y, float z, float w) { if (ctx) gl_Vertex4f(x * w, y * w, z * w, w); }
 void _dash_gl_color_alpha(float r, float g, float b, float a) { if (ctx) gl_Color4f(r, g, b, a); }
 void _dash_gl_color(float r, float g, float b) { _dash_gl_color_alpha(r, g, b, 1.0f); }
 void _dash_gl_normal(float x, float y, float z) { if (ctx) gl_Normal3f(x, y, z); }

@@ -8159,6 +8159,10 @@ static void _dash_gl_vertex(float x, float y, float z) {
     if (_dash_gl_c) _GLF(85, (APTR, float, float, float, float))(_dash_gl_c, x, y, z, 1.0f);
 }
 
+static void _dash_gl_vertex_w(float x, float y, float z, float w) {
+    if (_dash_gl_c) _GLF(85, (APTR, float, float, float, float))(_dash_gl_c, x * w, y * w, z * w, w);
+}
+
 static void _dash_gl_color_alpha(float r, float g, float b, float a) {
     if (_dash_gl_c) _GLF(11, (APTR, float, float, float, float))(_dash_gl_c, r, g, b, a);
 }

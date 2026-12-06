@@ -751,6 +751,8 @@ const BuiltinInfo builtin_info[] = {
     {"gl_translate", 3, 0, 0, 0, 3, 0u, 7u},
     {"gl_vertex", 3, 0, 0, 0, 3, 0u, 7u},
     {"gl_vertex", 3, 0, 0, 0, 3, 0u, 7u},
+    {"gl_vertex_w", 4, 0, 0, 0, 3, 0u, 15u},
+    {"gl_vertex_w", 4, 0, 0, 0, 3, 0u, 15u},
     {"gl_viewport", 4, 0, 0, 0, 3, 0u, 0u},
     {"gl_viewport", 4, 0, 0, 0, 3, 0u, 0u},
     {"gl_vsync", 1, 0, 0, 0, 3, 0u, 0u},
@@ -2292,7 +2294,7 @@ const BuiltinInfo builtin_info[] = {
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u},
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u},
 };
-const int builtin_count = 2290;
+const int builtin_count = 2292;
 /* On Key "NOMBRE": su código de tecla (compiler/ast_nodes.py KEY_NAMES) */
 const KeyName key_names[] = {
     {"BACKSPACE", 65},

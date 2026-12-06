@@ -6875,6 +6875,10 @@ GL_FUNCTIONS = {
                           "a rotation and a translation in one call, as the bones of a model"),
     "gl_vertex": _gl("gl_vertex", ["x", "y", "z"], "void",
                      "A corner, with the color, normal and texture point set last"),
+    "gl_vertex_w": _gl("gl_vertex_w", ["x", "y", "z", "w"], "void",
+                       "As gl_vertex, but sent as (x*w, y*w, z*w, w): with gl_ortho and w the distance to the camera, "
+                       "corners already projected get their texture and colors in perspective (not stretched across "
+                       "the screen)"),
     "gl_color": _gl("gl_color", ["r", "g", "b"], "void", "The color of the next corners, each part from 0.0 to 1.0"),
     "gl_color_alpha": _gl("gl_color_alpha", ["r", "g", "b", "a"], "void",
                           "As gl_color, with the opacity a (0.0 to 1.0; with GL_BLEND)"),

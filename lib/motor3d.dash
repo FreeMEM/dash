@@ -207,6 +207,15 @@ struct M3d
     l0: [Int]
     l1: [Int]
     l2: [Int]
+    # con MiniGL, luces de un rato (explosiones): x, y, z, radio e intensidad de cada una en el mundo (m3d_luz_punto)
+    # y vistas desde la camara (m3d_camara); y el calor (0 a 256, lo que las enciende) de cada triangulo de la lista
+    luces: [Float]
+    lucesq: [Float]
+    calor: [Int]
+    # con MiniGL fuera del Amiga, la profundidad de las tres esquinas de cada triangulo (M3D_CERCA / z, con su sesgo)
+    # para el Z-buffer de la tarjeta: sin el, dentro de cada cubeta (1 m con la niebla lejos) lo de detras tapaba lo de
+    # delante y los triangulos de los robots aparecian y desaparecian
+    iz: [Float]
 end
 
 # ---------------- matrices ----------------
@@ -291,7 +300,7 @@ func m3d_nuevo(ancho: Int, alto: Int, prof: Int, pixel: Int, trama: Bool) -> M3d
     var vg: [Int] = []
     m = M3d(ancho / pixel, alto / pixel, pixel, prof, 0, 0, 0, trama, 110.0, 260.0, 200.0, vf, 1.0,
             0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, -0.42, 0.8, 0.43, 0.0, 0.0, 0.0,
-            [], [], [], [], [], [], [], [], [], [], [], 0, [], vi, false, vg, M3D_LISO, 0, 0, -1, 0, 0, false, false, 0, 0, 0, false, false, false, 0, 0, [], [], [])
+            [], [], [], [], [], [], [], [], [], [], [], 0, [], vi, false, vg, M3D_LISO, 0, 0, -1, 0, 0, false, false, 0, 0, 0, false, false, false, 0, 0, [], [], [], [], [], [], [])
     if trama
         m.acabado = M3D_TRAMA
     end
@@ -1110,6 +1119,40 @@ func m3d_camara(m: M3d, ex: Float, ey: Float, ez: Float, mx: Float, my: Float, m
     m.lcx = rgx * m.lx + rgz * m.lz
     m.lcy = upx * m.lx + upy * m.ly + upz * m.lz
     m.lcz = ax * m.lx + ay * m.ly + az * m.lz
+    _m3d_luces_camara(m)
+end
+
+# Las luces de un rato, vistas desde la camara
+func _m3d_luces_camara(m: M3d)
+    m.lucesq.clear()
+    vs = m.vista
+    i = 0
+    while i + 4 < m.luces.length
+        x = m.luces[i]
+        y = m.luces[i + 1]
+        z = m.luces[i + 2]
+        m.lucesq.push(vs[0] * x + vs[1] * y + vs[2] * z + vs[3])
+        m.lucesq.push(vs[4] * x + vs[5] * y + vs[6] * z + vs[7])
+        m.lucesq.push(vs[8] * x + vs[9] * y + vs[10] * z + vs[11])
+        m.lucesq.push(m.luces[i + 3])
+        m.lucesq.push(m.luces[i + 4])
+        i = i + 5
+    end
+end
+
+# Con MiniGL, una luz que enciende de naranja lo que tiene a menos de r m (explosiones): intensidad de 0 a 1. Antes de
+# m3d_camara; m3d_luces_fuera las quita (cada fotograma, antes de poner las de ese)
+func m3d_luz_punto(m: M3d, x: Float, y: Float, z: Float, r: Float, intensidad: Float)
+    m.luces.push(x)
+    m.luces.push(y)
+    m.luces.push(z)
+    m.luces.push(r)
+    m.luces.push(intensidad)
+end
+
+func m3d_luces_fuera(m: M3d)
+    m.luces.clear()
+    m.lucesq.clear()
 end
 
 # De donde viene la luz (en el mundo; se normaliza). Antes de m3d_camara.
@@ -2002,6 +2045,14 @@ func _m3d_metal(m: M3d, nx: Float, ny: Float, nz: Float, px: Float, py: Float, p
     return 0.3 + 0.25 * (0.0 - ry)
 end
 
+# La profundidad para el Z-buffer: M3D_CERCA / z (1 en lo mas cercano, 0 al infinito; 1/z va recto en la pantalla)
+func _m3d_iz(z: Float) -> Float
+    if z < M3D_CERCA
+        return 1.0
+    end
+    return M3D_CERCA / z
+end
+
 # El brillo (o, en negativo, la transparencia) de la esquina v: 256 si vluz no llega
 func _m3d_vluz(ml: M3dMalla, v: Int) -> Int
     if v < ml.vluz.length
@@ -2042,6 +2093,54 @@ func _m3d_anadir(m: M3d, x0: Int, y0: Int, x1: Int, y1: Int, x2: Int, y2: Int, l
         m.l0.push(256)
         m.l1.push(256)
         m.l2.push(256)
+        m.calor.push(0)
+        m.iz.push(0.0)
+        m.iz.push(0.0)
+        m.iz.push(0.0)
+    end
+    if m.gl
+        # la profundidad de cada esquina para el Z-buffer, con el sesgo de la cara (zm menos la media: ventanas y
+        # puertas sobre la pared se adelantan lo mismo que en el orden)
+        za = zm
+        zb = zm
+        zc = zm
+        if k >= 0 and k < ml.ta.length
+            za = ml.qz[ml.ta[k]]
+            zb = ml.qz[ml.tb[k]]
+            zc = ml.qz[ml.tc[k]]
+        end
+        sg = zm - (za + zb + zc) / 3.0
+        m.iz[q * 3] = _m3d_iz(za + sg)
+        m.iz[q * 3 + 1] = _m3d_iz(zb + sg)
+        m.iz[q * 3 + 2] = _m3d_iz(zc + sg)
+    end
+    m.calor[q] = 0
+    if m.lucesq.length > 0 and k >= 0 and k < ml.ta.length
+        # el calor de las luces de un rato en el centro del triangulo (visto desde la camara)
+        a0 = ml.ta[k]
+        a1 = ml.tb[k]
+        a2 = ml.tc[k]
+        cx = (ml.qx[a0] + ml.qx[a1] + ml.qx[a2]) / 3.0
+        cy = (ml.qy[a0] + ml.qy[a1] + ml.qy[a2]) / 3.0
+        cz = (ml.qz[a0] + ml.qz[a1] + ml.qz[a2]) / 3.0
+        cal = 0.0
+        i = 0
+        while i + 4 < m.lucesq.length
+            dx = cx - m.lucesq[i]
+            dy = cy - m.lucesq[i + 1]
+            dz = cz - m.lucesq[i + 2]
+            r = m.lucesq[i + 3]
+            d2 = dx * dx + dy * dy + dz * dz
+            if d2 < r * r
+                u = 1.0 - Float(sqrt(d2)) / r
+                cal = cal + m.lucesq[i + 4] * u * u
+            end
+            i = i + 5
+        end
+        if cal > 1.0
+            cal = 1.0
+        end
+        m.calor[q] = Int(cal * 256.0)
     end
     if ml.vluz.length > 0 and k >= 0 and k < ml.ta.length
         m.l0[q] = _m3d_vluz(ml, ml.ta[k])
@@ -2387,6 +2486,8 @@ func _m3d_gl_cuadro(x0: Float, y0: Float, x1: Float, y1: Float)
 end
 
 # El color de un lapiz (o de un lapiz tramado: la mezcla de los dos), por f
+var _m3d_calor: Float = 0.0   # el calor del triangulo que se pinta (0 a 1): _m3d_gl_lapiz le suma naranja
+
 func _m3d_gl_lapiz(m: M3d, lapiz: Int, f: Float)
     a = lapiz & 255
     r = Float(buffer_get_byte(m.pal, a * 3))
@@ -2399,7 +2500,13 @@ func _m3d_gl_lapiz(m: M3d, lapiz: Int, f: Float)
         g = g + (Float(buffer_get_byte(m.pal, o * 3 + 1)) - g) * t
         b = b + (Float(buffer_get_byte(m.pal, o * 3 + 2)) - b) * t
     end
-    gl_color(r * f / 255.0, g * f / 255.0, b * f / 255.0)
+    if _m3d_calor > 0.0
+        # hacia el naranja del fuego (sumado, lo claro se iba a blanco)
+        k = 1.0 - 0.7 * _m3d_calor
+        gl_color(r * f / 255.0 * k + _m3d_calor, g * f / 255.0 * k + _m3d_calor * 0.42, b * f / 255.0 * k + _m3d_calor * 0.06)
+    else
+        gl_color(r * f / 255.0, g * f / 255.0, b * f / 255.0)
+    end
 end
 
 # Un triangulo con las esquinas en dieciseisavos de pixel (entre gl_begin y gl_end)
@@ -2815,18 +2922,53 @@ end
 
 # Los triangulos puestos con MiniGL, de lejos a cerca; un gl_begin por tramo seguido con la misma textura
 func _m3d_gl_pintar(m: M3d)
-    # fuera del Amiga, mezcla siempre puesta: lo opaco va con alfa 1 y lo de m3d_alfa se mezcla con lo de detras (en
-    # el Amiga mezclar cuesta: alli m3d_alfa no se usa)
+    # fuera del Amiga: mezcla puesta (lo opaco va con alfa 1 y lo de m3d_alfa se mezcla con lo de detras) y Z-buffer:
+    # primero lo opaco y despues lo translucido, cada pasada de lejos a cerca. En el Amiga (mezclar y el Z-buffer
+    # cuestan) y en una segunda pasada encima (la cabina, con lejos pequeno), como siempre: solo el orden
+    zbuf = false
     if os_name() != "AmigaOS"
         gl_enable(0x0BE2)
         gl_blend_func(0x0302, 0x0303)
+        zbuf = m.lejos > 10.0
     end
+    if zbuf
+        gl_enable(M3D_GL_PROFUNDIDAD)
+        _m3d_gl_pasada(m, true, 0)
+        _m3d_gl_pasada(m, true, 1)
+        gl_disable(M3D_GL_PROFUNDIDAD)
+    else
+        _m3d_gl_pasada(m, false, 2)
+    end
+    _m3d_calor = 0.0
+    gl_texture_bind(0)
+end
+
+# Una esquina de la lista (x, y en dieciseisavos de pixel): con profundidad iz (> 0), por gl_vertex_w con w = 1 / iz
+# (la distancia), para que la textura y los colores vayan en perspectiva; sin ella, en plano
+func _m3d_gl_v(x: Int, y: Int, iz: Float)
+    if iz > 0.0
+        gl_vertex_w(Float(x) / 16.0, Float(y) / 16.0, iz, 1.0 / iz)
+    else
+        gl_vertex(Float(x) / 16.0, Float(y) / 16.0, 0.0)
+    end
+end
+
+# Una pasada por la lista de lejos a cerca: cual 0, lo opaco; 1, lo translucido (m3d_alfa); 2, todo. zbuf: cada
+# esquina con su profundidad
+func _m3d_gl_pasada(m: M3d, zbuf: Bool, cual: Int)
     actual = -1
     abierto = false
     b = M3D_CUBETAS - 1
     while b >= 0
         q = m.cabeza[b]
         while q >= 0
+            if cual != 2
+                transl = m.l0[q] < 0 or m.l1[q] < 0 or m.l2[q] < 0
+                if transl != (cual == 1)
+                    q = m.siguiente[q]
+                    continue
+                end
+            end
             tex = 0
             if m.tex[q] != 0
                 tex = m.gltex[q]
@@ -2840,42 +2982,67 @@ func _m3d_gl_pintar(m: M3d)
                 abierto = true
                 actual = tex
             end
+            z0 = 0.0
+            z1 = 0.0
+            z2 = 0.0
+            if zbuf
+                z0 = m.iz[q * 3]
+                z1 = m.iz[q * 3 + 1]
+                z2 = m.iz[q * 3 + 2]
+            end
             iguales = m.l0[q] == 256 and m.l1[q] == 256 and m.l2[q] == 256
+            _m3d_calor = Float(m.calor[q]) / 256.0
             if m.tex[q] != 0
-                # la luz de la cara: el tono (0 a 7) de las tablas de m3d_cargar (por el brillo de cada esquina)
+                # la luz de la cara: el tono (0 a 7) de las tablas de m3d_cargar (por el brillo de cada esquina); con
+                # calor (explosiones), mas claro y naranja (con textura el color multiplica y no pasa de 1)
                 f = (0.55 + 0.75 * Float(m.lapiz[q]) / 7.0) / 1.3
                 esc = 1.0 / Float(64 << m.lado[q])
                 u = q * 6
-                gl_color(f * Float(m.l0[q]) / 256.0, f * Float(m.l0[q]) / 256.0, f * Float(m.l0[q]) / 256.0)
+                if _m3d_calor > 0.0
+                    cr = f + _m3d_calor * 1.2
+                    if cr > 1.0
+                        cr = 1.0
+                    end
+                    cg = f + _m3d_calor * 0.5
+                    if cg > 1.0
+                        cg = 1.0
+                    end
+                    gl_color(cr, cg, f * (1.0 - 0.5 * _m3d_calor))
+                    iguales = true
+                else
+                    gl_color(f * Float(m.l0[q]) / 256.0, f * Float(m.l0[q]) / 256.0, f * Float(m.l0[q]) / 256.0)
+                end
                 gl_tex_coord(Float(m.uv[u]) * esc, Float(m.uv[u + 1]) * esc)
-                gl_vertex(Float(m.x0[q]) / 16.0, Float(m.y0[q]) / 16.0, 0.0)
+                _m3d_gl_v(m.x0[q], m.y0[q], z0)
                 if not iguales
                     gl_color(f * Float(m.l1[q]) / 256.0, f * Float(m.l1[q]) / 256.0, f * Float(m.l1[q]) / 256.0)
                 end
                 gl_tex_coord(Float(m.uv[u + 2]) * esc, Float(m.uv[u + 3]) * esc)
-                gl_vertex(Float(m.x1[q]) / 16.0, Float(m.y1[q]) / 16.0, 0.0)
+                _m3d_gl_v(m.x1[q], m.y1[q], z1)
                 if not iguales
                     gl_color(f * Float(m.l2[q]) / 256.0, f * Float(m.l2[q]) / 256.0, f * Float(m.l2[q]) / 256.0)
                 end
                 gl_tex_coord(Float(m.uv[u + 4]) * esc, Float(m.uv[u + 5]) * esc)
-                gl_vertex(Float(m.x2[q]) / 16.0, Float(m.y2[q]) / 16.0, 0.0)
+                _m3d_gl_v(m.x2[q], m.y2[q], z2)
             elif m.l0[q] < 0 or m.l1[q] < 0 or m.l2[q] < 0
                 _m3d_gl_alfa(m, m.lapiz[q], m.l0[q])
-                gl_vertex(Float(m.x0[q]) / 16.0, Float(m.y0[q]) / 16.0, 0.0)
+                _m3d_gl_v(m.x0[q], m.y0[q], z0)
                 _m3d_gl_alfa(m, m.lapiz[q], m.l1[q])
-                gl_vertex(Float(m.x1[q]) / 16.0, Float(m.y1[q]) / 16.0, 0.0)
+                _m3d_gl_v(m.x1[q], m.y1[q], z1)
                 _m3d_gl_alfa(m, m.lapiz[q], m.l2[q])
-                gl_vertex(Float(m.x2[q]) / 16.0, Float(m.y2[q]) / 16.0, 0.0)
+                _m3d_gl_v(m.x2[q], m.y2[q], z2)
             elif iguales
                 _m3d_gl_lapiz(m, m.lapiz[q], 1.0)
-                _m3d_gl_tri(m.x0[q], m.y0[q], m.x1[q], m.y1[q], m.x2[q], m.y2[q])
+                _m3d_gl_v(m.x0[q], m.y0[q], z0)
+                _m3d_gl_v(m.x1[q], m.y1[q], z1)
+                _m3d_gl_v(m.x2[q], m.y2[q], z2)
             else
                 _m3d_gl_lapiz(m, m.lapiz[q], Float(m.l0[q]) / 256.0)
-                gl_vertex(Float(m.x0[q]) / 16.0, Float(m.y0[q]) / 16.0, 0.0)
+                _m3d_gl_v(m.x0[q], m.y0[q], z0)
                 _m3d_gl_lapiz(m, m.lapiz[q], Float(m.l1[q]) / 256.0)
-                gl_vertex(Float(m.x1[q]) / 16.0, Float(m.y1[q]) / 16.0, 0.0)
+                _m3d_gl_v(m.x1[q], m.y1[q], z1)
                 _m3d_gl_lapiz(m, m.lapiz[q], Float(m.l2[q]) / 256.0)
-                gl_vertex(Float(m.x2[q]) / 16.0, Float(m.y2[q]) / 16.0, 0.0)
+                _m3d_gl_v(m.x2[q], m.y2[q], z2)
             end
             q = m.siguiente[q]
         end
@@ -2884,5 +3051,4 @@ func _m3d_gl_pintar(m: M3d)
     if abierto
         gl_end()
     end
-    gl_texture_bind(0)
 end

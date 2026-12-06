@@ -1503,6 +1503,7 @@ DESC_ES = {
     "gl_begin": "Empieza una figura: GL_TRIANGLES, GL_QUADS, GL_TRIANGLE_STRIP, GL_TRIANGLE_FAN, GL_LINES, GL_POLYGON...; sus esquinas con gl_vertex hasta gl_end",
     "gl_end": "Acaba la figura de gl_begin",
     "gl_vertex": "Una esquina, con el color, la normal y el punto de textura puestos los últimos",
+    "gl_vertex_w": "Como gl_vertex, pero va como (x*w, y*w, z*w, w): con gl_ortho y w la distancia a la cámara, las esquinas ya proyectadas llevan la textura y los colores en perspectiva (sin estirarse por la pantalla)",
     "gl_draw_arrays": "Dibuja count esquinas de una vez desde búferes (vértices: 3 float; colores: 4 bytes, o 0)",
     "gl_draw_elements": "Dibuja count esquinas de una vez por sus números (2 bytes cada uno), con las esquinas bloqueadas (glLockArrays)",
     "gl_mult_matrix": "Multiplica la matriz activa por una de 3x4 dada por filas (giro y desplazamiento)",
