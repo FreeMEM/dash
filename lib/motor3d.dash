@@ -2547,6 +2547,83 @@ end
 
 # Un poligono del suelo con MiniGL (esquinas en dieciseisavos de pixel): sin niebla, de una vez; con trama, en franjas
 # de 4 filas, cada una con la niebla de su fila del medio (MiniGL no mezcla igual en todas partes: sin transparencias)
+# Con MiniGL, agua en el suelo de (x0, z0) a (x1, z1): una malla de cuadros de unos 2 m, translucida, con ondas y
+# destellos que se mueven con t (segundos) y mas clara a lo lejos (refleja el cielo), sobre lo que ya hay pintado (el
+# fondo del estanque). Despues del suelo y antes de m3d_pintar. Sin MiniGL no hace nada.
+func m3d_agua(m: M3d, x0: Float, z0: Float, x1: Float, z1: Float, t: Float)
+    if not m.gl
+        return
+    end
+    vista = m.vista
+    an = Float(m.an * 8)
+    al = Float(m.al * 8)
+    fo = 16.0 * m.foco
+    nx = Int((x1 - x0) / 2.0) + 1
+    nz = Int((z1 - z0) / 2.0) + 1
+    var sx: [Float] = []
+    var sy: [Float] = []
+    var ok: [Bool] = []
+    var br: [Float] = []
+    var lj: [Float] = []
+    for iz in (0..nz)
+        z = z0 + (z1 - z0) * Float(iz) / Float(nz)
+        for ix in (0..nx)
+            x = x0 + (x1 - x0) * Float(ix) / Float(nx)
+            px = vista[0] * x + vista[1] * 0.08 + vista[2] * z + vista[3]
+            py = vista[4] * x + vista[5] * 0.08 + vista[6] * z + vista[7]
+            pz = vista[8] * x + vista[9] * 0.08 + vista[10] * z + vista[11]
+            if pz > M3D_CERCA
+                sx.push((an + fo * px / pz) / 16.0)
+                sy.push((al - fo * py / pz) / 16.0)
+                ok.push(true)
+            else
+                sx.push(0.0)
+                sy.push(0.0)
+                ok.push(false)
+            end
+            # (dos trenes de ondas cruzados y uno en diagonal, mas rapido: los destellos)
+            w = Float(sin(x * 0.35 + t * 1.7)) * Float(sin(z * 0.3 - t * 1.3)) + 0.6 * Float(sin((x + z) * 0.55 + t * 2.4))
+            br.push(w)
+            l = pz / 90.0
+            if l < 0.0
+                l = 0.0
+            end
+            if l > 1.0
+                l = 1.0
+            end
+            lj.push(l)
+        end
+    end
+    gl_texture_bind(0)
+    gl_enable(0x0BE2)
+    gl_blend_func(0x0302, 0x0303)
+    gl_begin(M3D_GL_TRIANGULOS)
+    fila = nx + 1
+    for iz in (0..nz - 1)
+        for ix in (0..nx - 1)
+            a = iz * fila + ix
+            b = a + 1
+            c = a + fila
+            d = c + 1
+            if ok[a] and ok[b] and ok[c] and ok[d]
+                for v in [a, b, d, a, d, c]
+                    k = 0.5 + 0.22 * br[v]
+                    if br[v] > 1.25
+                        # (cresta: casi blanca)
+                        k = 1.0
+                    end
+                    l = lj[v]
+                    gl_color_alpha(0.08 + 0.3 * k + 0.25 * l, 0.3 + 0.32 * k + 0.2 * l, 0.45 + 0.35 * k + 0.12 * l,
+                                   0.62 + 0.25 * l)
+                    gl_vertex(sx[v], sy[v], 0.0)
+                end
+            end
+        end
+    end
+    gl_end()
+    gl_disable(0x0BE2)
+end
+
 # Con MiniGL, la sombra de verdad de una malla con huesos (huesos[h], su matriz en el mundo): cada triangulo
 # [t_ini, t_fin] llevado al suelo por la direccion de la luz (m3d_luz), negra con lo oscura que sea (de 0 a 100), todo
 # de una vez, despues del suelo y antes de m3d_pintar. Sin MiniGL no hace nada (el motor por software no puede con tantos).
