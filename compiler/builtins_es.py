@@ -1475,6 +1475,10 @@ DESC_ES = {
     "gl_swap": "Enseña lo dibujado (lo siguiente se dibuja en el otro búfer)",
     "gl_vsync": "Con true (lo normal), gl_swap espera al refresco de la pantalla: sin cortes, como mucho a su ritmo (50 a 60 por segundo); con false dibuja tan rápido como puede",
     "gl_closed": "True desde que se pulsó el botón de cerrar de la ventana de MiniGL",
+    "gl_side_open": "En un escritorio, después de gl_open_screen: una ventana a pantalla completa en cada monitor de "
+                    "al lado (1 el de la izquierda, 2 el de la derecha, 3 los dos; 0 ninguno). En el Amiga, 0",
+    "gl_side": "Adónde va lo que se dibuja: -1 el monitor de la izquierda, 1 el de la derecha (gl_side_open), 0 la "
+               "pantalla principal; gl_swap los enseña todos",
     "gl_key": "La siguiente tecla pulsada en la ventana de MiniGL (su código de carácter), 0 si no hay",
     "gl_enable": "Activa un estado de GL (glEnable): GL_DEPTH_TEST, GL_CULL_FACE, GL_BLEND, GL_FOG, GL_LIGHTING... (sus nombres con import \"lib/amiga/gl.dash\")",
     "gl_disable": "Desactiva un estado de GL (glDisable)",

@@ -6816,6 +6816,12 @@ GL_FUNCTIONS = {
                     "With true (the default), gl_swap waits for the screen's refresh: no tearing, at most its rate "
                     "(50 to 60 a second); false draws as fast as it can"),
     "gl_closed": _gl("gl_closed", [], "BOOL", "True once the close gadget of the MiniGL window was clicked"),
+    "gl_side_open": _gl("gl_side_open", [], "LONG",
+                        "On a desktop, after gl_open_screen: a full screen window on each monitor next to it (1 the "
+                        "left one, 2 the right one, 3 both; 0 none). On the Amiga, 0"),
+    "gl_side": _gl("gl_side", ["side"], "void",
+                   "Where the next drawing goes: -1 the left monitor, 1 the right one (gl_side_open), 0 the main "
+                   "screen; gl_swap shows them all"),
     "gl_key": _gl("gl_key", [], "LONG", "The next key typed in the MiniGL window (its character code), 0 if none"),
     "gl_enable": _gl("gl_enable", ["cap"], "void",
                      "Turns on a GL state (glEnable): GL_DEPTH_TEST, GL_CULL_FACE, GL_BLEND, GL_FOG, GL_LIGHTING... "

@@ -18,6 +18,8 @@ void _dash_gl_swap(void);
 void _dash_gl_vsync(int16_t on);
 int16_t _dash_gl_closed(void);
 int32_t _dash_gl_key(void);
+int32_t _dash_gl_side_open(void);
+void _dash_gl_side(int32_t side);
 void _dash_gl_enable(int32_t cap);
 void _dash_gl_disable(int32_t cap);
 void _dash_gl_clear_color(float r, float g, float b);

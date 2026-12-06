@@ -8045,6 +8045,10 @@ static LONG _dash_gl_key(void) {
     return k;
 }
 
+/* (los monitores de los lados son del escritorio: en el Amiga, ninguno) */
+static LONG _dash_gl_side_open(void) { return 0; }
+static void _dash_gl_side(LONG side) { (void)side; }
+
 static void _dash_gl_enable(LONG cap) { if (_dash_gl_c) _GL_STATE(cap, 1); }
 static void _dash_gl_disable(LONG cap) { if (_dash_gl_c) _GL_STATE(cap, 0); }
 
