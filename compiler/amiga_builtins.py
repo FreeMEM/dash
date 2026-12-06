@@ -1296,7 +1296,31 @@ INPUT_FUNCTIONS = {
         params=["btn"],
         return_type="BOOL",
         c_template="_dash_mouse_button(${btn})",
-        description="Check mouse button (0=left, 1=right)"
+        description="Check mouse button (0=left, 1=right, 2=middle)"
+    ),
+    "mouse_dx": BuiltinFunc(
+        name="mouse_dx",
+        params=[],
+        return_type="LONG",
+        c_template="_dash_mouse_delta(0)",
+        needs_gfx=True,
+        description="How far the mouse moved to the right since the last call (left: negative), from the mouse port's counters"
+    ),
+    "mouse_dy": BuiltinFunc(
+        name="mouse_dy",
+        params=[],
+        return_type="LONG",
+        c_template="_dash_mouse_delta(1)",
+        needs_gfx=True,
+        description="How far the mouse moved down since the last call (up: negative), from the mouse port's counters"
+    ),
+    "mouse_hide": BuiltinFunc(
+        name="mouse_hide",
+        params=["hide"],
+        return_type="void",
+        c_template="_dash_mouse_hide(${hide})",
+        needs_gfx=True,
+        description="Hides the pointer in the current window (true) or shows it again (false); on a desktop an own screen's window then keeps the mouse"
     ),
 
     # Window events

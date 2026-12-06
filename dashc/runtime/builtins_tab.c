@@ -1035,6 +1035,12 @@ const BuiltinInfo builtin_info[] = {
     {"mouse_curve_events", 1, 1, 1, 0, 0, 0u, 0u},
     {"mouse_curves_off", 0, 0, 1, 0, 0, 0u, 0u},
     {"mouse_curves_off", 0, 0, 1, 0, 0, 0u, 0u},
+    {"mouse_dx", 0, 1, 1, 0, 0, 0u, 0u},
+    {"mouse_dx", 0, 1, 1, 0, 0, 0u, 0u},
+    {"mouse_dy", 0, 1, 1, 0, 0, 0u, 0u},
+    {"mouse_dy", 0, 1, 1, 0, 0, 0u, 0u},
+    {"mouse_hide", 1, 0, 1, 0, 0, 0u, 0u},
+    {"mouse_hide", 1, 0, 1, 0, 0, 0u, 0u},
     {"mouse_patch_left", 0, 1, 1, 0, 0, 0u, 0u},
     {"mouse_patch_left", 0, 1, 1, 0, 0, 0u, 0u},
     {"mouse_prefs_accel", 0, 2, 1, 0, 0, 0u, 0u},
@@ -2280,7 +2286,7 @@ const BuiltinInfo builtin_info[] = {
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u},
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u},
 };
-const int builtin_count = 2278;
+const int builtin_count = 2284;
 /* On Key "NOMBRE": su código de tecla (compiler/ast_nodes.py KEY_NAMES) */
 const KeyName key_names[] = {
     {"BACKSPACE", 65},

@@ -152,18 +152,56 @@ It can be negative or beyond the width when the pointer is outside. Without a wi
     },
     "mouse_button": {
         "es": """\
-- `btn`: 0 el izquierdo, 1 el derecho.
+- `btn`: 0 el izquierdo, 1 el derecho, 2 el del medio (en un ratón de tres botones).
 
 Devuelve `true` si ese botón está pulsado ahora. Lee el hardware del puerto del ratón: no necesita ventana y ve
 los clics en cualquier sitio de la pantalla. En un programa con ventana, `On Click` es mejor.
 """,
         "en": """\
-- `btn`: 0 the left one, 1 the right one.
+- `btn`: 0 the left one, 1 the right one, 2 the middle one (on a three-button mouse).
 
 Returns `true` if that button is held now. It reads the mouse port's hardware: it needs no window and sees clicks
 anywhere on the screen. In a program with a window, `On Click` is better.
 """,
         "see": ["mouse_x", "check_lmb", "wait_click"],
+    },
+    "mouse_dx": {
+        "es": """\
+Devuelve lo que se ha movido el ratón hacia la derecha desde la última llamada (hacia la izquierda, negativo). Lee
+los contadores del puerto del ratón, como los juegos del Amiga: cuentan aunque el puntero esté en el borde de la
+pantalla o escondido (`mouse_hide`), así que sirve para girar la vista con el ratón. La primera llamada da 0. Con
+más de 127 entre dos llamadas saldría al revés: basta con llamarla en cada fotograma. En un escritorio cuenta en
+píxeles de la pantalla del programa.
+""",
+        "en": """\
+Returns how far the mouse moved to the right since the last call (to the left, negative). It reads the mouse port's
+counters, as Amiga games do: they count with the pointer at the edge of the screen or hidden (`mouse_hide`), so it
+can turn the view with the mouse. The first call gives 0. More than 127 between two calls would come back the other
+way: a call each frame is enough. On a desktop it counts in pixels of the program's screen.
+""",
+        "see": ["mouse_dy", "mouse_hide", "mouse_x"],
+    },
+    "mouse_dy": {
+        "es": "Devuelve lo que se ha movido el ratón hacia abajo desde la última llamada (hacia arriba, negativo), como `mouse_dx`.\n",
+        "en": "Returns how far the mouse moved down since the last call (up, negative), like `mouse_dx`.\n",
+        "see": ["mouse_dx"],
+    },
+    "mouse_hide": {
+        "es": """\
+- `hide`: `true` lo esconde, `false` lo vuelve a poner.
+
+Esconde el puntero en la ventana actual. En un escritorio (Linux, Windows), si la ventana es de una pantalla propia
+del programa, se queda además con el ratón mientras está activa: no sale de ella y `mouse_dx` y `mouse_dy` siguen
+contando, como en un Amiga. Sin ventana no hace nada.
+""",
+        "en": """\
+- `hide`: `true` hides it, `false` puts it back.
+
+Hides the pointer in the current window. On a desktop (Linux, Windows), if the window is on the program's own
+screen, it also keeps the mouse while active: it does not leave it and `mouse_dx` and `mouse_dy` go on counting, as
+on an Amiga. Without a window it does nothing.
+""",
+        "see": ["mouse_dx"],
     },
     "event_window": {
         "es": """\

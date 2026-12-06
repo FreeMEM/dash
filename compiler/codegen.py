@@ -24336,7 +24336,59 @@ static BOOL _dash_mouse_button(LONG btn) {
         UWORD potgor = *((volatile UWORD *)0xDFF016);
         return !(potgor & (1 << 10));
     }
+    /* Middle button (a three-button mouse): POTGOR bit 8 */
+    if (btn == 2) {
+        UWORD potgor = *((volatile UWORD *)0xDFF016);
+        return !(potgor & (1 << 8));
+    }
     return FALSE;
+}
+
+/* mouse_dx / mouse_dy: how far the mouse moved since the last call, from the mouse port's counters (JOY0DAT: X in
+   the low byte, Y in the high one, each going round at 256), as Amiga games read it: they count with the pointer
+   at the edge of the screen or hidden. The first call gives 0. More than 127 between two calls would come back the
+   other way: a call a frame is enough */
+static UBYTE _dash_mouse_cnt[2];
+static BOOL _dash_mouse_cnt_ok[2];
+static LONG _dash_mouse_delta(LONG i) {
+    UWORD d = *((volatile UWORD *)0xDFF00A);
+    UBYTE c = (UBYTE)(i ? d >> 8 : d & 0xFF);
+    LONG r = _dash_mouse_cnt_ok[i] ? (LONG)(BYTE)(c - _dash_mouse_cnt[i]) : 0;
+    _dash_mouse_cnt[i] = c;
+    _dash_mouse_cnt_ok[i] = TRUE;
+    return r;
+}
+
+/* mouse_hide: an empty pointer in the current window (2 control words, 1 row, 2 end words, in chip memory), or
+   the usual one back. With no window on the program's own screen, its window of nothing (borderless, behind
+   everything, the scroll screens' one) with an empty pointer: it closes with the screen. On a desktop the window
+   of an own screen then also keeps the mouse (mouse_dx counts on) */
+static UWORD *_dash_mouse_blank = NULL;
+static struct Window *_dash_mouse_blank_win = NULL;
+static void _dash_mouse_blank_free(void) {
+    if (_dash_mouse_blank_win && _dash_mouse_blank_win == _dash_win) ClearPointer(_dash_mouse_blank_win);
+    _dash_mouse_blank_win = NULL;
+    if (_dash_mouse_blank) FreeMem(_dash_mouse_blank, 12);
+    _dash_mouse_blank = NULL;
+}
+static void _dash_mouse_hide(BOOL hide) {
+    static BOOL at_exit = FALSE;
+    if (!_dash_win) {
+        if (!_dash_screen) return;
+        if (!hide) { if (_dash_scr_win) ClearPointer(_dash_scr_win); return; }
+        if (!_dash_scr_win) _dash_scroll_win_open();
+        else if (_dash_scr_blank) SetPointer(_dash_scr_win, _dash_scr_blank, 1, 16, 0, 0);
+        return;
+    }
+    if (!hide) {
+        if (_dash_mouse_blank_win == _dash_win) ClearPointer(_dash_win);
+        _dash_mouse_blank_win = NULL;
+        return;
+    }
+    if (!_dash_mouse_blank && !(_dash_mouse_blank = (UWORD *)AllocMem(12, MEMF_CHIP | MEMF_CLEAR))) return;
+    if (!at_exit) at_exit = _dash_atexit(_dash_mouse_blank_free) == 0;
+    SetPointer(_dash_win, _dash_mouse_blank, 1, 16, 0, 0);
+    _dash_mouse_blank_win = _dash_win;
 }
 
 /* Joystick: JOY0DAT (port 0, the mouse's) and JOY1DAT (port 1) are words. Right is bit 1, left bit 9, down bit 1
