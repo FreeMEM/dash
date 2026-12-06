@@ -319,6 +319,9 @@ static void iniciar(void)
     if (iniciado) return;
     iniciado = 1;
     t0 = SDL_GetTicks();
+    /* (SDL 3 elige X11 antes que Wayland si el compositor no tiene wp_fifo, como niri; por XWayland la pantalla completa
+       se quedaba en una ventana en mosaico: Wayland primero, salvo que SDL_VIDEO_DRIVER diga otra cosa) */
+    if (getenv("WAYLAND_DISPLAY") && !getenv("SDL_VIDEO_DRIVER")) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland,x11");
     con_sdl = SDL_InitSubSystem(SDL_INIT_VIDEO);
     guion_leer(getenv("DASH_EVENTS"));
     foto = getenv("DASH_SHOT");

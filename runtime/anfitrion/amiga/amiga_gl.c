@@ -228,6 +228,9 @@ static int16_t abrir(int32_t w, int32_t h)
     cerrar();
     if (w <= 0 || h <= 0) return 0;
     if (!sdl_iniciado) {
+        /* (SDL 3 elige X11 antes que Wayland si el compositor no tiene wp_fifo, como niri; por XWayland la pantalla completa
+           se quedaba en una ventana en mosaico: Wayland primero, salvo que SDL_VIDEO_DRIVER diga otra cosa) */
+        if (getenv("WAYLAND_DISPLAY") && !getenv("SDL_VIDEO_DRIVER")) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland,x11");
         if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) return 0;
         sdl_iniciado = 1;
     }

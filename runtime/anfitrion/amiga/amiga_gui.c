@@ -1738,6 +1738,9 @@ static void iniciar(void)
     tarea.tc_Node.ln_Type = NT_PROCESS;
     tarea.tc_SigAlloc = 0xFFFF;                    /* (las 16 de abajo son del sistema, como en el Amiga) */
     NewList(&puerto_intuition.mp_MsgList);
+    /* (SDL 3 elige X11 antes que Wayland si el compositor no tiene wp_fifo, como niri; por XWayland la pantalla completa
+       se quedaba en una ventana en mosaico: Wayland primero, salvo que SDL_VIDEO_DRIVER diga otra cosa) */
+    if (getenv("WAYLAND_DISPLAY") && !getenv("SDL_VIDEO_DRIVER")) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland,x11");
     if (SDL_Init(SDL_INIT_VIDEO)) {
         const SDL_DisplayMode *m = SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());
         con_sdl = 1;
@@ -3367,6 +3370,12 @@ struct Screen *OpenScreenTagList(const void *ns, const struct TagItem *t)
             SDL_SetTextureScaleMode(p->tex, SDL_SCALEMODE_NEAREST);
             pantalla_escala(p);
             SDL_ShowWindow(p->sdl);
+            /* (y otra vez a pantalla completa ya enseñada: algunos gestores, como niri, no hacen caso de la que se
+               pide antes de enseñar la ventana y la ponían en mosaico, como una más) */
+            if (!ventana) {
+                SDL_SetWindowFullscreen(p->sdl, true);
+                SDL_SyncWindow(p->sdl);
+            }
             if (!detras) SDL_RaiseWindow(p->sdl);
         }
     }
