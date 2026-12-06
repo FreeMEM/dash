@@ -689,8 +689,13 @@ int32_t _dash_gl_texture(const void *pixels, int32_t w, int32_t h, int16_t alpha
     gl_GenTextures(1, &id);
     if (!id) return 0;
     gl_BindTexture(GL_TEXTURE_2D, id);
-    gl_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    /* (con mipmaps: de lejos, la textura reducida, sin el centelleo de los texels que saltan; y anisotrópico si lo
+       hay, para el suelo y las fachadas de lado) */
+    gl_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, 0x2703);       /* GL_LINEAR_MIPMAP_LINEAR */
     gl_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    gl_TexParameteri(GL_TEXTURE_2D, 0x8191, 1);                           /* GL_GENERATE_MIPMAP */
+    gl_TexParameteri(GL_TEXTURE_2D, 0x84FE, 8);                           /* GL_TEXTURE_MAX_ANISOTROPY */
+    gl_GetError();
     gl_PixelStorei(GL_UNPACK_ALIGNMENT, 1);
     gl_TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, alpha ? GL_RGBA : GL_RGB, GL_UNSIGNED_BYTE, pixels);
     if (gl_GetError() != GL_NO_ERROR) {   /* (más grande de lo que admite la tarjeta) */

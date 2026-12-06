@@ -1479,6 +1479,8 @@ DESC_ES = {
                     "al lado (1 el de la izquierda, 2 el de la derecha, 3 los dos; 0 ninguno). En el Amiga, 0",
     "gl_side": "Adónde va lo que se dibuja: -1 el monitor de la izquierda, 1 el de la derecha (gl_side_open), 0 la "
                "pantalla principal; gl_swap los enseña todos",
+    "gl_texture_rgba": "Una textura de un búfer de ancho x alto texels, de 4 bytes cada uno (rojo, verde, azul, alfa; alfa "
+                       "0 es un hueco, con gl_enable(GL_ALPHA_TEST) o GL_BLEND): su número, o 0",
     "gl_key": "La siguiente tecla pulsada en la ventana de MiniGL (su código de carácter), 0 si no hay",
     "gl_enable": "Activa un estado de GL (glEnable): GL_DEPTH_TEST, GL_CULL_FACE, GL_BLEND, GL_FOG, GL_LIGHTING... (sus nombres con import \"lib/amiga/gl.dash\")",
     "gl_disable": "Desactiva un estado de GL (glDisable)",

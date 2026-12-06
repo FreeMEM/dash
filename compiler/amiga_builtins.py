@@ -6887,6 +6887,10 @@ GL_FUNCTIONS = {
                       "its number, or 0. The decoded image can be freed afterwards",
                       c_template="_dash_gl_texture(_dash_image_decoded_pixels(${d}), _dash_image_decoded_width(${d}), "
                                  "_dash_image_decoded_height(${d}), _dash_image_decoded_alpha(${d}))"),
+    "gl_texture_rgba": _gl("gl_texture_rgba", ["buffer", "width", "height"], "LONG",
+                           "A texture from a buffer of width x height texels, 4 bytes each (red, green, blue, alpha; "
+                           "alpha 0 is a hole, with gl_enable(GL_ALPHA_TEST) or GL_BLEND): its number, or 0",
+                           c_template="_dash_gl_texture(${buffer}, ${width}, ${height}, 1)"),
     "gl_texture_bind": _gl("gl_texture_bind", ["texture"], "void",
                            "Draws the next shapes with that texture (0: without one)"),
     "gl_texture_free": _gl("gl_texture_free", ["texture"], "void", "Frees a texture"),
