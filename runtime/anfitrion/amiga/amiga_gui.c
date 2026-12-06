@@ -2475,8 +2475,51 @@ static int evento_pantalla(SDL_Event *e)
     return 0;
 }
 
+/* La ventana de 3D (amiga_gl.c, gl_open) se queda sus eventos: lo que leen los programas en los registros del
+   chipset (key_down en la CIA, los botones, los contadores del ratón de mouse_dx) se pone al día aquí con ellos. esc:
+   de lo que se mueve en la ventana a lo que se mueve en la imagen */
+void dash_gui_entrada_gl(const SDL_Event *e, float esc)
+{
+    UWORD q;
+    int raw;
+    switch (e->type) {
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP:
+        if ((raw = raw_de_sdl(e->key.scancode)) < 0) break;
+        if (e->type == SDL_EVENT_KEY_DOWN) tecla_abajo = raw;
+        else if (tecla_abajo == raw) tecla_abajo = -1;
+        break;
+    case SDL_EVENT_MOUSE_MOTION:
+        raton_cx += e->motion.xrel * esc;
+        raton_cy += e->motion.yrel * esc;
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        q = e->button.button == 1 ? IEQUALIFIER_LEFTBUTTON : e->button.button == 3 ? IEQUALIFIER_RBUTTON :
+            e->button.button == 2 ? IEQUALIFIER_MIDBUTTON : 0;
+        if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) qual_raton |= q;
+        else qual_raton &= (UWORD)~q;
+        break;
+    }
+    hw_al_dia();
+}
+
+/* (amiga_gl.c: la escala de la ventana de 3D si es esa, 0 si no; sin ella, 0) */
+__attribute__((weak)) float dash_gl_de(SDL_WindowID id) { (void)id; return 0.0f; }
+
 static void evento(SDL_Event *e)
 {
+    /* lo que llega de la ventana de 3D cuando bombea esta cola y no gl_swap: a los registros, como allí */
+    if ((e->type >= SDL_EVENT_MOUSE_MOTION && e->type <= SDL_EVENT_MOUSE_BUTTON_UP) ||
+        e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_KEY_UP) {
+        SDL_WindowID id = e->type == SDL_EVENT_MOUSE_MOTION ? e->motion.windowID :
+                          (e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_KEY_UP) ? e->key.windowID : e->button.windowID;
+        float k = dash_gl_de(id);
+        if (k > 0.0f) {
+            dash_gui_entrada_gl(e, k);
+            return;
+        }
+    }
     struct Ventana *v;
     if (pantallas && evento_pantalla(e)) return;
     switch (e->type) {
@@ -3357,7 +3400,7 @@ struct Screen *OpenScreenTagList(const void *ns, const struct TagItem *t)
             if (k < 1) k = 1;
         }
         p->sdl = SDL_CreateWindow(titulo ? (const char *)titulo : "", (int)(w * k), (int)(h * k),
-                                  SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE | (ventana ? 0 : SDL_WINDOW_FULLSCREEN));
+                                  SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE);
         if (p->sdl && !(p->ren = SDL_CreateRenderer(p->sdl, NULL))) { SDL_DestroyWindow(p->sdl); p->sdl = NULL; }
         if (p->ren && !(p->tex = SDL_CreateTexture(p->ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING,
                                                    (int)w, (int)h))) {
@@ -3370,9 +3413,11 @@ struct Screen *OpenScreenTagList(const void *ns, const struct TagItem *t)
             SDL_SetTextureScaleMode(p->tex, SDL_SCALEMODE_NEAREST);
             pantalla_escala(p);
             SDL_ShowWindow(p->sdl);
-            /* (y otra vez a pantalla completa ya enseñada: algunos gestores, como niri, no hacen caso de la que se
-               pide antes de enseñar la ventana y la ponían en mosaico, como una más) */
+            /* (a pantalla completa ya enseñada: así el gestor la pone antes en el monitor en el que se trabaja (si se
+               pide al crearla, SDL elige el primero, el de la izquierda) y la pantalla completa va a ese; niri,
+               además, no hace caso de la que se pide antes de enseñarla y la ponía en mosaico, como una más) */
             if (!ventana) {
+                SDL_SyncWindow(p->sdl);
                 SDL_SetWindowFullscreen(p->sdl, true);
                 SDL_SyncWindow(p->sdl);
             }
