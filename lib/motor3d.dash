@@ -2252,7 +2252,8 @@ func m3d_cerrada(m: M3d) -> Bool
 end
 
 # Un texto corto sobre un recuadro en (x, y) de la pantalla, despues de m3d_volcar (los fps): con MiniGL, con una
-# letra propia de 3 x 5 (cifras, f, p, s, punto y espacio)
+# letra propia de 3 x 5 (cifras, f, p, s, las mayusculas, que tambien valen para las demas minusculas, : - / % . y
+# espacio)
 func m3d_texto(m: M3d, x: Int, y: Int, texto: String, fondo: Int, letra: Int)
     if not m.gl
         gfx_pen(fondo)
@@ -2261,8 +2262,11 @@ func m3d_texto(m: M3d, x: Int, y: Int, texto: String, fondo: Int, letra: Int)
         gfx_text_at(x + 5, y + 12, texto)
         return
     end
-    letras = "0123456789fps."
-    dibujos = [0x7B6F, 0x2C97, 0x73E7, 0x73CF, 0x5BC9, 0x79CF, 0x79EF, 0x7292, 0x7BEF, 0x7BCF, 0x39A4, 0x6BA4, 0x388E, 0x0002]
+    letras = "0123456789fps.ABCDEFGHIJKLMNOPQRSTUVWXYZ:-/%"
+    dibujos = [0x7B6F, 0x2C97, 0x73E7, 0x73CF, 0x5BC9, 0x79CF, 0x79EF, 0x7292, 0x7BEF, 0x7BCF, 0x39A4, 0x6BA4, 0x388E, 0x0002,
+               0x2BED, 0x6BAE, 0x3923, 0x6B6E, 0x79A7, 0x79A4, 0x396B, 0x5BED, 0x7497, 0x126A, 0x5BAD, 0x4927, 0x5FED,
+               0x6B6D, 0x2B6A, 0x6BA4, 0x2B73, 0x6BAD, 0x388E, 0x7492, 0x5B6F, 0x5B6A, 0x5BFD, 0x5AAD, 0x5A92, 0x72A7,
+               0x0410, 0x01C0, 0x12A4, 0x52A5]
     e = 2.0 / Float(m.pixel)
     x0 = Float(x) / Float(m.pixel)
     y0 = Float(y) / Float(m.pixel)
@@ -2273,9 +2277,19 @@ func m3d_texto(m: M3d, x: Int, y: Int, texto: String, fondo: Int, letra: Int)
     _m3d_gl_lapiz(m, letra, 1.0)
     for i in (0..texto.length - 1)
         d = 0
+        ch = texto[i:i + 1]
         for j in (0..letras.length - 1)
-            if letras[j:j + 1] == texto[i:i + 1]
+            if letras[j:j + 1] == ch
                 d = dibujos[j]
+            end
+        end
+        if d == 0 and ch != " "
+            # (las demas minusculas, con su mayuscula)
+            ch = str_upper(ch)
+            for j in (0..letras.length - 1)
+                if letras[j:j + 1] == ch
+                    d = dibujos[j]
+                end
             end
         end
         for f in (0..4)
