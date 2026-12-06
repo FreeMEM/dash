@@ -2291,6 +2291,22 @@ func m3d_texto(m: M3d, x: Int, y: Int, texto: String, fondo: Int, letra: Int)
     gl_end()
 end
 
+# Un rectangulo lleno de (x0, y0) a (x1, y1), ambos incluidos, en la pantalla, despues de m3d_volcar: con MiniGL
+# o con gfx_rect
+func m3d_rect(m: M3d, x0: Int, y0: Int, x1: Int, y1: Int, lapiz: Int)
+    if not m.gl
+        gfx_pen(lapiz)
+        gfx_rect(x0, y0, x1, y1)
+        return
+    end
+    p = Float(m.pixel)
+    gl_texture_bind(0)
+    gl_begin(M3D_GL_CUADROS)
+    _m3d_gl_lapiz(m, lapiz, 1.0)
+    _m3d_gl_cuadro(Float(x0) / p, Float(y0) / p, Float(x1 + 1) / p, Float(y1 + 1) / p)
+    gl_end()
+end
+
 func _m3d_gl_cuadro(x0: Float, y0: Float, x1: Float, y1: Float)
     gl_vertex(x0, y0, 0.0)
     gl_vertex(x1, y0, 0.0)
