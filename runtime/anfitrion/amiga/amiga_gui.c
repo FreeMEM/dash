@@ -2434,6 +2434,8 @@ static int evento_pantalla(SDL_Event *e)
     case SDL_EVENT_WINDOW_EXPOSED:
     case SDL_EVENT_WINDOW_RESIZED:
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+    case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+    case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
         pantalla_escala(p);
         p->bm_vista = NULL;
         return 1;
@@ -3319,10 +3321,15 @@ static void pantalla_escala(struct Pantalla *p)
 {
     int w = 0, h = 0;
     if (!p->ren) return;
+    int entera;
     SDL_GetRenderOutputSize(p->ren, &w, &h);
+    /* (en una ventana, a escala entera si cabe; a pantalla completa, lo más grande que quepa con su forma, que la
+       entera dejaba 640 x 512 en 1280 x 1024 en un monitor de 1440 de alto, con el filtro de SDL para pixel art:
+       sin emborronar y con los píxeles iguales) */
+    entera = w >= p->s.Width && h >= p->s.Height && !(p->sdl && (SDL_GetWindowFlags(p->sdl) & SDL_WINDOW_FULLSCREEN));
     SDL_SetRenderLogicalPresentation(p->ren, p->s.Width, p->s.Height,
-                                     w >= p->s.Width && h >= p->s.Height ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
-                                                                         : SDL_LOGICAL_PRESENTATION_LETTERBOX);
+                                     entera ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE : SDL_LOGICAL_PRESENTATION_LETTERBOX);
+    if (p->tex) SDL_SetTextureScaleMode(p->tex, entera ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_PIXELART);
 }
 
 static void pantalla_colores32(struct Pantalla *p, const ULONG *t) { if (t) LoadRGB32(&p->s.ViewPort, t); }
