@@ -494,6 +494,10 @@ own system (MUI, AmiSSL, DOpus5, Trasfondo...) in `DASH_EMU_DISK_COFFIN`. It boo
 programs in `DASHRUN:`. It runs in FS-UAE and Amiberry, and `--emu-coffin` runs the whole test suite there. How the
 disk was made and how to update it: `tools/coffin/README.md`.
 
+All the tests of a machine run in one boot. If one hangs (more than 300 s on the A1200 and 3.2, 600 s on the
+A500 and 120 s on `coffin`; another limit with `DASH_EMU_STALL`), it counts as failed and the machine boots again with
+the ones after it.
+
 Try it: `python3 tools/emu_run.py examples/hola.dash` and `python3 tests/run_tests.py --emu`. Options of
 `tools/emu_run.py`:
 
