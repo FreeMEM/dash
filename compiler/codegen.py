@@ -24321,13 +24321,17 @@ static LONG _dash_wait_key(void) {
     return 0;
 }
 
+/* Is colour index one the screen of vp has? SetRGB4 and SetRGB32 do not look: past the end of the ColorMap they
+   write over memory that is not theirs (gfx_rgb8 of colour 32 to 39 on a Workbench of 32 colours hung the
+   Amiga: test_motor3d, m3d_tonos) */
+static BOOL _dash_vp_has_color(struct ViewPort *vp, LONG index) {
+    return vp && vp->ColorMap && index >= 0 && index < (LONG)vp->ColorMap->Count;
+}
+
 static void _dash_set_color(LONG index, LONG r, LONG g, LONG b) {
+    struct ViewPort *vp = _dash_screen ? &_dash_screen->ViewPort : (_dash_win ? &_dash_win->WScreen->ViewPort : NULL);
     _dash_cfx_pal_ok = FALSE;
-    if (_dash_screen) {
-        SetRGB4(&_dash_screen->ViewPort, index, r, g, b);
-    } else if (_dash_win) {
-        SetRGB4(&_dash_win->WScreen->ViewPort, index, r, g, b);
-    }
+    if (_dash_vp_has_color(vp, index)) SetRGB4(vp, index, r, g, b);
 }
 
 /* gfx_rgb8: the same with 8-bit components. It used _dash_win->WScreen and hung with a screen of its own and no
@@ -24335,7 +24339,8 @@ static void _dash_set_color(LONG index, LONG r, LONG g, LONG b) {
 static void _dash_set_color8(LONG index, LONG r, LONG g, LONG b) {
     struct ViewPort *vp = _dash_screen ? &_dash_screen->ViewPort : (_dash_win ? &_dash_win->WScreen->ViewPort : NULL);
     _dash_cfx_pal_ok = FALSE;
-    if (vp) SetRGB32(vp, index, (ULONG)(r & 255) << 24, (ULONG)(g & 255) << 24, (ULONG)(b & 255) << 24);
+    if (_dash_vp_has_color(vp, index))
+        SetRGB32(vp, index, (ULONG)(r & 255) << 24, (ULONG)(g & 255) << 24, (ULONG)(b & 255) << 24);
 }
 
 /* Area Fill Support */
