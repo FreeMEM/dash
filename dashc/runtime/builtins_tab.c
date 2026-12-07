@@ -243,6 +243,8 @@ const BuiltinInfo builtin_info[] = {
     {"console_flush", 0, 0, 1, 0, 0, 0u, 0u},
     {"console_read", 2, 1, 1, 0, 0, 0u, 0u},
     {"console_read", 2, 1, 1, 0, 0, 0u, 0u},
+    {"console_read_line", 0, 3, 0, 0, 0, 0u, 0u},
+    {"console_read_line", 0, 3, 0, 0, 0, 0u, 0u},
     {"console_write", 1, 0, 0, 0, 0, 0u, 0u},
     {"console_write", 1, 0, 0, 0, 0, 0u, 0u},
     {"copper_color", 2, 0, 1, 0, 0, 0u, 0u},
@@ -2280,7 +2282,7 @@ const BuiltinInfo builtin_info[] = {
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u},
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u},
 };
-const int builtin_count = 2278;
+const int builtin_count = 2280;
 /* On Key "NOMBRE": su código de tecla (compiler/ast_nodes.py KEY_NAMES) */
 const KeyName key_names[] = {
     {"BACKSPACE", 65},

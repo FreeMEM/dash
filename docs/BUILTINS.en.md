@@ -7,7 +7,7 @@
 The ones marked **not implemented** are declared but have no C code:
 using them gives the error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1139 functions, 1139 implemented, 0 not implemented.
+Total: 1140 functions, 1140 implemented, 0 not implemented.
 
 <a id="index"></a>
 
@@ -20,7 +20,7 @@ Total: 1139 functions, 1139 implemented, 0 not implemented.
   - [JSON read in C (for lib/json.dash)](#json_functions) (6 functions)
 - **[Files](#theme_files)**
   - [DOS handlers (file systems)](#handler_functions) (19 functions)
-  - [Files (DOS)](#dos_functions) (42 functions)
+  - [Files (DOS)](#dos_functions) (43 functions)
 - **[Graphics](#theme_graphics)**
   - [3D with MiniGL](#gl_functions) (44 functions)
   - [Advanced graphics](#graphics_advanced) (113 functions)
@@ -877,6 +877,7 @@ end
 | Function | Returns | Description | Status |
 |---|---|---|---|
 | [`console_read(buffer, maxlen)`](#console_read) | Int | Read from console |  |
+| [`console_read_line()`](#console_read_line) | String | One line of the Shell's input as a String, without its line feed: "" for an empty line, nil at the end of the input (no length limit) |  |
 | [`console_write(str)`](#console_write) | — | Write to console |  |
 | [`dir_change(path)`](#dir_change) | Bool | Change current directory |  |
 | [`dir_create(path)`](#dir_create) | Bool | Create directory |  |
@@ -927,9 +928,30 @@ end
 - `maxlen`: how many bytes at most.
 
 Reads from the program's input: the Shell, or what comes in with `<`. In the Shell it waits for Return and returns
-how many bytes it read, line break included; 0 at the end of the input.
+how many bytes it read, line break included; 0 at the end of the input. To get the line as a string,
+`console_read_line`.
 
-See also: [`console_write`](#console_write).
+See also: [`console_read_line`](#console_read_line), [`console_write`](#console_write).
+
+<a id="console_read_line"></a>
+
+#### [`console_read_line()`](#dos_functions_table) → `String` · [index](#index)
+
+Reads a line from the program's input: the Shell, or what comes in with `<`. In the Shell it waits for Return.
+Returns the line as a string, without the line break: `""` if the line is empty and `nil` at the end of the input
+(Ctrl-\\ in the console, or the end of the file), so the two can be told apart. There is no length limit. What
+`Print` wrote goes out before it waits. Asked for by Ferrán García.
+
+```dash
+console_write("What's your name? ")
+name = console_read_line()
+while name != nil
+    Print "Hello, #{name}"
+    name = console_read_line()
+end
+```
+
+See also: [`console_read`](#console_read), [`console_write`](#console_write).
 
 <a id="console_write"></a>
 
@@ -940,7 +962,7 @@ See also: [`console_write`](#console_write).
 Writes it to the program's output, without a line break and without a buffer: it shows at once. For a line,
 `Print`.
 
-See also: [`console_read`](#console_read).
+See also: [`console_read`](#console_read), [`console_read_line`](#console_read_line).
 
 <a id="dir_change"></a>
 

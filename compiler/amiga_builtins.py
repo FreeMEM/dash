@@ -3027,6 +3027,10 @@ DOS_FUNCTIONS = {
         needs_dos=True,
         description="Read from console"
     ),
+    "console_read_line": BuiltinFunc(
+        name="console_read_line", params=[], return_type="STRPTR", c_template="_dash_console_read_line()",
+        needs_dos=True, reads_only=True,
+        description="One line of the Shell's input as a String, without its line feed: \"\" for an empty line, nil at the end of the input (no length limit)"),
     "console_write": BuiltinFunc(
         name="console_write",
         params=["str"],

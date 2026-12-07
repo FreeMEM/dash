@@ -38,7 +38,8 @@ Tests with "# emu-needs: muimaster.library" run in a second boot with MUI 5 inst
 Tests with "# emu-needs: minigl.library" (gl_*) run on --emu-coffin with $DASH_EMU_MINIGL, a minigl.library 29 or
 newer that goes to LIBS: of the disk's copy (MiniGL Classic over its Wazp3D); the other machines skip them.
 "# emu-catalog: lib/x.ct" (repeatable) compiles that .ct with tools/catalogo.py into DH0:Catalogs/<language>/ (the
-test's PROGDIR:) before the boot (dashweb D71).
+test's PROGDIR:) before the boot (dashweb D71). "# emu-file: data/x.txt" (repeatable) copies that file to DH0:;
+with "# emu-args: <DH0:x.txt" it is the program's input.
 "# emu-shot: SECONDS X Y RRGGBB" (repeatable) runs a test in its own boot with a screenshot that many
 seconds after boot (tools/emu_run.py --screenshot, all of them in the same run): pixel X,Y of the front
 screen must have that colour. Not on the A500 (reading the screen takes seconds there).
@@ -599,6 +600,13 @@ def emu_args(test_file: Path) -> str:
     return ""
 
 
+def emu_files(test_file: Path) -> List[Path]:
+    """'# emu-file: data/x.txt' (repeatable): that file, relative to the test, copied to DH0: (the test's PROGDIR:)
+    before the boot; with '# emu-args: <DH0:x.txt', the program's input (console_read_line)"""
+    return [test_file.parent / l.split(":", 1)[1].strip()
+            for l in test_file.read_text().splitlines() if l.startswith("# emu-file:")]
+
+
 def emu_catalogs(test_file: Path) -> List[Path]:
     """'# emu-catalog: data/x_english.ct' (dashweb D71): .ct files compiled with tools/catalogo.py into
     DH0:Catalogs/<language>/ (the test's PROGDIR:) before the boot"""
@@ -1089,6 +1097,8 @@ def run_emu_boot(tests: List[Path], machine: dict, rom: Optional[str], system: O
         for t, _ in selected:
             if emu_handler(t) is not None:   # its handler, as DH0:h_<test>
                 shutil.copy(PROJECT_ROOT / "bin" / f"h_{t.stem}", Path(hd) / f"h_{t.stem}")
+            for f in emu_files(t):
+                shutil.copy(f, Path(hd) / f.name)
             for ct in emu_catalogs(t):
                 name, language, data = build_catalog(ct.read_text(encoding="utf-8"))
                 out = Path(hd) / "Catalogs" / language / name
