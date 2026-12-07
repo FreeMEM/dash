@@ -1,0 +1,52 @@
+# mem_trim con charcos a medias (como Tachyon): suelta 2 de cada 3 objetos, recorta y lo que queda vivo sigue intacto;
+# luego se suelta todo y se devuelve. mem_trim busca el charco de cada bloque libre en una tabla por página de 4 KB
+# memcheck
+# expect-out: 6000
+# expect-out: vivos 2000, suma 5997000, texto 2997 62 abc
+# expect-out: recortado: true
+# expect-out: otra vez: 0
+# expect-out: nuevos 700 abcdef
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+# anfitrion-skip: mide los charcos del Amiga
+import "lib/amiga/memory.dash"
+
+struct Nodo
+    n: Int = 0
+    texto: String = ""
+    l: [Int]
+end
+
+func llenar(n: Int) -> [Nodo]
+    base = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789"
+    var v: [Nodo] = []
+    for i in (0..n - 1)
+        v.push(Nodo(i, "#{i} " + base[0:i % 60], [i, i + 1]))
+    end
+    return v
+end
+
+Main
+    v = llenar(6000)
+    Print v.length
+    for i in (0..v.length - 1)
+        if i % 3 != 0
+            v[i] = nil
+        end
+    end
+    mem_trim()
+    vivos = 0
+    suma = 0
+    for x in v
+        if x != nil
+            vivos = vivos + 1
+            suma = suma + x.n + x.l[1] - x.l[0] - 1
+        end
+    end
+    Print "vivos #{vivos}, suma #{suma}, texto #{v[2997].texto[0:4]} #{v[2997].texto.length} #{v[3].texto[2:5]}"
+    var vacia: [Nodo] = []
+    v = vacia
+    Print "recortado: #{mem_trim() > 50000}"
+    Print "otra vez: #{mem_trim()}"
+    w = llenar(700)
+    Print "nuevos #{w.length} #{w[6].texto[2:8]}"
+end
