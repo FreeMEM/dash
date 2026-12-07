@@ -21,7 +21,8 @@ use crate::Global as Celda;
 unsafe extern "C" {
     fn dash_kit_ventana_abre(id: u32, w: i32, h: i32, titulo: *const u8, n: usize) -> i32;
     fn dash_kit_ventana_titulo(id: u32, titulo: *const u8, n: usize);
-    fn dash_kit_ventana_pinta(id: u32, px: *const u32, w: i32, h: i32, paso: i32);
+    /// Enseña el búfer `px` de la ventana; si `n` > 0, solo cambiaron esos `n` rectángulos (x, y, ancho, alto).
+    fn dash_kit_ventana_pinta(id: u32, px: *const u32, w: i32, h: i32, paso: i32, rects: *const i32, n: i32);
     fn dash_kit_ventana_cierra(id: u32);
     /// El siguiente evento de las ventanas, esperando como mucho `espera_us`: 0 si no hay. `ev`: tipo, ventana y datos
     /// (`EV_*`), y en `ev[5]` los ms.
@@ -61,9 +62,16 @@ struct Bufer {
     paso: i32,
 }
 
+/// Lo más de rectángulos dañados que se guardan de un commit; con más, se enseña todo.
+const MAX_DANOS: usize = 16;
+
 #[derive(Default)]
 struct Sup {
     pendiente: Option<u32>,
+    /// Lo dañado desde el último commit (x, y, ancho, alto); `todo`: la superficie entera (un búfer nuevo, o demasiados
+    /// rectángulos).
+    danos: Vec<[i32; 4]>,
+    todo: bool,
     bufer: Option<u32>,
     xsup: u32,
     top: u32,
@@ -107,7 +115,7 @@ fn nombre(con: &Conexion, o: u32) -> &'static str {
 }
 
 impl Estado {
-    /// Lo que se ve de la superficie `s`: su ventana, abierta si hace falta, con su búfer.
+    /// Lo que se ve de la superficie `s`: su ventana, abierta si hace falta, con su búfer (solo lo dañado, si se sabe).
     fn ensenar(&mut self, s: u32) {
         let Some(sup) = self.sups.get_mut(&s) else { return };
         let Some(b) = sup.bufer.and_then(|b| self.bufers.get(&b)) else { return };
@@ -118,9 +126,16 @@ impl Estado {
         }
         if !sup.abierta {
             sup.abierta = unsafe { dash_kit_ventana_abre(s, b.w, b.h, sup.titulo.as_ptr(), sup.titulo.len()) } != 0;
+            sup.todo = true;
         }
         if sup.abierta {
-            unsafe { dash_kit_ventana_pinta(s, (va + b.desde as usize) as *const u32, b.w, b.h, b.paso) };
+            let danos = core::mem::take(&mut sup.danos);
+            let todo = core::mem::take(&mut sup.todo);
+            // (un commit sin daños y sin búfer nuevo no cambia lo que se ve)
+            if todo || !danos.is_empty() {
+                let n = if todo { 0 } else { danos.len() as i32 };
+                unsafe { dash_kit_ventana_pinta(s, (va + b.desde as usize) as *const u32, b.w, b.h, b.paso, danos.as_ptr() as *const i32, n) };
+            }
         }
     }
 
@@ -156,6 +171,16 @@ impl Servicio for Estado {
                     };
                 }
             }
+            // (sin escala ni transformación: los daños de la superficie y los del búfer son lo mismo)
+            ("wl_surface", wl_surface::req::DAMAGE | wl_surface::req::DAMAGE_BUFFER) => {
+                if let Some(s) = self.sups.get_mut(&o) {
+                    if s.danos.len() >= MAX_DANOS {
+                        s.todo = true;
+                    } else {
+                        s.danos.push([a[0].int(), a[1].int(), a[2].int(), a[3].int()]);
+                    }
+                }
+            }
             ("wl_surface", wl_surface::req::FRAME) => {
                 if let Some(s) = self.sups.get_mut(&o) {
                     s.avisos.push(a[0].uint());
@@ -165,6 +190,7 @@ impl Servicio for Estado {
                 let Some(s) = self.sups.get_mut(&o) else { return Ok(()) };
                 if let Some(b) = s.pendiente.take() {
                     s.bufer = Some(b);
+                    s.todo = true;
                 }
                 if s.top != 0 && !s.configurada {
                     s.configurada = true;

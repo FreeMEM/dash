@@ -1,0 +1,43 @@
+# mui_wait_event_signals on a desktop (Dash 3.0): a task that ends wakes the window's wait at once with its signal
+# (task_signal), without any other event or a timer to look at it. Before, on the desktop the mask was not watched and
+# the wait went on until the next event (here, the window closed by DASH_EVENTS after 5 s).
+# anfitrion-only: the kit's windows woken from another thread (on the Amiga, exec's Wait does it)
+# anfitrion-env: DASH_EVENTS=close@5000
+# anfitrion-env: SDL_VIDEO_DRIVER=offscreen
+# expect-out: señal 0, la de la tarea: true
+# expect-out: a tiempo: true
+# expect-out: resultado 42
+# expect-out: fin
+
+func dormir(ticks: Int) -> Int
+    time_delay(ticks)
+    return 42
+end
+
+func pinta(x: Int, y: Int, ancho: Int, alto: Int)
+    gfx_pen(1)
+    gfx_rect(x, y, x + 9, y + 9)
+end
+
+Main
+    if mui_app_begin("Despierta", "DASHWAKE") == 0
+        Print "sin MUI"
+    else
+        win = mui_window_begin("Despierta", 0)
+            lienzo = mui_canvas(64, 64)
+        mui_window_end()
+        mui_canvas_on_draw(lienzo, pinta)
+        mui_window_open(win)
+        m = task_signal()
+        h = task_start(dormir, 15)     # 0,3 s
+        t0 = time_ms()
+        ev = mui_wait_event_signals(m)
+        dt = time_ms() - t0
+        Print "señal #{ev}, la de la tarea: #{mui_signals() == m}"
+        Print "a tiempo: #{dt < 2000}"
+        Print "resultado #{task_result(h)}"
+        task_free(h)
+        mui_app_end()
+        Print "fin"
+    end
+end

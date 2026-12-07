@@ -596,10 +596,10 @@ void dash_kit_ventana_titulo(unsigned id, const char *titulo, size_t n)
     SDL_SetWindowTitle(v->sdl, t);
 }
 
-void dash_kit_ventana_pinta(unsigned id, const unsigned *px, int w, int h, int paso)
+void dash_kit_ventana_pinta(unsigned id, const unsigned *px, int w, int h, int paso, const int *rects, int n)
 {
     Kv *v = de(id);
-    int y;
+    int y, k;
     if (!v) return;
     if (v->crece && v->sdl && (v->w != w || v->h != h)) {
         v->crece = 0;
@@ -607,14 +607,41 @@ void dash_kit_ventana_pinta(unsigned id, const unsigned *px, int w, int h, int p
         SDL_SetWindowPosition(v->sdl, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
         SDL_SyncWindow(v->sdl);    /* (X sin gestor de ventanas lo hace después: una carrera con el pintado) */
     }
-    if (v->w != w || v->h != h || !v->copia) {
+    /* lo que cambió: los `n` rectángulos (dentro de la ventana) o, con n = 0 o un tamaño nuevo, todo */
+    if (v->w != w || v->h != h) {
         free(v->copia);
-        v->copia = malloc((size_t)w * h * 4);
+        v->copia = NULL;
         v->w = w;
         v->h = h;
+        n = 0;
     }
-    if (v->copia)
-        for (y = 0; y < h; y++) memcpy(v->copia + (size_t)y * w, (const char *)px + (size_t)y * paso, (size_t)w * 4);
+    if (n <= 0) {
+        static int todo[4];
+        todo[0] = 0; todo[1] = 0; todo[2] = w; todo[3] = h;
+        rects = todo;
+        n = 1;
+    }
+    /* la copia, solo para la foto (DASH_SHOT) */
+    if (foto && !foto_hecha) {
+        if (!v->copia) {
+            v->copia = malloc((size_t)w * h * 4);
+            if (v->copia) {
+                static int todo[4];
+                todo[2] = w; todo[3] = h;
+                rects = todo;
+                n = 1;
+            }
+        }
+        if (v->copia)
+            for (k = 0; k < n; k++) {
+                int x0 = rects[4 * k] < 0 ? 0 : rects[4 * k], y0 = rects[4 * k + 1] < 0 ? 0 : rects[4 * k + 1];
+                int x1 = rects[4 * k] + rects[4 * k + 2], y1 = rects[4 * k + 1] + rects[4 * k + 3];
+                if (x1 > w) x1 = w;
+                if (y1 > h) y1 = h;
+                for (y = y0; y < y1 && x1 > x0; y++)
+                    memcpy(v->copia + (size_t)y * w + x0, (const char *)px + (size_t)y * paso + (size_t)x0 * 4, (size_t)(x1 - x0) * 4);
+            }
+    }
     if (foto && foto_ms >= 0 && !foto_hecha && t_primera && (long)(SDL_GetTicks() - t_primera) >= foto_ms) hacer_foto(v);
     if (!v->ren) return;
     if (!v->tex || v->tw != w || v->th != h) {
@@ -623,8 +650,18 @@ void dash_kit_ventana_pinta(unsigned id, const unsigned *px, int w, int h, int p
         v->tw = w;
         v->th = h;
         if (!v->tex) return;
+        SDL_UpdateTexture(v->tex, NULL, px, paso);
+        n = 0;
     }
-    SDL_UpdateTexture(v->tex, NULL, px, paso);
+    for (k = 0; k < n; k++) {
+        SDL_Rect r = { rects[4 * k], rects[4 * k + 1], rects[4 * k + 2], rects[4 * k + 3] };
+        if (r.x < 0) { r.w += r.x; r.x = 0; }
+        if (r.y < 0) { r.h += r.y; r.y = 0; }
+        if (r.x + r.w > w) r.w = w - r.x;
+        if (r.y + r.h > h) r.h = h - r.y;
+        if (r.w > 0 && r.h > 0)
+            SDL_UpdateTexture(v->tex, &r, (const char *)px + (size_t)r.y * paso + (size_t)r.x * 4, paso);
+    }
     SDL_RenderClear(v->ren);
     {   /* (a su tamaño, sin estirar: si la ventana aún no tiene el del kit, se recorta o sobra, no se deforma) */
         SDL_FRect d = { 0, 0, (float)w, (float)h };
@@ -649,9 +686,22 @@ void dash_kit_ventana_cierra(unsigned id)
         }
 }
 
+/* Otro hilo despertó al programa (Signal de amiga_gui.c, con un SDL_EVENT_USER): la espera con plazo del kit
+   (dash_ui_wait_event_until) vuelve para que el programa mire sus señales */
+static int despierto;
+
+int dash_kit_despierto(void)
+{
+    return __atomic_exchange_n(&despierto, 0, __ATOMIC_SEQ_CST);
+}
+
 static void de_sdl_evento(const SDL_Event *e)
 {
     Kv *v;
+    if (e->type >= SDL_EVENT_USER && e->type <= SDL_EVENT_LAST) {
+        __atomic_store_n(&despierto, 1, __ATOMIC_SEQ_CST);
+        return;
+    }
     switch (e->type) {
     case SDL_EVENT_MOUSE_MOTION:
         if ((v = de_sdl(e->motion.windowID))) meter(EV_MUEVE, v->id, (int)e->motion.x, (int)e->motion.y, 0);

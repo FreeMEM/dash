@@ -34218,7 +34218,36 @@ static LONG _dash_mui_wait_event(void) {
            || (_dash_mui_kz_hook && _dash_mui_kz_hook(id)));
     return id;
 }
-static LONG _dash_mui_wait_event_signals(ULONG mask) { (void)mask; return _dash_mui_wait_event(); }
+/* With a mask (task_signal...), also 0 when one of those signals arrives (mui_signals says which). On a desktop, a
+   task's Signal (amiga_gui.c) wakes the kit's wait at once (dash_ui_wait_event_until, kit_ventanas.c); without the
+   Amiga graphics or with a kit of before, the signals are not watched */
+extern _DASH_UI int dash_ui_wait_event_until(int);
+/* (global and weak: by the direct compiler, mui_signals and the wait can come from two objects of the runtime, the one
+   with windows and the one without) */
+__attribute__((weak)) ULONG _dash_mui_got_k = 0;
+static LONG _dash_mui_wait_event_signals(ULONG mask) {
+#ifdef DASH_AMIGA_GUI_H
+    LONG id;
+    ULONG got;
+    _dash_mui_got_k = 0;
+    if (!mask || !dash_ui_wait_event_until || _dash_mui_pendiente) return _dash_mui_wait_event();
+    for (;;) {
+        if ((got = SetSignal(0, mask) & mask)) {
+            _dash_mui_got_k = got;
+            return 0;
+        }
+        id = dash_ui_wait_event_until(1000);
+        if (!id) continue;
+        if ((_dash_mui_kb_hook && _dash_mui_kb_hook(&id)) || (_dash_mui_ks_hook && _dash_mui_ks_hook(&id))
+            || (_dash_mui_kz_hook && _dash_mui_kz_hook(id)))
+            continue;
+        return id;
+    }
+#else
+    (void)mask;
+    return _dash_mui_wait_event();
+#endif
+}
 /* (without waiting: 0 when nothing happened; a kit of before E12c has not it: 0) */
 extern _DASH_UI int dash_ui_poll_event(void);
 static LONG _dash_mui_poll_event(void) {
@@ -34230,7 +34259,7 @@ static LONG _dash_mui_poll_event(void) {
                       || (_dash_mui_kz_hook && _dash_mui_kz_hook(id))));
     return id;
 }
-static ULONG _dash_mui_signals(void) { return 0; }
+static LONG _dash_mui_signals(void) { return (LONG)_dash_mui_got_k; }
 
 """
 
