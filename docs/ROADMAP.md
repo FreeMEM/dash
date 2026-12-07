@@ -1256,6 +1256,14 @@ Lorraine (suite ofimática en Dash, `~/Projects/lorraine`) encarga lo que le fal
       lista por potencia de dos (y una máscara de las que tienen algo); lo que sobra, 64 bytes o más, queda libre
       aparte; y lo que quedaba de un trozo al pedir otro ya no se pierde. Linux, por C: 40 listas de 5-160 KB que se
       reemplazan 3000 veces, pico 34 → 28 MB y 68 → 45 ms; 1500 listas que crecen, pico 110,6 → 100,8 MB
+- [x] Arreglos pequeños del runtime (2026-12-07, lo pidió jefe-dash tras un repaso; los de ReAction los vio distro32 en el
+      instalador de Órbita). `regex_find` en bucle: el largo de la cabecera y un mapa que se limpia según avanza y se
+      guarda (2000 coincidencias en 14 KB: A1200 36,4 → 3,5 s, A500 97 → 10 s). `color_pen` con tabla hash (5120
+      llamadas: A1200 1325 → 238 ms, A500 4456 → 698 ms). `listview_add_lines` y `ra_listbrowser_add_lines`, todas
+      las líneas de una vez (300 líneas: A1200 7,4 s → 68 ms, A500 16,4 s → 168 ms). `icon_draw_size` sin divisiones y
+      con el búfer guardado. ReAction: `ra_set_value` baja hasta la línea elegida de una lista
+      (`LISTBROWSER_MakeVisible`) y una casilla cambiada o apagada con la ventana abierta se repinta (`RefreshGList`).
+      `tests/test_regex_bucle.dash`, `test_listas_varias.dash`, `test_ra_listas.dash`
 
 ## Notas y Decisiones
 

@@ -442,6 +442,11 @@ Creates an empty list with its scroll bar. Lines are added with `listview_add`. 
         "en": "- `gad`: the list's number.\n- `text`: the line.\n\nAdds a line at the end. The list keeps its own copy of the text.\n",
         "see": ["listview_clear"],
     },
+    "listview_add_lines": {
+        "es": "- `gad`: el número de la lista.\n- `text`: las líneas, separadas por saltos de línea.\n\nLas añade al final todas de una vez: mucho más rápido que `listview_add` una a una.\n",
+        "en": "- `gad`: the list's number.\n- `text`: the lines, separated by line breaks.\n\nAdds them at the end all at once: much faster than `listview_add` one by one.\n",
+        "see": ["listview_add"],
+    },
     "listview_clear": {
         "es": "- `gad`: el número de la lista.\n\nQuita todas las líneas y deja la lista sin ninguna elegida.\n",
         "en": "- `gad`: the list's number.\n\nRemoves every line and leaves no line chosen.\n",
