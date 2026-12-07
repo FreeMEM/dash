@@ -7,7 +7,7 @@
 Las marcadas **sin implementar** están declaradas pero no tienen código C:
 usarlas da el error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1147 funciones, 1147 implementadas, 0 sin implementar.
+Total: 1149 funciones, 1149 implementadas, 0 sin implementar.
 
 <a id="indice"></a>
 
@@ -19,7 +19,7 @@ Total: 1147 funciones, 1147 implementadas, 0 sin implementar.
 - [GadTools](#gadtools_functions) (19 funciones)
 - [Menús](#menu_functions) (10 funciones)
 - [Requesters ASL](#asl_functions) (5 funciones)
-- [ReAction](#reaction_functions) (79 funciones)
+- [ReAction](#reaction_functions) (80 funciones)
 - [Sistema y memoria](#system_functions) (32 funciones)
 - [Ficheros (DOS)](#dos_functions) (43 funciones)
 - [Buffers](#buffer_functions) (13 funciones)
@@ -51,7 +51,7 @@ Total: 1147 funciones, 1147 implementadas, 0 sin implementar.
 - [Ventanas de otros programas (pruebas)](#otherwin_functions) (12 funciones)
 - [Gestor de ventanas (las de todos los programas)](#wm_functions) (39 funciones)
 - [Audio](#audio_functions) (27 funciones)
-- [Intuition](#intuition_expanded) (60 funciones)
+- [Intuition](#intuition_expanded) (61 funciones)
 - [RTG (CyberGraphX / Picasso96)](#rtg_functions) (21 funciones)
 - [MUI](#mui_functions) (126 funciones)
 - [3D con MiniGL](#gl_functions) (48 funciones)
@@ -3290,6 +3290,7 @@ end
 | [`ra_window_is_open()`](#ra_window_is_open) | Int | Mira si la ventana está abierta |  |
 | [`ra_add_listbrowser(id)`](#ra_add_listbrowser) | Int | Añade una lista de líneas de texto (valor: la línea elegida, -1 ninguna) |  |
 | [`ra_listbrowser_add(id, text)`](#ra_listbrowser_add) | Int | Añade una línea al final de una lista |  |
+| [`ra_listbrowser_add_lines(id, text)`](#ra_listbrowser_add_lines) | Int | Añade al final cada línea de text (separadas por saltos de línea), todas de una vez: mucho más rápido que ra_listbrowser_add una a una. Devuelve cuántas añadió |  |
 | [`ra_listbrowser_clear(id)`](#ra_listbrowser_clear) | — | Quita todas las líneas de una lista |  |
 | [`ra_listbrowser_count(id)`](#ra_listbrowser_count) | Int | Cuántas líneas tiene una lista |  |
 | [`ra_add_radio(id, options)`](#ra_add_radio) | Int | Añade botones de radio, opciones separadas por \| (valor: la opción) |  |
@@ -3936,6 +3937,17 @@ Ver también: [`ra_listbrowser_add`](#ra_listbrowser_add).
 La añade al final.
 
 Ver también: [`ra_listbrowser_clear`](#ra_listbrowser_clear).
+
+<a id="ra_listbrowser_add_lines"></a>
+
+### [`ra_listbrowser_add_lines(id, text)`](#reaction_functions_table) → `Int` · [índice](#indice)
+
+- `id`: el número del gadget, que elige el programa (de 0 a 63).
+- `text`: las líneas, separadas por saltos de línea.
+
+Las añade al final todas de una vez: mucho más rápido que `ra_listbrowser_add` una a una. Devuelve cuántas añadió.
+
+Ver también: [`ra_listbrowser_add`](#ra_listbrowser_add).
 
 <a id="ra_listbrowser_clear"></a>
 
@@ -11416,6 +11428,7 @@ end
 | [`slider_set(gad, value)`](#slider_set) | — | Cambia el valor de un deslizador |  |
 | [`listview_create(win, x, y, w, h)`](#listview_create) | Int | Crea una lista |  |
 | [`listview_add(gad, text)`](#listview_add) | — | Añade una línea a una lista |  |
+| [`listview_add_lines(gad, text)`](#listview_add_lines) | — | Añade al final cada línea de text (separadas por saltos de línea), todas de una vez: mucho más rápido que listview_add una a una |  |
 | [`listview_clear(gad)`](#listview_clear) | — | Vacía una lista |  |
 | [`listview_selected(gad)`](#listview_selected) | Int | La línea elegida (-1 si ninguna) |  |
 | [`cycle_create(win, x, y, w, h, options)`](#cycle_create) | Int | Crea un gadget de opciones que cambian al pulsarlo; opciones separadas por \| (el valor es la opción, desde 0) |  |
@@ -11803,6 +11816,17 @@ Ver también: [`listview_add`](#listview_add), [`listview_selected`](#listview_s
 Añade una línea al final. La lista guarda su propia copia del texto.
 
 Ver también: [`listview_clear`](#listview_clear).
+
+<a id="listview_add_lines"></a>
+
+### [`listview_add_lines(gad, text)`](#intuition_expanded_table) · [índice](#indice)
+
+- `gad`: el número de la lista.
+- `text`: las líneas, separadas por saltos de línea.
+
+Las añade al final todas de una vez: mucho más rápido que `listview_add` una a una.
+
+Ver también: [`listview_add`](#listview_add).
 
 <a id="listview_clear"></a>
 

@@ -2303,6 +2303,27 @@ static LONG _dash_font_size(LONG font) { return font ? ((struct TextFont *)font)
 #define _DASH_PENS_MAX 512          /* a 256-colour picture and the program's own colours (Forja D15c) */
 static struct ColorMap *_dash_pen_cm[_DASH_PENS_MAX];
 static LONG _dash_pen_rgb[_DASH_PENS_MAX], _dash_pen_num[_DASH_PENS_MAX], _dash_pen_refs[_DASH_PENS_MAX], _dash_pens = 0;
+/* color_pen finds a colour by a hash of colour and screen (it went through up to 512 one by one); the hash is rebuilt
+   after a pen leaves the list (rare: color_pen_free to 0, a screen closing) */
+#define _DASH_PEN_HASH 256
+static WORD _dash_pen_head[_DASH_PEN_HASH], _dash_pen_next[_DASH_PENS_MAX];
+static BOOL _dash_pen_hash_ok = FALSE;
+
+static __inline__ ULONG _dash_pen_h(LONG rgb, struct ColorMap *cm) {
+    ULONG x = (ULONG)rgb ^ (ULONG)((_DashUP)cm >> 4);
+    return (x ^ (x >> 9) ^ (x >> 17)) & (_DASH_PEN_HASH - 1);
+}
+
+static void _dash_pen_rehash(void) {
+    LONG i;
+    for (i = 0; i < _DASH_PEN_HASH; i++) _dash_pen_head[i] = -1;
+    for (i = 0; i < _dash_pens; i++) {
+        ULONG h = _dash_pen_h(_dash_pen_rgb[i], _dash_pen_cm[i]);
+        _dash_pen_next[i] = _dash_pen_head[h];
+        _dash_pen_head[h] = (WORD)i;
+    }
+    _dash_pen_hash_ok = TRUE;
+}
 static struct Screen *_dash_pub_screen = NULL;
 
 /* The screen we draw on: the window of _dash_rp, the program's own screen if it draws on it with no window, else the
@@ -2332,6 +2353,7 @@ static void _dash_pens_forget(struct Screen *scr) {
         _dash_pen_refs[n++] = _dash_pen_refs[i];
     }
     _dash_pens = n;
+    _dash_pen_hash_ok = FALSE;
 }
 
 /* A pen as close as possible to r, g, b (0-255) on that screen */
@@ -2339,12 +2361,15 @@ static LONG _dash_color_pen(LONG r, LONG g, LONG b) {
     struct Screen *scr = _dash_pen_screen();
     struct ColorMap *cm;
     LONG rgb = ((r & 255) << 16) | ((g & 255) << 8) | (b & 255), i, pen;
+    ULONG h;
 #ifdef _DASH_HAS_SCREEN_CLOSING
     _dash_screen_closing = _dash_pens_forget;
 #endif
     if (!scr) return 1;
     cm = scr->ViewPort.ColorMap;
-    for (i = 0; i < _dash_pens; i++)
+    if (!_dash_pen_hash_ok) _dash_pen_rehash();
+    h = _dash_pen_h(rgb, cm);
+    for (i = _dash_pen_head[h]; i >= 0; i = _dash_pen_next[i])
         if (_dash_pen_rgb[i] == rgb && _dash_pen_cm[i] == cm) { _dash_pen_refs[i]++; return _dash_pen_num[i]; }
 #ifdef _DASH_HAS_SCREEN_CLOSING
     /* the program's own screen: every colour is the program's (no SA_SharePens), and ObtainBestPen only looks at the
@@ -2362,7 +2387,9 @@ static LONG _dash_color_pen(LONG r, LONG g, LONG b) {
         _dash_pen_cm[_dash_pens] = cm;
         _dash_pen_rgb[_dash_pens] = rgb;
         _dash_pen_refs[_dash_pens] = 1;
-        _dash_pen_num[_dash_pens++] = pen;
+        _dash_pen_num[_dash_pens] = pen;
+        _dash_pen_next[_dash_pens] = _dash_pen_head[h];
+        _dash_pen_head[h] = (WORD)_dash_pens++;
     } else {
         ReleasePen(cm, pen);     /* not kept: this one is only good until the next ObtainBestPen */
     }
@@ -2385,6 +2412,7 @@ static void _dash_color_pen_free(LONG pen) {
         _dash_pen_rgb[i] = _dash_pen_rgb[_dash_pens];
         _dash_pen_num[i] = _dash_pen_num[_dash_pens];
         _dash_pen_refs[i] = _dash_pen_refs[_dash_pens];
+        _dash_pen_hash_ok = FALSE;
         return;
     }
 }
@@ -2393,6 +2421,7 @@ static void _dash_font_cleanup(void) {
     LONG i;
     for (i = 0; i < _dash_pens; i++) ReleasePen(_dash_pen_cm[i], _dash_pen_num[i]);
     _dash_pens = 0;
+    _dash_pen_hash_ok = FALSE;
     for (i = 0; i < _DASH_FONTS_MAX; i++) if (_dash_fonts[i]) { CloseFont(_dash_fonts[i]); _dash_fonts[i] = NULL; }
     if (_dash_pub_screen) { UnlockPubScreen(NULL, _dash_pub_screen); _dash_pub_screen = NULL; }
     if (DiskfontBase) { CloseLibrary(DiskfontBase); DiskfontBase = NULL; }
@@ -5219,10 +5248,13 @@ static struct Library *_dash_icons_lib = NULL;
 static struct DiskObject *_dash_icons[_DASH_ICONS_MAX + 1];
 static WORD _dash_icons_box[_DASH_ICONS_MAX + 1][4];    /* left, top (from where it is drawn), width, height */
 static UBYTE *_dash_icons_px[_DASH_ICONS_MAX + 1];      /* icon_draw_size: the scaled copy (see below) */
+static UBYTE *_dash_icons_fondo = NULL;                 /* icon_draw_size: what is under it, kept between draws */
+static ULONG _dash_icons_fondo_size = 0;
 
 static void _dash_icons_cleanup(void) {
     struct Library *IconBase = _dash_icons_lib;
     LONG i;
+    if (_dash_icons_fondo) { FreeVec(_dash_icons_fondo); _dash_icons_fondo = NULL; _dash_icons_fondo_size = 0; }
     if (!IconBase) return;
     for (i = 1; i <= _DASH_ICONS_MAX; i++)
         if (_dash_icons[i]) {
@@ -5412,17 +5444,26 @@ static void _dash_icon_draw_size(LONG id, LONG x, LONG y, LONG w, LONG h) {
         return;
     }
     n = w * h;
-    if (!(fondo = (UBYTE *)AllocVec(n * 3, MEMF_ANY))) return;
+    /* (the buffer stays: an icon redrawn every frame asked for one and freed it each time) */
+    if (_dash_icons_fondo_size < (ULONG)n * 3) {
+        if (_dash_icons_fondo) FreeVec(_dash_icons_fondo);
+        _dash_icons_fondo_size = 0;
+        if (!(_dash_icons_fondo = (UBYTE *)AllocVec(n * 3, MEMF_ANY))) return;
+        _dash_icons_fondo_size = n * 3;
+    }
+    fondo = _dash_icons_fondo;
     _dash_rgb_block(FALSE, fondo, w * 3, x, y, w, h);
     for (i = 0; i < n; i++) {
         UBYTE *s = px + i * 4, *f = fondo + i * 3;
-        LONG k = 255 - s[0];
-        f[0] = s[1] + (f[0] * k + 127) / 255;
-        f[1] = s[2] + (f[1] * k + 127) / 255;
-        f[2] = s[3] + (f[2] * k + 127) / 255;
+        UWORD k = 255 - s[0];
+        ULONG v;
+        /* f * k / 255 rounded, with no division: (v + (v >> 8)) >> 8 with v = f * k + 128 (the same for 0-65535) */
+        if (k == 0) { f[0] = s[1]; f[1] = s[2]; f[2] = s[3]; continue; }
+        v = (UWORD)f[0] * k + 128; f[0] = s[1] + ((v + (v >> 8)) >> 8);
+        v = (UWORD)f[1] * k + 128; f[1] = s[2] + ((v + (v >> 8)) >> 8);
+        v = (UWORD)f[2] * k + 128; f[2] = s[3] + ((v + (v >> 8)) >> 8);
     }
     _dash_rgb_block(TRUE, fondo, w * 3, x, y, w, h);
-    FreeVec(fondo);
 }
 
 static void _dash_icon_free(LONG id) {
@@ -12022,6 +12063,8 @@ static struct {
     LONG gs[_DASH_RE_MAXGROUPS + 1], ge[_DASH_RE_MAXGROUPS + 1];   /* of the last match, -1 if not */
     UBYTE *mtext;               /* a copy of the last match (from byte mbase of its text) */
     LONG mtext_size, mbase;
+    UBYTE *seen;                /* the map of (position, instruction) tried, kept from one call to the next */
+    ULONG seen_size;
 } _dash_re;
 
 static void _dash_re_fail(const char *msg) {
@@ -12446,14 +12489,26 @@ static void _dash_re_keep(const UBYTE *s) {
 /* Runs the program from pc at pos: TRUE and the match in mstart, mend (and its groups). whole: only a match
    that ends the text. A group's SAVE leaves on the stack the value it changes, put back when going back. */
 static BOOL _dash_re_run(const UBYTE *s, LONG len, LONG pos, LONG pc, BOOL whole) {
-    LONG nbits = _dash_re.n * (len + 1), stack_size = 64, sp = 0, steps = 0, c, n, g;
+    /* The map covers only the positions from where it starts (pos never goes back), by position: it is cleared
+       as the search gets further, so finding the next match near from costs what it walks, not the whole text
+       (regex_find in a loop was quadratic). The buffer stays for the next call. */
+    LONG pos0 = pos, nbits = _dash_re.n * (len + 1 - pos), stack_size = 64, sp = 0, steps = 0, c, n, g;
+    ULONG bytes = ((ULONG)nbits + 7) / 8, clr = 0;
     UBYTE *seen = NULL;
     LONG *stack;
     BOOL found = FALSE;
     for (g = 0; g < 2 * (_dash_re.ngroups + 1); g++) _dash_re.cap[g] = -1;
-    if (nbits <= 4L * 1024 * 1024) seen = (UBYTE *)_dash_re_alloc((nbits + 7) / 8);
+    if (nbits <= 4L * 1024 * 1024) {
+        if (_dash_re.seen_size < bytes) {
+            if (_dash_re.seen) _dash_re_free(_dash_re.seen, _dash_re.seen_size);
+            _dash_re.seen_size = bytes < 256 ? 256 : bytes;
+            _dash_re.seen = (UBYTE *)_dash_block_get(_dash_re.seen_size);
+            if (!_dash_re.seen) _dash_re.seen_size = 0;
+        }
+        seen = _dash_re.seen;
+    }
     stack = (LONG *)_dash_re_alloc(stack_size * 2 * sizeof(LONG));
-    if (!stack) { if (seen) _dash_re_free(seen, (nbits + 7) / 8); return FALSE; }
+    if (!stack) return FALSE;
     stack[sp++] = pc; stack[sp++] = pos;
     while (sp && !found) {
         pos = stack[--sp];
@@ -12465,7 +12520,14 @@ static BOOL _dash_re_run(const UBYTE *s, LONG len, LONG pos, LONG pc, BOOL whole
         for (;;) {
             _DashReInst *in;
             if (seen) {
-                LONG bit = pc * (len + 1) + pos;
+                LONG bit = (pos - pos0) * _dash_re.n + pc;
+                if ((ULONG)(bit >> 3) >= clr) {
+                    ULONG to = (ULONG)(bit >> 3) + 64;
+                    if (to < clr * 2) to = clr * 2;
+                    if (to > bytes) to = bytes;
+                    memset(seen + clr, 0, to - clr);
+                    clr = to;
+                }
                 if (seen[bit >> 3] & (1 << (bit & 7))) break;
                 seen[bit >> 3] |= 1 << (bit & 7);
             } else if (++steps > 2000000L) {
@@ -12539,7 +12601,11 @@ static BOOL _dash_re_run(const UBYTE *s, LONG len, LONG pos, LONG pc, BOOL whole
         }
     }
     _dash_re_free(stack, stack_size * 2 * sizeof(LONG));
-    if (seen) _dash_re_free(seen, (nbits + 7) / 8);
+    if (_dash_re.seen_size > 65536) {      /* (a very long text: not kept) */
+        _dash_re_free(_dash_re.seen, _dash_re.seen_size);
+        _dash_re.seen = NULL;
+        _dash_re.seen_size = 0;
+    }
     return found;
 }
 
@@ -12548,7 +12614,7 @@ static BOOL _dash_regex_match(STRPTR pattern, STRPTR text, LONG icase) {
     _dash_re.mstart = _dash_re.mend = -1;
     if (!_dash_re_compile(pattern, icase)) return FALSE;
     if (!text) text = (STRPTR)"";
-    if (_dash_re_run((const UBYTE *)text, strlen((char *)text), 0, 3, TRUE)) return TRUE;
+    if (_dash_re_run((const UBYTE *)text, _dash_str_len(text), 0, 3, TRUE)) return TRUE;
     _dash_re.mstart = _dash_re.mend = -1;
     return FALSE;
 }
@@ -12559,7 +12625,7 @@ static LONG _dash_regex_find(STRPTR pattern, STRPTR text, LONG from, LONG icase)
     _dash_re.mstart = _dash_re.mend = -1;
     if (!_dash_re_compile(pattern, icase)) return -1;
     if (!text) text = (STRPTR)"";
-    len = strlen((char *)text);
+    len = _dash_str_len(text);
     if (from < 0) from = 0;
     if (from > len) return -1;
     if (_dash_re_run((const UBYTE *)text, len, from, 0, FALSE)) return _dash_re.mstart;
@@ -25397,6 +25463,36 @@ static void _dash_listview_add(LONG h, STRPTR text) {
     GT_SetGadgetAttrs(g->gad, g->win, NULL, GTLV_Labels, (ULONG)&g->items, TAG_DONE);
 }
 
+/* listview_add_lines: every line of text (separated by line breaks) at the end, all at once (listview_add takes the
+   list out of the gadget and puts it back, drawn again, for each line) */
+static void _dash_listview_add_lines(LONG h, STRPTR text) {
+    _DashGad *g = _dash_gad_get(h);
+    STRPTR p, start;
+    if (!g || g->kind != _DASH_GK_LIST || !text || !*text) return;
+    GT_SetGadgetAttrs(g->gad, g->win, NULL, GTLV_Labels, ~0, TAG_DONE);
+    for (start = p = text; ; p++) {
+        if (*p == '\\n' || *p == 0) {
+            LONG len = p - start;
+            struct Node *n;
+            STRPTR copy;
+            if (!*p && !len) break;                       /* (a last line break: no empty line after it) */
+            if (len && start[len - 1] == '\\r') len--;
+            n = (struct Node *)_dash_alloc(sizeof(struct Node));
+            copy = _dash_str_alloc(len, FALSE);
+            if (!n || !copy) {
+                if (copy) _dash_str_free(copy);
+                break;
+            }
+            CopyMem(start, copy, len);
+            n->ln_Name = (char *)copy;
+            AddTail(&g->items, n);
+            if (!*p) break;
+            start = p + 1;
+        }
+    }
+    GT_SetGadgetAttrs(g->gad, g->win, NULL, GTLV_Labels, (ULONG)&g->items, TAG_DONE);
+}
+
 static void _dash_listview_clear(LONG h) {
     _DashGad *g = _dash_gad_get(h);
     struct Node *n;
@@ -26849,6 +26945,43 @@ static LONG ra_listbrowser_add(LONG id, STRPTR text) {
     return 1;
 }
 
+/* Every line of text (separated by line breaks) at the end, all at once: ra_listbrowser_add takes the list out of
+   the gadget and puts it back for each line. How many it added. */
+static LONG ra_listbrowser_add_lines(LONG id, STRPTR text) {
+    Object *lb;
+    STRPTR p, start, copy;
+    LONG n = 0, len;
+    BOOL last;
+    if ((ULONG)id >= RA_MAX_GADGETS || _ra_kinds[id] != RA_K_LISTBROWSER || !(lb = _ra_gadgets[id])) return 0;
+    if (!text || !*text) return 0;
+    len = _dash_str_len(text);
+    /* (cut in a copy: the class copies each line, LBNCA_CopyText) */
+    if (!(copy = (STRPTR)AllocVec(len + 1, MEMF_ANY))) return 0;
+    CopyMem(text, copy, len + 1);
+    SetGadgetAttrs((struct Gadget *)lb, _RA_GWIN(id), NULL, LISTBROWSER_Labels, ~0, TAG_DONE);
+    for (start = p = copy; ; p++) {
+        if (*p == '\\n' || *p == 0) {
+            struct Node *node;
+            last = *p == 0;
+            if (last && p == start) break;                /* (a last line break: no empty line after it) */
+            if (p > start && p[-1] == '\\r') p[-1] = 0;
+            *p = 0;
+            {
+                ULONG tags[] = { LBNCA_CopyText, TRUE, LBNCA_Text, (ULONG)start, TAG_DONE };
+                node = AllocListBrowserNodeA(1, (struct TagItem *)tags);
+            }
+            if (!node) break;
+            AddTail(&_ra_node_lists[id], node);
+            n++;
+            if (last) break;
+            start = p + 1;
+        }
+    }
+    SetGadgetAttrs((struct Gadget *)lb, _RA_GWIN(id), NULL, LISTBROWSER_Labels, (ULONG)&_ra_node_lists[id], TAG_DONE);
+    FreeVec(copy);
+    return n;
+}
+
 static void ra_listbrowser_clear(LONG id) {
     struct Node *node;
     Object *lb;
@@ -26955,11 +27088,27 @@ static STRPTR ra_get_string(LONG id) {
     return text ? text : (STRPTR)"";
 }
 
-/* Set gadget value */
+/* With the window open, a gadget changed from the program is drawn again: SetGadgetAttrs leaves it to the caller
+   (a checkbox ticked or disabled with ra_set_value or ra_disable_gadget did not show it; distro32, Órbita's
+   installer). Window NULL (not open yet): the attribute changes and it is drawn on opening. */
+static void _ra_redraw(LONG id) {
+    struct Window *w = _RA_GWIN(id);
+    if (w) RefreshGList((struct Gadget *)_ra_gadgets[id], w, NULL, 1);
+}
+
+/* Set gadget value (a listbrowser also scrolls to the line chosen) */
 static void ra_set_value(LONG id, LONG value) {
-    ULONG attr;
-    if ((ULONG)id >= RA_MAX_GADGETS || !_ra_gadgets[id] || !(attr = _ra_value_attr(id))) return;   /* window NULL: no redraw */
-    SetGadgetAttrs((struct Gadget *)_ra_gadgets[id], _RA_GWIN(id), NULL, attr, value, TAG_DONE);
+    ULONG attr, r;
+    if ((ULONG)id >= RA_MAX_GADGETS || !_ra_gadgets[id] || !(attr = _ra_value_attr(id))) return;
+    if (_ra_kinds[id] == RA_K_LISTBROWSER && value >= 0)
+        r = SetGadgetAttrs((struct Gadget *)_ra_gadgets[id], _RA_GWIN(id), NULL, attr, value,
+                           LISTBROWSER_MakeVisible, value, TAG_DONE);
+    else
+        r = SetGadgetAttrs((struct Gadget *)_ra_gadgets[id], _RA_GWIN(id), NULL, attr, value, TAG_DONE);
+    /* (non-zero: the class asks for it; a checkbox and a listbrowser always, a fuel gauge never: it draws itself,
+       and twice would flicker) */
+    if (_ra_kinds[id] != RA_K_FUEL && (r || _ra_kinds[id] == RA_K_CHECKBOX || _ra_kinds[id] == RA_K_LISTBROWSER))
+        _ra_redraw(id);
 }
 
 /* Refresh window layout after adding gadgets */
@@ -27182,20 +27331,22 @@ static void ra_set_scroller(LONG id, LONG pos) {
 
 /* Enable gadget */
 static void ra_enable_gadget(LONG id) {
-    if ((ULONG)id >= RA_MAX_GADGETS || !_ra_gadgets[id] || !_RA_GWIN(id)) return;
+    if ((ULONG)id >= RA_MAX_GADGETS || !_ra_gadgets[id]) return;
 
     SetGadgetAttrs((struct Gadget *)_ra_gadgets[id], _RA_GWIN(id), NULL,
         GA_Disabled, FALSE,
         TAG_DONE);
+    _ra_redraw(id);
 }
 
 /* Disable gadget */
 static void ra_disable_gadget(LONG id) {
-    if ((ULONG)id >= RA_MAX_GADGETS || !_ra_gadgets[id] || !_RA_GWIN(id)) return;
+    if ((ULONG)id >= RA_MAX_GADGETS || !_ra_gadgets[id]) return;
 
     SetGadgetAttrs((struct Gadget *)_ra_gadgets[id], _RA_GWIN(id), NULL,
         GA_Disabled, TRUE,
         TAG_DONE);
+    _ra_redraw(id);
 }
 
 /* Set string gadget text */
@@ -37123,8 +37274,8 @@ static {ret_type} {method_name}({params_str}) {{
         "mui_image_button", "mui_help",
         # GadTools and ReAction string gadgets copy the text into their buffer; the
         # listview runtime makes its own copy of each line
-        "textfield_set", "ra_set_string", "listview_add",
-        "ra_listbrowser_add", "ra_add_radio", "ra_add_clicktab",
+        "textfield_set", "ra_set_string", "listview_add", "listview_add_lines",
+        "ra_listbrowser_add", "ra_listbrowser_add_lines", "ra_add_radio", "ra_add_clicktab",
         "ra_menu_title", "ra_menu_item", "ra_add_getfile",   # the ReAction runtime keeps its own copy
         "mouse_curve",                       # copies the factors of its list
         "tr", "catalog_open",                # look at their texts (tr gives back its own or the catalog's)

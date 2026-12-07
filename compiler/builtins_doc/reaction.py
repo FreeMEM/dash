@@ -127,6 +127,7 @@ if it could not (`window.class` is missing: not AmigaOS 3.2).
     "ra_add_listbrowser": _f(_ID_ES + "\nUna lista de líneas; su valor es la línea elegida, -1 ninguna." + _ADD_ES,
                              _ID_EN + "\nA list of lines; its value is the chosen line, -1 none." + _ADD_EN, ["ra_listbrowser_add"]),
     "ra_listbrowser_add": _f(_ID_ES + "- `text`: la línea.\n\nLa añade al final.\n", _ID_EN + "- `text`: the line.\n\nAdds it at the end.\n", ["ra_listbrowser_clear"]),
+    "ra_listbrowser_add_lines": _f(_ID_ES + "- `text`: las líneas, separadas por saltos de línea.\n\nLas añade al final todas de una vez: mucho más rápido que `ra_listbrowser_add` una a una. Devuelve cuántas añadió.\n", _ID_EN + "- `text`: the lines, separated by line breaks.\n\nAdds them at the end all at once: much faster than `ra_listbrowser_add` one by one. Returns how many it added.\n", ["ra_listbrowser_add"]),
     "ra_listbrowser_clear": _f(_ID_ES + "\nQuita todas las líneas.\n", _ID_EN + "\nRemoves every line.\n", ["ra_listbrowser_add"]),
     "ra_listbrowser_count": _f(_ID_ES + "\nDevuelve cuántas líneas tiene.\n", _ID_EN + "\nReturns how many lines it has.\n", ["ra_listbrowser_add"]),
     "ra_add_radio": _f(_ID_ES + "- `options`: separadas por `|`.\n\nBotones de radio; su valor es la opción, desde 0." + _ADD_ES,

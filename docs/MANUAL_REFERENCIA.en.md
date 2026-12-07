@@ -3108,6 +3108,7 @@ s = slider_create(0, 10, 50, 100, 10, 0, 10, 3)       # min, max, value
 t = textfield_create(0, 10, 66, 120, 14, 20)          # up to 20 characters
 l = listview_create(0, 150, 10, 120, 60)
 listview_add(l, "uno")
+listview_add_lines(l, "dos\ntres")                      # several at once: much faster
 
 EventLoop
     On Gadget
@@ -3573,7 +3574,7 @@ Each one explained, with its parameters and an example run by the tests: [BUILTI
 |---------|-------------|
 | `ra_add_palette(id,depth,init)` | Color selector (depth=bits) |
 | `ra_add_listbrowser(id)` | List of lines (value: selected line, -1 none) |
-| `ra_listbrowser_add(id,texto)`, `ra_listbrowser_clear(id)`, `ra_listbrowser_count(id)` | Add, clear, count lines |
+| `ra_listbrowser_add(id,texto)`, `ra_listbrowser_add_lines(id,texto)`, `ra_listbrowser_clear(id)`, `ra_listbrowser_count(id)` | Add one line or several (separated by line breaks), clear, count lines |
 | `ra_add_radio(id,"A|B|C")` | Radio buttons (value: option) |
 | `ra_add_clicktab(id,"A|B")` | Tabs (value: tab, from 0) |
 | `ra_add_fuelgauge(id,max)` | Progress bar (value: level) |

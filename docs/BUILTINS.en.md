@@ -7,7 +7,7 @@
 The ones marked **not implemented** are declared but have no C code:
 using them gives the error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1147 functions, 1147 implemented, 0 not implemented.
+Total: 1149 functions, 1149 implemented, 0 not implemented.
 
 <a id="index"></a>
 
@@ -19,7 +19,7 @@ Total: 1147 functions, 1147 implemented, 0 not implemented.
 - [GadTools](#gadtools_functions) (19 functions)
 - [Menus](#menu_functions) (10 functions)
 - [ASL requesters](#asl_functions) (5 functions)
-- [ReAction](#reaction_functions) (79 functions)
+- [ReAction](#reaction_functions) (80 functions)
 - [System and memory](#system_functions) (32 functions)
 - [Files (DOS)](#dos_functions) (43 functions)
 - [Buffers](#buffer_functions) (13 functions)
@@ -51,7 +51,7 @@ Total: 1147 functions, 1147 implemented, 0 not implemented.
 - [Other programs' windows (tests)](#otherwin_functions) (12 functions)
 - [Window manager (every program's windows)](#wm_functions) (39 functions)
 - [Audio](#audio_functions) (27 functions)
-- [Intuition](#intuition_expanded) (60 functions)
+- [Intuition](#intuition_expanded) (61 functions)
 - [RTG (CyberGraphX / Picasso96)](#rtg_functions) (21 functions)
 - [MUI](#mui_functions) (126 functions)
 - [3D with MiniGL](#gl_functions) (48 functions)
@@ -3282,6 +3282,7 @@ end
 | [`ra_window_is_open()`](#ra_window_is_open) | Int | Check if window is open |  |
 | [`ra_add_listbrowser(id)`](#ra_add_listbrowser) | Int | Add a list of text lines (value: selected line, -1 none) |  |
 | [`ra_listbrowser_add(id, text)`](#ra_listbrowser_add) | Int | Add a line at the end of a listbrowser |  |
+| [`ra_listbrowser_add_lines(id, text)`](#ra_listbrowser_add_lines) | Int | Add every line of text (separated by line breaks) at the end of a listbrowser, all at once: much faster than ra_listbrowser_add one by one. How many it added |  |
 | [`ra_listbrowser_clear(id)`](#ra_listbrowser_clear) | — | Remove all lines of a listbrowser |  |
 | [`ra_listbrowser_count(id)`](#ra_listbrowser_count) | Int | Number of lines of a listbrowser |  |
 | [`ra_add_radio(id, options)`](#ra_add_radio) | Int | Add radio buttons, options separated by \| (value: option) |  |
@@ -3928,6 +3929,17 @@ See also: [`ra_listbrowser_add`](#ra_listbrowser_add).
 Adds it at the end.
 
 See also: [`ra_listbrowser_clear`](#ra_listbrowser_clear).
+
+<a id="ra_listbrowser_add_lines"></a>
+
+### [`ra_listbrowser_add_lines(id, text)`](#reaction_functions_table) → `Int` · [index](#index)
+
+- `id`: the gadget's number, chosen by the program (0 to 63).
+- `text`: the lines, separated by line breaks.
+
+Adds them at the end all at once: much faster than `ra_listbrowser_add` one by one. Returns how many it added.
+
+See also: [`ra_listbrowser_add`](#ra_listbrowser_add).
 
 <a id="ra_listbrowser_clear"></a>
 
@@ -11405,6 +11417,7 @@ end
 | [`slider_set(gad, value)`](#slider_set) | — | Set slider value |  |
 | [`listview_create(win, x, y, w, h)`](#listview_create) | Int | Create listview |  |
 | [`listview_add(gad, text)`](#listview_add) | — | Add item to listview |  |
+| [`listview_add_lines(gad, text)`](#listview_add_lines) | — | Add every line of text (separated by line breaks) at the end of a listview, all at once: much faster than listview_add one by one |  |
 | [`listview_clear(gad)`](#listview_clear) | — | Clear listview |  |
 | [`listview_selected(gad)`](#listview_selected) | Int | Get selected index (-1 if none) |  |
 | [`cycle_create(win, x, y, w, h, options)`](#cycle_create) | Int | Create cycle gadget; options separated by \| (value = option, from 0) |  |
@@ -11792,6 +11805,17 @@ See also: [`listview_add`](#listview_add), [`listview_selected`](#listview_selec
 Adds a line at the end. The list keeps its own copy of the text.
 
 See also: [`listview_clear`](#listview_clear).
+
+<a id="listview_add_lines"></a>
+
+### [`listview_add_lines(gad, text)`](#intuition_expanded_table) · [index](#index)
+
+- `gad`: the list's number.
+- `text`: the lines, separated by line breaks.
+
+Adds them at the end all at once: much faster than `listview_add` one by one.
+
+See also: [`listview_add`](#listview_add).
 
 <a id="listview_clear"></a>
 
