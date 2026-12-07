@@ -6,6 +6,8 @@
     ./dash --dashos programa.dash -o programa [--x64] [--memcheck] [--gcc] [--pie] [--be]
     ./dash --linux programa.dash -o programa [--x64 | --arm64] [--memcheck] [--gcc]
     ./dash --windows programa.dash -o programa.exe [--memcheck] [--gcc]
+    ./dash --linux programa.dash --cabecera tipos.h [--x64 | --arm64] [--gcc]   los structs del programa en C para el
+                                               C de @link, como los coloca ese camino (sin -o, solo eso)
     ./dash --check programa.dash [--gcc]       solo comprueba: los errores (todos los que puede, hasta 20), sin
                                                hacer el ejecutable; vale un módulo sin Main
     ./dash --check programa.dash --texto lib/modulo.dash=T:copia   el texto sin guardar de un módulo
@@ -105,12 +107,34 @@ def anfitrion(args):
     por_gcc = "--gcc" in args
     opts = [a for a in args if a not in ("--gcc", sistema, *PROCESADORES)]
     out = opts[opts.index("-o") + 1] if "-o" in opts else None
+    cabecera = opts[opts.index("--cabecera") + 1] if "--cabecera" in opts[:-1] else None
     srcs = [a for a in opts if a.endswith(".dash")]
-    otras = [a for a in opts if a.startswith("-") and a not in ("-o", "--memcheck")]
-    if not out or len(srcs) != 1 or otras:
-        print("uso: dash --linux programa.dash -o programa [--x64 | --arm64] [--memcheck] [--gcc]" +
+    otras = [a for a in opts if a.startswith("-") and a not in ("-o", "--memcheck", "--cabecera")]
+    if not (out or cabecera) or len(srcs) != 1 or otras:
+        print("uso: dash --linux programa.dash -o programa [--x64 | --arm64] [--memcheck] [--gcc] [--cabecera tipos.h]" +
               (f" (Linux aún no admite {' '.join(otras)})" if otras else ""), file=sys.stderr)
         return 1
+    if cabecera:
+        # (la del camino que se pide: dashc-x64 y dashc-a64 ponen cada campo en 8 bytes; por C, como lo coloca clang)
+        if por_gcc:
+            import tempfile
+            with tempfile.TemporaryDirectory() as tmp:
+                env = dict(os.environ, DASH_TARGET="dashos", DASH_HOST=sistema[2:])
+                r = subprocess.run([sys.executable, "-m", "compiler.main", os.path.abspath(srcs[0]), "-o",
+                                    os.path.join(tmp, "p.c"), "--cabecera", os.path.abspath(cabecera)],
+                                   cwd=ROOT, env=env, capture_output=True, text=True)
+        else:
+            nombre = "dashc-a64" if cpu == "arm64" and sistema == "--linux" else "dashc-x64"
+            if not os.path.exists(os.path.join(ROOT, "dashc", nombre)):
+                print(f"dash: falta el compilador para {cpu}; constrúyelo con: make -C dashc {nombre}", file=sys.stderr)
+                return 1
+            r = subprocess.run([os.path.join(ROOT, "dashc", nombre), "--cabecera", cabecera, srcs[0]],
+                               capture_output=True, text=True)
+        if r.returncode:
+            sys.stderr.write(r.stdout + r.stderr)
+            return 1
+        if not out:
+            return 0
     if sistema == "--windows":
         import anfitrion
         if "--arm64" in args:

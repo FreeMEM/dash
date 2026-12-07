@@ -7687,7 +7687,8 @@ void gen_program(Program *p, Obj *o)
 
 /* ---- dashc --cabecera: los structs del programa para el C de @link ---- */
 
-/* el tipo de C de un campo, tal como lo guarda dashc (4 bytes cada uno) */
+/* el tipo de C de un campo, tal como lo guarda dashc: 4 bytes cada uno en el 68000; 8 en x86-64 y ARM64 (field_off),
+   un número extendido a 64 bits (lo que no es un puntero, int64_t: el C escribe los 8 bytes, y dashc los lee todos) */
 static void c_field_type(FILE *f, int t)
 {
     if (IS_STRUCT(t)) fprintf(f, "struct _Dash_%s *", prog->structs.v[t - TY_STRUCT].name);
@@ -7695,28 +7696,45 @@ static void c_field_type(FILE *f, int t)
     else if (IS_DICT(t)) fprintf(f, "DashDict *");
     else if (t == TY_STR) fprintf(f, "STRPTR ");
     else if (t == TY_DOUBLE) fprintf(f, "STRPTR /* Double: su caja */ ");
+#ifdef DASH_A64
+    else if (t == TY_FLOAT) fprintf(f, "uint64_t /* Float: sus bits, en los 32 de abajo */ ");
+    else if (t == TY_BOOL) fprintf(f, "int64_t /* Bool: 0 o 1 */ ");
+    else fprintf(f, "int64_t ");
+#else
     else if (t == TY_FLOAT) fprintf(f, "ULONG /* Float: sus bits */ ");
     else if (t == TY_BOOL) fprintf(f, "LONG /* Bool: 0 o 1 */ ");
     else fprintf(f, "LONG ");
+#endif
 }
 
 void write_c_header(Program *p, FILE *f)
 {
     int i, j;
     prog = p;
+#ifdef DASH_A64
+    fprintf(f, "/* Los structs de Dash del programa tal como los coloca dashc en x86-64 y ARM64 (dashc --cabecera), y lo\n"
+               "   del runtime que puede usar el C de @link. El puntero a un objeto apunta a su primer campo; cada campo,\n"
+               "   8 bytes. Un texto que una función de C devuelve a Dash (@extern -> String) lo copia dashc: puede ser\n"
+               "   suyo. */\n"
+               "#ifndef DASH_TIPOS_H\n#define DASH_TIPOS_H\n#include <exec/types.h>\n#include <stdint.h>\n"
+               "/* un número o un puntero de una lista o un diccionario: del tamaño de un puntero */\n"
+               "#define DL_P intptr_t\n\n");
+#else
     fprintf(f, "/* Los structs de Dash del programa tal como los coloca dashc (dashc --cabecera), y lo del runtime que\n"
                "   puede usar el C de @link. El puntero a un objeto apunta a su primer campo; cada campo, 4 bytes. Un\n"
                "   texto que una función de C devuelve a Dash (@extern -> String) lo copia dashc: puede ser suyo. */\n"
-               "#ifndef DASH_TIPOS_H\n#define DASH_TIPOS_H\n#include <exec/types.h>\n\n"
-               "typedef struct DashArray DashArray;\ntypedef struct DashDict DashDict;\n\n"
+               "#ifndef DASH_TIPOS_H\n#define DASH_TIPOS_H\n#include <exec/types.h>\n"
+               "#define DL_P LONG\n\n");
+#endif
+    fprintf(f, "typedef struct DashArray DashArray;\ntypedef struct DashDict DashDict;\n\n"
                "/* textos: una copia de Dash (se libera con dl_str_free), su largo */\n"
                "STRPTR dl_str_dup(STRPTR s);\nvoid dl_str_free(STRPTR s);\nLONG dl_str_len(STRPTR s);\n"
                "/* objetos (structs, listas, diccionarios): sostenerlos y soltarlos */\n"
                "void dl_retain(void *o);\nvoid dl_release(void *o);\n"
                "/* listas: largo y elemento i (un número, o el puntero de un texto u objeto) */\n"
-               "LONG dl_arr_length(DashArray *a);\nLONG dl_arr_get(DashArray *a, LONG i);\n"
+               "LONG dl_arr_length(DashArray *a);\nDL_P dl_arr_get(DashArray *a, LONG i);\n"
                "/* diccionarios de texto: largo y valor */\n"
-               "LONG dl_dict_length(DashDict *d);\nLONG dl_dict_get(DashDict *d, STRPTR k);\n"
+               "LONG dl_dict_length(DashDict *d);\nDL_P dl_dict_get(DashDict *d, STRPTR k);\n"
                "/* un temporal de Dash (se libera solo); olvidar el largo guardado de un texto de C que se libera */\n"
                "STRPTR dl_str_temp(STRPTR s);\nvoid dl_str_forget(STRPTR s);\n"
                "/* los builtins, como db_nombre(LONG...) (db_time_ms()...) */\n\n"

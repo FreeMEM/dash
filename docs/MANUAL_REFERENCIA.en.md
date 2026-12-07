@@ -5021,6 +5021,12 @@ laid out differently (a `Bool` takes 2 bytes, a `Double` 8), so that C is compil
 its header: `./dash --gcc --cabecera tipos.h programa.dash` writes the one for the C path, with the same names.
 C that reads fields by name works as it is for both.
 
+**On Linux and Windows.** Each path lays out the structs its own way, and the header is asked for the one in use:
+`./dash --linux programa.dash --cabecera tipos.h` gives the straight compiler's (each field takes 8 bytes; an `Int`
+or a `Bool` is an `int64_t`), and with `--gcc`, the C path's. `dl_arr_get` and `dl_dict_get` return `DL_P`, the size
+of a pointer. `--windows` works the same. (Since Dash 3.0; before, the straight compiler's header was the Amiga's and
+that C read the fields wrong: Tachyon found it.)
+
 ### --memcheck, --fpu and --stack
 
 `--memcheck` is the one from 1.x (section 1): it warns as soon as something is freed twice or used after being

@@ -733,3 +733,12 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   Antes, la máscara no se miraba hasta el siguiente evento. Con un kit sin `dash_ui_wait_event_until`, la espera es
   la de antes. `tests/test_mui_task_wake.dash` y su `_directo`. `tools/anfitrion.py` ya no reutiliza
   `libkit_c_viejo.a` de otro kit (lo mira por tamaño y fecha). Los 22 `anfitrion_` pasan por los dos caminos.
+- 2026-12-07, la cabecera del directo en el escritorio (lo vio tachyon-wpt; encargo de jefe-dash). El C de Tachyon,
+  compilado por el directo en Linux, leía mal los campos de los nodos: todo lo que se mide desde JavaScript daba 0.
+  `dashc-x64` y `dashc-a64` ponen cada campo en 8 bytes, pero `--cabecera` escribía la del 68000 (4 bytes cada uno).
+  Ahora, con `DASH_A64`, la cabecera pone cada campo en 8 bytes. Lo que no es un puntero es `int64_t`: un Float, sus
+  bits en los 32 de abajo. Y `dl_arr_get` y `dl_dict_get` devuelven `DL_P` (`intptr_t`), como en la de `--gcc`: con
+  `LONG`, un puntero sacado de una lista se cortaba. En el Amiga, `DL_P` es `LONG`: la cabecera queda igual.
+  `./dash --linux|--windows programa.dash --cabecera x.h [--gcc]` da la de cada camino.
+  `tests/unit/test_dashc_cabecera_x64.py` compara los dos lados: el C comprueba sus desplazamientos con los de
+  dashc, lee lo que escribió Dash y escribe lo que Dash lee. Con la cabecera de antes, falla.

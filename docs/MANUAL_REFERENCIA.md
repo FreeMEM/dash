@@ -5021,6 +5021,12 @@ colocan distinto (un `Bool` ocupa 2 bytes, un `Double` 8), así que ese C se com
 su cabecera: `./dash --gcc --cabecera tipos.h programa.dash` escribe la del camino por C, con los mismos nombres.
 Un C que lee los campos por su nombre vale tal cual para los dos.
 
+**En Linux y Windows.** Cada camino coloca los structs a su manera, y la cabecera se pide para el que se usa:
+`./dash --linux programa.dash --cabecera tipos.h` da la del directo (cada campo ocupa 8 bytes; un `Int` o un `Bool`
+es un `int64_t`), y con `--gcc`, la del camino por C. `dl_arr_get` y `dl_dict_get` devuelven `DL_P`, del tamaño de
+un puntero. Con `--windows` es igual. (Desde Dash 3.0; antes, la cabecera del directo era la del Amiga y ese C leía
+mal los campos: lo vio Tachyon.)
+
 ### --memcheck, --fpu y --stack
 
 `--memcheck` es el de la 1.x (sección 1): avisa en cuanto algo se libera dos veces o se usa después de liberarse,
