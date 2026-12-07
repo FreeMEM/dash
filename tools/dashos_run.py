@@ -24,7 +24,9 @@ REPO = Path(__file__).resolve().parent.parent
 RT = REPO / "runtime" / "dashos"
 ANF = REPO / "runtime" / "anfitrion"
 sys.path.insert(0, str(REPO))
-CFLAGS = ["--target=aarch64-none-elf", "-ffreestanding", "-fno-builtin", "-O2", "-fPIE",
+# (-ffp-contract=off: sin FMA, como el 68k, el directo y el escritorio, tools/anfitrion.py; si no, clang junta z * 50.0 +
+# 40.0 en una fmadd y el resultado cambia en el último bit: test_float_literal_double)
+CFLAGS = ["--target=aarch64-none-elf", "-ffreestanding", "-fno-builtin", "-O2", "-fPIE", "-ffp-contract=off",
           # con la FPU y SIMD: DashOS guarda sus registros por hilo (C28)
           "-march=armv8-a",
           "-fno-delete-null-pointer-checks", "-fno-strict-aliasing", "-Wno-unknown-attributes", "-Wno-pointer-sign",
