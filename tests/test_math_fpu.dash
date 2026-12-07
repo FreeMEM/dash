@@ -1,4 +1,8 @@
-# Test: test_math.dash built with --fpu (68020 + 68881 code; on a 68040 in the emulator): the same output.
+# Test: test_math.dash built with --fpu (68020 + 68881 code; on a 68040 in the emulator): the same output. Here each
+# Double goes through t() to become text at once: in "#{a} #{b}" gcc keeps a in fp2 while it works out b, and the
+# calls in between save and restore fp2 with fmovem, which in FS-UAE 3.2.35 and Amiberry 8.5 does not give back a
+# nan or an inf (the number before came out). A bug of the emulators, not of Dash: a real 68881/68040 does it
+# right (docs/FALLOS_EMULADORES.md).
 # fpu
 # Math functions of Double with fdlibm (Lorraine D4). An Int or a Float goes in as a Double.
 # expect-c: /* Dash Math Runtime */
@@ -18,6 +22,11 @@
 # expect-out: suma: 3.000000 0.0
 # expect-out: tipos: 1.5 4.0 2.0 7
 
+# a Double as text, straight away (see above)
+func t(x: Double) -> String
+    return "#{x}"
+end
+
 func hipotenusa(a: Double, b: Double) -> Double
     return sqrt(a * a + b * b)
 end
@@ -26,20 +35,20 @@ Main
     cero = Double(0)
     menos = Double(-1)
     inf = Double(1) / cero
-    Print "raiz: #{sqrt(2.0)} #{sqrt(9)} #{sqrt(cero)} #{sqrt(-cero)} #{sqrt(menos)} #{sqrt(inf)}"
-    Print "pot: #{pow(2, 10)} #{pow(10, -3)} #{pow(0, 0)} #{pow(inf, 0)} #{pow(-8.0, 1.0 / 3.0)} #{pow(4.0, 0.5)} #{pow(10.0, 400.0)} #{pow(10.0, -400.0)}"
-    Print "exp: #{exp(1.0)} #{exp(0)} #{exp(1000.0)} #{exp(-1000.0)}"
-    Print "log: #{log(10.0)} #{log(1)} #{log(cero)} #{log(menos)} #{log10(1000.0)} #{log10(0.01)}"
-    Print "trig: #{sin(1.0)} #{cos(1.0)} #{tan(1.0)} #{sin(cero)} #{cos(cero)}"
-    Print "arco: #{acos(-1.0)} #{asin(1.0)} #{atan(1.0)} #{atan2(1.0, -1.0)} #{atan2(-1.0, cero)} #{asin(2.0)}"
+    Print "raiz: #{t(sqrt(2.0))} #{t(sqrt(9))} #{t(sqrt(cero))} #{t(sqrt(-cero))} #{t(sqrt(menos))} #{t(sqrt(inf))}"
+    Print "pot: #{t(pow(2, 10))} #{t(pow(10, -3))} #{t(pow(0, 0))} #{t(pow(inf, 0))} #{t(pow(-8.0, 1.0 / 3.0))} #{t(pow(4.0, 0.5))} #{t(pow(10.0, 400.0))} #{t(pow(10.0, -400.0))}"
+    Print "exp: #{t(exp(1.0))} #{t(exp(0))} #{t(exp(1000.0))} #{t(exp(-1000.0))}"
+    Print "log: #{t(log(10.0))} #{t(log(1))} #{t(log(cero))} #{t(log(menos))} #{t(log10(1000.0))} #{t(log10(0.01))}"
+    Print "trig: #{t(sin(1.0))} #{t(cos(1.0))} #{t(tan(1.0))} #{t(sin(cero))} #{t(cos(cero))}"
+    Print "arco: #{t(acos(-1.0))} #{t(asin(1.0))} #{t(atan(1.0))} #{t(atan2(1.0, -1.0))} #{t(atan2(-1.0, cero))} #{t(asin(2.0))}"
     # 1e22: argument reduction with the whole of pi
     Print "grande: #{str_from_double(sin(1.0e22) + 0.8522008497671888, 6)} #{str_from_double(sin(1.0e22) * sin(1.0e22) + cos(1.0e22) * cos(1.0e22), 12)}"
-    Print "suelo: #{floor(-2.5)} #{ceil(-2.5)} #{floor(2.7)} #{ceil(2.1)} #{floor(1.0e300)} #{ceil(-0.5)}"
+    Print "suelo: #{t(floor(-2.5))} #{t(ceil(-2.5))} #{t(floor(2.7))} #{t(ceil(2.1))} #{t(floor(1.0e300))} #{t(ceil(-0.5))}"
     var casi: Double = 0.49999999999999994
-    Print "redondeo: #{round(2.5)} #{round(-2.5)} #{round(casi)} #{round(-0.5)} #{round(0.5)} #{round(1.5)} #{round(-1.5)} #{round(4503599627370497.0)}"
-    Print "trunc: #{trunc(-2.7)} #{trunc(2.7)} #{trunc(-0.3)} #{trunc(inf - inf)}"
-    Print "fmod: #{fmod(7.5, 2.0)} #{fmod(-7.5, 2.0)} #{fmod(7.5, -2.0)} #{fmod(1.0, cero)} #{fmod(6.0, 3.0)}"
-    Print "abs: #{abs(-3)} #{abs(2.5)} #{abs(-inf)} #{abs(-cero)} #{abs(-0.5)}"
+    Print "redondeo: #{t(round(2.5))} #{t(round(-2.5))} #{t(round(casi))} #{t(round(-0.5))} #{t(round(0.5))} #{t(round(1.5))} #{t(round(-1.5))} #{t(round(4503599627370497.0))}"
+    Print "trunc: #{t(trunc(-2.7))} #{t(trunc(2.7))} #{t(trunc(-0.3))} #{t(trunc(inf - inf))}"
+    Print "fmod: #{t(fmod(7.5, 2.0))} #{t(fmod(-7.5, 2.0))} #{t(fmod(7.5, -2.0))} #{t(fmod(1.0, cero))} #{t(fmod(6.0, 3.0))}"
+    Print "abs: #{t(abs(-3))} #{t(abs(2.5))} #{t(abs(-inf))} #{t(abs(-cero))} #{t(abs(-0.5))}"
     nan = inf - inf
     Print "es: #{is_nan(nan)} #{is_nan(inf)} #{is_inf(nan)} #{is_inf(inf)} #{is_inf(-inf)} #{is_inf(1.0e308)} #{is_nan(0)}"
 
