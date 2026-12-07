@@ -553,7 +553,9 @@ typedef struct { struct _DashStrHdr *h; ULONG serial; } _DashTmp;
 #ifdef DASH_MEMCHECK
 #define _DASH_MC_HOLD 64
 #endif
-#if defined(__m68k__) || defined(mc68000) || defined(_DASH_DASHOS)
+/* One heap at a fixed address on the Amiga (exec swaps it, TASK_RUNTIME) and in DashOS (shared by its threads: only C
+   and numbers there); one per thread on a desktop (_DASH_HOST: DashOS's headers, but threads of the system) */
+#if defined(__m68k__) || defined(mc68000) || (defined(_DASH_DASHOS) && !defined(_DASH_HOST))
 #define _DASH_HEAP_GLOBAL 1
 #endif
 typedef struct _DashHeap {
@@ -32251,7 +32253,7 @@ static LONG _dash_event_window_handle(void) {{
         head = "#include <proto/exec.h>\n#include <proto/intuition.h>\n#include <proto/dos.h>\n" \
                "#include <string.h>\n#include <stdlib.h>\n#include <stabs.h>\n"
         assert program.count(head) == 1, "dashos: the program header changed"
-        program = program.replace(head, '#include "dash_dashos.h"\n' +
+        program = program.replace(head, ("#define _DASH_HOST 1\n" if self.host else "") + '#include "dash_dashos.h"\n' +
                                   ("#include <stdio.h>\n#include <stdlib.h>\n" if self.host else ""), 1)
         program = program.replace("ADD2EXIT(_dash_atexit_run, 0);\n", "", 1)
         stack = program.index("/* Stack: at least DASH_STACK")
@@ -33849,7 +33851,7 @@ static BYTE _dash_task_sigbit = -1;
 static void *_dash_task_proc(void *p) {
     struct _DashTask *t = (struct _DashTask *)p;
     t->result = t->func(t->arg);
-#ifdef _DASH_MEMORY_RUNTIME
+#if defined(_DASH_MEMORY_RUNTIME) && !defined(_DASH_HEAP_GLOBAL)
     _dash_heap_empty();              /* all the memory of this thread's heap at once */
 #endif
     __atomic_store_n(&t->done, 1, __ATOMIC_RELEASE);

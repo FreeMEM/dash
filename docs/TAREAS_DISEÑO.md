@@ -201,7 +201,11 @@ pequeños. Los píxeles, en búferes, que viajan como número.
   la suya. Son unos 300 bytes por cambio entre tareas del programa. Main los recibe al crear la primera tarea y los
   pierde al acabar. Un programa sin tareas no paga nada. Los canales, con `Forbid`/`Permit` cortos y una señal por
   tarea para esperar.
-- **En el escritorio:** `_dash_hh` es memoria propia de cada hilo (`__thread`). Hilos de pthreads, y en Windows
+- **Con `cpu_start` (Trasfondo):** la medida de CPU usa los mismos ganchos. Los del montón acaban saltando por una
+  celda que `cpu_start` apunta a los suyos, sea del mismo programa o de otro que mida. Al acabar, el programa no
+  devuelve los ganchos que tenía: quien los puso pudo irse ya, y el siguiente `cpu_sample` lo engancha otra vez.
+- **En el escritorio:** `_dash_hh` es memoria propia de cada hilo (`__thread`). El escritorio usa las cabeceras de
+  DashOS, así que el programa lleva `_DASH_HOST` para distinguirlos. Hilos de pthreads, y en Windows
   `CreateThread`, como hoy. Canales con un cerrojo y una variable de condición. En el directo de escritorio, el
   código ya no mira en línea si hubo temporales: lo mira `dl_tmp_release` (una llamada por vuelta).
 - **En DashOS:** de momento sus tareas comparten el montón, como hasta ahora (solo C y números). Para darle uno a

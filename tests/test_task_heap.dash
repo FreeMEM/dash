@@ -1,6 +1,7 @@
 # Each task has a heap of its own (docs/TAREAS_DISEÑO.md, T1): the C of a task makes and frees texts and objects of
 # Dash while the program does the same at once. Before, both took blocks from the same free lists and the same stack
 # of temporaries, and the memory broke. What the task leaves alive (escaped) goes back with its heap at its end.
+# anfitrion-only: las tareas de DashOS comparten el montón (solo C y números); en el escritorio, uno por hilo
 # expect-out: tarea 4000
 # expect-out: principal 4000
 # expect-out: fin

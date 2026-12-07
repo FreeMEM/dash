@@ -644,8 +644,11 @@ LONG dl_event_next_timer(struct Window **pw, LONG ms)
 ULONG dl_tmp_mark(void) { return _dash_tmp_mark(); }
 void dl_tmp_release(ULONG m) { _dash_tmp_release(m); }
 /* el número del último temporal hecho: dashc lo compara en línea con la marca y llama a dl_tmp_release solo si se
-   hizo alguno después (el atajo de _dash_tmp_release) */
+   hizo alguno después (el atajo de _dash_tmp_release). Solo con un montón fijo: en un PC es de cada hilo y no se mira
+   en línea (tmp_newer de tx64_ops.c y ta64_ops.c) */
+#ifdef _DASH_HEAP_GLOBAL
 ULONG *dl_tmp_serial_p = &_dash_tmp_serial;
+#endif
 /* al salir de una función: fuera sus temporales menos el texto que devuelve, que sigue en d0 */
 STRPTR dl_tmp_release_keep(ULONG m, STRPTR keep) { _dash_tmp_release_keep(m, keep); return keep; }
 _DashP dl_tmp_release_ret(ULONG m, _DashP v) { _dash_tmp_release(m); return v; }
