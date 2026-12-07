@@ -362,7 +362,9 @@ def run_test(test_file: Path, verbose: bool = False, memcheck: bool = False) -> 
 
     direct = direct_options(test_file)
     if direct is not None and (PROJECT_ROOT / "dashc" / "dashc").exists():
-        result = subprocess.run([str(PROJECT_ROOT / "dash"), str(test_file), "-o", str(exe_file), *direct],
+        # (--memcheck as the C build, -DDASH_MEMCHECK: the program only, not its handler)
+        mc = ["--memcheck"] if (memcheck or wants_memcheck(test_file)) and "--memcheck" not in direct else []
+        result = subprocess.run([str(PROJECT_ROOT / "dash"), str(test_file), "-o", str(exe_file), *direct, *mc],
                                 capture_output=True, text=True, cwd=str(PROJECT_ROOT), timeout=60)
         if result.returncode != 0:
             return TestResult(name=name, passed=False, transpile_ok=True, compile_ok=False,
