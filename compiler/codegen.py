@@ -2589,7 +2589,9 @@ static void _dash_irq_cleanup(void) {
 #if defined(_DASH_MEMORY_RUNTIME) && !defined(_DASH_DASHOS)
 #define _DASH_TASK_HEAPS 1
 /* exec calls tc_Switch when a task loses the CPU and tc_Launch when it gets it, in supervisor mode: a few bytes of
-   code per task (_dash_hook_code) keep d0-d1/a0-a1 and call these with the task's heap */
+   code per task (_dash_hook_code) keep d0-d1/a0-a1 and call these with the task's heap. They end by jumping through a
+   cell (an rts at first) that cpu_start (CPU_RUNTIME's _dash_cpu_cell) points at its own hooks to count the task too,
+   from this program or from another one measuring (Trasfondo); the words at the end tell it the code is this one */
 static void __attribute__((used)) _dash_heap_save(_DashHeap *h) { *h = _dash_hh; }
 static void __attribute__((used)) _dash_heap_load(_DashHeap *h) { _dash_hh = *h; }
 static void _dash_hook_code(UWORD *c, _DashHeap *h, void (*f)(_DashHeap *)) {
@@ -2602,13 +2604,17 @@ static void _dash_hook_code(UWORD *c, _DashHeap *h, void (*f)(_DashHeap *)) {
     c[7] = (UWORD)(ULONG)f;
     c[8] = 0x588F;                   /* addq.l #4,sp */
     c[9] = 0x4CDF; c[10] = 0x0303;   /* movem.l (sp)+,d0-d1/a0-a1 */
-    c[11] = 0x4E75;                  /* rts */
+    c[11] = 0x2F39;                  /* move.l cell,-(sp) */
+    c[12] = (UWORD)((ULONG)(c + 16) >> 16);
+    c[13] = (UWORD)(ULONG)(c + 16);
+    c[14] = 0x4E75;                  /* rts: on to what the cell says */
+    c[15] = 0x4E75;                  /* rts: back to exec */
+    *(ULONG *)(c + 16) = (ULONG)(c + 15);   /* the cell */
+    c[18] = 0x4468; c[19] = 0x486B;  /* "DhHk" */
 }
 /* the program's heap while a task runs, and its hooks (put with the first task, taken off at the exit) */
 static _DashHeap _dash_heap_main;
-static UWORD _dash_main_hooks[24];
-static APTR _dash_main_oldswitch, _dash_main_oldlaunch;
-static UBYTE _dash_main_oldflags;
+static UWORD _dash_main_hooks[40];
 static struct Task *_dash_main_task;
 #endif
 struct _DashTask {
@@ -2622,7 +2628,7 @@ struct _DashTask {
     void (*drop)(LONG result, LONG arg);   /* at the exit, for one the program never took: frees its result */
 #ifdef _DASH_TASK_HEAPS
     _DashHeap *heap;                 /* its memory while another runs, given back whole when its function ends */
-    UWORD hooks[24];                 /* its tc_Switch and tc_Launch */
+    UWORD hooks[40];                 /* its tc_Switch and tc_Launch */
 #endif
 };
 static struct _DashTask *_dash_tasks = NULL;
@@ -2682,7 +2688,7 @@ static void _dash_task_proc(void) {
 #ifdef _DASH_TASK_HEAPS
     Forbid();                        /* (its hooks and its heap in _dash_hh before anything switches) */
     t->self->tc_Switch = (APTR)t->hooks;
-    t->self->tc_Launch = (APTR)(t->hooks + 12);
+    t->self->tc_Launch = (APTR)(t->hooks + 20);
     t->self->tc_Flags |= TF_SWITCH | TF_LAUNCH;
     _dash_heap_load(t->heap);
     Permit();
@@ -2746,18 +2752,16 @@ static LONG _dash_task_start_with(APTR func, LONG arg, LONG stack, LONG pri) {
         return 0;
     }
     _dash_hook_code(t->hooks, t->heap, _dash_heap_save);
-    _dash_hook_code(t->hooks + 12, t->heap, _dash_heap_load);
+    _dash_hook_code(t->hooks + 20, t->heap, _dash_heap_load);
     if (!_dash_main_task) {          /* the first task: the program gets its hooks too */
         _dash_hook_code(_dash_main_hooks, &_dash_heap_main, _dash_heap_save);
-        _dash_hook_code(_dash_main_hooks + 12, &_dash_heap_main, _dash_heap_load);
+        _dash_hook_code(_dash_main_hooks + 20, &_dash_heap_main, _dash_heap_load);
         CacheClearU();               /* (code just written) */
         Forbid();
+        /* hooks it had (cpu_start's, from this program or another) go: the next cpu_sample counts it through ours */
         _dash_main_task = me;
-        _dash_main_oldswitch = me->tc_Switch;
-        _dash_main_oldlaunch = me->tc_Launch;
-        _dash_main_oldflags = me->tc_Flags & (TF_SWITCH | TF_LAUNCH);
         me->tc_Switch = (APTR)_dash_main_hooks;
-        me->tc_Launch = (APTR)(_dash_main_hooks + 12);
+        me->tc_Launch = (APTR)(_dash_main_hooks + 20);
         me->tc_Flags |= TF_SWITCH | TF_LAUNCH;
         Permit();
     }
@@ -2824,10 +2828,10 @@ static void _dash_task_cleanup(void) {
     if (_dash_task_sigbit >= 0) { FreeSignal(_dash_task_sigbit); _dash_task_sigbit = -1; _dash_task_sigmask = 0; }
 #ifdef _DASH_TASK_HEAPS
     if (_dash_main_task) {           /* (every task has ended: the program's heap is the only one) */
-        Forbid();
-        _dash_main_task->tc_Switch = _dash_main_oldswitch;
-        _dash_main_task->tc_Launch = _dash_main_oldlaunch;
-        _dash_main_task->tc_Flags = (_dash_main_task->tc_Flags & ~(TF_SWITCH | TF_LAUNCH)) | _dash_main_oldflags;
+        Forbid();                    /* (none put back: whoever put them may have gone; cpu_sample hooks it again) */
+        _dash_main_task->tc_Flags &= ~(TF_SWITCH | TF_LAUNCH);
+        _dash_main_task->tc_Switch = NULL;
+        _dash_main_task->tc_Launch = NULL;
         _dash_main_task = NULL;
         Permit();
     }
@@ -13289,19 +13293,39 @@ static struct _DashCpuSlot *_dash_cpu_add_in(struct _DashCpuSlot *tab, LONG *use
 }
 #define _dash_cpu_add(t) _dash_cpu_add_in(_dash_cpu_slots, &_dash_cpu_used, (t))
 
-/* A task of the lists: hooked if it has no hooks; seen if it is ours (in Disable) */
+/* The hooks of a task (or the main one) of a Dash program with task_start (TASK_RUNTIME's _dash_hook_code): they
+   swap its heap and then jump through a cell, an rts of its own until we point it at our hook. The cell, or NULL if
+   the code is not that one */
+static ULONG *_dash_cpu_cell(APTR code) {
+    UWORD *c = (UWORD *)code;
+    if (!c || ((ULONG)c & 1) || c[0] != 0x48E7 || c[11] != 0x2F39 || c[18] != 0x4468 || c[19] != 0x486B) return NULL;
+    return (ULONG *)(c + 16);
+}
+#define _DASH_CPU_RTS(code) ((ULONG)((UWORD *)(code) + 15))   /* the cell when nobody counts the task */
+
+/* A task of the lists: hooked if it has no hooks, or chained if it has a program's heap hooks; seen if it is ours (in
+   Disable) */
 static void _dash_cpu_hook(struct Task *t) {
     struct _DashCpuSlot *s;
+    ULONG *sw = NULL, *la = NULL;
     if (t->tc_Flags & (TF_SWITCH | TF_LAUNCH)) {
-        if (t->tc_Switch != (APTR)_dash_cpu_switch) return;     /* another program's */
-        s = _dash_cpu_find(t);
-        if (!s) return;
+        if (t->tc_Switch == (APTR)_dash_cpu_switch
+            || ((sw = _dash_cpu_cell(t->tc_Switch)) && *sw == (ULONG)_dash_cpu_switch)) {
+            s = _dash_cpu_find(t);
+            if (s) s->seen = TRUE;
+            return;
+        }
+        if (!sw || *sw != _DASH_CPU_RTS(t->tc_Switch) || !(la = _dash_cpu_cell(t->tc_Launch))) return;   /* another's */
+    }
+    /* new; a slot of the same address is an ended task whose memory this one took */
+    if (_dash_cpu_used >= _DASH_CPU_SLOTS * 3 / 4) return;
+    s = _dash_cpu_find(t);
+    if (s) s->time = s->before = 0;
+    else s = _dash_cpu_add(t);
+    if (sw) {
+        *la = (ULONG)_dash_cpu_launch;
+        *sw = (ULONG)_dash_cpu_switch;
     } else {
-        /* new; a slot of the same address is an ended task whose memory this one took */
-        if (_dash_cpu_used >= _DASH_CPU_SLOTS * 3 / 4) return;
-        s = _dash_cpu_find(t);
-        if (s) s->time = s->before = 0;
-        else s = _dash_cpu_add(t);
         t->tc_Switch = (APTR)_dash_cpu_switch;
         t->tc_Launch = (APTR)_dash_cpu_launch;
         t->tc_Flags |= TF_SWITCH | TF_LAUNCH;
@@ -13310,10 +13334,16 @@ static void _dash_cpu_hook(struct Task *t) {
 }
 
 static void _dash_cpu_unhook(struct Task *t) {
-    if ((t->tc_Flags & TF_SWITCH) && t->tc_Switch == (APTR)_dash_cpu_switch) {
+    ULONG *sw, *la;
+    if (!(t->tc_Flags & TF_SWITCH)) return;
+    if (t->tc_Switch == (APTR)_dash_cpu_switch) {
         t->tc_Flags &= ~(TF_SWITCH | TF_LAUNCH);
         t->tc_Switch = NULL;
         t->tc_Launch = NULL;
+    } else if ((sw = _dash_cpu_cell(t->tc_Switch)) && *sw == (ULONG)_dash_cpu_switch
+               && (la = _dash_cpu_cell(t->tc_Launch))) {
+        *sw = _DASH_CPU_RTS(t->tc_Switch);
+        *la = _DASH_CPU_RTS(t->tc_Launch);
     }
 }
 
