@@ -34,6 +34,7 @@ por C él solo, si el gcc de Amiga está instalado.
 - [Paso 8: Red y HTTPS (opcional)](#paso-8-red-y-https-opcional)
 - [Paso 8b: Catálogos de idioma (opcional)](#paso-8b-catálogos-de-idioma-opcional)
 - [Paso 9: Extensión de VS Code (opcional)](#paso-9-extensión-de-vs-code-opcional)
+- [Paso 10: Ventanas MUI en Linux y Windows (Dash 3.0, opcional)](#paso-10-ventanas-mui-en-linux-y-windows-dash-30-opcional)
 - [Solución de Problemas](#solución-de-problemas)
 - [Siguiente Paso](#siguiente-paso)
 <!-- /indice -->
@@ -636,6 +637,22 @@ npm install                                            # herramientas de desarro
 npm test
 npm run package                                        # dash-mui-editor-<versión>.vsix
 ```
+
+<a id="solución-de-problemas"></a>
+
+[Volver al índice](#indice)
+
+<a id="paso-10-ventanas-mui-en-linux-y-windows-dash-30-opcional"></a>
+
+## Paso 10: Ventanas MUI en Linux y Windows (Dash 3.0, opcional)
+
+En el escritorio (`./dash --linux`, `./dash --windows`), las ventanas `mui_*` son las del kit de DashOS. Dash lo
+compila con `cargo` (Rust estable) la primera vez que un programa las usa. Saca el kit de `main` de DashOS, de un
+clon propio en `~/.cache/dash-anfitrion/dashos`, y lo pone al día con `git fetch` (como mucho cada 10 minutos). Sin
+red, sigue con el que tiene.
+
+- `DASH_DASHOS=~/ruta/a/dashos`: usa esa copia de DashOS en vez del clon (por ejemplo, una rama que se está probando).
+- `DASH_DASHOS_GIT`: otro repositorio del que clonar (por defecto, `git@github.com:FreeMEM/dashos.git`).
 
 [Volver al índice](#indice)
 

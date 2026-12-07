@@ -35,6 +35,7 @@ by itself, if the Amiga gcc is installed.
 - [Step 8: Network and HTTPS (optional)](#step-8-network-and-https-optional)
 - [Step 8b: Language catalogs (optional)](#step-8b-language-catalogs-optional)
 - [Step 9: VS Code extension (optional)](#step-9-vs-code-extension-optional)
+- [Step 10: MUI windows on Linux and Windows (Dash 3.0, optional)](#step-10-mui-windows-on-linux-and-windows-dash-30-optional)
 - [Troubleshooting](#troubleshooting)
 - [Next Step](#next-step)
 <!-- /indice -->
@@ -636,6 +637,22 @@ npm install                                            # development tools, in n
 npm test
 npm run package                                        # dash-mui-editor-<versión>.vsix
 ```
+
+<a id="troubleshooting"></a>
+
+[Back to the index](#index)
+
+<a id="step-10-mui-windows-on-linux-and-windows-dash-30-optional"></a>
+
+## Step 10: MUI windows on Linux and Windows (Dash 3.0, optional)
+
+On the desktop (`./dash --linux`, `./dash --windows`), the `mui_*` windows are those of DashOS's kit. Dash builds it
+with `cargo` (stable Rust) the first time a program uses them. It takes the kit from DashOS's `main`, from its own
+clone in `~/.cache/dash-anfitrion/dashos`, and keeps it up to date with `git fetch` (at most every 10 minutes).
+Without a network, it goes on with the one it has.
+
+- `DASH_DASHOS=~/path/to/dashos`: use that copy of DashOS instead of the clone (for example, a branch being tested).
+- `DASH_DASHOS_GIT`: another repository to clone from (default `git@github.com:FreeMEM/dashos.git`).
 
 [Back to the index](#index)
 
