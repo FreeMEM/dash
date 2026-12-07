@@ -3041,6 +3041,10 @@ DOS_FUNCTIONS = {
         needs_dos=True,
         description="Read from console"
     ),
+    "console_read_line": BuiltinFunc(
+        name="console_read_line", params=[], return_type="STRPTR", c_template="_dash_console_read_line()",
+        needs_dos=True, reads_only=True,
+        description="One line of the Shell's input as a String, without its line feed: \"\" for an empty line, nil at the end of the input (no length limit)"),
     "console_write": BuiltinFunc(
         name="console_write",
         params=["str"],
@@ -6979,8 +6983,9 @@ HANDLER_FUNCTIONS = {
 
 
 # not in DashOS yet, besides mui_* and gl_*: the program's arguments (their runtime reads the Workbench's message,
-# and DashOS's start does not pass argc/argv to the runtime; the help said "yes", asked by Forja)
-DASHOS_NOT_YET = {"arg", "arg_count"}
+# and DashOS's start does not pass argc/argv to the runtime; the help said "yes", asked by Forja), and its input
+# (console_read, console_read_line: DashOS gives a program an output, not an input)
+DASHOS_NOT_YET = {"arg", "arg_count", "console_read", "console_read_line"}
 
 
 # Dash 3.0 (docs/DASH3_LOOP.md): what a desktop (DASH_HOST: linux, windows, macos) has beyond DashOS
@@ -6995,7 +7000,7 @@ HOST_MUI_CANVAS = {
     "mui_canvas_wheel", "mui_canvas_key", "mui_canvas_drag", "mui_canvas_qualifiers", "mui_canvas_char",
     "mui_scrollbar", "mui_set_range",
 }
-HOST_HAS = {"arg", "arg_count"} | set(GL_FUNCTIONS) | HOST_MUI_CANVAS
+HOST_HAS = {"arg", "arg_count", "console_read", "console_read_line"} | set(GL_FUNCTIONS) | HOST_MUI_CANVAS
 # ... and only by C (./dash --linux --gcc): nothing now
 HOST_HAS_BY_C = set()
 

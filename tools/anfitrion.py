@@ -676,16 +676,18 @@ def _dlls(exe):
     return sorted(Path(exe).parent.glob("*.dll"))
 
 
-def run_windows(exe, timeout=30, cwd=None, env=None, args=()):
+def run_windows(exe, timeout=30, cwd=None, env=None, args=(), stdin=None):
     """Un .exe con wine: el de este PC o, si no hay, el de $DASH_WINE_HOST por ssh (pegaso); (código, salida,
     errores). Por ssh, el cajón cwd se copia allí (y vuelve) y sus rutas en env se cambian por las de allí: wine ve
     las rutas de Unix por la unidad Z:"""
     env = dict(env or {})
+    # (stdin: lo que va a la entrada del programa; por ssh, por la de ssh)
+    data = Path(stdin).read_bytes() if stdin else b""
     if os.environ.get("DASH_WINDOWS_SSH"):
-        return run_windows_ssh(exe, timeout, cwd, env, args)
+        return run_windows_ssh(exe, timeout, cwd, env, args, data)
     if shutil.which("wine"):
         r = subprocess.run(["wine", str(Path(exe).resolve()), *args], capture_output=True, timeout=timeout,
-                           cwd=cwd, env=dict(os.environ, WINEDEBUG="-all", **env))
+                           cwd=cwd, env=dict(os.environ, WINEDEBUG="-all", **env), input=data)
     else:
         host = os.environ.get("DASH_WINE_HOST")
         if not host:
@@ -707,12 +709,12 @@ def run_windows(exe, timeout=30, cwd=None, env=None, args=()):
         sets = " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items())
         cmd = f"cd {where} && env WINEDEBUG=-all {sets} timeout {int(timeout)} wine {d}/{name} " + \
               " ".join(shlex.quote(a) for a in args) + f"; rc=$?; rm -rf {d}; exit $rc"
-        r = subprocess.run(["ssh", host, cmd], capture_output=True, timeout=timeout + 30)
+        r = subprocess.run(["ssh", host, cmd], capture_output=True, timeout=timeout + 30, input=data)
     fix = lambda b: b.decode("utf-8", "replace").replace("\r\n", "\n")
     return r.returncode, fix(r.stdout), fix(r.stderr)
 
 
-def run_windows_ssh(exe, timeout, cwd, env, args):
+def run_windows_ssh(exe, timeout, cwd, env, args, data=b""):
     """Un .exe en un Windows de verdad por ssh: $DASH_WINDOWS_SSH son las opciones de ssh y el equipo ("-F
     ~/.cache/dash-emu/win11/ssh_config win11", docs/DASH3_LOOP.md). El shell de allí es cmd; todo va en un cajón
     dash-XXXX del usuario, que se borra al acabar"""
@@ -740,7 +742,7 @@ def run_windows_ssh(exe, timeout, cwd, env, args):
             return _run_windows_desktop(ssh, d, where, name, sets, quoted, timeout, raton)
     cmd = (f'cmd /v:on /c "cd /d %USERPROFILE%\\{where} & {sets}%USERPROFILE%\\{d}\\{name} {quoted} & '
            f'set RC=!errorlevel! & cd /d %USERPROFILE% & rmdir /s /q {d} & exit !RC!"')
-    r = subprocess.run(["ssh", *opts, host, cmd], capture_output=True, timeout=timeout + 30)
+    r = subprocess.run(["ssh", *opts, host, cmd], capture_output=True, timeout=timeout + 30, input=data)
     fix = lambda b: b.decode("utf-8", "replace").replace("\r\n", "\n")
     return r.returncode, fix(r.stdout), fix(r.stderr)
 
@@ -800,10 +802,11 @@ def _run_windows_desktop(ssh, d, where, name, sets, quoted, timeout, raton=None)
     return rc, fix(out), fix(err)
 
 
-def run(exe, timeout=30, cwd=None, env=None, args=()):
-    """Lo ejecuta (con esos argumentos): (código, salida, errores)"""
+def run(exe, timeout=30, cwd=None, env=None, args=(), stdin=None):
+    """Lo ejecuta (con esos argumentos): (código, salida, errores). stdin: un fichero que va a su entrada (sin él, la
+    entrada está vacía)"""
     if str(exe).endswith(".exe"):
-        return run_windows(exe, timeout, cwd, env, args)
+        return run_windows(exe, timeout, cwd, env, args, stdin)
     env = dict(os.environ, **(env or {}))
     cmd = [str(Path(exe).resolve()), *args]
     with open(exe, "rb") as f:
@@ -817,7 +820,13 @@ def run(exe, timeout=30, cwd=None, env=None, args=()):
     # Al acabar el programa, o al pasarse de tiempo, se cierra todo el grupo)
     import signal
     with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:
-        p = subprocess.Popen(cmd, stdout=fo, stderr=fe, preexec_fn=_no_core, start_new_session=True, cwd=cwd, env=env)
+        fi = open(stdin, "rb") if stdin else subprocess.DEVNULL
+        try:
+            p = subprocess.Popen(cmd, stdin=fi, stdout=fo, stderr=fe, preexec_fn=_no_core, start_new_session=True,
+                                 cwd=cwd, env=env)
+        finally:
+            if stdin:
+                fi.close()
         try:
             p.wait(timeout=timeout)
         except subprocess.TimeoutExpired:

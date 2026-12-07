@@ -20,6 +20,8 @@ idioma (el castellano de serie). En DashOS los textos son UTF-8 (en el Amiga, La
 línea "# dashos-line N: texto" cambia la línea N de la salida esperada, y "# dashos-skip: motivo" deja fuera el test;
 con --anfitrion, "# anfitrion-line N: texto" y "# anfitrion-skip: motivo" (el escritorio no tiene chip RAM...).
 "# anfitrion-only: motivo" lo deja solo para el escritorio (las librerías del sistema...).
+En el escritorio, "<DH0:x.txt" en "# emu-args:" (la entrada redirigida en el Shell) es la entrada del programa, desde
+el fichero de "# emu-file:" con ese nombre; sin él, la entrada está vacía.
 "# anfitrion-env: VAR=valor" pone esa variable al ejecutarlo en el escritorio ({dir}: su cajón), p. ej.
 DASH_EVENTS="close@500" o DASH_SHOT={dir}/foto.png para las ventanas (runtime/anfitrion/amiga/amiga_gui.c, sin
 pantalla: SDL_VIDEO_DRIVER=offscreen).
@@ -189,6 +191,13 @@ def _one(f, tmp):
                 env["DASH_RATON"] = marks(text, "# windows-raton:")[0]
                 nativo = True
             args = shlex.split((marks(text, "# emu-args:") or [""])[0])
+            # ("<DH0:x.txt" en "# emu-args:", la entrada redirigida en el Shell del Amiga: aquí, la del programa, desde
+            # el fichero de "# emu-file:" con ese nombre)
+            stdin = None
+            for a in [a for a in args if a.startswith("<")]:
+                args.remove(a)
+                name = a[1:].split(":")[-1]
+                stdin = next((f.parent / e for e in marks(text, "# emu-file:") if Path(e).name == name), None)
             if SISTEMA == "linux" and "# emu-net" in text or "# emu-http:" in text:
                 # (los puertos son fijos: un test de red a la vez; la CA de las pruebas, la del Amiga emulado)
                 with _NET_LOCK:
@@ -198,12 +207,12 @@ def _one(f, tmp):
                         return "puerto", f"puerto ocupado: {e}"
                     env["SSL_CERT_FILE"] = os.path.expanduser("~/.cache/dash-amissl/testca/ca.pem")
                     try:
-                        rc, out, err = anfitrion.run(exe, timeout=30, cwd=cwd, env=env, args=args)
+                        rc, out, err = anfitrion.run(exe, timeout=30, cwd=cwd, env=env, args=args, stdin=stdin)
                     finally:
                         if servers:
                             servers.close()
             else:
-                rc, out, err = anfitrion.run(exe, timeout=30, cwd=cwd, env=env, args=args)
+                rc, out, err = anfitrion.run(exe, timeout=30, cwd=cwd, env=env, args=args, stdin=stdin)
         else:
             rc, out, err = dashos_run.run(exe, timeout=30, cwd=cwd, env=env)
     except subprocess.TimeoutExpired:

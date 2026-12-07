@@ -7,7 +7,7 @@
 The ones marked **not implemented** are declared but have no C code:
 using them gives the error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1146 functions, 1146 implemented, 0 not implemented.
+Total: 1147 functions, 1147 implemented, 0 not implemented.
 
 <a id="index"></a>
 
@@ -21,7 +21,7 @@ Total: 1146 functions, 1146 implemented, 0 not implemented.
 - [ASL requesters](#asl_functions) (5 functions)
 - [ReAction](#reaction_functions) (79 functions)
 - [System and memory](#system_functions) (32 functions)
-- [Files (DOS)](#dos_functions) (42 functions)
+- [Files (DOS)](#dos_functions) (43 functions)
 - [Buffers](#buffer_functions) (13 functions)
 - [Text](#text_functions) (19 functions)
 - [Network (TCP)](#net_functions) (26 functions)
@@ -4575,6 +4575,7 @@ end
 | [`file_copy_step(n, most)`](#file_copy_step) | Int | Copies up to most bytes more of copy n: how many it copied, 0 when it is finished, -1 on an error |  |
 | [`file_copy_end(n, keep)`](#file_copy_end) | Bool | Ends copy n: with keep true and the copy finished, the copy stays with the original's bits, comment and date (true); otherwise the half copy is deleted (false) |  |
 | [`console_read(buffer, maxlen)`](#console_read) | Int | Read from console |  |
+| [`console_read_line()`](#console_read_line) | String | One line of the Shell's input as a String, without its line feed: "" for an empty line, nil at the end of the input (no length limit) |  |
 | [`console_write(str)`](#console_write) | — | Write to console |  |
 | [`file_load(filename, buffer, maxsize)`](#file_load) | Int | Load entire file into buffer, returns bytes read or -1 |  |
 | [`file_save(filename, buffer, size)`](#file_save) | Int | Save buffer to file, returns bytes written |  |
@@ -5032,9 +5033,30 @@ See also: [`file_copy_begin`](#file_copy_begin), [`file_copy_step`](#file_copy_s
 - `maxlen`: how many bytes at most.
 
 Reads from the program's input: the Shell, or what comes in with `<`. In the Shell it waits for Return and returns
-how many bytes it read, line break included; 0 at the end of the input.
+how many bytes it read, line break included; 0 at the end of the input. To get the line as a string,
+`console_read_line`.
 
-See also: [`console_write`](#console_write).
+See also: [`console_read_line`](#console_read_line), [`console_write`](#console_write).
+
+<a id="console_read_line"></a>
+
+### [`console_read_line()`](#dos_functions_table) → `String` · [index](#index)
+
+Reads a line from the program's input: the Shell, or what comes in with `<`. In the Shell it waits for Return.
+Returns the line as a string, without the line break: `""` if the line is empty and `nil` at the end of the input
+(Ctrl-\\ in the console, or the end of the file), so the two can be told apart. There is no length limit. What
+`Print` wrote goes out before it waits. Asked for by Ferrán García.
+
+```dash
+console_write("What's your name? ")
+name = console_read_line()
+while name != nil
+    Print "Hello, #{name}"
+    name = console_read_line()
+end
+```
+
+See also: [`console_read`](#console_read), [`console_write`](#console_write).
 
 <a id="console_write"></a>
 
@@ -5045,7 +5067,7 @@ See also: [`console_write`](#console_write).
 Writes it to the program's output, without a line break and without a buffer: it shows at once. For a line,
 `Print`.
 
-See also: [`console_read`](#console_read).
+See also: [`console_read`](#console_read), [`console_read_line`](#console_read_line).
 
 <a id="file_load"></a>
 

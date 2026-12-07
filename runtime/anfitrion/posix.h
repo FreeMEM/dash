@@ -34,6 +34,13 @@ long dash_plat_write(const void *buf, long len)
     return len;
 }
 
+long dash_plat_read(void *buf, long len)
+{
+    ssize_t r;
+    while ((r = read(0, buf, (size_t)len)) < 0 && errno == EINTR) ;
+    return (long)r;
+}
+
 void dash_plat_exit(int code) { exit(code); }
 
 void dash_plat_sleep(unsigned long us)

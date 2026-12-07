@@ -83,6 +83,7 @@ static unsigned long heap_next = DASH_HEAP_BASE;   /* (los PIE de DashOS van de 
 /* (las funciones de plataforma: posix.h) */
 #elif defined(DASH_PLAT_LINUX)
 long dash_plat_write(const void *buf, long len) { return _svc(LX_WRITE, 1, (long)buf, len, 0, 0, 0); }
+long dash_plat_read(void *buf, long len) { return _svc(LX_READ, 0, (long)buf, len, 0, 0, 0); }
 void dash_plat_exit(int code) { for (;;) _svc(LX_EXIT_GROUP, code, 0, 0, 0, 0, 0); }
 void dash_plat_sleep(unsigned long us)
 {
@@ -369,6 +370,8 @@ long dash_plat_write(const void *buf, long len)
     return done;
 }
 void dash_plat_exit(int code) { for (;;) _svc(2, code, 0, 0, 0, 0, 0); }
+/* (DashOS aún no da una entrada a los programas: console_read y console_read_line son DASHOS_NOT_YET) */
+long dash_plat_read(void *buf, long len) { (void)buf; (void)len; return 0; }
 
 /* Esperar sin gastar CPU (DashOS C49): un canal nuevo, un temporizador de una vez que avisa por él, y leer. La
    resolución es la del tic de DashOS, 10 ms. Si el kernel no tiene temporizadores, se espera girando sobre el
@@ -660,6 +663,7 @@ static LONG dos_flush(BPTR fh);
 
 LONG Flush(BPTR fh)
 {
+    if (fh == 2) return 1;
     if (fh != 1) return dos_flush(fh);
     if (out_n) dash_plat_write(out_buf, out_n);
     out_n = 0;
@@ -846,11 +850,14 @@ void *realloc(void *p, size_t n)
 /* ---- salida ---- */
 APTR DOSBase = (APTR)1, IntuitionBase = (APTR)1;   /* (no son NULL: el runtime pregunta si hay dos.library) */
 BPTR Output(void) { return 1; }
+BPTR Input(void) { return 2; }      /* (Read en dos.c) */
+STRPTR GetArgStr(void) { return NULL; }
 
 LONG Write(BPTR fh, const void *buf, LONG len)
 {
     const char *s = buf;
     LONG i;
+    if (fh == 2) return -1;
     if (fh != 1) return dos_write(fh, buf, len);
     for (i = 0; i < len; i++) {
         if (out_n == (int)sizeof out_buf) Flush(1);

@@ -36,7 +36,7 @@ pero sin punteros, sin `includes` y sin liberar memoria a mano.
 
 - **Sintaxis clara**, al estilo de Ruby y Python: bloques que acaban en `end`, tipos que se deducen.
 - **La API del Amiga a mano:** ventanas, gráficos, sprites, copper, blitter, sonido, ficheros, red, y tres
-  formas de hacer interfaces (GadTools, ReAction y MUI). Son 1139 funciones ya hechas (builtins), en
+  formas de hacer interfaces (GadTools, ReAction y MUI). Son 1140 funciones ya hechas (builtins), en
   [BUILTINS.md](BUILTINS.md).
 - **Memoria automática y ligera:** sin recolector de basura ni pausas (sección 4.10).
 - **Para un Amiga de verdad:** funciona en un A500 con 68000 y Kickstart 3.0; lo que necesita más
@@ -384,6 +384,21 @@ de hardware y por software, listas de copper y doble buffer.
 Teclado (`key_*`), ratón (`mouse_*`), joystick (`joy_*`). Sonidos IFF 8SVX en los cuatro canales (`sound_*`),
 tonos (`tone_play`) y música ProTracker (`music_*`). Ficheros y directorios (`file_*`, `dir_*`), diálogos ASL,
 argumentos del Shell (`arg_count`, `arg`).
+
+**Leer una línea del Shell.** `console_read_line()` espera a que se pulse Return y da lo escrito como texto, sin
+el salto de línea: `""` si la línea está vacía y `nil` al final de la entrada (Ctrl-\\ en la consola, o el final
+de un fichero redirigido con `<`).
+
+```dash
+Main
+    console_write("¿Cómo te llamas? ")
+    nombre = console_read_line()
+    if nombre == nil or nombre == ""
+        nombre = "desconocido"
+    end
+    Print "Hola, #{nombre}"
+end
+```
 
 ### 5.4 Red
 

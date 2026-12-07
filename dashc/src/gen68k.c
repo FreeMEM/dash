@@ -2836,6 +2836,14 @@ static int gen_compare(Node *n)
     cmp_d0_d1();
     return cc;
 }
+/* por qué no está en DashOS (el final del error) */
+static __attribute__((unused)) const char *dashos_por_que(const char *name)
+{
+    if (!strncmp(name, "mui_", 4)) return " (de las ventanas mui_*, solo algunas)";
+    if (!strncmp(name, "console_read", 12)) return " (DashOS aún no da una entrada a los programas)";
+    return "";
+}
+
 
 
 /* funciones del runtime: argumentos Int, o S para un texto literal */
@@ -2874,15 +2882,13 @@ static int gen_dash_builtin(Node *n)
     if (!x64_dashos && builtin_info[b].dashos == 1) fatal_node(n, "%s es solo de DashOS (./dash --dashos)", n->name);
     if (!x64_dashos && builtin_info[b].dashos == 2) fatal_node(n, "%s aún no está en el escritorio (Dash 3.0)", n->name);
     if (x64_dashos && builtin_info[b].dashos >= 2)
-        fatal_node(n, "%s aún no está en DashOS%s", n->name,
-                   strncmp(n->name, "mui_", 4) ? "" : " (de las ventanas mui_*, solo algunas)");
+        fatal_node(n, "%s aún no está en DashOS%s", n->name, dashos_por_que(n->name));
 #else
     /* con --escritorio (Linux ARM64 con su libc, E12d), como dashc-x64 sin --dashos */
     if (a64_escritorio && builtin_info[b].dashos == 1) fatal_node(n, "%s es solo de DashOS (./dash --dashos)", n->name);
     if (a64_escritorio && builtin_info[b].dashos == 2) fatal_node(n, "%s aún no está en el escritorio (Dash 3.0)", n->name);
     if (!a64_escritorio && builtin_info[b].dashos >= 2)
-        fatal_node(n, "%s aún no está en DashOS%s", n->name,
-                   strncmp(n->name, "mui_", 4) ? "" : " (de las ventanas mui_*, solo algunas)");
+        fatal_node(n, "%s aún no está en DashOS%s", n->name, dashos_por_que(n->name));
 #endif
     {
         /* "_db_nombre", uno por builtin (lo guardan las reubicaciones: con uno por llamada, miles de copias) */

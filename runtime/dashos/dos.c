@@ -1008,11 +1008,32 @@ LONG Close(BPTR fh)
 {
     DFile *f = (DFile *)fh;
     int ok;
-    if (!f || fh == 1) return 0;
+    if (!f || fh == 1 || fh == 2) return 0;
     ok = dos_vaciar(f);
     ds_close(f->h);
     dash_plat_buffer_free(f);
     return ok;
+}
+
+/* La entrada del programa (Input(), la asa 2): con su búfer, para FGets de carácter en carácter. Lo que hay de una
+   vez (una línea del terminal) o lo que se pide, sin esperar a llenar el búfer */
+static unsigned char dos_in_buf[DOS_BUF];
+static long dos_in_pos, dos_in_len;
+
+static LONG dos_in_read(unsigned char *d, LONG len)
+{
+    long r;
+    if (dos_in_pos >= dos_in_len) {
+        if (len >= DOS_BUF) return (LONG)dash_plat_read(d, len);
+        if ((r = dash_plat_read(dos_in_buf, DOS_BUF)) <= 0) return (LONG)r;
+        dos_in_pos = 0;
+        dos_in_len = r;
+    }
+    r = dos_in_len - dos_in_pos;
+    if (r > len) r = len;
+    memcpy(d, dos_in_buf + dos_in_pos, (unsigned long)r);
+    dos_in_pos += r;
+    return (LONG)r;
 }
 
 LONG Read(BPTR fh, APTR buf, LONG len)
@@ -1020,6 +1041,7 @@ LONG Read(BPTR fh, APTR buf, LONG len)
     DFile *f = (DFile *)fh;
     unsigned char *d = buf;
     long hecho = 0, k, r;
+    if (fh == 2 && len >= 0) return dos_in_read(d, len);
     if (!f || fh == 1 || len < 0) return -1;
     if (f->sucio && !dos_vaciar(f)) return -1;
     while (hecho < len) {
@@ -1076,7 +1098,7 @@ LONG Seek(BPTR fh, LONG pos, LONG mode)
 {
     DFile *f = (DFile *)fh;
     long antes, n;
-    if (!f || fh == 1) return -1;
+    if (!f || fh == 1 || fh == 2) return -1;
     antes = f->pos;
     if (mode == OFFSET_END) {
         if (f->sucio && !dos_vaciar(f)) return -1;
@@ -1096,6 +1118,11 @@ LONG FGetC(BPTR fh)
 LONG UnGetC(BPTR fh, LONG c)
 {
     DFile *f = (DFile *)fh;
+    if (fh == 2) {
+        if (c == -1 || !dos_in_pos) return 0;
+        dos_in_buf[--dos_in_pos] = (unsigned char)c;
+        return c;
+    }
     if (!f || fh == 1 || c == -1 || !f->pos) return 0;
     f->pos--;
     return c;

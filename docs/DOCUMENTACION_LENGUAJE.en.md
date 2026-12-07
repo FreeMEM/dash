@@ -36,7 +36,7 @@ but without pointers, without `includes` and without freeing memory by hand.
 
 - **Clean syntax**, in the style of Ruby and Python: blocks that end in `end`, types that are inferred.
 - **The Amiga API at your fingertips:** windows, graphics, sprites, copper, blitter, sound, files, networking, and three
-  ways to build user interfaces (GadTools, ReAction and MUI). There are 1139 ready-made functions (builtins), listed in
+  ways to build user interfaces (GadTools, ReAction and MUI). There are 1140 ready-made functions (builtins), listed in
   [BUILTINS.md](BUILTINS.en.md).
 - **Automatic, lightweight memory management:** no garbage collector and no pauses (section 4.10).
 - **For a real Amiga:** it runs on an A500 with a 68000 and Kickstart 3.0; anything that needs more
@@ -384,6 +384,21 @@ and software sprites, copper lists and double buffering.
 Keyboard (`key_*`), mouse (`mouse_*`), joystick (`joy_*`). IFF 8SVX sounds on all four channels (`sound_*`),
 tones (`tone_play`) and ProTracker music (`music_*`). Files and directories (`file_*`, `dir_*`), ASL requesters,
 Shell arguments (`arg_count`, `arg`).
+
+**Reading a line from the Shell.** `console_read_line()` waits for Return and gives what was typed as a string,
+without the line break: `""` if the line is empty and `nil` at the end of the input (Ctrl-\\ in the console, or
+the end of a file redirected with `<`).
+
+```dash
+Main
+    console_write("What's your name? ")
+    name = console_read_line()
+    if name == nil or name == ""
+        name = "stranger"
+    end
+    Print "Hello, #{name}"
+end
+```
 
 ### 5.4 Networking
 

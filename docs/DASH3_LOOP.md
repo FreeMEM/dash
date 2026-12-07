@@ -712,3 +712,10 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
 - 2026-12-05, E12e cerrada: Titán Kaizark da 1361 juntas por los dos caminos con f206f84, y el usuario oyó bien el
   sonido de Paula sobre SDL3 en Linux. La rama `titan-linux` está unida en `acabados` (d893daa, solo en local) y
   borrada. Solo queda fuera de dash3 la parte de `lib/motor3d_c.c` de fc3b188, que va con `acabados`.
+- 2026-12-07, `console_read` y `console_read_line` en el escritorio (lo pidió jefe-dash; `console_read_line` es de
+  Ferrán García): `Input()` es la entrada estándar del sistema (la asa 2 de `runtime/dashos/dos.c`, con un búfer de
+  4 KB; `dash_plat_read` en `posix.h`, `win32.c` y `plat.c`) y `GetArgStr()` da NULL, porque fuera del Amiga los
+  argumentos no van a la entrada. En DashOS, que aún no da una entrada a los programas, los dos son `DASHOS_NOT_YET`,
+  con ese motivo en el error. `tests/dashos_tests.py` toma `<DH0:x.txt` de `# emu-args:` como la entrada del programa
+  (el fichero de `# emu-file:`): `test_console_read_line` y su `_directo` pasan en Linux x86-64 y en el Windows 11
+  emulado, por los dos caminos.

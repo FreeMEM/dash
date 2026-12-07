@@ -14193,6 +14193,61 @@ static BOOL _dash_file_write_text(STRPTR name, STRPTR text) {
     return w == n;
 }
 
+/* One line of the Shell's input (console_read_line): without its line feed (nor a CR
+   before it), "" for an empty line, nil at the end of the input. Through dos's buffer (FGets), in pieces of 255
+   bytes: no limit on the length. What was printed goes out first (the question before the answer).
+   The Shell puts the program's arguments in that buffer (for ReadArgs) before starting it: the first time, a
+   first line that is the arguments (GetArgStr; "" without any) is not part of the input. Outside the Amiga
+   (Dash 3.0) GetArgStr is NULL: the arguments are not in the input. */
+static BOOL _dash_crl_args_seen = FALSE;
+static STRPTR _dash_console_read_line(void) {
+    BPTR in = Input();
+    UBYTE part[257];                    /* (FGets of V36/V37 may write one byte past the length it is given) */
+    UBYTE *buf = NULL, *grown;          /* the line so far, in a block that grows */
+    LONG n, cap = 0, k;
+    STRPTR r;
+    if (!in) return NULL;
+    if (Output()) Flush(Output());
+again:
+    n = 0;
+    while (FGets(in, (STRPTR)part, 256) && (k = strlen((char *)part)) > 0) {
+        if (n + k > cap) {
+            LONG want = cap ? cap * 2 : 512;
+            while (want < n + k) want *= 2;
+            if (!(grown = (UBYTE *)AllocVec(want, MEMF_ANY))) break;
+            if (n) CopyMem(buf, grown, n);
+            if (buf) FreeVec(buf);
+            buf = grown;
+            cap = want;
+        }
+        CopyMem(part, buf + n, k);
+        n += k;
+        if (buf[n - 1] == '\\n') break;
+    }
+    if (!n) {                           /* nothing before the end of the input */
+        if (buf) FreeVec(buf);
+        return NULL;
+    }
+    if (buf[n - 1] == '\\n') n--;
+    if (!_dash_crl_args_seen) {
+        STRPTR a = (STRPTR)GetArgStr();
+        LONG m = a ? (LONG)strlen((char *)a) : 0;
+        _dash_crl_args_seen = TRUE;
+        while (m && (a[m - 1] == '\\n' || a[m - 1] == '\\r')) m--;
+        if (a && n == m && (!m || !memcmp(buf, a, m))) goto again;
+    }
+    if (n && buf[n - 1] == '\\r') n--;
+    r = _dash_str_alloc(n, TRUE);
+    if (r) {
+        if (n) CopyMem(buf, r, n);
+        r[n] = 0;
+        _dash_str_nul_to_space(r, n);
+        _dash_str_setlen(r, n);
+    }
+    FreeVec(buf);
+    return r;
+}
+
 /* length bytes of a buffer from offset, as a String */
 static STRPTR _dash_str_from_buffer(APTR buffer, LONG offset, LONG length) {
     STRPTR r;

@@ -8,4 +8,5 @@
 #include <io.h>
 
 int dash_posix_map(unsigned long at, unsigned long bytes);
+long dash_plat_read(void *buf, long len);
 long long dash_win_free_bytes(const char *path);
