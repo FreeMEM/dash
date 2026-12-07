@@ -446,7 +446,11 @@ def _kit_viejo(lib, sistema, cpu):
     if not names:
         return lib
     out = lib.with_name("libkit_c_viejo.a")
-    if out.exists() and out.stat().st_mtime >= max(lib.stat().st_mtime, h.stat().st_mtime):
+    # (la copia vale si sale de esta misma biblioteca y de esta cabecera: con otro kit, DASH_DASHOS, la de cargo puede
+    # tener una fecha de antes que la copia, y la copia se quedaba con el kit viejo)
+    sello = out.with_suffix(".sello")
+    huella = f"{lib.stat().st_size} {lib.stat().st_mtime_ns} {h.stat().st_mtime_ns}"
+    if out.exists() and sello.exists() and sello.read_text() == huella:
         return out
     shim = lib.with_name("kit_viejo.c")
     shim.write_text("#include <math.h>\n" + "".join(
@@ -457,6 +461,7 @@ def _kit_viejo(lib, sistema, cpu):
     subprocess.run([cc(sistema, cpu), *cflags(sistema, cpu), "-c", str(shim), "-o", str(shim.with_suffix(".o"))], check=True)
     subprocess.run(["llvm-ar", "rs", str(tmp), str(shim.with_suffix(".o"))], check=True, capture_output=True)
     tmp.replace(out)
+    sello.write_text(huella)
     return out
 
 

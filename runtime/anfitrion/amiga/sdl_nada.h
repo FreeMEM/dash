@@ -156,6 +156,7 @@ enum {
 #define SDL_KMOD_ALT (SDL_KMOD_LALT | SDL_KMOD_RALT)
 #define SDL_KMOD_GUI (SDL_KMOD_LGUI | SDL_KMOD_RGUI)
 #define SDL_INIT_VIDEO 0x20u
+#define SDL_INIT_EVENTS 0x4000u
 #define SDL_WINDOW_RESIZABLE 0x20u
 #define SDL_WINDOW_HIDDEN 0x8u
 #define SDL_WINDOW_BORDERLESS 0x10u
@@ -179,6 +180,7 @@ typedef union SDL_Event {
 #define SDL_zero(x) memset(&(x), 0, sizeof(x))
 
 static inline bool SDL_Init(SDL_InitFlags f) { (void)f; return false; }
+static inline SDL_InitFlags SDL_WasInit(SDL_InitFlags f) { (void)f; return 0; }
 static inline const char *SDL_GetCurrentVideoDriver(void) { return NULL; }
 static inline bool SDL_PushEvent(SDL_Event *e) { (void)e; return false; }
 static inline bool SDL_PollEvent(SDL_Event *e) { (void)e; return false; }

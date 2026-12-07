@@ -723,3 +723,13 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   propio en `~/.cache/dash-anfitrion/dashos`, puesto al día con `git fetch` como mucho cada 10 minutos, y no la copia
   de trabajo `~/Projects/dashos`, que estaba en otra rama y hacía fallar 8 tests `anfitrion_` de kit y lienzo.
   `DASH_DASHOS` sigue mandando; `DASH_DASHOS_GIT`, otro repositorio. Los 22 `anfitrion_` pasan por los dos caminos.
+- 2026-12-07, ventanas del escritorio que repintan y enseñan solo lo que cambia (lo pidió jefe-dash, con el sí del
+  usuario; lo vio el usuario con Tachyon). El kit de DashOS repinta solo lo cambiado y manda un `damage` por trozo
+  (rama `kit-sucio` de DashOS, su `docs/bitacoras/kit-sucio.md`). Aquí, el compositor del escritorio
+  (`runtime/anfitrion/kit/dashos/ventanas.rs`) junta esos daños y `kit_ventanas.c` sube a la textura de SDL solo esos
+  trozos. Tachyon en Linux a 1920 × 1200, con 200 repintados: la rueda pasa de 289 a 119 ms en enseñar y de 507 a
+  236 Mpx; el ratón, de 261 a 111 ms. Y `mui_wait_event_signals` en el escritorio se despierta en cuanto otro hilo
+  hace `Signal`: `Signal` manda un evento de SDL, el compositor corta la espera y `dash_ui_wait_event_until` vuelve.
+  Antes, la máscara no se miraba hasta el siguiente evento. Con un kit sin `dash_ui_wait_event_until`, la espera es
+  la de antes. `tests/test_mui_task_wake.dash` y su `_directo`. `tools/anfitrion.py` ya no reutiliza
+  `libkit_c_viejo.a` de otro kit (lo mira por tamaño y fecha). Los 22 `anfitrion_` pasan por los dos caminos.

@@ -23,6 +23,8 @@ unsafe extern "C" {
     fn dash_kit_proyectar(va: usize, tam: usize) -> i32;
     fn dash_kit_quitar(va: usize, tam: usize);
     fn dash_kit_ms() -> u64;
+    /// Si otro hilo despertó al programa desde la última vez (y lo olvida).
+    fn dash_kit_despierto() -> i32;
 }
 
 pub const E_PLAZO: i64 = -9;
@@ -135,8 +137,12 @@ pub fn canal_leer_plazo(llave: u32, bufer: &mut [u8], llaves: &mut [u32], plazo_
             return (E_PLAZO, 0, 0);
         }
         if ventanas::es_respuesta(llave_de(c, lado)) {
-            // (lo del compositor: los eventos de las ventanas, esperando como mucho lo que queda)
+            // (lo del compositor: los eventos de las ventanas, esperando como mucho lo que queda; con plazo, se corta si
+            // otro hilo despierta al programa: `dash_ui_wait_event_until`)
             ventanas::bombear(if fin == u64::MAX { 100_000 } else { (fin - ahora) * 1000 });
+            if fin != u64::MAX && sis().canales[c].entrada[lado].is_empty() && unsafe { dash_kit_despierto() } != 0 {
+                return (E_PLAZO, 0, 0);
+            }
         } else {
             unsafe { dash_kit_dormir_us(if fin == u64::MAX { 1000 } else { ((fin - ahora) * 1000).min(1000) }) };
         }

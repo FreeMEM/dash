@@ -285,12 +285,13 @@ BYTE AllocSignal(LONG n)
 }
 
 void FreeSignal(LONG n) { if (n >= 0 && n < 32) tarea.tc_SigAlloc &= ~(1UL << n); }
-/* (puede llegar de otro hilo: una tarea de task_start que acaba; se despierta a quien espera en SDL) */
+/* (puede llegar de otro hilo: una tarea de task_start que acaba; se despierta a quien espera en SDL, sea esto o las
+   ventanas del kit, kit_ventanas.c, que también lo inician) */
 void Signal(struct Task *t, ULONG s)
 {
     (void)t;
     __atomic_or_fetch(&senales, s, __ATOMIC_SEQ_CST);
-    if (con_sdl) {
+    if (con_sdl || SDL_WasInit(SDL_INIT_EVENTS)) {
         SDL_Event e;
         SDL_zero(e);
         e.type = SDL_EVENT_USER;
