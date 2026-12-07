@@ -18,7 +18,7 @@ from compiler.ast_nodes import (AmigaCast, InExpr, InRangeExpr,
     EnumDef, EnumValue, FunctionParam, ExternFunc, NativeFunc, ConstDecl,
     StructMethod, LambdaFunc, FunctionRef, SelfRef, constant_int, KEY_NAMES, FloatLiteral, GlobalVarDecl, SourceLocation
 )
-from compiler.amiga_builtins import is_builtin, get_builtin, shadow_builtins
+from compiler.amiga_builtins import is_builtin, get_builtin, shadow_builtins, ALL_BUILTINS
 import re as _re
 
 # Words of C (and main, and the gcc macros below) that a Dash name can be: the compiler renames them in the C (compiler/main.py,
@@ -1934,6 +1934,8 @@ class SemanticAnalyzer(ASTVisitor):
                         self._check_struct_value(p.param_type, a, f"'{p.name}' of '{iface.name}.{node.method}'")
             return
         kind = self._list_kind(node.object)
+        if kind is None and not self._struct_name_of(node.object):
+            self._check_scalar_method(node)
         if kind is None or self._struct_name_of(node.object):
             return
         if node.method == "has" and len(node.arguments) == 1:
@@ -1986,6 +1988,29 @@ class SemanticAnalyzer(ASTVisitor):
                                                          or (struct and not self._fits_struct(struct, kind[7:])))))
             if wrong:
                 self.error(f"Cannot {node.method} that into a list of {self._kind_text(kind)}", node)
+
+    _SCALAR_TYPES = {DashType.STRING: "Strings", DashType.INT: "Ints", DashType.BOOL: "Bools",
+                     DashType.FLOAT: "Floats", DashType.DOUBLE: "Doubles", DashType.FIXED: "Fixed values"}
+
+    def _check_scalar_method(self, node: MethodCall):
+        """s.ends_with(":") on a String (or a method on an Int, Bool...): those have no methods, and the C used to
+        call a function of that name that does not exist, so it failed only when linking (lo vio distro32). x.abs()
+        on an Int is C's abs(), as in the direct compiler."""
+        what = self._SCALAR_TYPES.get(self._infer_type(node.object))
+        if what is None or (what == "Ints" and node.method == "abs" and not node.arguments):
+            return
+        if self.program and self.program.get_function(node.method):
+            return
+        hint = ""
+        if what == "Strings":
+            import difflib
+            names = [n for n in ALL_BUILTINS if n.startswith("str_")]
+            close = difflib.get_close_matches("str_" + node.method, names, 1, 0.6)
+            if close:
+                hint = f": use {close[0]}(s, ...)"
+            else:
+                hint = ": use the str_* functions, with the text as the first argument"
+        self.error(f"{what} have no method '{node.method}'{hint}", node)
 
     def generic_visit(self, node: ASTNode):
         """Default visitor - just traverse children if possible."""
