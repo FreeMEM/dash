@@ -49,8 +49,17 @@ def portables(host=None, gui=False, tls=False):
     fuentes = [REPO / "compiler" / "codegen.py", REPO / "compiler" / "amiga_builtins.py", HERE / "portables.py",
                *(REPO / "runtime" / "dashos").glob("*.h"),
                *(REPO / "runtime" / "anfitrion" / "amiga").glob("*.h")]
-    if not f.exists() or f.stat().st_mtime < max(x.stat().st_mtime for x in fuentes):   # (unos 30 s)
-        subprocess.run([sys.executable, str(HERE / "portables.py"), *(["--anfitrion", host] if host else [])], check=True)
+    viejo = lambda: not f.exists() or f.stat().st_mtime < max(x.stat().st_mtime for x in fuentes)
+    if viejo():   # (unos 30 s)
+        # Con cerrojo: si muchos tests compilan a la vez, uno solo la rehace y los demás esperan y la leen. Sin él,
+        # cada uno lanzaba su portables.py, que ya usa todos los núcleos (32 x 32 procesos, 33 GB de memoria).
+        import fcntl
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with open(f.with_name("portables.lock"), "w") as cerrojo:
+            fcntl.flock(cerrojo, fcntl.LOCK_EX)
+            if viejo():
+                subprocess.run([sys.executable, str(HERE / "portables.py"), *(["--anfitrion", host] if host else [])],
+                               check=True)
     names = [n for n in f.read_text().split() if n]
     if gui:
         names += [n for n in f.with_name("portables_gui.txt").read_text().split() if n]
