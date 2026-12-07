@@ -1246,6 +1246,11 @@ Lorraine (suite ofimática en Dash, `~/Projects/lorraine`) encarga lo que le fal
       vacía del todo. Pedir y soltar no cambian (bench.py igual en los de memoria). `mem_trim_2000` de
       `tests/bench/bench_mem.dash`: A500 1783 → 717 ms, A1200 402 → 138 ms. `tests/test_mem_trim_parcial.dash` y
       `dashc/tests/memoria_parcial.dash`
+- [x] Bloques medianos en charcos y `mem_trim` que ordena (2026-12-07, lo pidió jefe-dash; diseño y medidas en
+      `docs/ASIGNADOR_DISEÑO.md`). De 129 B a 2 KB, 16 clases más con las mismas listas que las pequeñas (con menos de
+      1,5 MB, siguen en el pool). `mem_trim` deja en reserva los bloques de los charcos casi vacíos, para que se vacíen.
+      Pedir y soltar no cambian. `mem_medium_1000`: A500 -6,8 %, A1200 -5,7 %. Descartados los charcos alineados con
+      cuenta propia: +18 % en `struct_new_field`. `tests/test_mem_trim_reserva.dash`
 
 ## Notas y Decisiones
 
