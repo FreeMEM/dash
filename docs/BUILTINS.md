@@ -4143,7 +4143,7 @@ end
 | [`refcount(obj)`](#refcount) | Int | El contador de referencias de un objeto |  |
 | [`retain(obj)`](#retain) | — | Suma una referencia a mano |  |
 | [`release(obj)`](#release) | — | Quita una referencia a mano (libera el objeto si llega a 0) |  |
-| [`mem_trim()`](#mem_trim) | Int | Devuelve al sistema los charcos de bloques pequeños (hasta 128 bytes) que están del todo libres; los bytes devueltos |  |
+| [`mem_trim()`](#mem_trim) | Int | Devuelve al sistema los charcos de bloques pequeños y medianos (hasta 2 KB) que están del todo libres y ordena los demás; los bytes devueltos |  |
 | [`mem_puddle(bytes)`](#mem_puddle) | Bool | El tamaño de los charcos del pool de memoria (de 1 KB a 1 MB; 4 KB si no); solo antes de pedir memoria |  |
 
 <a id="debug_break"></a>
@@ -4438,8 +4438,12 @@ Ver también: [`retain`](#retain).
 
 ### [`mem_trim()`](#system_functions_table) → `Int` · [índice](#indice)
 
-Devuelve al sistema los bloques de memoria pequeña de Dash (hasta 128 bytes) que han quedado del todo libres.
+Devuelve al sistema los bloques de memoria pequeña y mediana de Dash (hasta 2 KB) que han quedado del todo libres.
 Devuelve cuántos bytes devolvió. Útil tras soltar muchos datos en un programa que sigue en marcha.
+
+También ordena los bloques libres que quedan: los nuevos salen primero de los charcos más llenos, y los de los casi
+vacíos quedan en reserva. Así esos charcos acaban vacíos y una llamada posterior los devuelve. Conviene llamarla de
+vez en cuando, por ejemplo cada pocos segundos.
 
 Ver también: [`mem_puddle`](#mem_puddle).
 
