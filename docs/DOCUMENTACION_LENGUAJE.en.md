@@ -274,6 +274,26 @@ objects, the default can only be `nil`). `l.clear()` and `d.clear()` empty them,
 Lists check their indices: outside the list, reading gives `0` (or `nil`) and writing does nothing (with
 `--debug`, the debugger stops there). A list of structs, strings or lists owns its elements.
 
+**Tables with several dimensions.** A table is a list of lists: `[[Int]]` for two dimensions, `[[[Int]]]` for
+three, and so on. Create it empty and fill it row by row with `push`; then `t[r][c]` reads or changes a cell.
+
+```dash
+var table: [[Int]] = []             # 5 rows of 5 columns
+for r in (0..4)
+    var row: [Int] = []
+    for c in (0..4)
+        row.push(0)
+    end
+    table.push(row)
+end
+table[2][3] = 7
+Print table[2][3]
+Print "#{table.length} rows of #{table[0].length}"
+```
+
+Each row is a separate list, so rows can have different lengths. You can also write it out whole:
+`t = [[1, 2], [3, 4]]`.
+
 ### 4.8 Structs and enums
 
 ```dash
@@ -384,6 +404,25 @@ and software sprites, copper lists and double buffering.
 Keyboard (`key_*`), mouse (`mouse_*`), joystick (`joy_*`). IFF 8SVX sounds on all four channels (`sound_*`),
 tones (`tone_play`) and ProTracker music (`music_*`). Files and directories (`file_*`, `dir_*`), ASL requesters,
 Shell arguments (`arg_count`, `arg`).
+
+**Reading a line from the Shell.** `console_read` waits for Return and leaves what was typed in a buffer;
+`str_from_buffer` turns it into a string and `str_trim` drops the line break.
+
+```dash
+func read_line() -> String
+    buf = buffer_alloc(256)
+    n = console_read(buf, 255)          # how many bytes; 0 at the end of the input
+    line = str_trim(str_from_buffer(buf, 0, n))
+    buffer_free(buf)
+    return line
+end
+
+Main
+    console_write("What's your name? ")
+    name = read_line()
+    Print "Hello, #{name}"
+end
+```
 
 ### 5.4 Networking
 

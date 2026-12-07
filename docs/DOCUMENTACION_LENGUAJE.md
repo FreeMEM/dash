@@ -274,6 +274,26 @@ objetos, el defecto solo puede ser `nil`). `l.clear()` y `d.clear()` vacían, y 
 Las listas comprueban los índices: fuera de la lista, leer da `0` (o `nil`) y escribir no hace nada (con
 `--debug`, el depurador para ahí). Una lista de structs, textos o listas es dueña de sus elementos.
 
+**Tablas de varias dimensiones.** Una tabla es una lista de listas: `[[Int]]` para dos dimensiones, `[[[Int]]]`
+para tres, y así. Se crea vacía y se rellena fila a fila con `push`; luego `t[f][c]` lee o cambia una casilla.
+
+```dash
+var tabla: [[Int]] = []             # 5 filas de 5 columnas
+for f in (0..4)
+    var fila: [Int] = []
+    for c in (0..4)
+        fila.push(0)
+    end
+    tabla.push(fila)
+end
+tabla[2][3] = 7
+Print tabla[2][3]
+Print "#{tabla.length} filas de #{tabla[0].length}"
+```
+
+Cada fila es una lista aparte, así que pueden tener largos distintos. También vale escribirla entera:
+`t = [[1, 2], [3, 4]]`.
+
 ### 4.8 Structs y enums
 
 ```dash
@@ -384,6 +404,25 @@ de hardware y por software, listas de copper y doble buffer.
 Teclado (`key_*`), ratón (`mouse_*`), joystick (`joy_*`). Sonidos IFF 8SVX en los cuatro canales (`sound_*`),
 tonos (`tone_play`) y música ProTracker (`music_*`). Ficheros y directorios (`file_*`, `dir_*`), diálogos ASL,
 argumentos del Shell (`arg_count`, `arg`).
+
+**Leer una línea del Shell.** `console_read` espera a que se pulse Return y deja lo escrito en un búfer;
+`str_from_buffer` lo pasa a texto y `str_trim` le quita el salto de línea.
+
+```dash
+func leer_linea() -> String
+    buf = buffer_alloc(256)
+    n = console_read(buf, 255)          # cuántos bytes; 0 al final de la entrada
+    linea = str_trim(str_from_buffer(buf, 0, n))
+    buffer_free(buf)
+    return linea
+end
+
+Main
+    console_write("¿Cómo te llamas? ")
+    nombre = leer_linea()
+    Print "Hola, #{nombre}"
+end
+```
 
 ### 5.4 Red
 
