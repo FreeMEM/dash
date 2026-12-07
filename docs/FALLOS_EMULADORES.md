@@ -5,8 +5,10 @@ pueden enviar a sus autores con el programa de cada uno.
 
 ## FPU: un inf o un nan no vuelve de fmovem
 
-Visto en FS-UAE 3.2.35 (68020 con 68882 y 68040) y en Amiberry 8.5 (68040 con JIT, la máquina de CoffinOS), en
-diciembre de 2026.
+Visto en FS-UAE 3.2.35 (68020 con 68882 y 68040) y en Amiberry 8.5 (68040, con JIT y sin él, la máquina de
+CoffinOS), en diciembre de 2026. Enviado a sus autores el 2026-12-07:
+[FS-UAE #401](https://github.com/FrodeSolheim/fs-uae/issues/401) y
+[Amiberry #2818](https://github.com/BlitterStudio/amiberry/issues/2818).
 
 Un inf o un nan en un registro de la FPU se estropea al pasar por memoria en precisión extendida (`fmovem`,
 `fmove.x`). Al cargarlo de nuevo, el registro se queda con lo que tenía o con otro número. Por double (`fmove.d`)
@@ -51,4 +53,4 @@ Salida:
 |---------|-----|-----|
 | FS-UAE 3.2.35, 68020 + 68882 | `3ff00000 00000000` (1.0) | `40000000 00000000` (2.0) |
 | La misma con `uae_fpu_softfloat = 1` | `7ff80000 00000000` | `7ff00000 00000000` |
-| Amiberry 8.5, 68040 con JIT | `7ff00000 00000000` (inf) | `40000000 00000000` (2.0) |
+| Amiberry 8.5, 68040 con JIT y sin él | `7ff00000 00000000` (inf) o `7fefffff ffffffff` | `40000000 00000000` (2.0) o `3fffffff ffffffff` |
