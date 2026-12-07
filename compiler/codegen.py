@@ -2310,7 +2310,7 @@ static WORD _dash_pen_head[_DASH_PEN_HASH], _dash_pen_next[_DASH_PENS_MAX];
 static BOOL _dash_pen_hash_ok = FALSE;
 
 static __inline__ ULONG _dash_pen_h(LONG rgb, struct ColorMap *cm) {
-    ULONG x = (ULONG)rgb ^ ((ULONG)cm >> 4);
+    ULONG x = (ULONG)rgb ^ (ULONG)((_DashUP)cm >> 4);
     return (x ^ (x >> 9) ^ (x >> 17)) & (_DASH_PEN_HASH - 1);
 }
 
