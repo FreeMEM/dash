@@ -5,7 +5,7 @@
 
    Para las pruebas, como las ventanas de amiga_gui.c:
    - DASH_EVENTS="click@500:120,40,move@600:10,10,key@700:a,text@800:hola,close@900": eventos en la primera ventana,
-     en ms desde que se abrió (coordenadas del interior);
+     en ms desde que se abrió (coordenadas del interior); size@1000:2560,1440 la agranda;
    - DASH_SHOT=fichero.png: lo que enseña la primera ventana, en PNG, al cerrarla (o con DASH_SHOT_MS=n, la primera vez
      que se pinta pasados n ms);
    - DASH_TEMA=color[,oscuro|,claro]: el tema, en vez del del escritorio (color en hex: 6750a4 es el de Material 3).
@@ -197,7 +197,7 @@ static void guion_leer(const char *s)
         guion[n_guion].b = b;
         guion[n_guion].tipo = !strcmp(tipo, "close") ? 'c' : !strcmp(tipo, "click") ? 'p' : !strcmp(tipo, "rclick") ? 'd' :
                               !strcmp(tipo, "move") ? 'm' : !strcmp(tipo, "down") ? '1' : !strcmp(tipo, "up") ? '2' :
-                              !strcmp(tipo, "raw") ? 'r' : !strcmp(tipo, "wheel") ? 'w' : '?';
+                              !strcmp(tipo, "raw") ? 'r' : !strcmp(tipo, "wheel") ? 'w' : !strcmp(tipo, "size") ? 's' : '?';
         n_guion++;
     }
 }
@@ -222,6 +222,10 @@ static void guion_mirar(void)
         case '1': meter(EV_MUEVE, v->id, p->a, p->b, 0); meter(EV_BOTON, v->id, 1, 1, 0); break;
         case '2': meter(EV_MUEVE, v->id, p->a, p->b, 0); meter(EV_BOTON, v->id, 1, 0, 0); break;
         case 'w': meter(EV_RUEDA, v->id, p->a, 0, 0); break;
+        case 's':                                  /* (size@ms:ancho,alto: como si se agrandara la ventana) */
+            if (v->sdl) SDL_SetWindowSize(v->sdl, p->a, p->b);
+            meter(EV_TAMANO, v->id, p->a, p->b, 0);
+            break;
         case 'r': meter(EV_TECLA, v->id, p->a, 1, 0); meter(EV_TECLA, v->id, p->a, 0, 0); break;
         case 'k': {
             int mayus, k = tecla_de(p->a, &mayus);
