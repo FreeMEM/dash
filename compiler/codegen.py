@@ -27389,6 +27389,9 @@ static void ra_set_palette_color(LONG id, LONG color) {
 #define RA_MAX_LAYOUT_DEPTH 16
 static Object *_ra_layout_stack[RA_MAX_LAYOUT_DEPTH];
 static LONG _ra_layout_weights[RA_MAX_LAYOUT_DEPTH];
+/* 1 si el grupo de esa profundidad es horizontal (0 = la raíz, vertical): el peso de un grupo va solo en el eje de
+   su padre; en el otro, 100, que es lo que ReAction da por defecto (con 0 se queda en su tamaño mínimo) */
+static UBYTE _ra_layout_horiz[RA_MAX_LAYOUT_DEPTH + 1];
 static LONG _ra_layout_depth = 0;
 struct Library *SpaceBase = NULL;
 
@@ -27564,6 +27567,7 @@ static LONG ra_layout_hgroup_begin(void) {
 
     if (hgroup) {
         _ra_layout_stack[_ra_layout_depth++] = _ra_layout;
+        _ra_layout_horiz[_ra_layout_depth] = 1;
         _ra_layout = hgroup;
         return 1;
     }
@@ -27582,6 +27586,7 @@ static LONG ra_layout_vgroup_begin(void) {
 
     if (vgroup) {
         _ra_layout_stack[_ra_layout_depth++] = _ra_layout;
+        _ra_layout_horiz[_ra_layout_depth] = 0;
         _ra_layout = vgroup;
         return 1;
     }
@@ -27640,6 +27645,7 @@ static LONG ra_layout_hgroup_weighted(LONG weight) {
         _ra_layout_stack[_ra_layout_depth] = _ra_layout;
         _ra_layout_weights[_ra_layout_depth] = weight;
         _ra_layout_depth++;
+        _ra_layout_horiz[_ra_layout_depth] = 1;
         _ra_layout = hgroup;
         return 1;
     }
@@ -27662,6 +27668,7 @@ static LONG ra_layout_vgroup_weighted(LONG weight) {
         _ra_layout_stack[_ra_layout_depth] = _ra_layout;
         _ra_layout_weights[_ra_layout_depth] = weight;
         _ra_layout_depth++;
+        _ra_layout_horiz[_ra_layout_depth] = 0;
         _ra_layout = vgroup;
         return 1;
     }
@@ -27679,8 +27686,8 @@ static LONG ra_layout_group_end_weighted(void) {
 
     SetGadgetAttrs((struct Gadget *)_ra_layout, _ra_window, NULL,
         LAYOUT_AddChild, current,
-        CHILD_WeightedWidth, weight,
-        CHILD_WeightedHeight, weight,
+        CHILD_WeightedWidth, _ra_layout_horiz[_ra_layout_depth] ? weight : 100,
+        CHILD_WeightedHeight, _ra_layout_horiz[_ra_layout_depth] ? 100 : weight,
         TAG_DONE);
 
     return 1;
