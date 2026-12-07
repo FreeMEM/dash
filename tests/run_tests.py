@@ -568,21 +568,22 @@ def expected_output(test_file: Path) -> Optional[List[str]]:
 # Emulated machines: option, result prefix, label, Kickstart and Workbench files
 # variables (None: FS-UAE's defaults), FS-UAE options, timeout for the whole boot (all
 # the tests of a machine run in one boot; --memcheck builds are slower, and other
-# sessions may be running emulators at the same time)
+# sessions may be running emulators at the same time) and stall, the most seconds one test
+# may take: past it, it counts as hung and the machine boots again with the ones after it
 EMU_MACHINES = [
     dict(option="emu", prefix="emu", label="FS-UAE A1200", rom_env=None, sys_env="DASH_EMU_SYS",
-         mui_sys_env="DASH_EMU_SYS_MUI", config="", timeout=720, workbench=False),
+         mui_sys_env="DASH_EMU_SYS_MUI", config="", timeout=720, stall=300, workbench=False),
     # 68000: catches what a 68020 forgives (libgcc calls for 32-bit mul/div/mod, odd addresses)
     dict(option="emu_a500", prefix="emu500", label="FS-UAE A500", rom_env="DASH_KICKSTART_A500",
-         sys_env="DASH_EMU_SYS", mui_sys_env=None, config="amiga_model = A500\n", timeout=1400, workbench=False),
+         sys_env="DASH_EMU_SYS", mui_sys_env=None, config="amiga_model = A500\n", timeout=1400, stall=600, workbench=False),
     # AmigaOS 3.2: the current system, and the only one with ReAction. Its window.class
     # waits for the Workbench, so LoadWB runs first, as on a real Amiga
     dict(option="emu_32", prefix="emu32", label="FS-UAE A1200 OS 3.2", rom_env="DASH_KICKSTART_32",
-         sys_env="DASH_EMU_SYS_32", mui_sys_env="DASH_EMU_SYS_32_MUI", config="", timeout=780, workbench=True),
+         sys_env="DASH_EMU_SYS_32", mui_sys_env="DASH_EMU_SYS_32_MUI", config="", timeout=780, stall=300, workbench=True),
     # an Amiga like CoffinOS (docs/COFFIN_EMU_LOOP.md): 68040 with JIT, RTG in 32 bits, its own disk with MUI,
     # AmiSSL, Trasfondo, DOpus5...; every test in one boot from a copy of $DASH_EMU_DISK_COFFIN
     dict(option="emu_coffin", prefix="emucoffin", label="FS-UAE CoffinOS (68040, RTG)", rom_env="DASH_KICKSTART_32",
-         sys_env=None, disk_env="DASH_EMU_DISK_COFFIN", mui_sys_env=None, config="", timeout=900, workbench=True),
+         sys_env=None, disk_env="DASH_EMU_DISK_COFFIN", mui_sys_env=None, config="", timeout=900, stall=120, workbench=True),
 ]
 
 
@@ -1026,18 +1027,7 @@ def run_disk_tests(runnable: List[Path], machine: dict, rom: Optional[str], memc
                          {emu_net_port(t) for t in net if emu_http(t)}, emu_cert_ports(net),
                          emu_hurry_ports(net)) if net else None
     try:
-        # a program that hangs would leave every later one without its turn: boot again from the next one
-        results, todo = [], list(runnable)
-        while todo:
-            batch = run_emu_boot(todo, machine, rom, None, memcheck, disk=disk, stall=120)
-            hung = next((i for i, r in enumerate(batch) if r.error_message and r.error_message.startswith("timeout")),
-                        None)
-            if hung is None or len(batch) != len(todo):
-                results += batch
-                break
-            results += batch[:hung + 1]
-            todo = todo[hung + 1:]
-        return results
+        return run_emu_boot(runnable, machine, rom, None, memcheck, disk=disk)
     finally:
         if server:
             server.close()
@@ -1045,9 +1035,11 @@ def run_disk_tests(runnable: List[Path], machine: dict, rom: Optional[str], memc
 
 def run_emu_boot(tests: List[Path], machine: dict, rom: Optional[str], system: Optional[str],
                  memcheck: bool, extra_config: str = "", shots: List[tuple] = (), disk: str = None,
-                 stall: float = 0) -> List[TestResult]:
+                 stall: float = None) -> List[TestResult]:
     """Run these tests in one boot of the machine with these Workbench files (shots: emu_shots of
-    the only test, checked after it)."""
+    the only test, checked after it). One that takes more than stall seconds (default: the machine's) or is
+    still running when the boot's time is up counts as hung, and the machine boots again with the ones after it,
+    so that it does not leave them without their turn."""
     sys.path.insert(0, str(PROJECT_ROOT / "tools"))
     from emu_run import run_programs
     prefix = machine["prefix"]
@@ -1061,11 +1053,11 @@ def run_emu_boot(tests: List[Path], machine: dict, rom: Optional[str], system: O
         shot_dir.mkdir(parents=True, exist_ok=True)
         for f in shot_files:
             f.unlink(missing_ok=True)
-    def catalogs(hd):
+    def catalogs(hd, batch):
         sys.path.insert(0, str(PROJECT_ROOT / "tools"))
         from catalogo import build_catalog
         import shutil
-        for t, _ in selected:
+        for t, _ in batch:
             if emu_handler(t) is not None:   # its handler, as DH0:h_<test>
                 shutil.copy(PROJECT_ROOT / "bin" / f"h_{t.stem}", Path(hd) / f"h_{t.stem}")
             for ct in emu_catalogs(t):
@@ -1073,22 +1065,36 @@ def run_emu_boot(tests: List[Path], machine: dict, rom: Optional[str], system: O
                 out = Path(hd) / "Catalogs" / language / name
                 out.parent.mkdir(parents=True, exist_ok=True)
                 out.write_bytes(data)
-        if disk and minigl_library() and any("minigl.library" in emu_needs(t) for t, _ in selected):
+        if disk and minigl_library() and any("minigl.library" in emu_needs(t) for t, _ in batch):
             (Path(hd) / "Libs").mkdir(exist_ok=True)   # (emu_run: DASHRUN:Libs goes to LIBS:)
             import shutil
             shutil.copy(minigl_library(), Path(hd) / "Libs" / "minigl.library")
     if not disk and any(emu_hardfile(t) for t, _ in selected):
         extra_config += hardfile_config()
-    try:
-        runs = run_programs([PROJECT_ROOT / "bin" / f"test_{t.stem}" for t, _ in selected],
-                            args=[emu_args(t) for t, _ in selected],
-                            timeout=machine["timeout"], kickstart=rom, extra_config=machine["config"] + extra_config,
-                            system=system, workbench=machine["workbench"],
-                            screenshot=[(s[0], f) for s, f in zip(shots, shot_files)] or None,
-                            on_disk=catalogs, disk=disk, stall=stall)
-    except RuntimeError as e:
-        return [TestResult(name=prefix, passed=False, transpile_ok=True, compile_ok=True,
-                           error_message=str(e))]
+    if stall is None:   # ($DASH_EMU_STALL: another one, to try it)
+        stall = float(os.environ.get("DASH_EMU_STALL") or machine.get("stall", 0))
+    runs, todo = [], selected
+    while todo:
+        try:
+            batch = run_programs([PROJECT_ROOT / "bin" / f"test_{t.stem}" for t, _ in todo],
+                                 args=[emu_args(t) for t, _ in todo],
+                                 timeout=machine["timeout"], kickstart=rom,
+                                 extra_config=machine["config"] + extra_config,
+                                 system=system, workbench=machine["workbench"],
+                                 screenshot=[(s[0], f) for s, f in zip(shots, shot_files)] or None,
+                                 on_disk=lambda hd, todo=todo: catalogs(hd, todo), disk=disk, stall=stall)
+        except RuntimeError as e:
+            return [TestResult(name=prefix, passed=False, transpile_ok=True, compile_ok=True,
+                               error_message=str(e))]
+        hung = next((i for i, r in enumerate(batch) if r.timed_out), None)
+        # (one that never started: the machine did not boot, and would not boot the next time either)
+        if hung is None or hung == len(batch) - 1 or batch[hung].output is None:
+            runs += batch
+            break
+        print(f"  {prefix}/{todo[hung][0].stem} hung: booting again with the {len(todo) - hung - 1} after it",
+              file=sys.stderr)
+        runs += batch[:hung + 1]
+        todo = todo[hung + 1:]
     duration = (time.time() - start_time) / len(selected)
     results = []
     for (test_file, wanted), run in zip(selected, runs):
