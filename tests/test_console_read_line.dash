@@ -1,0 +1,27 @@
+# Test: console_read_line (lo pidió Ferrán García): las líneas de la entrada del Shell como textos, sin el salto de
+# línea ni el \r de antes; "" para una línea vacía, nil al final. Una línea de 600 caracteres (más que un trozo de
+# FGets) y la última sin salto. La entrada, un fichero redirigido.
+# emu-file: data/console_lineas.txt
+# emu-args: <DH0:console_lineas.txt
+# expect-out: 1 [primera linea]
+# expect-out: 2 []
+# expect-out: 3 [una con retorno]
+# expect-out: 4 largo 600 x
+# expect-out: 5 [sin salto al final]
+# expect-out: fin: nil
+Main
+    n = 0
+    linea = console_read_line()
+    while linea != nil
+        n = n + 1
+        if linea.length > 100
+            Print "#{n} largo #{linea.length} #{linea[0:1]}"
+        else
+            Print "#{n} [#{linea}]"
+        end
+        linea = console_read_line()
+    end
+    if console_read_line() == nil
+        Print "fin: nil"
+    end
+end

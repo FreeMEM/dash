@@ -1236,6 +1236,10 @@ Lorraine (suite ofimática en Dash, `~/Projects/lorraine`) encarga lo que le fal
       (`blit_line`, `blit_rect`, `blit_beam`: un láser grueso, inclinado con el relleno de áreas). Efectos de sonido
       con prioridad (`sound_fx`, también sobre `music_play`). 1138 funciones. `tests/test_recreativa*`,
       `test_doc_recreativa`, `examples/recreativa.dash`
+- [x] Leer una línea del Shell (2026-12-07, lo pidió Ferrán García), en los dos caminos: `console_read_line()` da la
+      línea ya como texto, sin el salto final; `""` si está vacía y `nil` al final de la entrada. Sin límite de largo
+      (FGets por trozos) y sin la línea de los argumentos que el Shell deja en el búfer de la entrada. 1140 funciones.
+      `tests/test_console_read_line*` (la entrada, redirigida con la cabecera nueva `# emu-file:`)
 
 ## Notas y Decisiones
 

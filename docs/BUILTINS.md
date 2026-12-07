@@ -7,7 +7,7 @@
 Las marcadas **sin implementar** están declaradas pero no tienen código C:
 usarlas da el error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1139 funciones, 1139 implementadas, 0 sin implementar.
+Total: 1140 funciones, 1140 implementadas, 0 sin implementar.
 
 <a id="indice"></a>
 
@@ -22,7 +22,7 @@ Total: 1139 funciones, 1139 implementadas, 0 sin implementar.
   - [Entrada (teclado, ratón, joystick)](#input_functions) (37 funciones)
   - [Simular teclado y ratón](#siminput_functions) (10 funciones)
 - **[Ficheros](#tema_ficheros)**
-  - [Ficheros (DOS)](#dos_functions) (42 funciones)
+  - [Ficheros (DOS)](#dos_functions) (43 funciones)
   - [Handlers de DOS (sistemas de archivos)](#handler_functions) (19 funciones)
 - **[Gráficos](#tema_graficos)**
   - [3D con MiniGL](#gl_functions) (44 funciones)
@@ -1418,6 +1418,7 @@ end
 | Función | Devuelve | Descripción | Estado |
 |---|---|---|---|
 | [`console_read(buffer, maxlen)`](#console_read) | Int | Lee de la consola |  |
+| [`console_read_line()`](#console_read_line) | String | Una línea de la entrada del Shell como texto, sin el salto de línea: "" si está vacía, nil al final de la entrada (sin límite de largo) |  |
 | [`console_write(str)`](#console_write) | — | Escribe en la consola (sin búfer) |  |
 | [`dir_change(path)`](#dir_change) | Bool | Cambia el cajón actual |  |
 | [`dir_create(path)`](#dir_create) | Bool | Crea un cajón |  |
@@ -1468,9 +1469,30 @@ end
 - `maxlen`: cuántos bytes como mucho.
 
 Lee de la entrada del programa: el Shell, o lo que llegue con `<`. En el Shell espera a que se pulse Return y
-devuelve cuántos bytes leyó, con el salto de línea; 0 al final de la entrada.
+devuelve cuántos bytes leyó, con el salto de línea; 0 al final de la entrada. Para tener la línea ya como texto,
+`console_read_line`.
 
-Ver también: [`console_write`](#console_write).
+Ver también: [`console_read_line`](#console_read_line), [`console_write`](#console_write).
+
+<a id="console_read_line"></a>
+
+#### [`console_read_line()`](#dos_functions_table) → `String` · [índice](#indice)
+
+Lee una línea de la entrada del programa: el Shell, o lo que llegue con `<`. En el Shell espera a que se pulse
+Return. Devuelve la línea como texto, sin el salto de línea: `""` si la línea está vacía y `nil` al final de la
+entrada (Ctrl-\\ en la consola, o el final del fichero), para poder distinguirlos. No tiene límite de largo.
+Lo escrito con `Print` sale antes de esperar. Lo pidió Ferrán García.
+
+```dash
+console_write("¿Cómo te llamas? ")
+nombre = console_read_line()
+while nombre != nil
+    Print "Hola, #{nombre}"
+    nombre = console_read_line()
+end
+```
+
+Ver también: [`console_read`](#console_read), [`console_write`](#console_write).
 
 <a id="console_write"></a>
 
@@ -1480,7 +1502,7 @@ Ver también: [`console_write`](#console_write).
 
 Lo escribe en la salida del programa, sin salto de línea y sin búfer: sale al momento. Para una línea, `Print`.
 
-Ver también: [`console_read`](#console_read).
+Ver también: [`console_read`](#console_read), [`console_read_line`](#console_read_line).
 
 <a id="dir_change"></a>
 

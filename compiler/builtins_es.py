@@ -329,6 +329,7 @@ DESC_ES = {
     "file_copy_end": "Acaba la copia n: con keep true y la copia entera, la copia se queda con los bits, el comentario y "
                      "la fecha del original (true); si no, se borra lo copiado (false)",
     "console_read": "Lee de la consola",
+    "console_read_line": "Una línea de la entrada del Shell como texto, sin el salto de línea: \"\" si está vacía, nil al final de la entrada (sin límite de largo)",
     "console_write": "Escribe en la consola (sin búfer)",
     "file_load": "Carga un fichero entero en un búfer: los bytes leídos, o -1",
     "file_save": "Guarda un búfer en un fichero: los bytes escritos",
