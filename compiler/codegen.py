@@ -709,9 +709,41 @@ static APTR _dash_block_get_clear(ULONG size) {
     return _dash_alloc(size);
 }
 
-/* the slab of block b in v (n slabs by address), or NULL */
+/* mem_trim finds the slab of each free block by its 4 KB page: a table (linear probing) where each slab is put once
+   for every page it touches (3 at most); the probes from the page's slot meet every slab that touches it before an
+   empty slot, and the one that holds the block is it (1 or 2 probes). Without memory for the table, a binary search
+   in the slabs sorted by address (some 15 steps with 25000 slabs, the most of mem_trim on a 68000) */
+static _DashSlab **_dash_trim_tab;
+static ULONG _dash_trim_mask;
+
+/* (the pages of the slabs are mostly consecutive: they must be spread, or linear probing makes one long run of the
+   table. Two 16-bit multiplications, mulu.w on a 68000; a 32-bit one there is a call to __mulsi3) */
+static __inline__ ULONG _dash_trim_slot(_DashUP page) {
+    ULONG x = (ULONG)(page ^ (page >> 16 >> 16));
+    return (ULONG)(UWORD)x * 40503UL + (ULONG)(UWORD)(x >> 16) * 25033UL;
+}
+
+static void _dash_trim_put(_DashSlab *s) {
+    _DashUP p = (_DashUP)s >> 12, last = ((_DashUP)s + s->bytes - 1) >> 12;
+    for (; p <= last; p++) {
+        ULONG i = _dash_trim_slot(p) & _dash_trim_mask;
+        while (_dash_trim_tab[i]) i = (i + 1) & _dash_trim_mask;
+        _dash_trim_tab[i] = s;
+    }
+}
+
+/* the slab of block b (by the table, or in v: n slabs by address), or NULL */
 static _DashSlab *_dash_slab_of(_DashSlab **v, LONG n, UBYTE *b) {
     LONG lo = 0, hi = n - 1, m;
+    if (_dash_trim_tab) {
+        ULONG i = _dash_trim_slot((_DashUP)b >> 12) & _dash_trim_mask;
+        _DashSlab *s;
+        while ((s = _dash_trim_tab[i]) != NULL) {
+            if ((UBYTE *)s <= b && b < (UBYTE *)s + s->bytes) return s;
+            i = (i + 1) & _dash_trim_mask;
+        }
+        return NULL;
+    }
     while (lo < hi) {
         m = (lo + hi + 1) >> 1;
         if ((UBYTE *)v[m] <= b) lo = m;
@@ -724,24 +756,37 @@ static _DashSlab *_dash_slab_of(_DashSlab **v, LONG n, UBYTE *b) {
 /* mem_trim() (Tachyon D80): the slabs whose blocks are all free go back to the system; without it they stay in
    the free lists for good, and they split the system's memory. The bytes given back */
 static LONG _dash_mem_trim(void) {
-    _DashSlab **v, *s, **ps;
-    LONG n = 0, k, i, m, c, freed = 0;
+    _DashSlab **v = NULL, *s, **ps;
+    LONG n = 0, k, i, m, c, freed = 0, empty = 0;
+    ULONG tab_bytes = 0;
     APTR *pp;
     UBYTE *b;
     for (s = _dash_slabs; s; s = s->next) n++;
     if (!n) return 0;
-    v = (_DashSlab **)AllocMem(n * sizeof(APTR), MEMF_ANY);
-    if (!v) return 0;
-    for (k = 0, s = _dash_slabs; s; s = s->next) {
-        s->free = 0;
-        v[k++] = s;
-    }
-    for (m = n >> 1; m > 0; m >>= 1)                     /* by address (Shell sort) */
-        for (i = m; i < n; i++) {
-            s = v[i];
-            for (k = i; k >= m && v[k - m] > s; k -= m) v[k] = v[k - m];
-            v[k] = s;
+    /* the table: 4 slots a slab (a slab of 4 KB touches 2 pages, a small one 1 or 2: under half full) */
+    for (tab_bytes = 64; tab_bytes < (ULONG)n * 4; tab_bytes <<= 1) ;
+    tab_bytes *= sizeof(APTR);
+    _dash_trim_tab = (_DashSlab **)AllocMem(tab_bytes, MEMF_ANY | MEMF_CLEAR);
+    if (_dash_trim_tab) {
+        _dash_trim_mask = tab_bytes / sizeof(APTR) - 1;
+        for (s = _dash_slabs; s; s = s->next) {
+            s->free = 0;
+            _dash_trim_put(s);
         }
+    } else {
+        v = (_DashSlab **)AllocMem(n * sizeof(APTR), MEMF_ANY);
+        if (!v) return 0;
+        for (k = 0, s = _dash_slabs; s; s = s->next) {
+            s->free = 0;
+            v[k++] = s;
+        }
+        for (m = n >> 1; m > 0; m >>= 1)                 /* by address (Shell sort) */
+            for (i = m; i < n; i++) {
+                s = v[i];
+                for (k = i; k >= m && v[k - m] > s; k -= m) v[k] = v[k - m];
+                v[k] = s;
+            }
+    }
     for (c = 0; c < _DASH_SMALL_CLASSES; c++) {
         ULONG size = (c + 1) << 3;
         /* the blocks never handed out of the last slab, to the list */
@@ -751,23 +796,28 @@ static LONG _dash_mem_trim(void) {
         }
         _dash_slab_next[c] = _dash_slab_end[c] = NULL;
         for (b = (UBYTE *)_dash_small_free[c]; b; b = *(UBYTE **)b)
-            if ((s = _dash_slab_of(v, n, b)) != NULL) s->free++;
+            if ((s = _dash_slab_of(v, n, b)) != NULL && ++s->free == s->n) empty++;
     }
-    for (c = 0; c < _DASH_SMALL_CLASSES; c++)            /* the blocks of the empty slabs out of the lists */
-        for (pp = &_dash_small_free[c]; *pp; ) {
-            s = _dash_slab_of(v, n, (UBYTE *)*pp);
-            if (s && s->free == s->n) *pp = *(APTR *)*pp;
-            else pp = (APTR *)*pp;
+    if (empty) {
+        for (c = 0; c < _DASH_SMALL_CLASSES; c++)        /* the blocks of the empty slabs out of the lists */
+            for (pp = &_dash_small_free[c]; *pp; ) {
+                s = _dash_slab_of(v, n, (UBYTE *)*pp);
+                if (s && s->free == s->n) *pp = *(APTR *)*pp;
+                else pp = (APTR *)*pp;
+            }
+        for (ps = &_dash_slabs; *ps; ) {
+            s = *ps;
+            if (s->free == s->n) {
+                *ps = s->next;
+                freed += s->bytes;
+                FreeMem(s, s->bytes);
+            } else ps = &s->next;
         }
-    for (ps = &_dash_slabs; *ps; ) {
-        s = *ps;
-        if (s->free == s->n) {
-            *ps = s->next;
-            freed += s->bytes;
-            FreeMem(s, s->bytes);
-        } else ps = &s->next;
     }
-    FreeMem(v, n * sizeof(APTR));
+    if (_dash_trim_tab) {
+        FreeMem(_dash_trim_tab, tab_bytes);
+        _dash_trim_tab = NULL;
+    } else FreeMem(v, n * sizeof(APTR));
     return freed;
 }
 
