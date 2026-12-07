@@ -1090,7 +1090,9 @@ class SemanticAnalyzer(ASTVisitor):
                     self.error(f"'{node.name}' is not in {HOST_NAMES.get(host, host)} yet (Dash 3.0)", node)
                 else:
                     self.error(f"'{node.name}' is not in DashOS yet" +
-                               (" (./dash --dashos has mui_* windows, not all)" if node.name.startswith("mui_") else ""),
+                               (" (./dash --dashos has mui_* windows, not all)" if node.name.startswith("mui_") else
+                                " (DashOS does not give programs an input yet)" if node.name.startswith("console_read")
+                                else ""),
                                node)
             # Validate argument count for builtin
             expected = len(builtin.params)

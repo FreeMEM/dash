@@ -35,6 +35,17 @@ long dash_plat_write(const void *buf, long len)
     return len;
 }
 
+/* (el final de una tubería es ERROR_BROKEN_PIPE: el final de la entrada, como 0 bytes) */
+long dash_plat_read(void *buf, long len)
+{
+    static HANDLE in;
+    DWORD r = 0;
+    if (!in) in = GetStdHandle(STD_INPUT_HANDLE);
+    if (!in || in == INVALID_HANDLE_VALUE) return 0;
+    if (!ReadFile(in, buf, (DWORD)len, &r, NULL)) return GetLastError() == ERROR_BROKEN_PIPE ? 0 : -1;
+    return (long)r;
+}
+
 void dash_plat_exit(int code) { exit(code); }
 
 void dash_plat_sleep(unsigned long us)

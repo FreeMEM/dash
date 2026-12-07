@@ -7,7 +7,7 @@
 Las marcadas **sin implementar** están declaradas pero no tienen código C:
 usarlas da el error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1146 funciones, 1146 implementadas, 0 sin implementar.
+Total: 1147 funciones, 1147 implementadas, 0 sin implementar.
 
 <a id="indice"></a>
 
@@ -21,7 +21,7 @@ Total: 1146 funciones, 1146 implementadas, 0 sin implementar.
 - [Requesters ASL](#asl_functions) (5 funciones)
 - [ReAction](#reaction_functions) (79 funciones)
 - [Sistema y memoria](#system_functions) (32 funciones)
-- [Ficheros (DOS)](#dos_functions) (42 funciones)
+- [Ficheros (DOS)](#dos_functions) (43 funciones)
 - [Buffers](#buffer_functions) (13 funciones)
 - [Texto](#text_functions) (19 funciones)
 - [Red (TCP)](#net_functions) (26 funciones)
@@ -4581,6 +4581,7 @@ end
 | [`file_copy_step(n, most)`](#file_copy_step) | Int | Copia hasta most bytes más de la copia n: cuántos copió, 0 cuando ha acabado, -1 si hubo un error |  |
 | [`file_copy_end(n, keep)`](#file_copy_end) | Bool | Acaba la copia n: con keep true y la copia entera, la copia se queda con los bits, el comentario y la fecha del original (true); si no, se borra lo copiado (false) |  |
 | [`console_read(buffer, maxlen)`](#console_read) | Int | Lee de la consola |  |
+| [`console_read_line()`](#console_read_line) | String | Una línea de la entrada del Shell como texto, sin el salto de línea: "" si está vacía, nil al final de la entrada (sin límite de largo) |  |
 | [`console_write(str)`](#console_write) | — | Escribe en la consola (sin búfer) |  |
 | [`file_load(filename, buffer, maxsize)`](#file_load) | Int | Carga un fichero entero en un búfer: los bytes leídos, o -1 |  |
 | [`file_save(filename, buffer, size)`](#file_save) | Int | Guarda un búfer en un fichero: los bytes escritos |  |
@@ -5038,9 +5039,30 @@ Ver también: [`file_copy_begin`](#file_copy_begin), [`file_copy_step`](#file_co
 - `maxlen`: cuántos bytes como mucho.
 
 Lee de la entrada del programa: el Shell, o lo que llegue con `<`. En el Shell espera a que se pulse Return y
-devuelve cuántos bytes leyó, con el salto de línea; 0 al final de la entrada.
+devuelve cuántos bytes leyó, con el salto de línea; 0 al final de la entrada. Para tener la línea ya como texto,
+`console_read_line`.
 
-Ver también: [`console_write`](#console_write).
+Ver también: [`console_read_line`](#console_read_line), [`console_write`](#console_write).
+
+<a id="console_read_line"></a>
+
+### [`console_read_line()`](#dos_functions_table) → `String` · [índice](#indice)
+
+Lee una línea de la entrada del programa: el Shell, o lo que llegue con `<`. En el Shell espera a que se pulse
+Return. Devuelve la línea como texto, sin el salto de línea: `""` si la línea está vacía y `nil` al final de la
+entrada (Ctrl-\\ en la consola, o el final del fichero), para poder distinguirlos. No tiene límite de largo.
+Lo escrito con `Print` sale antes de esperar. Lo pidió Ferrán García.
+
+```dash
+console_write("¿Cómo te llamas? ")
+nombre = console_read_line()
+while nombre != nil
+    Print "Hola, #{nombre}"
+    nombre = console_read_line()
+end
+```
+
+Ver también: [`console_read`](#console_read), [`console_write`](#console_write).
 
 <a id="console_write"></a>
 
@@ -5050,7 +5072,7 @@ Ver también: [`console_write`](#console_write).
 
 Lo escribe en la salida del programa, sin salto de línea y sin búfer: sale al momento. Para una línea, `Print`.
 
-Ver también: [`console_read`](#console_read).
+Ver también: [`console_read`](#console_read), [`console_read_line`](#console_read_line).
 
 <a id="file_load"></a>
 
