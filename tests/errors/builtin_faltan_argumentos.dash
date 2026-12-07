@@ -1,0 +1,7 @@
+# Test: un builtin con argumentos de menos falla en los dos caminos (el directo ponía un 0; lo vio rapido-tachyon)
+# expect: Builtin 'str_to_int' expects 2 arguments, got 1
+# expect-dash: str_to_int pide 2 argumentos y se le dan 1
+Main
+    n = str_to_int("42")
+    Print "#{n}"
+end
