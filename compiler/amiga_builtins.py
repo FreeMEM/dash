@@ -2421,6 +2421,16 @@ REACTION_FUNCTIONS = {
         needs_reaction=True,
         description="Add a line at the end of a listbrowser"
     ),
+    "ra_listbrowser_add_lines": BuiltinFunc(
+        name="ra_listbrowser_add_lines",
+        params=["id", "text"],
+        return_type="LONG",
+        c_template="ra_listbrowser_add_lines(${id}, ${text})",
+        needs_reaction=True,
+        reads_only=True,
+        description="Add every line of text (separated by line breaks) at the end of a listbrowser, all at once: "
+                    "much faster than ra_listbrowser_add one by one. How many it added"
+    ),
     "ra_listbrowser_clear": BuiltinFunc(
         name="ra_listbrowser_clear",
         params=["id"],
@@ -3667,6 +3677,16 @@ INTUITION_EXPANDED = {
         c_template="_dash_listview_add(${gad}, ${text})",
         needs_gadtools=True,
         description="Add item to listview"
+    ),
+    "listview_add_lines": BuiltinFunc(
+        name="listview_add_lines",
+        params=["gad", "text"],
+        return_type="void",
+        c_template="_dash_listview_add_lines(${gad}, ${text})",
+        needs_gadtools=True,
+        reads_only=True,
+        description="Add every line of text (separated by line breaks) at the end of a listview, all at once: much "
+                    "faster than listview_add one by one"
     ),
     "listview_clear": BuiltinFunc(
         name="listview_clear",

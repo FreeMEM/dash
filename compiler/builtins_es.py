@@ -1100,6 +1100,8 @@ DESC_ES = {
     "slider_set": "Cambia el valor de un deslizador",
     "listview_create": "Crea una lista",
     "listview_add": "Añade una línea a una lista",
+    "listview_add_lines": "Añade al final cada línea de text (separadas por saltos de línea), todas de una vez: mucho "
+                          "más rápido que listview_add una a una",
     "listview_clear": "Vacía una lista",
     "listview_selected": "La línea elegida (-1 si ninguna)",
     "cycle_create": "Crea un gadget de opciones que cambian al pulsarlo; opciones separadas por | (el valor es la "
@@ -1225,6 +1227,8 @@ DESC_ES = {
     "ra_window_is_open": "Mira si la ventana está abierta",
     "ra_add_listbrowser": "Añade una lista de líneas de texto (valor: la línea elegida, -1 ninguna)",
     "ra_listbrowser_add": "Añade una línea al final de una lista",
+    "ra_listbrowser_add_lines": "Añade al final cada línea de text (separadas por saltos de línea), todas de una vez: "
+                                "mucho más rápido que ra_listbrowser_add una a una. Devuelve cuántas añadió",
     "ra_listbrowser_clear": "Quita todas las líneas de una lista",
     "ra_listbrowser_count": "Cuántas líneas tiene una lista",
     "ra_add_radio": "Añade botones de radio, opciones separadas por | (valor: la opción)",

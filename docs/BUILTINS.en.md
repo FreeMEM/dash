@@ -7,7 +7,7 @@
 The ones marked **not implemented** are declared but have no C code:
 using them gives the error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1140 functions, 1140 implemented, 0 not implemented.
+Total: 1142 functions, 1142 implemented, 0 not implemented.
 
 <a id="index"></a>
 
@@ -61,11 +61,11 @@ Total: 1140 functions, 1140 implemented, 0 not implemented.
 - **[User interface](#theme_user_interface)**
   - [ASL requesters](#asl_functions) (5 functions)
   - [GadTools](#gadtools_functions) (19 functions)
-  - [Intuition](#intuition_expanded) (60 functions)
+  - [Intuition](#intuition_expanded) (61 functions)
   - [Menus](#menu_functions) (10 functions)
   - [MUI](#mui_functions) (126 functions)
   - [Other programs' windows (tests)](#otherwin_functions) (12 functions)
-  - [ReAction](#reaction_functions) (79 functions)
+  - [ReAction](#reaction_functions) (80 functions)
   - [Window manager (every program's windows)](#wm_functions) (39 functions)
 
 <a id="theme_data_and_buffers"></a>
@@ -10797,6 +10797,7 @@ end
 | [`integer_get(gad)`](#integer_get) | Int | Get integer field value |  |
 | [`integer_set(gad, value)`](#integer_set) | — | Set integer field value |  |
 | [`listview_add(gad, text)`](#listview_add) | — | Add item to listview |  |
+| [`listview_add_lines(gad, text)`](#listview_add_lines) | — | Add every line of text (separated by line breaks) at the end of a listview, all at once: much faster than listview_add one by one |  |
 | [`listview_clear(gad)`](#listview_clear) | — | Clear listview |  |
 | [`listview_create(win, x, y, w, h)`](#listview_create) | Int | Create listview |  |
 | [`listview_selected(gad)`](#listview_selected) | Int | Get selected index (-1 if none) |  |
@@ -11081,6 +11082,17 @@ See also: [`integer_get`](#integer_get).
 Adds a line at the end. The list keeps its own copy of the text.
 
 See also: [`listview_clear`](#listview_clear).
+
+<a id="listview_add_lines"></a>
+
+#### [`listview_add_lines(gad, text)`](#intuition_expanded_table) · [index](#index)
+
+- `gad`: the list's number.
+- `text`: the lines, separated by line breaks.
+
+Adds them at the end all at once: much faster than `listview_add` one by one.
+
+See also: [`listview_add`](#listview_add).
 
 <a id="listview_clear"></a>
 
@@ -13546,6 +13558,7 @@ end
 | [`ra_layout_vgroup_begin()`](#ra_layout_vgroup_begin) | Int | Begin vertical layout group |  |
 | [`ra_layout_vgroup_weighted(weight)`](#ra_layout_vgroup_weighted) | Int | Begin vertical layout group with weight hint |  |
 | [`ra_listbrowser_add(id, text)`](#ra_listbrowser_add) | Int | Add a line at the end of a listbrowser |  |
+| [`ra_listbrowser_add_lines(id, text)`](#ra_listbrowser_add_lines) | Int | Add every line of text (separated by line breaks) at the end of a listbrowser, all at once: much faster than ra_listbrowser_add one by one. How many it added |  |
 | [`ra_listbrowser_clear(id)`](#ra_listbrowser_clear) | — | Remove all lines of a listbrowser |  |
 | [`ra_listbrowser_count(id)`](#ra_listbrowser_count) | Int | Number of lines of a listbrowser |  |
 | [`ra_menu_id()`](#ra_menu_id) | Int | Id of the menu item of the last RA_EVENT_MENU() |  |
@@ -14112,6 +14125,17 @@ See also: [`ra_layout_group_end_weighted`](#ra_layout_group_end_weighted).
 Adds it at the end.
 
 See also: [`ra_listbrowser_clear`](#ra_listbrowser_clear).
+
+<a id="ra_listbrowser_add_lines"></a>
+
+#### [`ra_listbrowser_add_lines(id, text)`](#reaction_functions_table) → `Int` · [index](#index)
+
+- `id`: the gadget's number, chosen by the program (0 to 63).
+- `text`: the lines, separated by line breaks.
+
+Adds them at the end all at once: much faster than `ra_listbrowser_add` one by one. Returns how many it added.
+
+See also: [`ra_listbrowser_add`](#ra_listbrowser_add).
 
 <a id="ra_listbrowser_clear"></a>
 

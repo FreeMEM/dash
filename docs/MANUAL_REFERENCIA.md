@@ -3104,6 +3104,7 @@ s = slider_create(0, 10, 50, 100, 10, 0, 10, 3)       # min, max, valor
 t = textfield_create(0, 10, 66, 120, 14, 20)          # hasta 20 caracteres
 l = listview_create(0, 150, 10, 120, 60)
 listview_add(l, "uno")
+listview_add_lines(l, "dos\ntres")                      # varias de una vez: mucho más rápido
 
 EventLoop
     On Gadget
@@ -3569,7 +3570,7 @@ Cada una explicada, con sus parámetros y un ejemplo que se prueba: [BUILTINS.md
 |---------|-------------|
 | `ra_add_palette(id,depth,init)` | Selector de color (depth=bits) |
 | `ra_add_listbrowser(id)` | Lista de líneas (valor: línea elegida, -1 ninguna) |
-| `ra_listbrowser_add(id,texto)`, `ra_listbrowser_clear(id)`, `ra_listbrowser_count(id)` | Añadir, vaciar, contar líneas |
+| `ra_listbrowser_add(id,texto)`, `ra_listbrowser_add_lines(id,texto)`, `ra_listbrowser_clear(id)`, `ra_listbrowser_count(id)` | Añadir una o varias (separadas por saltos de línea), vaciar, contar líneas |
 | `ra_add_radio(id,"A|B|C")` | Botones de radio (valor: opción) |
 | `ra_add_clicktab(id,"A|B")` | Pestañas (valor: pestaña, desde 0) |
 | `ra_add_fuelgauge(id,max)` | Barra de progreso (valor: nivel) |

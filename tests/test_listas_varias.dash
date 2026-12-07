@@ -1,0 +1,28 @@
+# Test: listview_add_lines, todas las líneas de una vez (saltos \n y \r\n; el último salto no deja una línea
+# vacía; un texto vacío no añade nada), en una lista con la ventana abierta y que no se quede ninguna copia.
+#
+# memcheck
+# expect-out: elegida -1
+# expect-out: vacia ok
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+
+Window W
+    title "Listas"
+    width 300
+    height 140
+end
+
+Main
+    W.open
+    lista = listview_create(0, 10, 10, 200, 100)
+    listview_add_lines(lista, "uno\ndos\r\ntres\n")
+    texto = ""
+    for i in (1..200)
+        texto = texto + "línea #{i}\n"
+    end
+    listview_add_lines(lista, texto)
+    listview_add_lines(lista, "")
+    Print "elegida " + listview_selected(lista)
+    listview_clear(lista)
+    Print "vacia ok"
+end

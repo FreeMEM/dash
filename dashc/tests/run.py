@@ -53,7 +53,8 @@ def main():
             print(f"falta ${mach['rom']}: no se prueba en {m}")
             fallos += 1
             continue
-        res = emu_run.run_programs([str(p) for p in progs], timeout=450, kickstart=rom,
+        # (todos en un arranque: en el A500 la tanda pasa de 450 s, y los últimos se quedaban sin acabar)
+        res = emu_run.run_programs([str(p) for p in progs], timeout=900 if m == "a500" else 450, kickstart=rom,
                                    system=os.environ.get(mach["system"]),
                                    extra_config=mach.get("config", ""), model=mach["model"])
         for i, t in enumerate(tests):

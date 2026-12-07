@@ -1251,6 +1251,14 @@ Lorraine (suite ofimática en Dash, `~/Projects/lorraine`) encarga lo que le fal
       1,5 MB, siguen en el pool). `mem_trim` deja en reserva los bloques de los charcos casi vacíos, para que se vacíen.
       Pedir y soltar no cambian. `mem_medium_1000`: A500 -6,8 %, A1200 -5,7 %. Descartados los charcos alineados con
       cuenta propia: +18 % en `struct_new_field`. `tests/test_mem_trim_reserva.dash`
+- [x] Arreglos pequeños del runtime (2026-12-07, lo pidió jefe-dash tras un repaso; los de ReAction los vio distro32 en el
+      instalador de Órbita). `regex_find` en bucle: el largo de la cabecera y un mapa que se limpia según avanza y se
+      guarda (2000 coincidencias en 14 KB: A1200 36,4 → 3,5 s, A500 97 → 10 s). `color_pen` con tabla hash (5120
+      llamadas: A1200 1325 → 238 ms, A500 4456 → 698 ms). `listview_add_lines` y `ra_listbrowser_add_lines`, todas
+      las líneas de una vez (300 líneas: A1200 7,4 s → 68 ms, A500 16,4 s → 168 ms). `icon_draw_size` sin divisiones y
+      con el búfer guardado. ReAction: `ra_set_value` baja hasta la línea elegida de una lista
+      (`LISTBROWSER_MakeVisible`) y una casilla cambiada o apagada con la ventana abierta se repinta (`RefreshGList`).
+      `tests/test_regex_bucle.dash`, `test_listas_varias.dash`, `test_ra_listas.dash`
 
 ## Notas y Decisiones
 
