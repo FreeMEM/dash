@@ -1,0 +1,48 @@
+# Test: p = a con las dos variables en el mismo registro no genera nada, y "if p < 0" justo detrás usaba los códigos
+# de condición de la instrucción de antes (b = ..., otro registro): sin el tst.l, un <style> sin <script> se
+# saltaba (lo vio tachyon-wpt, en el corredor de WPT de Tachyon).
+# expect-out: largo 84 -> 81
+# expect-out: gt -1 mayor 20
+# expect-out: script 11
+func xhtml(texto: String) -> String
+    r = ""
+    i = 0
+    while i < texto.length
+        a = str_find_from(texto, "<style", i)
+        b = str_find_from(texto, "<script", i)
+        p = a
+        if p < 0 or (b >= 0 and b < p)
+            p = b
+        end
+        if p < 0
+            r = r + texto[i:]
+            break
+        end
+        cierre_tag = "</style>"
+        if p == b
+            cierre_tag = "</script>"
+        end
+        dentro = str_find_from(texto, ">", p)
+        fin = str_find_from(texto, cierre_tag, p)
+        if dentro < 0 or fin < 0
+            r = r + texto[i:]
+            break
+        end
+        cuerpo = texto[dentro + 1:fin]
+        cuerpo = str_replace(str_replace(cuerpo, "<![CDATA[", ""), "]]>", "")
+        cuerpo = str_replace(str_replace(str_replace(cuerpo, "&lt;", "<"), "&gt;", ">"), "&quot;", "\"")
+        cuerpo = str_replace(str_replace(cuerpo, "&apos;", "'"), "&amp;", "&")
+        r = r + texto[i:dentro + 1] + cuerpo
+        i = fin
+    end
+    return r
+end
+
+Main
+    t = "<html><head><style>\nbody &gt; span { border: 3px solid blue }\n</style></head></html>"
+    r = xhtml(t)
+    Print "largo " + t.length + " -> " + r.length
+    Print "gt " + str_find(r, "&gt;") + " mayor " + str_find(r, "body > span")
+    s = xhtml("<p><script>a &lt; b</script></p>")
+    Print "script " + str_find(s, "a < b")
+end

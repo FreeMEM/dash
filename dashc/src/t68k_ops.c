@@ -102,6 +102,10 @@ static int take_move_to_d0(void)
     lpos_move((long)obj->code.n, (long)obj->code.n - 2);   /* una etiqueta de justo detrás */
     obj->code.n -= 2;
     d0_loaded = (uint32_t)-1;
+    /* lo que se sabía de la instrucción quitada ya no vale: con el código más corto, su posición podría coincidir
+       con la de otra instrucción de después */
+    if (flags_at > (uint32_t)obj->code.n) flags_at = (uint32_t)-1;
+    if (d0_stored > (uint32_t)obj->code.n) d0_stored = (uint32_t)-1;
     return x;
 }
 
@@ -133,8 +137,13 @@ static void store_d0_stmt(Var *v)
 {
     int x;
     if (v->kind == V_REG && (x = take_move_to_d0()) >= 0) {
-        if (x != v->reg) w(0x2000 | v->reg << 9 | x);  /* move.l dX,dN */
-        flags_set(v->reg, 1);
+        /* (x = v->reg: a = b con las dos en el mismo registro, no va nada y los códigos siguen siendo los de la
+           instrucción de antes, de otro registro; decir que eran de dN quitaba el tst.l de la comparación de
+           después: en un while de Tachyon, "if p < 0" miraba el registro de otra variable, lo vio tachyon-wpt) */
+        if (x != v->reg) {
+            w(0x2000 | v->reg << 9 | x);               /* move.l dX,dN */
+            flags_set(v->reg, 1);
+        }
         d0_stored = (uint32_t)-1;
         return;
     }
