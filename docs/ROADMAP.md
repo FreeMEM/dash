@@ -1240,6 +1240,12 @@ Lorraine (suite ofimática en Dash, `~/Projects/lorraine`) encarga lo que le fal
       línea ya como texto, sin el salto final; `""` si está vacía y `nil` al final de la entrada. Sin límite de largo
       (FGets por trozos) y sin la línea de los argumentos que el Shell deja en el búfer de la entrada. 1140 funciones.
       `tests/test_console_read_line*` (la entrada, redirigida con la cabecera nueva `# emu-file:`)
+- [x] `mem_trim` más rápido (2026-12-07, lo pidió jefe-dash; lo vio Tachyon, que lo llama cada 2 s). Antes buscaba el
+      charco de cada bloque libre con una búsqueda binaria; ahora, con una tabla por página de 4 KB que solo existe
+      mientras recorta (sin memoria para ella, la búsqueda de antes). Y la segunda pasada, solo si algún charco se
+      vacía del todo. Pedir y soltar no cambian (bench.py igual en los de memoria). `mem_trim_2000` de
+      `tests/bench/bench_mem.dash`: A500 1783 → 717 ms, A1200 402 → 138 ms. `tests/test_mem_trim_parcial.dash` y
+      `dashc/tests/memoria_parcial.dash`
 
 ## Notas y Decisiones
 

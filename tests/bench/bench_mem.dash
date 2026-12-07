@@ -1,0 +1,35 @@
+# Benchmark de mem_trim con charcos a medias, como Tachyon: 2000 nodos (un struct, un texto y una lista cada uno),
+# se sueltan 2 de cada 3 y se recorta; cada llamada recorre todos los bloques pequeños libres.
+import "bench_lib.dash"
+import "lib/amiga/memory.dash"
+
+struct Nodo
+    n: Int
+    texto: String
+    l: [Int]
+end
+
+func llenar(n: Int) -> [Nodo]
+    base = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789"
+    var v: [Nodo] = []
+    for i in (0..n - 1)
+        v.push(Nodo(i, base[0:i % 60], [i, i + 1]))
+    end
+    return v
+end
+
+Main
+    v = llenar(2000)
+    for i in (0..v.length - 1)
+        if i % 3 != 0
+            v[i] = nil
+        end
+    end
+    mem_trim()
+    bench_start()
+    for k in (1..5)
+        bench_sink(mem_trim())
+    end
+    bench_end("mem_trim_2000", 5)
+    bench_sink(v.length)
+end
