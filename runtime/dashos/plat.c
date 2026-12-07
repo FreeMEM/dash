@@ -681,16 +681,25 @@ void exit(int code)
 
 /* ---- memoria ----
    Bloques con una cabecera de 16 bytes (su tamaño útil y, en los de un pool, el pool). Los de hasta 4 KB van por
-   clases de 16 bytes con una lista de libres cada una; los grandes, a una lista de libres por tamaño (el primero
-   que cabe). Se sacan de trozos de 1 MB (o del tamaño del bloque) que da dash_plat_pages; no se devuelven. */
+   clases de 16 bytes con una lista de libres cada una. Los grandes, a una lista por potencia de dos (la k, de 2^k a
+   2^(k+1) - 1 bytes): se busca el primero que cabe en la suya y, si no, se toma uno de la siguiente lista con algo
+   (una máscara dice cuáles); lo que sobra de él, 64 bytes o más, se parte y queda libre. Antes iban todos a una
+   sola lista recorrida entera y sin partir: un bloque de 5 KB podía llevarse un hueco de 2 MB. Se sacan de trozos de
+   1 MB (o del tamaño del bloque) que da dash_plat_pages; no se devuelven. Libres sin juntar. */
 typedef struct Blk { unsigned long size; struct Pool *pool; } Blk;   /* 16 bytes */
 typedef struct Free { struct Free *next; } Free;
 typedef struct Big { Blk h; struct Big *next; } Big;
 #define CLASSES 256
 #define CHUNK (1UL << 20)
+#define BIG_SPLIT 64                    /* lo que sobra de un grande, si llega, queda libre aparte */
 static Free *small_free[CLASSES + 1];
-static Big *big_free;
+static Big *big_bins[64];
+static unsigned long big_mask;          /* el bit k: big_bins[k] tiene algo */
 static unsigned char *chunk_p, *chunk_end;
+
+static void blk_free_(void *p);
+
+static inline int big_bin(unsigned long n) { return 63 - __builtin_clzl(n); }
 
 static void *raw(unsigned long n)   /* n múltiplo de 16 */
 {
@@ -699,12 +708,49 @@ static void *raw(unsigned long n)   /* n múltiplo de 16 */
         unsigned long want = n > CHUNK ? (n + 4095) & ~4095UL : CHUNK;
         unsigned char *c = dash_plat_pages(want);
         if (!c) return NULL;
-        if (c != chunk_end) chunk_p = c;   /* (si sigue al anterior, se aprovecha lo que quedaba) */
+        if (c != chunk_end) {
+            /* (lo que quedaba del trozo anterior, libre: antes se perdía) */
+            unsigned long rest = (unsigned long)(chunk_end - chunk_p);
+            if (chunk_p && rest >= sizeof(Blk) + 16) {
+                Blk *r = (Blk *)chunk_p;
+                r->size = rest - sizeof(Blk);
+                r->pool = NULL;
+                blk_free_(r + 1);
+            }
+            chunk_p = c;
+        }
         chunk_end = c + want;
     }
     p = chunk_p;
     chunk_p += n;
     return p;
+}
+
+/* Un grande de al menos n bytes de las listas, partido si sobra; NULL si no hay */
+static Blk *big_take(unsigned long n)
+{
+    int k = big_bin(n);
+    Big **pp, *g = NULL;
+    unsigned long rest, above;
+    for (pp = &big_bins[k]; (g = *pp) && g->h.size < n; pp = &g->next) ;
+    if (!g) {
+        above = k < 63 ? big_mask >> (k + 1) << (k + 1) : 0;
+        if (!above) return NULL;
+        k = __builtin_ctzl(above);
+        pp = &big_bins[k];
+        g = *pp;
+    }
+    *pp = g->next;
+    if (!big_bins[k]) big_mask &= ~(1UL << k);
+    rest = g->h.size - n;
+    if (rest >= sizeof(Blk) + BIG_SPLIT) {
+        Blk *r = (Blk *)((unsigned char *)(&g->h + 1) + n);
+        r->size = rest - sizeof(Blk);
+        r->pool = NULL;
+        g->h.size = n;
+        blk_free_(r + 1);
+    }
+    return &g->h;
 }
 
 static void *blk_alloc_(unsigned long size, int clear)
@@ -720,13 +766,9 @@ static void *blk_alloc_(unsigned long size, int clear)
         } else if (!(b = raw(n + sizeof(Blk))))
             return NULL;
     } else {
-        Big **pp, *g;
-        for (pp = &big_free; (g = *pp) && g->h.size < n; pp = &g->next) ;
-        if (g) {
-            *pp = g->next;
-            b = &g->h;
+        if ((b = big_take(n)))
             n = b->size;
-        } else if (!(b = raw(n + sizeof(Blk))))
+        else if (!(b = raw(n + sizeof(Blk))))
             return NULL;
     }
     b->size = n;
@@ -746,8 +788,10 @@ static void blk_free_(void *p)
         small_free[b->size >> 4] = f;
     } else {
         Big *g = (Big *)b;
-        g->next = big_free;
-        big_free = g;
+        int k = big_bin(b->size);
+        g->next = big_bins[k];
+        big_bins[k] = g;
+        big_mask |= 1UL << k;
     }
 }
 

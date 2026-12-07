@@ -1251,6 +1251,11 @@ Lorraine (suite ofimática en Dash, `~/Projects/lorraine`) encarga lo que le fal
       1,5 MB, siguen en el pool). `mem_trim` deja en reserva los bloques de los charcos casi vacíos, para que se vacíen.
       Pedir y soltar no cambian. `mem_medium_1000`: A500 -6,8 %, A1200 -5,7 %. Descartados los charcos alineados con
       cuenta propia: +18 % en `struct_new_field`. `tests/test_mem_trim_reserva.dash`
+- [x] Bloques de más de 4 KB en el escritorio y DashOS (2026-12-07, lo pidió jefe-dash; `runtime/dashos/plat.c`). Iban
+      a una sola lista recorrida entera, sin partir: un bloque de 5 KB podía llevarse un hueco de 2 MB. Ahora, una
+      lista por potencia de dos (y una máscara de las que tienen algo); lo que sobra, 64 bytes o más, queda libre
+      aparte; y lo que quedaba de un trozo al pedir otro ya no se pierde. Linux, por C: 40 listas de 5-160 KB que se
+      reemplazan 3000 veces, pico 34 → 28 MB y 68 → 45 ms; 1500 listas que crecen, pico 110,6 → 100,8 MB
 
 ## Notas y Decisiones
 
