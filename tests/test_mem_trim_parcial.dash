@@ -1,5 +1,6 @@
 # mem_trim con charcos a medias (como Tachyon): suelta 2 de cada 3 objetos, recorta y lo que queda vivo sigue intacto;
 # luego se suelta todo y se devuelve. mem_trim busca el charco de cada bloque libre en una tabla por página de 4 KB
+# y deja los bloques de los charcos casi vacíos en reserva
 # memcheck
 # expect-out: 6000
 # expect-out: vivos 2000, suma 5997000, texto 2997 62 abc

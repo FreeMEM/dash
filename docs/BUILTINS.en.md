@@ -7745,7 +7745,7 @@ end
 | [`mem_fast_total()`](#mem_fast_total) | Int | Size of the fast RAM, in bytes (free and in use: AvailMem with MEMF_TOTAL) |  |
 | [`mem_puddle(bytes)`](#mem_puddle) | Bool | Size of the memory pool's puddles (1 KB to 1 MB, 4 KB by default); only before the first allocation |  |
 | [`mem_total()`](#mem_total) | Int | Free memory, chip and fast (what is available: not the size of the RAM) |  |
-| [`mem_trim()`](#mem_trim) | Int | Give the slabs of small blocks (up to 128 bytes) that are all free back to the system; bytes given back |  |
+| [`mem_trim()`](#mem_trim) | Int | Give the slabs of small and medium blocks (up to 2 KB) that are all free back to the system and sort the rest; bytes given back |  |
 | [`peek_byte(addr)`](#peek_byte) | Int | Read byte from memory address |  |
 | [`peek_long(addr)`](#peek_long) | Int | Read long from memory address |  |
 | [`peek_word(addr)`](#peek_word) | Int | Read word from memory address |  |
@@ -7910,8 +7910,12 @@ See also: [`mem_chip_free`](#mem_chip_free).
 
 #### [`mem_trim()`](#system_functions_table) → `Int` · [index](#index)
 
-Gives back to the system Dash's small-memory blocks (up to 128 bytes) left completely free. Returns how many bytes
-it gave back. Handy after dropping lots of data in a program that keeps running.
+Gives back to the system Dash's small and medium memory blocks (up to 2 KB) left completely free. Returns how many
+bytes it gave back. Handy after dropping lots of data in a program that keeps running.
+
+It also sorts the free blocks left: new ones come first from the fullest slabs, and those of the nearly empty ones
+are kept in reserve. So those slabs end up empty, and a later call gives them back. Call it now and then, for
+example every few seconds.
 
 See also: [`mem_puddle`](#mem_puddle).
 

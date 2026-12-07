@@ -629,54 +629,100 @@ static BOOL _dash_mem_puddle(LONG bytes) {
     return TRUE;
 }
 
-/* Small blocks (up to 128 bytes: strings, structs, array headers and data)
-   are recycled through free lists by 8-byte class instead of going back to
-   the exec pool: AllocPooled + FreePooled cost about 2000 cycles on a 68000,
-   a free list a few dozen. A loop that makes a short string, a struct or a
-   small array per iteration reuses the same blocks. 8-byte classes waste 3.5
-   bytes per block on average (16-byte classes: 7.5). The size given to
-   _dash_block_put must be the one given to _dash_block_get.
+/* Small blocks (up to 128 bytes: strings, structs, array headers and data) and medium ones (129 bytes to 2 KB)
+   are recycled through free lists by class instead of going back to the exec pool: AllocPooled + FreePooled cost
+   2000 cycles or more on a 68000 (they walk the puddles), a free list a few dozen. A loop that makes a short string,
+   a struct or a small array per iteration reuses the same blocks. The small classes go 8 bytes apart (they waste
+   3.5 bytes a block on average); the medium ones, four per power of two (160, 192, 224, 256, 320... 2048). The size
+   given to _dash_block_put must be the one given to _dash_block_get.
    New blocks come from slabs of their class (one AllocMem each, cleared, handed out in order), not from the pool:
    exec never gives an empty puddle back to the system (3.1 and 3.2, measured), and mem_trim() gives back every slab
-   whose blocks are all free (Tachyon D80). A slab has 16 blocks, the next of its class twice as many, up to 4 KB. */
+   whose blocks are all free (Tachyon D80). A small slab has 16 blocks, the next of its class twice as many, up to
+   4 KB; a medium one, 4 blocks, doubling up to 4 KB (8 KB with 2 KB blocks).
+   mem_trim also sorts the free lists by how full their slabs are (docs/ASIGNADOR_DISEÑO.md): the blocks of the
+   fullest slabs first and those of the nearly empty ones (a quarter live or less) in a reserve, used only when the
+   list and the last slab have nothing, so that those slabs empty and go back. Getting and freeing a block stay as
+   they were: each slab keeping its own count made them up to 18 % slower (struct_new_field, 2026-12-07).
+   With little memory at the start (under 1.5 MB: an A500), the medium blocks stay in the pool, as before */
 #define _DASH_SMALL_CLASSES 16
 #define _DASH_SMALL_MAX (8 * _DASH_SMALL_CLASSES)
-static APTR _dash_small_free[_DASH_SMALL_CLASSES];
+#define _DASH_MID_MAX 2048
+#define _DASH_CLASSES 32
+static APTR _dash_small_free[_DASH_CLASSES];
+static APTR _dash_small_rsv[_DASH_CLASSES];         /* (blocks of nearly empty slabs: mem_trim) */
+static const UWORD _dash_cls_size[_DASH_CLASSES] = {
+    8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128,
+    160, 192, 224, 256, 320, 384, 448, 512, 640, 768, 896, 1024, 1280, 1536, 1792, 2048 };
+/* the medium class of a size of 129 to 2048 bytes, by (size - 1) >> 5 (4 to 63) */
+static const UBYTE _dash_mid_cls[64] = {
+    0, 0, 0, 0, 16, 17, 18, 19, 20, 20, 21, 21, 22, 22, 23, 23,
+    24, 24, 24, 24, 25, 25, 25, 25, 26, 26, 26, 26, 27, 27, 27, 27,
+    28, 28, 28, 28, 28, 28, 28, 28, 29, 29, 29, 29, 29, 29, 29, 29,
+    30, 30, 30, 30, 30, 30, 30, 30, 31, 31, 31, 31, 31, 31, 31, 31 };
+static UBYTE _dash_mid_mode;                        /* 0: not yet; 1: in slabs; 2: in the pool (little memory) */
 
 typedef struct _DashSlab {
     struct _DashSlab *next;
     ULONG bytes;                /* the whole AllocMem, this header included */
     UWORD n;                    /* blocks */
-    UWORD free;                 /* (mem_trim: its blocks in the free lists) */
-    ULONG pad;                  /* (16 bytes: the blocks stay 8-aligned) */
+    UWORD free;                 /* (mem_trim: its blocks in the free lists and the reserve) */
+    UWORD rsv;                  /* (mem_trim: those in the reserve) */
+    UBYTE cls, pad;             /* (16 bytes: the blocks stay 8-aligned) */
 } _DashSlab;
 static _DashSlab *_dash_slabs;
-static UBYTE *_dash_slab_next[_DASH_SMALL_CLASSES], *_dash_slab_end[_DASH_SMALL_CLASSES];
-static UWORD _dash_slab_blocks[_DASH_SMALL_CLASSES];
+static UBYTE *_dash_slab_next[_DASH_CLASSES], *_dash_slab_end[_DASH_CLASSES];
+static UWORD _dash_slab_blocks[_DASH_CLASSES];
 
-/* a block of class c when its free list is empty: the next one of its slab, or a new slab */
+/* a block of class c when its free list is empty: the next one of its slab, one of the reserve or a new slab */
 static __attribute__((noinline)) APTR _dash_small_more(ULONG c) {
-    ULONG size = (c + 1) << 3, n;
+    ULONG size = _dash_cls_size[c], n, most;
     _DashSlab *s;
     UBYTE *b = _dash_slab_next[c];
     if (b < _dash_slab_end[c]) {
         _dash_slab_next[c] = b + size;
         return b;
     }
+    if ((b = (UBYTE *)_dash_small_rsv[c])) {
+        _dash_small_rsv[c] = *(APTR *)b;
+        if (c < _DASH_SMALL_CLASSES) memset(b, 0, size);   /* (as a fresh one: _dash_block_get_clear) */
+        return b;
+    }
     n = _dash_slab_blocks[c];
-    if (!n) n = 16;
+    if (!n) n = c < _DASH_SMALL_CLASSES ? 16 : 4;
     s = (_DashSlab *)AllocMem(sizeof(_DashSlab) + n * size, MEMF_ANY | MEMF_CLEAR);
     if (!s) return NULL;
     s->next = _dash_slabs;
     _dash_slabs = s;
     s->bytes = sizeof(_DashSlab) + n * size;
     s->n = (UWORD)n;
-    if (n * size * 2 <= 4096) _dash_slab_blocks[c] = (UWORD)(n * 2);
+    s->cls = (UBYTE)c;
+    most = size * 4 > 4096 ? size * 4 : 4096;
+    if (n * size * 2 <= most) _dash_slab_blocks[c] = (UWORD)(n * 2);
     else _dash_slab_blocks[c] = (UWORD)n;
     b = (UBYTE *)(s + 1);
     _dash_slab_next[c] = b + size;
     _dash_slab_end[c] = b + n * size;
     return b;
+}
+
+/* a medium block (129 bytes to 2 KB), cleared like one of the pool (MEMF_CLEAR); a bigger one, from the pool */
+static __attribute__((noinline)) APTR _dash_block_get_mid(ULONG size) {
+    if (size <= _DASH_MID_MAX) {
+#ifdef _DASH_DASHOS
+        _dash_mid_mode = 1;
+#else
+        if (!_dash_mid_mode) _dash_mid_mode = AvailMem(MEMF_ANY) < 1536UL * 1024 ? 2 : 1;
+#endif
+        if (_dash_mid_mode == 1) {
+            ULONG c = _dash_mid_cls[(size - 1) >> 5];
+            APTR b = _dash_small_free[c];
+            if (b) _dash_small_free[c] = *(APTR *)b;
+            else if (!(b = _dash_small_more(c))) return NULL;
+            memset(b, 0, size);
+            return b;
+        }
+    }
+    return _dash_alloc(size);
 }
 
 /* contents undefined (a recycled block is not cleared) */
@@ -690,7 +736,7 @@ static __inline__ APTR _dash_block_get(ULONG size) {
         }
         return _dash_small_more(c);
     }
-    return _dash_alloc(size);
+    return _dash_block_get_mid(size);
 }
 
 /* cleared, like a fresh block of the pool (MEMF_CLEAR) */
@@ -704,13 +750,13 @@ static APTR _dash_block_get_clear(ULONG size) {
             do { q[0] = 0; q[1] = 0; q += 2; } while (c--);
             return b;
         }
-        return _dash_small_more(c);      /* (never handed out: still cleared) */
+        return _dash_small_more(c);      /* (never handed out, or cleared: from the reserve) */
     }
-    return _dash_alloc(size);
+    return _dash_block_get_mid(size);
 }
 
 /* mem_trim finds the slab of each free block by its 4 KB page: a table (linear probing) where each slab is put once
-   for every page it touches (3 at most); the probes from the page's slot meet every slab that touches it before an
+   for every page it touches (4 at most); the probes from the page's slot meet every slab that touches it before an
    empty slot, and the one that holds the block is it (1 or 2 probes). Without memory for the table, a binary search
    in the slabs sorted by address (some 15 steps with 25000 slabs, the most of mem_trim on a 68000) */
 static _DashSlab **_dash_trim_tab;
@@ -753,31 +799,42 @@ static _DashSlab *_dash_slab_of(_DashSlab **v, LONG n, UBYTE *b) {
     return NULL;
 }
 
+/* (how a slab is, by its free blocks: 0 empty, 1 nearly empty, 2 under half live, 3 half live or more) */
+static __inline__ ULONG _dash_slab_state(const _DashSlab *s) {
+    ULONG f = s->free, n = s->n;
+    return f == n ? 0 : f * 4 >= n * 3 ? 1 : f * 2 > n ? 2 : 3;
+}
+
 /* mem_trim() (Tachyon D80): the slabs whose blocks are all free go back to the system; without it they stay in
-   the free lists for good, and they split the system's memory. The bytes given back */
+   the free lists for good, and they split the system's memory. Then the lists of the classes with nearly empty
+   slabs are sorted: first the blocks of the slabs half live or more, then the rest, and those of the nearly empty
+   ones to the reserve. Two walks of the free blocks at most (the second, only in the classes to sort). The bytes
+   given back */
 static LONG _dash_mem_trim(void) {
     _DashSlab **v = NULL, *s, **ps;
-    LONG n = 0, k, i, m, c, freed = 0, empty = 0;
-    ULONG tab_bytes = 0;
-    APTR *pp;
-    UBYTE *b;
-    for (s = _dash_slabs; s; s = s->next) n++;
+    LONG n = 0, k, i, m, c, freed = 0, l;
+    ULONG tab_bytes = 0, pages = 0, redo = 0;
+    UBYTE *b, *next;
+    for (s = _dash_slabs; s; s = s->next) {
+        n++;
+        pages += (ULONG)((((_DashUP)s + s->bytes - 1) >> 12) - ((_DashUP)s >> 12)) + 1;
+    }
     if (!n) return 0;
-    /* the table: 4 slots a slab (a slab of 4 KB touches 2 pages, a small one 1 or 2: under half full) */
-    for (tab_bytes = 64; tab_bytes < (ULONG)n * 4; tab_bytes <<= 1) ;
+    /* the table: under half full */
+    for (tab_bytes = 64; tab_bytes < pages * 2; tab_bytes <<= 1) ;
     tab_bytes *= sizeof(APTR);
     _dash_trim_tab = (_DashSlab **)AllocMem(tab_bytes, MEMF_ANY | MEMF_CLEAR);
     if (_dash_trim_tab) {
         _dash_trim_mask = tab_bytes / sizeof(APTR) - 1;
         for (s = _dash_slabs; s; s = s->next) {
-            s->free = 0;
+            s->free = s->rsv = 0;
             _dash_trim_put(s);
         }
     } else {
         v = (_DashSlab **)AllocMem(n * sizeof(APTR), MEMF_ANY);
         if (!v) return 0;
         for (k = 0, s = _dash_slabs; s; s = s->next) {
-            s->free = 0;
+            s->free = s->rsv = 0;
             v[k++] = s;
         }
         for (m = n >> 1; m > 0; m >>= 1)                 /* by address (Shell sort) */
@@ -787,8 +844,8 @@ static LONG _dash_mem_trim(void) {
                 v[k] = s;
             }
     }
-    for (c = 0; c < _DASH_SMALL_CLASSES; c++) {
-        ULONG size = (c + 1) << 3;
+    for (c = 0; c < _DASH_CLASSES; c++) {
+        ULONG size = _dash_cls_size[c];
         /* the blocks never handed out of the last slab, to the list */
         for (b = _dash_slab_next[c]; b < _dash_slab_end[c]; b += size) {
             *(APTR *)b = _dash_small_free[c];
@@ -796,23 +853,49 @@ static LONG _dash_mem_trim(void) {
         }
         _dash_slab_next[c] = _dash_slab_end[c] = NULL;
         for (b = (UBYTE *)_dash_small_free[c]; b; b = *(UBYTE **)b)
-            if ((s = _dash_slab_of(v, n, b)) != NULL && ++s->free == s->n) empty++;
-    }
-    if (empty) {
-        for (c = 0; c < _DASH_SMALL_CLASSES; c++)        /* the blocks of the empty slabs out of the lists */
-            for (pp = &_dash_small_free[c]; *pp; ) {
-                s = _dash_slab_of(v, n, (UBYTE *)*pp);
-                if (s && s->free == s->n) *pp = *(APTR *)*pp;
-                else pp = (APTR *)*pp;
+            if ((s = _dash_slab_of(v, n, b)) != NULL) s->free++;
+        for (b = (UBYTE *)_dash_small_rsv[c]; b; b = *(UBYTE **)b)
+            if ((s = _dash_slab_of(v, n, b)) != NULL) {
+                s->free++;
+                s->rsv++;
             }
-        for (ps = &_dash_slabs; *ps; ) {
-            s = *ps;
-            if (s->free == s->n) {
-                *ps = s->next;
-                freed += s->bytes;
-                FreeMem(s, s->bytes);
-            } else ps = &s->next;
-        }
+    }
+    /* the classes to sort: an empty slab, a nearly empty one with blocks out of the reserve, or blocks in the
+       reserve of one that is not nearly empty any more */
+    for (s = _dash_slabs; s; s = s->next) {
+        ULONG st = _dash_slab_state(s);
+        if (st == 0 || (st == 1 ? s->free != s->rsv : s->rsv != 0)) redo |= 1UL << s->cls;
+    }
+    for (c = 0; redo; c++, redo >>= 1) {
+        APTR full = NULL, half = NULL, rsv = NULL, full_last = NULL;
+        if (!(redo & 1)) continue;
+        for (l = 0; l < 2; l++)
+            for (b = (UBYTE *)(l ? _dash_small_rsv[c] : _dash_small_free[c]); b; b = next) {
+                next = *(UBYTE **)b;
+                s = _dash_slab_of(v, n, b);
+                switch (s ? _dash_slab_state(s) : 2) {
+                case 0: break;                           /* (goes back with its slab) */
+                case 1: *(APTR *)b = rsv; rsv = b; break;
+                case 2: *(APTR *)b = half; half = b; break;
+                default:
+                    if (!full) full_last = b;
+                    *(APTR *)b = full;
+                    full = b;
+                }
+            }
+        if (full) {
+            *(APTR *)full_last = half;
+            _dash_small_free[c] = full;
+        } else _dash_small_free[c] = half;
+        _dash_small_rsv[c] = rsv;
+    }
+    for (ps = &_dash_slabs; *ps; ) {
+        s = *ps;
+        if (s->free == s->n) {
+            *ps = s->next;
+            freed += s->bytes;
+            FreeMem(s, s->bytes);
+        } else ps = &s->next;
     }
     if (_dash_trim_tab) {
         FreeMem(_dash_trim_tab, tab_bytes);
@@ -828,10 +911,23 @@ static void _dash_slabs_free(void) {
         _dash_slabs = s->next;
         FreeMem(s, s->bytes);
     }
-    for (c = 0; c < _DASH_SMALL_CLASSES; c++) {
+    for (c = 0; c < _DASH_CLASSES; c++) {
         _dash_slab_next[c] = _dash_slab_end[c] = NULL;
         _dash_slab_blocks[c] = 0;
+        _dash_small_rsv[c] = NULL;
     }
+}
+
+/* (apart, not in line: in _dash_obj_free it took one more register, saved and restored on every call: +5 % in
+   struct_new_field) */
+static __attribute__((noinline)) void _dash_block_put_mid(APTR b, ULONG size) {
+    if (size <= _DASH_MID_MAX && _dash_mid_mode == 1) {
+        ULONG c = _dash_mid_cls[(size - 1) >> 5];
+        *(APTR *)b = _dash_small_free[c];
+        _dash_small_free[c] = b;
+        return;
+    }
+    FreePooled(_dash_pool, b, size);
 }
 
 static __inline__ void _dash_block_put(APTR b, ULONG size) {
@@ -844,7 +940,7 @@ static __inline__ void _dash_block_put(APTR b, ULONG size) {
         _dash_small_free[c] = b;
         return;
     }
-    FreePooled(_dash_pool, b, size);
+    _dash_block_put_mid(b, size);
 }
 
 /* Strings made at run time carry a header in front of the text: the size of the block, the length of
@@ -907,7 +1003,7 @@ static ULONG _dash_tmp_serial = 0;
 /* (apart, not in line: in _dash_str_alloc it made every call save 8 registers) */
 static __attribute__((noinline, optimize("Os"))) BOOL _dash_ts_grow(void) {
     LONG cap = _dash_ts_cap * 2;
-    _DashTmp *t = (_DashTmp *)_dash_alloc(cap * sizeof(_DashTmp));
+    _DashTmp *t = (_DashTmp *)_dash_block_get(cap * sizeof(_DashTmp));
     if (!t) return FALSE;
     memcpy(t, _dash_ts, _dash_ts_n * sizeof(_DashTmp));
     if (_dash_ts != _dash_ts_first) _dash_block_put(_dash_ts, _dash_ts_cap * sizeof(_DashTmp));

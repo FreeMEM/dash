@@ -11832,7 +11832,7 @@ end
 | [`mem_fast_total()`](#mem_fast_total) | Int | El tamaño de la memoria fast en bytes (libre y en uso: AvailMem con MEMF_TOTAL) |  |
 | [`mem_puddle(bytes)`](#mem_puddle) | Bool | El tamaño de los charcos del pool de memoria (de 1 KB a 1 MB; 4 KB si no); solo antes de pedir memoria |  |
 | [`mem_total()`](#mem_total) | Int | La memoria libre, chip y fast (la que queda, no el tamaño de la RAM) |  |
-| [`mem_trim()`](#mem_trim) | Int | Devuelve al sistema los charcos de bloques pequeños (hasta 128 bytes) que están del todo libres; los bytes devueltos |  |
+| [`mem_trim()`](#mem_trim) | Int | Devuelve al sistema los charcos de bloques pequeños y medianos (hasta 2 KB) que están del todo libres y ordena los demás; los bytes devueltos |  |
 | [`peek_byte(addr)`](#peek_byte) | Int | Lee un byte de una dirección de memoria |  |
 | [`peek_long(addr)`](#peek_long) | Int | Lee un long (32 bits) de una dirección de memoria |  |
 | [`peek_word(addr)`](#peek_word) | Int | Lee un word (16 bits) de una dirección de memoria |  |
@@ -11996,8 +11996,12 @@ Ver también: [`mem_chip_free`](#mem_chip_free).
 
 #### [`mem_trim()`](#system_functions_table) → `Int` · [índice](#indice)
 
-Devuelve al sistema los bloques de memoria pequeña de Dash (hasta 128 bytes) que han quedado del todo libres.
+Devuelve al sistema los bloques de memoria pequeña y mediana de Dash (hasta 2 KB) que han quedado del todo libres.
 Devuelve cuántos bytes devolvió. Útil tras soltar muchos datos en un programa que sigue en marcha.
+
+También ordena los bloques libres que quedan: los nuevos salen primero de los charcos más llenos, y los de los casi
+vacíos quedan en reserva. Así esos charcos acaban vacíos y una llamada posterior los devuelve. Conviene llamarla de
+vez en cuando, por ejemplo cada pocos segundos.
 
 Ver también: [`mem_puddle`](#mem_puddle).
 
