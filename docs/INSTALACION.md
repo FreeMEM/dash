@@ -494,6 +494,10 @@ propio sistema (MUI, AmiSSL, DOpus5, Trasfondo...) en `DASH_EMU_DISK_COFFIN`. Ar
 programas en `DASHRUN:`. Va en FS-UAE y en Amiberry, y con `--emu-coffin` el runner pasa ahí toda la batería. Cómo se
 hizo el disco y cómo ponerlo al día: `tools/coffin/README.md`.
 
+Todos los tests de una máquina van en un arranque. Si uno se cuelga (pasa de 300 s en el A1200 y en 3.2, 600 s en
+el A500 y 120 s en `coffin`; otro tiempo con `DASH_EMU_STALL`), cuenta como fallo y la máquina arranca otra vez con
+los que van detrás.
+
 Prueba: `python3 tools/emu_run.py examples/hola.dash` y `python3 tests/run_tests.py --emu`. Opciones de
 `tools/emu_run.py`:
 
