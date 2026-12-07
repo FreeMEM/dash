@@ -1,0 +1,22 @@
+# Test: el peso de un grupo de ReAction va solo en el eje de su padre (AmigaOS 3.2). Un grupo vertical con peso 0
+# dentro de la raíz (vertical) se queda con su alto mínimo pero ocupa todo el ancho; antes el 0 iba también al ancho
+# y el botón salía estrecho (lo vio distro32 en el instalador de Órbita).
+#
+# emu-needs: window.class
+# emu-needs: layout.gadget
+# expect-c: CHILD_WeightedWidth, _ra_layout_horiz[_ra_layout_depth] ? weight : 100,
+# expect-out: abierta 1
+# expect-out: cerrada
+
+Main
+    ra_window_create("Peso", 400, 120)
+    ra_layout_hgroup_weighted(50)
+    ra_layout_vgroup_weighted(0)
+    ra_add_button(1, "A")
+    ra_layout_group_end_weighted()
+    ra_layout_group_end_weighted()
+    ra_add_button(2, "B")
+    Print "abierta " + ra_window_open()
+    ra_window_close()
+    Print "cerrada"
+end
