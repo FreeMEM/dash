@@ -719,3 +719,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   con ese motivo en el error. `tests/dashos_tests.py` toma `<DH0:x.txt` de `# emu-args:` como la entrada del programa
   (el fichero de `# emu-file:`): `test_console_read_line` y su `_directo` pasan en Linux x86-64 y en el Windows 11
   emulado, por los dos caminos.
+- 2026-12-07, el kit de DashOS para el escritorio sale de `main` de DashOS (lo pidió jefe-dash): un clon superficial
+  propio en `~/.cache/dash-anfitrion/dashos`, puesto al día con `git fetch` como mucho cada 10 minutos, y no la copia
+  de trabajo `~/Projects/dashos`, que estaba en otra rama y hacía fallar 8 tests `anfitrion_` de kit y lienzo.
+  `DASH_DASHOS` sigue mandando; `DASH_DASHOS_GIT`, otro repositorio. Los 22 `anfitrion_` pasan por los dos caminos.

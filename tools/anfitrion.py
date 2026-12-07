@@ -322,9 +322,54 @@ RUST_TARGETS = {("linux", "x64"): "x86_64-unknown-linux-gnu", ("linux", "arm64")
                 ("windows", "x64"): "x86_64-pc-windows-gnullvm", ("windows", "arm64"): "aarch64-pc-windows-gnullvm"}
 
 
+# El kit sale de main de DashOS, de un clon propio (superficial, unos 25 MB) en ~/.cache, y no de la copia de trabajo de
+# quien desarrolla DashOS, que puede estar en otra rama: así la batería no depende de eso. $DASH_DASHOS_GIT es el
+# repositorio; $DASH_DASHOS, otra copia de DashOS que manda sobre el clon (la de una rama que se prueba)
+DASHOS_GIT = "git@github.com:FreeMEM/dashos.git"
+DASHOS_CLON = Path.home() / ".cache" / "dash-anfitrion" / "dashos"
+DASHOS_AL_DIA = 600          # (segundos entre dos fetch: una batería pide el kit en cada test)
+_dashos_lock = threading.Lock()
+_dashos_visto = False
+
+
 def dashos_dir():
-    """El repositorio de DashOS (su kit): $DASH_DASHOS o ~/Projects/dashos"""
-    return Path(os.environ.get("DASH_DASHOS") or Path.home() / "Projects" / "dashos")
+    """El repositorio de DashOS (su kit): $DASH_DASHOS o, sin ella, el clon de main de ~/.cache, puesto al día"""
+    if os.environ.get("DASH_DASHOS"):
+        return Path(os.environ["DASH_DASHOS"])
+    global _dashos_visto
+    with _dashos_lock:
+        if not _dashos_visto:
+            _dashos_al_dia()
+            _dashos_visto = True
+    return DASHOS_CLON
+
+
+def _dashos_al_dia():
+    """Clona main de DashOS en DASHOS_CLON si no está; si está, lo pone al día con fetch (como mucho cada DASHOS_AL_DIA
+    segundos, entre procesos con un cerrojo de fichero). Sin red sigue con el que hay, con un aviso"""
+    import fcntl
+    import time
+    git = os.environ.get("DASH_DASHOS_GIT", DASHOS_GIT)
+    DASHOS_CLON.parent.mkdir(parents=True, exist_ok=True)
+    with open(DASHOS_CLON.parent / "dashos.lock", "w") as cerrojo:
+        fcntl.flock(cerrojo, fcntl.LOCK_EX)
+        marca = DASHOS_CLON.parent / "dashos.fetch"
+        if not (DASHOS_CLON / ".git").exists():
+            r = subprocess.run(["git", "clone", "-q", "--depth", "1", "--single-branch", "--branch", "main", git,
+                                str(DASHOS_CLON)], capture_output=True, text=True)
+            if r.returncode:
+                raise FileNotFoundError(f"no se pudo clonar DashOS ({git}) en {DASHOS_CLON}; o DASH_DASHOS:\n{r.stderr}")
+            marca.touch()
+            return
+        if marca.exists() and time.time() - marca.stat().st_mtime < DASHOS_AL_DIA:
+            return
+        r = subprocess.run(["git", "-C", str(DASHOS_CLON), "fetch", "-q", "--depth", "1", "origin", "main"],
+                           capture_output=True, text=True)
+        if r.returncode:
+            print(f"aviso: no se pudo poner al día DashOS ({git}); sigue el kit de {DASHOS_CLON}", file=sys.stderr)
+            return
+        subprocess.run(["git", "-C", str(DASHOS_CLON), "reset", "-q", "--hard", "FETCH_HEAD"], check=True)
+        marca.touch()
 
 
 def kit_c(sistema="linux", cpu="x64"):
@@ -333,7 +378,7 @@ def kit_c(sistema="linux", cpu="x64"):
     kit_ventanas.c). Se rehace con cargo si cambia algo (cargo lo sabe). Devuelve su ruta"""
     dashos = dashos_dir()
     if not (dashos / "kit-c" / "src" / "lib.rs").exists():
-        raise FileNotFoundError(f"falta el kit de DashOS ({dashos}/kit-c; o DASH_DASHOS): los mui_* en el escritorio lo usan")
+        raise FileNotFoundError(f"falta el kit de DashOS ({dashos}/kit-c): los mui_* en el escritorio lo usan")
     target = RUST_TARGETS[(sistema, cpu)]
     mio = REPO / "runtime" / "anfitrion" / "kit" / "dashos"
     with _lib_lock:
