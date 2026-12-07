@@ -967,6 +967,8 @@ const BuiltinInfo builtin_info[] = {
     {"library_version", 1, 1, 0, 0, 0, 1u, 0u},
     {"listview_add", 2, 0, 0, 0, 0, 2u, 0u},
     {"listview_add", 2, 0, 0, 0, 0, 2u, 0u},
+    {"listview_add_lines", 2, 0, 0, 0, 0, 2u, 0u},
+    {"listview_add_lines", 2, 0, 0, 0, 0, 2u, 0u},
     {"listview_clear", 1, 0, 1, 0, 0, 0u, 0u},
     {"listview_clear", 1, 0, 1, 0, 0, 0u, 0u},
     {"listview_create", 5, 1, 1, 0, 0, 0u, 0u},
@@ -1599,6 +1601,8 @@ const BuiltinInfo builtin_info[] = {
     {"ra_layout_vgroup_weighted", 1, 1, 1, 0, 0, 0u, 0u},
     {"ra_listbrowser_add", 2, 1, 0, 0, 0, 0u, 0u},
     {"ra_listbrowser_add", 2, 1, 0, 0, 0, 0u, 0u},
+    {"ra_listbrowser_add_lines", 2, 1, 0, 0, 0, 0u, 0u},
+    {"ra_listbrowser_add_lines", 2, 1, 0, 0, 0, 0u, 0u},
     {"ra_listbrowser_clear", 1, 0, 1, 0, 0, 0u, 0u},
     {"ra_listbrowser_clear", 1, 0, 1, 0, 0, 0u, 0u},
     {"ra_listbrowser_count", 1, 1, 1, 0, 0, 0u, 0u},
@@ -2282,7 +2286,7 @@ const BuiltinInfo builtin_info[] = {
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u},
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u},
 };
-const int builtin_count = 2280;
+const int builtin_count = 2284;
 /* On Key "NOMBRE": su código de tecla (compiler/ast_nodes.py KEY_NAMES) */
 const KeyName key_names[] = {
     {"BACKSPACE", 65},

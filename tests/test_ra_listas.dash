@@ -1,0 +1,46 @@
+# Test: ReAction (AmigaOS 3.2): ra_listbrowser_add_lines (todas de una vez; \r\n; sin línea vacía al final),
+# ra_set_value en una lista con la ventana abierta (elige la línea y baja hasta ella: LISTBROWSER_MakeVisible) y
+# una casilla cambiada, apagada y encendida con la ventana abierta y antes de abrirla (lo vio distro32 en el
+# instalador de Órbita: no se repintaba).
+#
+# emu-needs: window.class
+# emu-needs: layout.gadget
+# emu-needs: listbrowser.gadget
+# expect-out: añadidas 3
+# expect-out: añadidas 60
+# expect-out: vacio 0
+# expect-out: lineas 63
+# expect-out: abierta 1
+# expect-out: elegida 55
+# expect-out: casilla 1
+# expect-out: casilla 0
+# expect-out: cerrada
+
+const LISTA = 1
+const CASILLA = 2
+
+Main
+    ra_window_create("Listas", 320, 200)
+    ra_add_listbrowser(LISTA)
+    ra_add_checkbox(CASILLA, "Opción", 0)
+    ra_disable_gadget(CASILLA)
+    Print "añadidas " + ra_listbrowser_add_lines(LISTA, "uno\ndos\r\ntres\n")
+    texto = ""
+    for i in (0..59)
+        texto = texto + "línea #{i}\n"
+    end
+    Print "añadidas " + ra_listbrowser_add_lines(LISTA, texto)
+    Print "vacio " + ra_listbrowser_add_lines(LISTA, "")
+    Print "lineas " + ra_listbrowser_count(LISTA)
+    Print "abierta " + ra_window_open()
+    ra_set_value(LISTA, 55)
+    Print "elegida " + ra_get_value(LISTA)
+    ra_enable_gadget(CASILLA)
+    ra_set_value(CASILLA, 1)
+    Print "casilla " + ra_get_value(CASILLA)
+    ra_disable_gadget(CASILLA)
+    ra_set_value(CASILLA, 0)
+    Print "casilla " + ra_get_value(CASILLA)
+    ra_window_close()
+    Print "cerrada"
+end

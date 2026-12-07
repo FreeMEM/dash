@@ -1,0 +1,47 @@
+# El mismo test que test_regex_bucle.dash, por ./dash directo a hunk.
+# dash-direct:
+# regex_find en bucle por un texto largo (el mapa de lo probado se limpia según avanza y se guarda de una
+# llamada a otra: antes, cada llamada medía el texto entero y ponía a cero un mapa de todo él), y que un mapa usado
+# antes no deje marcas para la siguiente búsqueda (otro patrón, otro texto, más corto y más largo).
+#
+# memcheck
+# expect-out: numeros 2000 suma 3999000 ultima 2999
+# expect-out: desde 7000: 7002 4
+# expect-out: corto: 1 3
+# expect-out: otra vez 2000
+# expect-out: match: true false
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+
+func contar(texto: String) -> Int
+    n = 0
+    p = regex_find("[0-9]+", texto, 0, false)
+    while p >= 0
+        n = n + 1
+        p = regex_find("[0-9]+", texto, p + regex_length(), false)
+    end
+    return n
+end
+
+Main
+    texto = ""
+    for i in (0..1999)
+        texto = texto + "ab" + (1000 + i) + " "
+    end
+    n = 0
+    suma = 0
+    ultima = ""
+    p = regex_find("[0-9]+", texto, 0, false)
+    while p >= 0
+        n = n + 1
+        ultima = regex_group(0)
+        suma = suma + Int(ultima)
+        p = regex_find("[0-9]+", texto, p + regex_length(), false)
+    end
+    Print "numeros #{n} suma #{suma} ultima #{ultima}"
+    p = regex_find("[0-9]+", texto, 7000, false)
+    Print "desde 7000: #{p} #{regex_length()}"
+    p = regex_find("b(c+)", "abccd", 0, false)
+    Print "corto: #{p} #{regex_length()}"
+    Print "otra vez " + contar(texto)
+    Print "match: " + regex_match("a[0-9]+z", "a123z", false) + " " + regex_match("a[0-9]+z", "a12x3z", false)
+end
