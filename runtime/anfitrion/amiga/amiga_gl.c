@@ -46,6 +46,7 @@
     X(void, TexCoord2f, (GLfloat, GLfloat)) \
     X(void, ClearColor, (GLfloat, GLfloat, GLfloat, GLfloat)) \
     X(void, Clear, (GLbitfield)) \
+    X(void, DepthFunc, (GLenum)) \
     X(void, Viewport, (GLint, GLint, GLsizei, GLsizei)) \
     X(void, Scissor, (GLint, GLint, GLsizei, GLsizei)) \
     X(void, BlendFunc, (GLenum, GLenum)) \
@@ -307,6 +308,7 @@ static int16_t abrir(int32_t w, int32_t h, int propia)
     static int funciones = 0;
     const char *e;
     int muestras;
+    int profundidad;
     cerrar();
     if (w <= 0 || h <= 0) return 0;
     if (!sdl_iniciado) {
@@ -318,11 +320,14 @@ static int16_t abrir(int32_t w, int32_t h, int propia)
     }
     /* (con la tarjeta, los bordes suavizados: 4 muestras por pixel, o DASH_GL_MSAA=n, 0 sin; si no se puede, sin) */
     muestras = (e = getenv("DASH_GL_MSAA")) ? atoi(e) : 4;
+    profundidad = 24;
     for (;;) {
         SDL_GL_ResetAttributes();
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_COMPATIBILITY);
         SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-        SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 16);
+        /* (24 bits de profundidad: con 16, de lejos (la camara del dron de Titan Kaizark, a 200 m) muchas cosas
+           quedaban a la misma y las paredes de detras asomaban por los tejados; si no hay, 16) */
+        SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, profundidad);
         SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
         SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
         SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
@@ -332,6 +337,7 @@ static int16_t abrir(int32_t w, int32_t h, int propia)
         }
         pantalla = propia;
         if (!(ventana = SDL_CreateWindow("Dash", w, h, SDL_WINDOW_OPENGL | (propia ? SDL_WINDOW_RESIZABLE : 0)))) {
+            if (profundidad > 16) { profundidad = 16; continue; }
             if (muestras > 0) { muestras = 0; continue; }
             return 0;
         }
@@ -341,12 +347,16 @@ static int16_t abrir(int32_t w, int32_t h, int propia)
             ctx = NULL;
             SDL_DestroyWindow(ventana);
             ventana = NULL;
+            if (profundidad > 16) { profundidad = 16; continue; }
             if (muestras > 0) { muestras = 0; continue; }
             return 0;
         }
         break;
     }
     if (muestras > 0) gl_Enable(0x809D);  /* (GL_MULTISAMPLE) */
+    /* (a igual profundidad gana lo ultimo: todo va de lejos a cerca, asi que lo de delante; con GL_LESS ganaba lo de
+       detras) */
+    gl_DepthFunc(0x0203);  /* (GL_LEQUAL) */
     ventana_id = SDL_GetWindowID(ventana);
     ancho = w;
     alto = h;
