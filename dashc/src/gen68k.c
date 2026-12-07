@@ -2844,7 +2844,8 @@ static int gen_dash_builtin(Node *n)
     if (builtin_info[b].dashos != 1 && !runtime_has(sym))
         fatal_node(n, "(sin --gcc) el builtin %s aún no está (ventanas y gráficos, Double...)", n->name);
     np = builtin_info[b].nparams;
-    if (n->args.n > np) fatal_node(n, "%s pide %d argumentos y se le dan %d", n->name, np, n->args.n);
+    if (n->args.n != np)                       /* como ./dash --gcc: ni de más ni de menos (lo vio rapido-tachyon) */
+        fatal_node(n, "%s pide %d argumentos y se le dan %d", n->name, np, n->args.n);
     if (np) {
         reserve_args(np);
         for (i = 0; i < np; i++) {
