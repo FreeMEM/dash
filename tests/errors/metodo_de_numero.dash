@@ -1,0 +1,9 @@
+# Test: un Int no tiene métodos (salvo x.abs()); antes fallaba al enlazar
+# expect: Ints have no method 'es_par'
+# expect-dash: los números y los Bool no tienen el método .es_par()
+Main
+    n = 5
+    if n.es_par()
+        Print "par"
+    end
+end

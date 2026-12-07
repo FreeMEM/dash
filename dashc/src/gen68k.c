@@ -3946,6 +3946,11 @@ static int gen_expr(Node *n)
             abs_d0();
             return TY_INT;
         }
+        if (expr_type(n->a) == TY_STR)      /* s.ends_with(":"): como ./dash --gcc (lo vio distro32) */
+            fatal_node(n, "los textos no tienen el método .%s(): se usan las funciones str_*, con el texto como "
+                       "primer argumento", n->name);
+        if (expr_type(n->a) >= TY_INT && expr_type(n->a) <= TY_FIXED && expr_type(n->a) != TY_NIL)
+            fatal_node(n, "los números y los Bool no tienen el método .%s()", n->name);
         fatal_node(n, "(sin --gcc) .%s() aún no está", n->name);
         return TY_VOID;
     case E_VAR:
