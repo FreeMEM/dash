@@ -1,5 +1,6 @@
 # Benchmark de mem_trim con charcos a medias, como Tachyon: 2000 nodos (un struct, un texto y una lista cada uno),
-# se sueltan 2 de cada 3 y se recorta; cada llamada recorre todos los bloques pequeños libres.
+# se sueltan 2 de cada 3 y se recorta. Y bloques medianos (de 129 B a 2 KB): una lista de 100 números y un texto de
+# 300 letras por vuelta, que se sueltan en la siguiente.
 import "bench_lib.dash"
 import "lib/amiga/memory.dash"
 
@@ -32,4 +33,15 @@ Main
     end
     bench_end("mem_trim_2000", 5)
     bench_sink(v.length)
+
+    letras = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789"
+    var lista: [Int] = []
+    t = ""
+    bench_start()
+    for i in (1..1000)
+        lista = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, i]
+        t = letras + i
+    end
+    bench_end("mem_medium_1000", 1000)
+    bench_sink(lista[99] + t.length)
 end

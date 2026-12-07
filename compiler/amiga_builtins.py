@@ -2757,7 +2757,7 @@ SYSTEM_FUNCTIONS = {
         params=[],
         return_type="LONG",
         c_template="_dash_mem_trim()",
-        description="Give the slabs of small blocks (up to 128 bytes) that are all free back to the system; bytes given back"
+        description="Give the slabs of small and medium blocks (up to 2 KB) that are all free back to the system and sort the rest; bytes given back"
     ),
     "mem_puddle": BuiltinFunc(
         name="mem_puddle",
