@@ -116,7 +116,7 @@ Linux ARM64
       MUI y TLS por los dos caminos; un programa del Amiga que sale idéntico al del PC
 
 Windows x86-64
-- [ ] dashc-x64.exe en Windows: arreglar lo de `long` de 32 bits (LLP64) en el generador x86-64 y COFF
+- [x] dashc-x64.exe en Windows: arreglar lo de `long` de 32 bits (LLP64) en el generador x86-64 y COFF
 - [ ] el driver (`dash` y `tools/anfitrion.py`) en Windows con Python embebido: sin fcntl ni resource, rutas y
       llvm-mingw del paquete
 - [ ] el zip y `instalar.cmd`
@@ -146,3 +146,13 @@ Documentación
   pantallas propias y copper (E9).
 - Paquetes de sistema: .deb, AppImage, MSI, paquete de Hangar/Paq para DashOS.
 - Forja y la extensión de VS Code con el destino elegible.
+
+## Bitácora
+
+- 2026-12-08: inventario y plan (arriba); el usuario lo aprobó. release3 rebasada sobre dash3 ce7c6ba (main dentro).
+- 2026-12-08, Windows (LLP64): `nlong` en dashc (`dashc/src/dashc.h`): el `long` de siempre en el Amiga y `long long`
+  en el PC, también en Windows, donde un `long` es de 32 bits. Las 340 apariciones de `long` en `dashc/src`, y las
+  constantes `0x80000000L`... del generador x86-64 y ARM64 con `LL`. Comprobado: en Linux, dashc, dashc-x64 (ELF y
+  COFF) y dashc-a64 (DashOS y escritorio) dan lo mismo byte a byte que antes con los 634 `.dash` de tests/ y
+  examples/; `dashc-x64.exe` (llvm-mingw) en wine da lo mismo que el de Linux con 61 tests por los dos formatos
+  (82 objetos); `dashc.exe` (68k) da el mismo hunk. dashc.amiga compila sin avisos.
