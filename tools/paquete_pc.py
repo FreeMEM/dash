@@ -100,7 +100,7 @@ def compiladores(dest, plat):
         exe = ".exe"
     elif cpu == "arm64":
         import anfitrion
-        cc += anfitrion.cross("linux", "arm64")
+        cc += anfitrion.cross("linux", "arm64") + ["-fuse-ld=lld"]     # (el ld del sistema es solo de x86)
     fecha = subprocess.run(["date", "+%-d.%-m.%Y"], capture_output=True, text=True).stdout.strip()
     comun = [*cc, f"-DDASH_FECHA=\"{fecha}\"", *[str(d / s) for s in DASHC_SRC], *[str(d / b) for b in DASHC_BLOBS],
              f"-I{REPO / 'runtime/ryu'}", str(REPO / "runtime/ryu/dash_ryu.c"), "-DZ_PREFIX", "-DNO_GZIP",
