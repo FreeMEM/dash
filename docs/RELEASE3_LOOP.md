@@ -104,8 +104,8 @@ Amiga
 Linux x86-64
 - [ ] `tools/paquete_pc.py linux-x64`: el tar.gz con todo hecho (runtimes de todas las variantes: normal, gui, tls,
       memcheck; kit-c; libs de compiler/clibs.py)
-- [ ] `tools/anfitrion.py` en modo paquete: usa lo hecho y no busca cargo, el clon de DashOS ni `~/.local/opt`
-- [ ] `instalar.sh` y `dash --preparar windows|linux-arm64`
+- [x] `tools/anfitrion.py` en modo paquete: usa lo hecho y no busca cargo, el clon de DashOS ni `~/.local/opt`
+- [x] `instalar.sh` y `dash --preparar windows|linux-arm64`
 - [ ] instalar desde cero en un Linux limpio (contenedor de Debian 13 y de Ubuntu 24.04 con podman; Arch): consola,
       ventana, GadTools, MUI (kit), TLS, gl_*; `--gcc` y directo; los ejecutables corren en otra distro
 - [ ] desde ese Linux: un .exe que corre en Windows 11, un ELF ARM64 que corre en qemu-aarch64, un programa de DashOS
@@ -119,7 +119,7 @@ Windows x86-64
 - [x] dashc-x64.exe en Windows: arreglar lo de `long` de 32 bits (LLP64) en el generador x86-64 y COFF
 - [ ] el driver (`dash` y `tools/anfitrion.py`) en Windows con Python embebido: sin fcntl ni resource, rutas y
       llvm-mingw del paquete
-- [ ] el zip y `instalar.cmd`
+- [x] el zip y `instalar.cmd`
 - [ ] instalar desde cero en el Windows 11 de QEMU: Amiga (sale idéntico al del PC), consola, ventana, GadTools
       nativo, MUI (kit), TLS por los dos caminos
 
@@ -129,21 +129,21 @@ DashOS
       de DashOS en QEMU (ARM y x86), con captura (con quien lleve DashOS: usar su prueba de arranque)
 
 Documentación
-- [ ] README (Instalación: un apartado por sistema, con el paquete), MANUAL sección 29 al día (hoy dice que no hay
+- [x] README (Instalación: un apartado por sistema, con el paquete), MANUAL sección 29 al día (hoy dice que no hay
       GadTools ni MUI) y sección "Dash 3.0", en castellano e inglés
-- [ ] notas de la versión 3.0.0 en `docs/VERSIONES.md` y `.en.md`; CHANGELOG
+- [x] notas de la versión 3.0.0 en `docs/VERSIONES.md` y `.en.md` (no hay CHANGELOG: VERSIONES hace de él); la
+      fecha y lo que entre en dash3 hasta publicar, al final
 - [ ] reconocimientos: la idea de Dash 3.0 fue de SantiDarkG (notas, web "Gracias")
 
 ### Queda para 3.1
 
 - macOS (E7): no hay Mac; el colega con M2 aún no tiene fecha.
-- PowerPC: MorphOS y AmigaOS 4 (E13). El 2026-12-05 el usuario dijo que es parte de 3.0, pero no está empezado:
-  **el usuario decide** si 3.0 sale sin PPC o espera.
+- PowerPC: MorphOS y AmigaOS 4 (E13). Lo decidió el usuario el 2026-12-08: a 3.1.
 - El compilador dentro de DashOS (hoy DashOS es solo destino; se podría probar el paquete de Linux ARM64 en su caja
   Linux).
 - Desde Windows, compilar para Linux y DashOS; desde Linux ARM64, para x86-64 y Windows.
 - ReAction en el escritorio, motores nativos de GadTools/MUI (`--nativo`: GTK, Qt), toolkits del anfitrión (E10),
-  pantallas propias y copper (E9).
+  copper, sprites y blitter (E9; las pantallas propias ya están).
 - Paquetes de sistema: .deb, AppImage, MSI, paquete de Hangar/Paq para DashOS.
 - Forja y la extensión de VS Code con el destino elegible.
 
@@ -156,3 +156,19 @@ Documentación
   COFF) y dashc-a64 (DashOS y escritorio) dan lo mismo byte a byte que antes con los 634 `.dash` de tests/ y
   examples/; `dashc-x64.exe` (llvm-mingw) en wine da lo mismo que el de Linux con 61 tests por los dos formatos
   (82 objetos); `dashc.exe` (68k) da el mismo hunk. dashc.amiga compila sin avisos.
+- 2026-12-08, arreglos para los paquetes (pasados a jefe-dash, entran en dash3): `sdl_nada.h` con lo de las pantallas
+  propias (test_dashos_gfx no compilaba), `VideoControl` débil en Windows, un programa con TLS no lleva `tlsec` en el
+  escritorio, sin `\` dentro de las f-strings (Python 3.10 de Ubuntu 22.04 y 3.11 de Debian 12) (b8954c0, 0dc3c21,
+  7ec69c7).
+- 2026-12-08, paquetes del PC (eb70425, 9f88083, 7d84e68, 218443a): `tools/paquete_pc.py linux-x64|linux-arm64|
+  windows-x64`. Modo paquete: un fichero `PAQUETE` en la raíz; `tools/anfitrion.py` y `tools/dashos_run.py` usan los
+  runtimes y el kit hechos (`build/anfitrion/`, `build/dashos/`) y lo de `terceros/` (llvm-mingw, SDL3 y OpenSSL de
+  mingw y los estáticos de Linux de rapido-tachyon). Al hacerlo, el paquete compila sus programas de prueba en cada
+  destino por los dos caminos, con y sin `--memcheck` (84 de 84 en Linux x86-64), y quita lo que no se usó.
+  `dash --preparar windows` baja llvm-mingw (SHA-256 fijo); `--preparar linux-arm64`, el sysroot. Windows: Python
+  embebido 3.12, llvm-mingw, `dash.cmd` e `instalar.cmd` (a `%LOCALAPPDATA%\Dash`, PATH del usuario). Tamaños: Linux
+  x86-64 63 MB, Windows 219 MB. Pruebas: `tools/probar_paquete_pc.py` (podman: Debian 12 y 13, Ubuntu 22.04 y 24.04,
+  Fedora, Arch) y `tools/probar_paquete_win.py` (el Windows 11 de QEMU por ssh; `tar -xf`: `Expand-Archive` tarda
+  15 minutos con sus 10.000 ficheros).
+- 2026-12-08, documentación (a74e91e): README en los dos idiomas con un apartado por paquete, sección 29 del manual
+  ("Linux, Windows y DashOS") al día y notas de 3.0.0 en VERSIONES (la idea, de SantiDarkG).
