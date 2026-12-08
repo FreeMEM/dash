@@ -582,6 +582,11 @@ void dash_plat_buffer_free(void *p)
     mem_unlock();
 }
 
+#ifndef DASH_PLAT_POSIX
+/* los núcleos para las tareas de Dash: en DashOS, uno mientras sus tareas compartan la memoria (TAREAS_DISEÑO.md) */
+long dash_plat_cpu_cores(void) { return 1; }
+#endif
+
 #ifndef DASH_PLAT_POSIX     /* (en un escritorio arranca la libc: posix.h) */
 /* ---- arranque ----
    Un programa PIE (./dash --dashos --pie: ET_DYN estático, sin enlazador dinámico) se reubica a sí mismo antes de nada:

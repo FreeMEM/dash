@@ -179,6 +179,17 @@ extern volatile int dash_plat_threaded;
 void *dash_plat_thread_start(void *(*f)(void *), void *arg, unsigned long stack);
 void dash_plat_thread_join(void *t);         /* espera a que acabe y lo suelta */
 void dash_plat_yield(void);                  /* deja la CPU a otro hilo */
+/* un cerrojo y una espera entre hilos (los canales, T3): dash_plat_cond_wait suelta el cerrojo mientras espera a un
+   dash_plat_cond_wake (que despierta a todos) y vuelve con él */
+void *dash_plat_lock_new(void);
+void dash_plat_lock(void *l);
+void dash_plat_unlock(void *l);
+void dash_plat_lock_free(void *l);
+void *dash_plat_cond_new(void);
+void dash_plat_cond_wait(void *c, void *l);
+void dash_plat_cond_wake(void *c);
+void dash_plat_cond_free(void *c);
+long dash_plat_cpu_cores(void);              /* los núcleos del sistema (cpu_cores) */
 #endif
 /* el espacio libre en KB del volumen de un camino del Amiga o del sistema; -1 si no se sabe (runtime/dashos/dos.c) */
 long dash_plat_path_free_kb(const char *name);

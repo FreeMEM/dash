@@ -13,7 +13,7 @@ from string import Template
 
 from compiler.ast_nodes import (AmigaCast, AmigaStructDef, InExpr, InRangeExpr,
     ASTNode, ASTVisitor, Program, WindowDef, MainBlock, EventLoop,
-    OnCloseHandler, OnKeyHandler, OnGadgetHandler, OnMenuHandler, OnClickHandler, OnRightClickHandler, OnInactiveHandler, OnTimerHandler, WindowOpen, WindowClose, PrintStmt, WaitStmt,
+    OnCloseHandler, OnKeyHandler, OnGadgetHandler, OnMenuHandler, OnClickHandler, OnRightClickHandler, OnInactiveHandler, OnTimerHandler, OnMessageHandler, WindowOpen, WindowClose, PrintStmt, WaitStmt,
     StopStmt, BreakStmt, ContinueStmt, Comment, IfStmt, WhileStmt, ForRangeStmt, ForEachStmt,
     VarDecl, VarAssign, VarRef, FunctionDef, FunctionCall, MethodCall,
     ReturnStmt, BinaryOp, UnaryOp, StringLiteral, NumberLiteral, BoolLiteral,
@@ -531,6 +531,31 @@ void _dash_trap_recover(void) {
 }
 """
 
+    # The buffers of a conversion to text, one set per task (T4): in MEMORY_RUNTIME (the heap of a task on the
+    # Amiga has room for them) and before STRING_, DOUBLE_, FIXED_ and FLOAT_RUNTIME (which may come without it)
+    CONV_RUNTIME = """\
+#ifndef _DASH_CONV_NEXT
+/* The texts of a conversion to text (a number, a character): 16 buffers of each kind that rotate, so several fit in one
+   expression (DashString_concat copies them). One set per task (T4): a thread of its own on a desktop, its heap's on
+   the Amiga; the program's are these */
+typedef struct _DashConv {
+    UBYTE nc, ni, nd, nx, nf;
+    char c[16][2], i[16][12], d[16][32], x[16][16], f[16][24];
+} _DashConv;
+#if defined(_DASH_MEMORY_RUNTIME) && !defined(_DASH_HEAP_GLOBAL)
+static __thread _DashConv _dash_conv0;
+#define _dash_conv() (&_dash_conv0)
+#elif defined(_DASH_MEMORY_RUNTIME)
+static _DashConv _dash_conv0;
+#define _dash_conv() (_dash_hh.conv ? _dash_hh.conv : &_dash_conv0)
+#else
+static _DashConv _dash_conv0;
+#define _dash_conv() (&_dash_conv0)
+#endif
+#define _DASH_CONV_NEXT(k, n) ({ _DashConv *_cv = _dash_conv(); char *_b = _cv->k[_cv->n]; _cv->n = (_cv->n + 1) & 15; _b; })
+#endif
+"""
+
     # Memory runtime (included with arrays or strings): one exec pool,
     # deleted at exit, so runtime allocations never outlive the program
     MEMORY_RUNTIME = """\
@@ -558,6 +583,7 @@ typedef struct { struct _DashStrHdr *h; ULONG serial; } _DashTmp;
 #if defined(__m68k__) || defined(mc68000) || (defined(_DASH_DASHOS) && !defined(_DASH_HOST))
 #define _DASH_HEAP_GLOBAL 1
 #endif
+struct _DashConv;
 typedef struct _DashHeap {
     ULONG tmp_serial;
     LONG ts_n, ts_cap;           /* (ts_cap 0: the stack is not there yet, _dash_ts_grow puts it in ts_first) */
@@ -573,6 +599,10 @@ typedef struct _DashHeap {
     struct _DashSlab **trim_tab;            /* (while mem_trim runs) */
     ULONG trim_mask;
     BOOL str_quiet;
+    APTR chan_got;                          /* for m in c: the message taken (CHAN_RUNTIME, T3) */
+#ifdef _DASH_HEAP_GLOBAL
+    struct _DashConv *conv;                 /* its texts of str(n)...: after it (_dash_heap_new); NULL, the program's */
+#endif
 #ifdef DASH_MEMCHECK
     LONG mc_objs, mc_strs, mc_obj_esc, mc_str_esc, mc_next;
     APTR mc_held[_DASH_MC_HOLD];
@@ -590,6 +620,7 @@ static _DashHeap _dash_hh = { .ts_first = _dash_ts_first0 };
 #else
 static __thread _DashHeap _dash_hh;
 #endif
+""" + CONV_RUNTIME + """\
 #define _dash_tmp_serial (_dash_hh.tmp_serial)
 #define _dash_ts_n (_dash_hh.ts_n)
 #define _dash_ts_cap (_dash_hh.ts_cap)
@@ -1630,14 +1661,17 @@ static void _dash_mem_cleanup(void) {
 /* A heap of its own for a task of task_start (TASK_RUNTIME), empty, to be loaded in _dash_hh when the task runs (on
    the Amiga, with its stack of temporaries after it); NULL without memory. _dash_heap_dispose gives it back */
 #ifdef _DASH_HEAP_GLOBAL
-#define _DASH_HEAP_BYTES (sizeof(_DashHeap) + _DASH_TS_FIRST * sizeof(_DashTmp))
+#define _DASH_HEAP_BYTES (sizeof(_DashHeap) + _DASH_TS_FIRST * sizeof(_DashTmp) + sizeof(_DashConv))
 #else
 #define _DASH_HEAP_BYTES sizeof(_DashHeap)
 #endif
 static _DashHeap *_dash_heap_new(void) {
     _DashHeap *h = (_DashHeap *)AllocMem(_DASH_HEAP_BYTES, MEMF_ANY | MEMF_CLEAR);
 #ifdef _DASH_HEAP_GLOBAL
-    if (h) h->ts_first = (_DashTmp *)(h + 1);
+    if (h) {
+        h->ts_first = (_DashTmp *)(h + 1);
+        h->conv = (_DashConv *)(h->ts_first + _DASH_TS_FIRST);
+    }
 #endif
     return h;
 }
@@ -1807,7 +1841,7 @@ static DashArrayLong *DashArray_slice(DashArrayLong *arr, LONG start, LONG end) 
 """
 
     # String runtime (included when string operations are used)
-    STRING_RUNTIME = """\
+    STRING_RUNTIME = CONV_RUNTIME + """\
 /* Dash String Runtime */
 #include <string.h>
 
@@ -1866,10 +1900,7 @@ static STRPTR DashString_slice(STRPTR s, LONG start, LONG end) {
 
 /* Character to string, with the same rotating buffers idea as below. */
 static STRPTR DashString_from_char(char c) {
-    static char buffers[16][2];
-    static LONG next = 0;
-    STRPTR s = buffers[next];
-    next = (next + 1) & 15;
+    STRPTR s = _DASH_CONV_NEXT(c, nc);
     s[0] = c;
     s[1] = '\\0';
     return s;
@@ -1884,12 +1915,9 @@ static const char _dash_digits2[] =
 
 /* Two digits per division, from a table */
 static STRPTR DashString_from_int(LONG n) {
-    static char buffers[16][12];
-    static LONG next = 0;
-    char *end = buffers[next] + 11;
+    char *end = _DASH_CONV_NEXT(i, ni) + 11;
     ULONG u = n < 0 ? -(ULONG)n : (ULONG)n, q, rem;
     const char *d;
-    next = (next + 1) & 15;
     *end = '\\0';
     do {
 #if defined(__mc68000__) && !defined(_DASH_68020)
@@ -2979,6 +3007,277 @@ static _DashP _dash_msg_unpack(APTR mp) {
 }
 """
 
+    CHAN_RUNTIME = """\
+/* Channels (docs/TAREAS_DISEÑO.md, T3): Channel[T] between tasks. A channel is system memory (AllocVec), shared by
+   every task; what travels is a message of MSG_RUNTIME (a copy, in no heap), taken by one receiver only. On the Amiga
+   exec's Forbid keeps it whole (one CPU) and a waiting task sleeps on a signal of its own; on a desktop, a lock and a
+   condition of the system (dash_plat_lock_*, dash_plat_cond_*). They live until the program ends: then they are closed
+   first (what waits in them wakes up: receive gives the zero value, a for over one ends), and freed after the tasks. */
+#define _DASH_CHAN_RUNTIME 1
+typedef struct _DashChanMsg {
+    struct _DashChanMsg *next;
+    APTR m;                               /* (_dash_msg_pack's) */
+} _DashChanMsg;
+#ifndef _DASH_HOST
+struct _DashChanWait {                    /* a task waiting in a channel (on its stack) */
+    struct _DashChanWait *next;
+    struct Task *task;
+    ULONG mask;
+};
+#endif
+typedef struct _DashChan {
+    struct _DashChan *all;                /* every channel, for the exit */
+    _DashChanMsg *head, *tail;
+    LONG count, cap, kind;                /* kind: _DASH_MSG_* of its values; cap 0: no limit */
+    volatile LONG closed;
+#ifdef _DASH_HOST
+    void *lock, *cond;
+#else
+    struct _DashChanWait *waiters;
+#endif
+    struct Task *sigtask;                 /* c.signal(): who gets it when a message comes, and which */
+    ULONG sigmask;
+} _DashChan;
+static _DashChan *volatile _dash_chans = NULL;
+
+#ifdef _DASH_HOST
+#define _DASH_CH_LOCK(c) dash_plat_lock((c)->lock)
+#define _DASH_CH_UNLOCK(c) dash_plat_unlock((c)->lock)
+#else
+#define _DASH_CH_LOCK(c) Forbid()
+#define _DASH_CH_UNLOCK(c) Permit()
+#endif
+
+/* (with its lock) until something changes in c; TRUE if it was Ctrl-C instead (on the Amiga: it stays set, for the
+   program's own check, and what waited gives up: a receive gives the zero value) */
+static BOOL _dash_chan_wait(_DashChan *c) {
+#ifdef _DASH_HOST
+    dash_plat_cond_wait(c->cond, c->lock);
+    return FALSE;
+#else
+    struct _DashChanWait w, **p;
+    ULONG got;
+    BYTE bit = AllocSignal(-1);
+    if (bit < 0) {                        /* no signal left: from time to time */
+        Permit();
+        Delay(1);
+        Forbid();
+        return (SetSignal(0, 0) & SIGBREAKF_CTRL_C) != 0;
+    }
+    w.task = FindTask(NULL);
+    w.mask = 1UL << bit;
+    w.next = c->waiters;
+    c->waiters = &w;
+    got = Wait(w.mask | SIGBREAKF_CTRL_C);   /* (Wait leaves the Forbid while it waits, and comes back in it) */
+    for (p = &c->waiters; *p; p = &(*p)->next)
+        if (*p == &w) { *p = w.next; break; }
+    FreeSignal(bit);
+    if (got & SIGBREAKF_CTRL_C) {
+        SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
+        return TRUE;
+    }
+    return FALSE;
+#endif
+}
+
+/* (with its lock) what waits in c looks again; the one of c.signal() gets its signal */
+static void _dash_chan_wake(_DashChan *c) {
+#ifdef _DASH_HOST
+    dash_plat_cond_wake(c->cond);
+#else
+    struct _DashChanWait *w;
+    for (w = c->waiters; w; w = w->next) Signal(w->task, w->mask);
+#endif
+#if !defined(_DASH_HOST) || defined(DASH_AMIGA_GUI_H)
+    if (c->sigtask) Signal(c->sigtask, c->sigmask);
+#endif
+}
+
+/* channel(T) and channel(T, n): kind is how a T travels (_DASH_MSG_*); 0 if there is no memory */
+static LONG _dash_chan_new(LONG kind, LONG cap) {
+#ifdef _DASH_HOST
+    _DashChan *c = (_DashChan *)dash_plat_buffer_alloc(sizeof(_DashChan));   /* (below 2 GB: it goes in an Int) */
+    if (!c) return 0;
+    memset(c, 0, sizeof(_DashChan));
+#else
+    _DashChan *c = (_DashChan *)AllocVec(sizeof(_DashChan), MEMF_PUBLIC | MEMF_CLEAR);
+    if (!c) return 0;
+#endif
+    c->kind = kind;
+    c->cap = cap > 0 ? cap : 0;
+#ifdef _DASH_HOST
+    if (!(c->lock = dash_plat_lock_new()) || !(c->cond = dash_plat_cond_new())) {
+        if (c->lock) dash_plat_lock_free(c->lock);
+        dash_plat_buffer_free(c);
+        return 0;
+    }
+    do c->all = _dash_chans; while (!__atomic_compare_exchange_n(&_dash_chans, &c->all, c, 0, __ATOMIC_ACQ_REL,
+                                                                  __ATOMIC_ACQUIRE));
+#else
+    Forbid();
+    c->all = _dash_chans;
+    _dash_chans = c;
+    Permit();
+#endif
+    return (LONG)(_DashP)c;
+}
+
+/* c.send(v): a copy of v at the end of c (waits while c is full); FALSE if c is closed or there is no memory */
+static BOOL _dash_chan_send(LONG h, _DashP v) {
+    _DashChan *c = (_DashChan *)(_DashP)h;
+    _DashChanMsg *n;
+    if (!c || c->closed) return FALSE;
+    if (!(n = (_DashChanMsg *)AllocVec(sizeof(_DashChanMsg), MEMF_PUBLIC))) return FALSE;
+    if (!(n->m = _dash_msg_pack(v, c->kind))) {     /* (in the heap of who sends, before the lock) */
+        FreeVec(n);
+        return FALSE;
+    }
+    n->next = NULL;
+    _DASH_CH_LOCK(c);
+    while (!c->closed && c->cap && c->count >= c->cap)
+        if (_dash_chan_wait(c)) break;
+    if (c->closed || (c->cap && c->count >= c->cap)) {
+        _DASH_CH_UNLOCK(c);
+        _dash_msg_free(n->m);
+        FreeVec(n);
+        return FALSE;
+    }
+    if (c->tail) c->tail->next = n;
+    else c->head = n;
+    c->tail = n;
+    c->count++;
+    _dash_chan_wake(c);
+    _DASH_CH_UNLOCK(c);
+    return TRUE;
+}
+
+/* the first message of c (waiting for one if wait), taken: NULL if c is closed and empty, or empty without wait */
+static APTR _dash_chan_take(_DashChan *c, BOOL wait) {
+    _DashChanMsg *n;
+    APTR m = NULL;
+    _DASH_CH_LOCK(c);
+    while (!(n = c->head) && !c->closed && wait)
+        if (_dash_chan_wait(c)) break;
+    if (n) {
+        if (!(c->head = n->next)) c->tail = NULL;
+        c->count--;
+        m = n->m;
+        if (c->cap) _dash_chan_wake(c);   /* (a send waiting for room) */
+    }
+    _DASH_CH_UNLOCK(c);
+    if (n) FreeVec(n);
+    return m;
+}
+
+/* its value, a copy in the heap of who receives (a temporary); the zero value if there is none */
+static _DashP _dash_chan_value(APTR m, LONG kind) {
+    _DashP v;
+    if (!m) return kind == _DASH_MSG_STR ? (_DashP)"" : 0;
+    v = _dash_msg_unpack(m);
+    _dash_msg_free(m);
+    return v;
+}
+
+/* c.receive() (wait) and c.try_receive() */
+static _DashP _dash_chan_receive(LONG h, BOOL wait) {
+    _DashChan *c = (_DashChan *)(_DashP)h;
+    if (!c) return 0;
+    return _dash_chan_value(_dash_chan_take(c, wait), c->kind);
+}
+
+/* for m in c: waits for the next message and keeps it for _dash_chan_got (in the heap of the task: one each);
+   FALSE when c is closed and empty */
+static BOOL _dash_chan_next(LONG h) {
+    _DashChan *c = (_DashChan *)(_DashP)h;
+    APTR m = c ? _dash_chan_take(c, TRUE) : NULL;
+    if (_dash_hh.chan_got) _dash_msg_free(_dash_hh.chan_got);
+    _dash_hh.chan_got = m;
+    return m != NULL;
+}
+
+static _DashP _dash_chan_got(LONG h) {
+    _DashChan *c = (_DashChan *)(_DashP)h;
+    APTR m = _dash_hh.chan_got;
+    _dash_hh.chan_got = NULL;
+    return _dash_chan_value(m, c ? c->kind : _DASH_MSG_VAL);
+}
+
+static LONG _dash_chan_pending(LONG h) {
+    _DashChan *c = (_DashChan *)(_DashP)h;
+    LONG n;
+    if (!c) return 0;
+    _DASH_CH_LOCK(c);
+    n = c->count;
+    _DASH_CH_UNLOCK(c);
+    return n;
+}
+
+static void _dash_chan_close(LONG h) {
+    _DashChan *c = (_DashChan *)(_DashP)h;
+    if (!c) return;
+    _DASH_CH_LOCK(c);
+    c->closed = 1;
+    _dash_chan_wake(c);
+    _DASH_CH_UNLOCK(c);
+}
+
+static BOOL _dash_chan_closed(LONG h) {
+    return h && ((_DashChan *)(_DashP)h)->closed;
+}
+
+/* c.signal(): a signal of who asks, that c gives whenever a message comes (and now, if there are some) */
+static LONG _dash_chan_signal(LONG h) {
+    _DashChan *c = (_DashChan *)(_DashP)h;
+#if !defined(_DASH_HOST) || defined(DASH_AMIGA_GUI_H)
+    BYTE bit;
+    if (!c) return 0;
+    if (!c->sigtask) {
+        if ((bit = AllocSignal(-1)) < 0) return 0;
+        _DASH_CH_LOCK(c);
+        c->sigmask = 1UL << bit;
+        c->sigtask = FindTask(NULL);
+        if (c->count) Signal(c->sigtask, c->sigmask);
+        _DASH_CH_UNLOCK(c);
+    }
+    return (LONG)c->sigmask;
+#else
+    (void)c;
+    return 0;
+#endif
+}
+
+/* At exit: every channel closed (before the tasks are waited for: one in a receive wakes up), then freed */
+static void _dash_chan_close_all(void) {
+    _DashChan *c;
+    for (c = _dash_chans; c; c = c->all) _dash_chan_close((LONG)(_DashP)c);
+}
+
+static void _dash_chan_cleanup(void) {
+    while (_dash_chans) {
+        _DashChan *c = _dash_chans;
+        _DashChanMsg *n;
+        _dash_chans = c->all;
+        while ((n = c->head)) {
+            c->head = n->next;
+            _dash_msg_free(n->m);
+            FreeVec(n);
+        }
+#ifdef _DASH_HOST
+        dash_plat_cond_free(c->cond);
+        dash_plat_lock_free(c->lock);
+        dash_plat_buffer_free(c);
+#else
+        if (c->sigtask && c->sigtask == FindTask(NULL)) {    /* the signal of its c.signal(), back */
+            BYTE bit = 0;
+            while (!(c->sigmask & (1UL << bit))) bit++;
+            FreeSignal(bit);
+        }
+        FreeVec(c);
+#endif
+    }
+}
+"""
+
     TASK_RUNTIME = """\
 /* task_start (dashweb D47): a C function f(arg) -> result in another AmigaOS process, so the
    program goes on (its MUI loop, say) while f works. Only C runs there: an @native function,
@@ -3227,6 +3526,12 @@ static void _dash_task_wait(struct _DashTask *t) {
 static LONG _dash_task_result(LONG h) {
     if (!h) return 0;
     _dash_task_wait((struct _DashTask *)h);
+#ifdef _DASH_MSG_RUNTIME
+    if (((struct _DashTask *)h)->bridged) {   /* (a task of values kept where its type is not known: its number) */
+        _DashMsg *m = (_DashMsg *)((struct _DashTask *)h)->msg_out;
+        return m && m->kind == _DASH_MSG_VAL ? (LONG)m->top : 0;
+    }
+#endif
     return ((struct _DashTask *)h)->result;
 }
 
@@ -13350,7 +13655,7 @@ static BOOL _dash_wildcard_match(STRPTR pattern, STRPTR text, LONG icase) {
     # Lorraine D1, D3: Double is a C double (64-bit IEEE): the FPU with --fpu, else GCC's fp-bit for double
     # (compiler/softfloat.py). To and from text with Ryu (runtime/ryu, compiler/clibs.py links it when the C has
     # this template's first line).
-    DOUBLE_RUNTIME = """\
+    DOUBLE_RUNTIME = CONV_RUNTIME + """\
 /* Dash Double Runtime */
 void dash_ryu_d2d(double d, unsigned long long *mant, LONG *exp);
 int dash_ryu_s2d(const char *s, int len, double *out);
@@ -13405,13 +13710,10 @@ static const char *_dash_double_special(double d, BOOL *neg) {
 /* The shortest decimal that reads back as d: fixed while the point is within 17 digits of the first one
    (0.1, 150.0, 1234567.5, 0.00001), else with an exponent (1.5e300, 1.0e-7) */
 static STRPTR DashString_from_double(double d) {
-    static char buffers[16][32];
-    static LONG next = 0;
-    char *s = buffers[next], *p = s, digits[20];
+    char *s = _DASH_CONV_NEXT(d, nd), *p = s, digits[20];
     const char *special;
     BOOL neg;
     LONG e, n, point, i;
-    next = (next + 1) & 15;
     special = _dash_double_special(d, &neg);
     if (neg) *p++ = '-';
     if (special) {
@@ -17497,7 +17799,7 @@ static STRPTR _dash_str_replace(STRPTR s, STRPTR from, STRPTR to) {
 
     # Fixed runtime: Fixed is a 16.16 number in a LONG (task 31 of docs/MEJORAS_LOOP.md).
     # + - and comparisons are integer operations; these are the rest.
-    FIXED_RUNTIME = """\
+    FIXED_RUNTIME = CONV_RUNTIME + """\
 /* Dash Fixed Runtime: 16.16 fixed point in a LONG */
 typedef LONG DashFixed;
 
@@ -17626,12 +17928,9 @@ static __inline__ LONG _dash_fx_int(DashFixed f) {
 /* Up to 4 decimals, rounded, without trailing zeros (1.5, -0.25, 3.0); rotating buffers.
    The step is 1/65536 (0.0000153): a 5th decimal would show 0.1 as 0.09999 */
 static STRPTR DashString_from_fixed(DashFixed f) {
-    static char buffers[16][16];
-    static LONG next = 0;
-    char *s = buffers[next], *p = s, digits[8];
+    char *s = _DASH_CONV_NEXT(x, nx), *p = s, digits[8];
     ULONG u = f < 0 ? -(ULONG)f : (ULONG)f, ip = u >> 16, frac;
     LONG n, i;
-    next = (next + 1) & 15;
     frac = ((u & 0xFFFF) * 10000 + 32768) >> 16;  /* x 10000 / 65536, rounded */
     if (frac >= 10000) { ip++; frac -= 10000; }
     if (f < 0 && (ip || frac)) *p++ = '-';
@@ -17718,19 +18017,16 @@ static DashFixed _dash_fx_cos(DashFixed a) {
     # Float runtime: Float is a C float (32-bit IEEE). A 68000 has no FPU, so GCC
     # links its software floating point routines; text conversion is done here
     # (libnix printf has no %f) with about 7 significant digits, like a float.
-    FLOAT_RUNTIME = """\
+    FLOAT_RUNTIME = CONV_RUNTIME + """\
 /* Dash Float Runtime */
 /* A list of Floats keeps each one's bits in a LONG (Lorraine D2) */
 static __inline__ LONG _dash_f2l(float f) { union { float f; LONG l; } u; u.f = f; return u.l; }
 static __inline__ float _dash_l2f(LONG l) { union { float f; LONG l; } u; u.l = l; return u.f; }
 
 static STRPTR DashString_from_float(float f) {
-    static char buffers[16][24];
-    static LONG next = 0;
-    char *s = buffers[next], *p = s, digits[12];
+    char *s = _DASH_CONV_NEXT(f, nf), *p = s, digits[12];
     LONG exp10 = 0, decimals, n, i;
     ULONG ip, frac, scale;
-    next = (next + 1) & 15;
     if (f != f) { s[0] = 'n'; s[1] = 'a'; s[2] = 'n'; s[3] = 0; return s; }
     if (f < 0.0f) { *p++ = '-'; f = -f; }
     if (f > 3.4e38f) { p[0] = 'i'; p[1] = 'n'; p[2] = 'f'; p[3] = 0; return s; }
@@ -32829,6 +33125,7 @@ class CodeGenerator(ASTVisitor):
         self.uses_blend: bool = False    # gfx_blend_rect, gfx_gradient_rect, gfx_pixel_rgb (BLEND_RUNTIME)
         self.uses_tasks: bool = False    # task_start... (TASK_RUNTIME, dashweb D47)
         self.uses_task_values: bool = False   # a task with texts, lists or structs (MSG_RUNTIME, T2)
+        self.uses_channels: bool = False      # Channel[T] (CHAN_RUNTIME, T3; compiler/channels.py)
         self.uses_irq: bool = False      # int_server_add... (IRQ_RUNTIME)
         self.uses_images: bool = False   # image_* (IMAGE_RUNTIME)
         self.uses_click: bool = False    # On Click, click_x/y (CLICK_RUNTIME)
@@ -33213,6 +33510,8 @@ class CodeGenerator(ASTVisitor):
             parts.append(CTemplates.BLEND_RUNTIME)
         if self.uses_task_values:
             parts.append(CTemplates.MSG_RUNTIME)
+        if self.uses_channels:
+            parts.append(CTemplates.CHAN_RUNTIME)
         if self.uses_tasks:
             parts.append(CTemplates.TASK_RUNTIME)
         if self.uses_irq:
@@ -33522,6 +33821,11 @@ static LONG _dash_event_window_handle(void) {{
             cleanup.append("    _dash_lt_cleanup();\n")
         if self.uses_tasks:
             cleanup.insert(0, "    _dash_task_cleanup();\n")   # first: they may use what the rest frees
+        if self.uses_channels:
+            # closed before the tasks are waited for (one waiting in a receive wakes up), freed after them
+            at = cleanup.index("    _dash_task_cleanup();\n") + 1 if self.uses_tasks else 0
+            cleanup.insert(at, "    _dash_chan_cleanup();\n")
+            cleanup.insert(0, "    _dash_chan_close_all();\n")
         if self.uses_irq:
             cleanup.insert(0, "    _dash_irq_cleanup();\n")    # before anything: the servers run the program's code
         if self.uses_runcap:
@@ -35355,6 +35659,12 @@ static void _dash_task_wait(struct _DashTask *t) {
 static LONG _dash_task_result(LONG h) {
     if (!h) return 0;
     _dash_task_wait((struct _DashTask *)(_DashP)h);
+#ifdef _DASH_MSG_RUNTIME
+    if (((struct _DashTask *)(_DashP)h)->bridged) {   /* (a task of values kept where its type is not known) */
+        _DashMsg *m = (_DashMsg *)((struct _DashTask *)(_DashP)h)->msg_out;
+        return m && m->kind == _DASH_MSG_VAL ? (LONG)m->top : 0;
+    }
+#endif
     return ((struct _DashTask *)(_DashP)h)->result;
 }
 
@@ -36949,6 +37259,11 @@ static void _dash_mui_set_range(APTR obj, LONG total, LONG visible) {
             self.uses_fixed = True        # C code may use the Fixed runtime
         if "_dash_task_result_v" in native.c_code:
             self.uses_task_values = self.uses_tasks = self.uses_strings = True   # task_result (task_values.py)
+        if "_dash_chan_" in native.c_code:
+            if self.target == "dashos" and not self.host:
+                raise ValueError("Channel: en DashOS las tareas todavía comparten la memoria y no hay canales "
+                                 "(docs/TAREAS_DISEÑO.md)")
+            self.uses_channels = self.uses_task_values = self.uses_strings = True   # a channel (channels.py)
         # Map Dash types to C types
         type_map = self._c_type_map
 
@@ -37344,32 +37659,45 @@ static {ret_type} {method_name}({params_str}) {{
         if self.uses_gadgets:
             code = code.replace("GT_ReplyIMsg((struct Message *)msg);", "GT_ReplyIMsg(msg);")
         timers = [h for h in node.handlers if isinstance(h, OnTimerHandler)]
-        if timers:
-            # On Timer: wait for the window or the timer; its body runs when the time comes
-            t = timers[0]
-            self.context.enter_scope("handler")
-            body = "".join(self._generate_statement(stmt) for stmt in t.body)
-            body += self._frees(self.context.current_owned())
-            self.context.exit_scope()
-            interval = t.interval if isinstance(t.interval, int) else self._generate_expression(VarRef(name=t.interval))
-            fired = f"        if (_dash_lt_fired()) {{\n{body}        }}\n"
+        messages = [h for h in node.handlers if isinstance(h, OnMessageHandler)]
+        if timers or messages:
+            # On Timer and On Message: wait for the window, the timer or the channels' signals; their bodies run when
+            # the time comes or there are messages
+            before, signals, after = "", [], ""
+            if timers:
+                t = timers[0]
+                self.context.enter_scope("handler")
+                body = "".join(self._generate_statement(stmt) for stmt in t.body)
+                body += self._frees(self.context.current_owned())
+                self.context.exit_scope()
+                interval = t.interval if isinstance(t.interval, int) else self._generate_expression(VarRef(name=t.interval))
+                before = f"        _dash_lt_send({interval});\n"
+                signals.append("_dash_lt_signal()")
+                after += f"        if (_dash_lt_fired()) {{\n{body}        }}\n"
+            for m in messages:
+                self.context.enter_scope("handler")
+                body = "".join(self._generate_statement(stmt) for stmt in m.body)
+                body += self._frees(self.context.current_owned())
+                self.context.exit_scope()
+                signals.append(f"(ULONG){self._generate_expression(m.signal)}")
+                after += f"        if (running && {self._generate_expression(m.pending)} > 0) {{\n{body}        }}\n"
+            mask = " | ".join(signals)
             if self.uses_winmgr:
                 # also the windows of window_create
                 code = code.replace(f"        _dash_loop_wait(win_{window}, 0);\n",
-                    f"        _dash_lt_send({interval});\n"
-                    f"        _dash_loop_wait(win_{window}, _dash_lt_signal());\n" + fired, 1)
+                    before + f"        _dash_loop_wait(win_{window}, {mask});\n" + after, 1)
             else:
                 code = code.replace(f"        WaitPort(win_{window}->UserPort);\n",
-                    f"        _dash_lt_send({interval});\n"
-                    f"        if (win_{window}) Wait((1UL << win_{window}->UserPort->mp_SigBit) | _dash_lt_signal());\n"
-                    + fired, 1)
-            assert "_dash_lt_send" in code
+                    before + f"        if (win_{window}) Wait((1UL << win_{window}->UserPort->mp_SigBit) | {mask});\n"
+                    + after, 1)
+            assert mask in code
         self.emit(code)
 
         # Generate handlers; all On Key handlers share one "case IDCMP_RAWKEY"
         key_handlers = [h for h in node.handlers if isinstance(h, OnKeyHandler)]
         for handler in node.handlers:
-            if not isinstance(handler, (OnKeyHandler, OnTimerHandler, OnClickHandler, OnRightClickHandler)):
+            if not isinstance(handler, (OnKeyHandler, OnTimerHandler, OnMessageHandler, OnClickHandler,
+                                        OnRightClickHandler)):
                 self.visit(handler)
         self._generate_button_handlers([h for h in node.handlers if isinstance(h, (OnClickHandler, OnRightClickHandler))])
         if key_handlers:

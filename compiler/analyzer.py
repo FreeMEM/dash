@@ -9,7 +9,7 @@ from enum import Enum, auto
 
 from compiler.ast_nodes import (AmigaCast, InExpr, InRangeExpr,
     ASTNode, ASTVisitor, Program, WindowDef, MainBlock, EventLoop,
-    OnCloseHandler, OnKeyHandler, OnGadgetHandler, OnMenuHandler, OnClickHandler, OnRightClickHandler, OnInactiveHandler, OnTimerHandler, WindowOpen, WindowClose, PrintStmt, WaitStmt,
+    OnCloseHandler, OnKeyHandler, OnGadgetHandler, OnMenuHandler, OnClickHandler, OnRightClickHandler, OnInactiveHandler, OnTimerHandler, OnMessageHandler, WindowOpen, WindowClose, PrintStmt, WaitStmt,
     StopStmt, BreakStmt, ContinueStmt, Comment, IfStmt, WhileStmt, ForRangeStmt, ForEachStmt,
     VarDecl, VarAssign, VarRef, FunctionDef, FunctionCall, ReturnStmt,
     BinaryOp, UnaryOp, StringLiteral, NumberLiteral, BoolLiteral, MethodCall, DictLiteral,
@@ -616,6 +616,17 @@ class SemanticAnalyzer(ASTVisitor):
         elif node.interval <= 0:
             self.error("On Timer needs a positive number of milliseconds", node)
         self.enter_scope("on_timer")
+        self._visit_new_body(node.body)
+        self.exit_scope()
+
+    def visit_OnMessageHandler(self, node: OnMessageHandler):
+        if node.signal is None:
+            self.error("On Message wants a channel (a Channel[T] whose type is known: a variable, a parameter or a "
+                       "field declared Channel[T], or given channel(T))", node)
+        else:
+            self.visit(node.signal)
+            self.visit(node.pending)
+        self.enter_scope("on_message")
         self._visit_new_body(node.body)
         self.exit_scope()
 

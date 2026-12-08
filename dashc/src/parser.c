@@ -120,12 +120,13 @@ static int parse_type(void)
         VEC_PUSH(type_names, name);
         return TY_NAMED + type_names.n - 1;
     }
-    if (!strcmp(t->text, "Task") && peek()->kind == P_LB) {
-        /* Task[R]: una tarea que da un R (docs/TAREAS_DISEÑO.md, T2). Un número para todo lo demás; gen68k.c
-           (task_types) mira el R de "Task#R" para el tipo de su task_result */
+    if ((!strcmp(t->text, "Task") || !strcmp(t->text, "Channel")) && peek()->kind == P_LB) {
+        /* Task[R]: una tarea que da un R (docs/TAREAS_DISEÑO.md, T2); Channel[T], un canal de T (T3). Un número para
+           todo lo demás; gen68k.c (task_types) mira el R de "Task#R" y el T de "Chan#T" */
         char *name = xmalloc(24);
+        int task = t->text[0] == 'T';
         next();
-        sprintf(name, "Task#%d", parse_type());
+        sprintf(name, task ? "Task#%d" : "Chan#%d", parse_type());
         expect(P_RB);
         for (i = 0; i < type_names.n; i++)
             if (!strcmp(type_names.v[i], name)) return TY_NAMED + i;
@@ -643,13 +644,13 @@ static Node *stmt(void)
         if (!strcmp(t->text, "Stop") && peek()->line != t->line)
             return node(S_STOP, t);
         if (!strcmp(t->text, "EventLoop")) {
-            /* EventLoop / On Close|Key ["x"|n]|Click|Timer n|Gadget|Menu|RightClick|Inactive ... end / end */
+            /* EventLoop / On Close|Key ["x"|n]|Click|Timer n|Gadget|Menu|RightClick|Inactive|Message c ... end / end */
             n = node(S_EVLOOP, t);
             while (!accept(K_END)) {
                 Token *on = expect(T_ID), *kind;
                 Node *h;
                 static const char *const names[] = {"Close", "Key", "Click", "Timer", "Gadget", "Menu", "RightClick",
-                                                     "Inactive", NULL};
+                                                     "Inactive", "Message", NULL};
                 int i;
                 if (strcmp(on->text, "On")) fatal_at(on->line, on->col, "en un EventLoop va On ...");
                 kind = expect(T_ID);
@@ -661,6 +662,7 @@ static Node *stmt(void)
                 if (i == ON_KEY && peek()->line == kind->line && (peek()->kind == T_STR || peek()->kind == T_INT))
                     h->a = atom();
                 if (i == ON_TIMER) h->a = atom();
+                if (i == ON_MESSAGE) h->a = expr();             /* On Message c: un canal (T3) */
                 block(&node_ext(h)->body, K_END, K_END, K_END);
                 expect(K_END);
                 NL_PUSH(node_ext(n)->body, h);

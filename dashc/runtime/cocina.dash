@@ -123,4 +123,12 @@ Main
     ta = task_start(tarea, s)
     Print task_result(ta)
     task_free(ta)
+    # un canal (T3): el CHAN_RUNTIME (dl_chan_*)
+    ch = channel(String)
+    ch.send(s)
+    Print "#{ch.receive()} #{ch.try_receive()} #{ch.pending()} #{ch.closed()} #{ch.signal()}"
+    ch.close()
+    for x in ch
+        Print x
+    end
 end

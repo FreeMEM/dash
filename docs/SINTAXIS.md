@@ -16,6 +16,7 @@ Resumen al día del lenguaje para escribir código Dash. Referencia completa: `d
 - [Structs con métodos y enums](#structs-con-métodos-y-enums)
 - [FFI](#ffi)
 - [Ensamblador en línea (68000, sintaxis de Motorola; docs/ASM_DISEÑO.md)](#ensamblador-en-línea-68000-sintaxis-de-motorola-docsasm_diseñomd)
+- [Tareas y canales](#tareas-y-canales)
 - [Ventanas y eventos](#ventanas-y-eventos)
 - [Scope léxico](#scope-léxico)
 - [Qué C genera](#qué-c-genera)
@@ -187,6 +188,40 @@ asm func suma(a: Int, b: Int) -> Int    # una función en asm: parámetros en d0
 end
 s = vblank_server(mi_vblank, datos)      # mi_vblank(datos) en cada VBlank; int_server_remove(s) o al salir
 ```
+
+[Volver al índice](#indice)
+
+<a id="tareas-y-canales"></a>
+
+## Tareas y canales
+```dash
+func cuenta(texto: String) -> Int             # corre en otra tarea, con su propia memoria
+    return str_split(texto, " ").length
+end
+
+t = task_start(cuenta, "uno dos tres")        # el valor viaja copiado; t es un Task[Int]
+n = task_result(t)                            # espera y da una copia del resultado
+task_free(t)
+
+c = channel(String)                           # Channel[String]; channel(String, 8): con tope
+c.send("hola")                                # copia; false si está cerrado
+s = c.receive()                               # espera; cerrado y vacío: ""
+s = c.try_receive()                           # sin esperar
+Print "#{c.pending()} #{c.closed()}"
+c.close()
+for m in c                                    # hasta que esté cerrado y vacío
+    Print m
+end
+
+EventLoop
+    On Message c                              # una ventana recibe sin pararse
+        Print c.receive()
+    end
+end
+```
+Una tarea no usa globales (las `const`, sí), ni ventanas, ni builtins sin revisar para tareas: el compilador lo
+dice. `Task[R]` y `Channel[T]` sirven de tipo (`var t: Task[Punto]`). `cpu_cores()`: los núcleos (1 en el Amiga).
+Más en `docs/MANUAL_REFERENCIA.md` y `docs/TAREAS_DISEÑO.md`.
 
 [Volver al índice](#indice)
 

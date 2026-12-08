@@ -7,7 +7,7 @@
 The ones marked **not implemented** are declared but have no C code:
 using them gives the error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1150 functions, 1150 implemented, 0 not implemented.
+Total: 1151 functions, 1151 implemented, 0 not implemented.
 
 <a id="index"></a>
 
@@ -51,7 +51,7 @@ Total: 1150 functions, 1150 implemented, 0 not implemented.
   - [Debugger (the debugged program, built with dash --debug)](#debugger_functions) (32 functions)
   - [System and memory](#system_functions) (32 functions)
   - [System and program](#sysprog_functions) (50 functions)
-  - [Tasks, clock, translations and desktop](#task_functions) (93 functions)
+  - [Tasks, clock, translations and desktop](#task_functions) (94 functions)
 - **[Text](#theme_text)**
   - [Clipboard](#clip_functions) (5 functions)
   - [Regular expressions and wildcards](#regex_functions) (11 functions)
@@ -8776,6 +8776,7 @@ end
 | [`clock_second()`](#clock_second) | Int | The second of the last clock_read |  |
 | [`clock_weekday()`](#clock_weekday) | Int | The day of the week of the last clock_read: 0 Sunday, 1 Monday ... 6 Saturday |  |
 | [`clock_year()`](#clock_year) | Int | The year of the last clock_read (1978...) |  |
+| `cpu_cores()` | Int | How many tasks can run at the same time: the cores of the computer (1 on the Amiga, one CPU) |  |
 | [`cpu_sample()`](#cpu_sample) | Int | Take a sample: the number of tasks, with the CPU each took since the previous sample (or cpu_start), most first; also hooks the tasks started since |  |
 | [`cpu_start()`](#cpu_start) | Bool | Start counting the CPU of every task (exec's switch hooks; a task with hooks of another program is not counted): false without EClock or before OS 2.04 |  |
 | [`cpu_stop()`](#cpu_stop) | — | Take the hooks out of the tasks (the program's end does it too) |  |
@@ -8840,9 +8841,9 @@ end
 | [`single_instance(name)`](#single_instance) | Bool | One copy at a time: false if another copy of the program (a public port with that name) runs, which gets Ctrl-C; true otherwise (the port is the program's until it ends) |  |
 | [`task_done(task)`](#task_done) | Bool | True once the function has returned (does not wait) |  |
 | [`task_free(task)`](#task_free) | — | Forget the task (waits for it if it is still running); the program waits for any left at exit |  |
-| [`task_result(task)`](#task_result) | Int | What the function returned (waits for it if it has not finished) |  |
+| [`task_result(task)`](#task_result) | Int | A copy of what the function returned, in the memory of whoever asks (waits for it if it has not finished); of a Task[R], an R |  |
 | [`task_signal()`](#task_signal) | Int | Signal mask each task sends to the program when its function returns (for mui_wait_event_signals), 0 if none is free |  |
-| [`task_start(func, arg)`](#task_start) | Int | Run a function f(arg: Int) -> Int in another process: a Dash one that only uses Int, Bool, Float and builtins that give no texts or lists (the compiler checks it), or one of C (@extern, @native: malloc/free yes, Dash strings and lists no); 128 KB of stack, the program's priority: the task, or 0 |  |
+| [`task_start(func, arg)`](#task_start) | Int | Run f(value) in another task with its own memory: a Dash function (the value and the result travel as copies: numbers, strings, lists, dictionaries, structs; no globals, windows or builtins not checked for tasks, the compiler checks it) or a C one (@extern, @native: f(arg: Int) -> Int; malloc/free yes, Dash strings and lists no); 128 KB of stack, the program's priority: the task (a Task[R], R what f returns), or 0 |  |
 | [`task_start_with(func, arg, stack, priority)`](#task_start_with) | Int | task_start with its stack in bytes (0: 128 KB) and its priority relative to the program's (-1: it only runs when the program waits) |  |
 | [`tooltype(name, default)`](#tooltype) | String | A tooltype of the program: from the Shell, the argument NAME=value (NAME="a b" too); else (or from the Workbench) the tooltype of the project icon it was opened from (one in WBStartup, say), and if it is not there, of the program's own icon; default if it is in none |  |
 | [`tr(id, text)`](#tr) | String | The text number id of the program's catalog (@catalog) in the user's language; text (the program's own) without a catalog, without that number or without locale.library |  |

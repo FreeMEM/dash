@@ -33,7 +33,7 @@ One line per thing. Every builtin explained, with its parameters and tested exam
 - [File Functions](#file-functions)
 - [Buffers and Raw Memory](#buffers-and-raw-memory)
 - [System Functions](#system-functions)
-- [Tasks (C in another process)](#tasks-c-in-another-process)
+- [Tasks and channels](#tasks-and-channels)
 - [Desktop Canvas (Workbench backdrop)](#desktop-canvas-workbench-backdrop)
 - [Network (TCP and UDP, bsdsocket.library)](#network-tcp-and-udp-bsdsocketlibrary)
 - [Program Arguments](#program-arguments)
@@ -612,14 +612,19 @@ cpu_total()                 # per thousand, all tasks (the rest is idle); cpu_st
 
 [Back to the index](#index)
 
-<a id="tasks-c-in-another-process"></a>
+<a id="tasks-and-channels"></a>
 
-## Tasks (C in another process)
+## Tasks and channels
 ```
-t = task_start(f, arg)      # @native func f(arg: Int) -> Int in another process (C only); 0 = failed
+t = task_start(f, value)    # f in Dash, in another task with its own memory (value and result, copied), or in C
+                            # (@native func f(arg: Int) -> Int); gives a Task[R], 0 = failed. No globals, windows
+                            # or builtins not checked for tasks (docs/TAREAS_DISEÑO.md)
+c = channel(T)              # Channel[T]; channel(T, n) bounded; c.send(v), c.receive(), c.try_receive(),
+                            # c.pending(), c.close(), c.closed(), c.signal(); for m in c; On Message c (EventLoop)
+cpu_cores()                 # the cores (1 on the Amiga)
 task_start_with(f, arg, stack, pri)   # stack in bytes (0: 128 KB), priority relative to the program
 task_done(t)                # true once it returned (does not wait)
-task_result(t)              # what it returned (waits)
+task_result(t)              # a copy of what it returned (waits)
 task_free(t)                # forget it (waits); task_signal(): mask for mui_wait_event_signals
 # in a task's C: _dash_task_wake() wakes the program (task_signal); the network belongs to one process at a time
 # (the first to use it, until its task ends): _dash_net_connect_start/poll, _send_buffer/_recv_buffer, _dash_tls_*_buffer...

@@ -33,7 +33,7 @@ Una línea por cosa. Cada builtin explicado, con sus parámetros y ejemplos que 
 - [Funciones de ficheros](#funciones-de-ficheros)
 - [Buffers y memoria en bruto](#buffers-y-memoria-en-bruto)
 - [Funciones del sistema](#funciones-del-sistema)
-- [Tareas (C en otro proceso)](#tareas-c-en-otro-proceso)
+- [Tareas y canales](#tareas-y-canales)
 - [Lienzo del escritorio (fondo del Workbench)](#lienzo-del-escritorio-fondo-del-workbench)
 - [Red (TCP y UDP, bsdsocket.library)](#red-tcp-y-udp-bsdsocketlibrary)
 - [Argumentos del programa](#argumentos-del-programa)
@@ -612,14 +612,19 @@ cpu_total()                 # por mil, todas las tareas (el resto es reposo); cp
 
 [Volver al índice](#indice)
 
-<a id="tareas-c-en-otro-proceso"></a>
+<a id="tareas-y-canales"></a>
 
-## Tareas (C en otro proceso)
+## Tareas y canales
 ```
-t = task_start(f, arg)      # @native func f(arg: Int) -> Int en otro proceso (solo C); 0 = falló
+t = task_start(f, valor)    # f de Dash, en otra tarea con su propia memoria (valor y resultado, copiados), o de C
+                            # (@native func f(arg: Int) -> Int); da un Task[R], 0 = falló. Sin globales, ventanas
+                            # ni builtins sin revisar para tareas (docs/TAREAS_DISEÑO.md)
+c = channel(T)              # Channel[T]; channel(T, n) con tope; c.send(v), c.receive(), c.try_receive(),
+                            # c.pending(), c.close(), c.closed(), c.signal(); for m in c; On Message c (EventLoop)
+cpu_cores()                 # los núcleos (1 en el Amiga)
 task_start_with(f, arg, stack, pri)   # pila en bytes (0: 128 KB), prioridad relativa a la del programa
 task_done(t)                # true cuando ya ha vuelto (no espera)
-task_result(t)              # lo que devolvió (espera)
+task_result(t)              # una copia de lo que devolvió (espera)
 task_free(t)                # la olvida (espera); task_signal(): máscara para mui_wait_event_signals
 # en el C de una tarea: _dash_task_wake() despierta al programa (task_signal); la red es de un proceso a la vez
 # (el primero que la usa, hasta que acaba su tarea): _dash_net_connect_start/poll, _send_buffer/_recv_buffer, _dash_tls_*_buffer...

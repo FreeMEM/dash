@@ -201,6 +201,32 @@ void dash_plat_thread_join(void *t)
 
 void dash_plat_yield(void) { SwitchToThread(); }
 
+/* un cerrojo y una espera entre hilos (los canales de Dash, T3), como los de posix.h */
+void *dash_plat_lock_new(void)
+{
+    SRWLOCK *l = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(SRWLOCK));
+    if (l) InitializeSRWLock(l);
+    return l;
+}
+void dash_plat_lock(void *l) { AcquireSRWLockExclusive((SRWLOCK *)l); }
+void dash_plat_unlock(void *l) { ReleaseSRWLockExclusive((SRWLOCK *)l); }
+void dash_plat_lock_free(void *l) { HeapFree(GetProcessHeap(), 0, l); }
+void *dash_plat_cond_new(void)
+{
+    CONDITION_VARIABLE *c = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(CONDITION_VARIABLE));
+    if (c) InitializeConditionVariable(c);
+    return c;
+}
+void dash_plat_cond_wait(void *c, void *l) { SleepConditionVariableSRW((CONDITION_VARIABLE *)c, (SRWLOCK *)l, INFINITE, 0); }
+void dash_plat_cond_wake(void *c) { WakeAllConditionVariable((CONDITION_VARIABLE *)c); }
+void dash_plat_cond_free(void *c) { HeapFree(GetProcessHeap(), 0, c); }
+long dash_plat_cpu_cores(void)
+{
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    return si.dwNumberOfProcessors > 0 ? (long)si.dwNumberOfProcessors : 1;
+}
+
 /* abre un fichero o cajón (UTF-8) con el programa que Windows tiene para él */
 int dash_win_open(const char *path)
 {
