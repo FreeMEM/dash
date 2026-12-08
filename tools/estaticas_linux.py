@@ -29,6 +29,15 @@ FUENTES = {
              "f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f"),
 }
 CACHE = Path.home() / ".cache" / "dash-anfitrion"
+
+
+def extraer(t, destino, members=None, filtro="tar"):
+    """t.extractall con el filtro de tarfile; Python 3.10 y 3.11.2 (Ubuntu 22.04, Debian 12) no lo tienen, y ahí va
+    sin él (lo bajado ya se comprobó por su SHA-256 o su firma)"""
+    try:
+        t.extractall(destino, members=members, filter=filtro)
+    except TypeError:
+        t.extractall(destino, members=members)
 RECETA = 2      # (súbela al cambiar cómo se compilan: las ya hechas se rehacen)
 
 
@@ -55,7 +64,7 @@ def _abrir(nombre, obra):
     tgz, carpeta = fuente(nombre)
     shutil.rmtree(obra / carpeta, ignore_errors=True)
     with tarfile.open(tgz) as t:
-        t.extractall(obra, filter="data")
+        extraer(t, obra, filtro="data")
     return obra / carpeta
 
 

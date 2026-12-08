@@ -6,9 +6,11 @@
 
 A high-level programming language for the **Commodore Amiga**: its compiler makes the Amiga executable itself, on the PC or on the Amiga itself, and when asked it goes through C with the Amiga gcc.
 
+Since 3.0, the same program also compiles for **Linux** (x86-64 and ARM64), **Windows** and **DashOS**: the Amiga's windows, graphics, GadTools, MUI, sound, network and 3D work there without changing the program. The idea came from SantiDarkG.
+
 Write clean code, synthesise native executables.
 
-Current version: **2.3.1** (`./dash --version`). What each number means and what each version brings: [docs/VERSIONES.en.md](docs/VERSIONES.en.md).
+Current version: **3.0.0** (`dash --version`). What each number means and what each version brings: [docs/VERSIONES.en.md](docs/VERSIONES.en.md).
 
 ```
 ./dash        Source (.dash) → Dash compiler → 68000 code + runtime → executable (hunk)
@@ -207,7 +209,58 @@ reinstalling it. The extension and the compiler live in the same repository so t
 
 ## Installation
 
-Dash compiles in two ways, with the same command:
+### With the package (the easiest)
+
+The [releases](https://github.com/FreeMEM/dash/releases) have one package for each system the compiler runs on.
+None of them needs to build anything when installing.
+
+| Package | Runs on | Compiles for | Needs from the system |
+|---|---|---|---|
+| `dash-3.0.0-linux-x64.tar.gz` | PC Linux (glibc 2.34 or newer: Ubuntu 22.04, Debian 12, Fedora, Arch...) | Amiga, Linux x86-64 and ARM64, Windows, DashOS | `python3`, `clang`, `lld` and `llvm` |
+| `dash-3.0.0-linux-arm64.tar.gz` | 64-bit Raspberry Pi OS and other ARM64 Linux | Amiga, Linux ARM64, DashOS | `python3`, `clang`, `lld` and `llvm` |
+| `dash-3.0.0-windows-x64.zip` | 64-bit Windows 10 and 11 | Amiga, Windows | nothing |
+| `dash-3.0.0-amiga.lha` | The Amiga itself (68000, AmigaOS 2.0 or newer) | Amiga | nothing |
+
+**Linux:**
+
+```bash
+tar xzf dash-3.0.0-linux-x64.tar.gz
+cd dash-3.0.0-linux-x64
+./instalar.sh                     # into ~/.local/share/dash-3.0.0, the command in ~/.local/bin/dash; no sudo
+dash --linux ~/.local/share/dash-3.0.0/examples/hola.dash -o hola && ./hola
+```
+
+If something is missing, `instalar.sh` gives your system's command to install it (for example, `sudo apt install
+python3 clang lld llvm`). Linux executables carry SDL3 and OpenSSL inside: they start on another Linux without
+installing anything.
+
+**Windows:** unpack the zip and run `instalar.cmd` (it goes into `%LOCALAPPDATA%\Dash` and adds `dash` to the user's
+PATH, without administrator rights). It brings Python and the C compiler for Windows inside. In a new console:
+
+```
+dash --windows hola.dash -o hola.exe
+dash hola.dash -o hola            (for the Amiga)
+```
+
+**Amiga:** as always (see "Straight to hunk on the Amiga", below).
+
+The command says which system the executable is for:
+
+```bash
+dash program.dash -o program                   # Amiga (68000)
+dash --linux program.dash -o program           # this Linux
+dash --linux --arm64 program.dash -o program   # Linux ARM64 (Raspberry Pi)
+dash --windows program.dash -o program.exe     # Windows 10 and 11
+dash --dashos program.dash -o program          # DashOS (ARM64; --x64, x86-64)
+```
+
+Some targets need something more the first time: `dash --preparar windows` downloads llvm-mingw (the Windows linker,
+about 80 MB) and `dash --preparar linux-arm64` the Linux ARM64 libraries. Everything downloaded is checked against
+its SHA-256. What there is and what not on each system: [section 29 of the manual](docs/MANUAL_REFERENCIA.en.md#29-linux-windows-and-dashos-dash-30).
+
+### From the sources
+
+Dash compiles for the Amiga in two ways, with the same command:
 
 | | Straight to hunk (`./dash`) | Through C with gcc (`./dash --gcc`) |
 |---|---|---|
@@ -228,7 +281,7 @@ sudo apt install -y git make gcc python3
 # CachyOS / Arch Linux
 sudo pacman -S --needed git make gcc python
 
-git clone --branch v2.3.1 https://github.com/FreeMEM/dash.git
+git clone --branch v3.0.0 https://github.com/FreeMEM/dash.git
 cd dash
 make -C dashc                      # Dash's compiler, in a few seconds
 ./dash examples/hola.dash -o bin/hola
@@ -237,11 +290,16 @@ make -C dashc                      # Dash's compiler, in a few seconds
 To try programs without an Amiga: FS-UAE (`sudo apt install fs-uae` or `sudo pacman -S fs-uae`), a Kickstart ROM
 in `$DASH_KICKSTART` and `python3 tools/emu_run.py bin/hola`.
 
+To also compile for Linux, Windows and DashOS from the sources you need, besides, `clang`, `lld` and `llvm`
+(`sudo apt install clang lld llvm` or `sudo pacman -S clang lld llvm`), and Rust (`cargo`) for MUI windows. The first
+build for each system makes its runtime (a few minutes). More in
+[step 10 of the installation](docs/INSTALACION.en.md#step-10-mui-windows-on-linux-and-windows-dash-30-optional).
+
 ### Straight to hunk on macOS
 
 ```bash
 xcode-select --install             # Apple's clang, make, git and Python 3
-git clone --branch v2.3.1 https://github.com/FreeMEM/dash.git
+git clone --branch v3.0.0 https://github.com/FreeMEM/dash.git
 cd dash
 make -C dashc
 ./dash examples/hola.dash -o bin/hola
@@ -254,7 +312,7 @@ open an issue.
 ### Straight to hunk on the Amiga
 
 The compiler also runs on the Amiga itself (68000, AmigaOS 2.0 or later). The
-[releases](https://github.com/FreeMEM/dash/releases) have `dash-2.3.1-amiga.lha`: unpack it, and its `Instalar`
+[releases](https://github.com/FreeMEM/dash/releases) have `dash-3.0.0-amiga.lha`: unpack it, and its `Instalar`
 copies the Dash drawer (the `dash` command, its runtimes, `lib/` and the examples) and adds the `DASH:` assign and
 the `Path` to `S:User-Startup`. Then, from a Shell:
 

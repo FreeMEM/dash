@@ -41,7 +41,7 @@
 26. [Inline assembler](#26-inline-assembler)
 27. [3D with MiniGL](#27-3d-with-minigl)
 28. [DOS handlers (file systems)](#28-dos-handlers-file-systems)
-29. [Linux and Windows (Dash 3.0, in development)](#29-linux-and-windows-dash-30-in-development)
+29. [Linux, Windows and DashOS (Dash 3.0)](#29-linux-windows-and-dashos-dash-30)
 
 [Back to the index](#table-of-contents)
 
@@ -5565,34 +5565,47 @@ comments). Tests in the emulator: `tests/test_handler_*.dash`, with `# emu-handl
 
 ---
 
-<a id="29-linux-and-windows-dash-30-in-development"></a>
+<a id="29-linux-windows-and-dashos-dash-30"></a>
 
-## 29. Linux and Windows (Dash 3.0, in development)
+## 29. Linux, Windows and DashOS (Dash 3.0)
 
-The same program also compiles for Linux and Windows, both ways: direct and, with `--gcc`, through C. The design
-and status are in `docs/DASH3_LOOP.md`. macOS will come later.
+Since 3.0, the same program also compiles for Linux, Windows and DashOS, both ways: direct and, with `--gcc`,
+through C (with the system's clang). The idea of Dash 3.0 came from SantiDarkG. The design and its history are in
+`docs/DASH3_LOOP.md`. macOS and PowerPC (MorphOS and AmigaOS 4) will come later.
 
 ```bash
-./dash --linux program.dash -o program              # this PC (x86-64), with the system's libc
-./dash --linux --arm64 program.dash -o program      # Raspberry Pi and other 64-bit ARM
-./dash --windows program.dash -o program.exe        # 64-bit Windows 10 or 11
+dash --linux program.dash -o program              # this PC (x86-64 or ARM64, whichever it is)
+dash --linux --arm64 program.dash -o program      # Raspberry Pi and other 64-bit ARM
+dash --windows program.dash -o program.exe        # 64-bit Windows 10 or 11
+dash --dashos program.dash -o program             # DashOS ARM64 (--x64: DashOS x86-64)
 ```
 
-Windows needs llvm-mingw (`x86_64-w64-mingw32-clang` in the PATH, or `DASH_MINGW`). For windows, SDL3 for mingw too
-(the `SDL3-devel-...-mingw` package from libsdl.org in `~/.local/opt/sdl3-mingw`, or `DASH_SDL3_MINGW`). `SDL3.dll`
-is left next to the `.exe` and has to go with it.
+With the 3.0 packages (see the README) everything comes built: Linux only needs `python3`, `clang`, `lld` and
+`llvm`, and Windows nothing. Some targets need something the first time, and `dash --preparar` downloads it (with
+its SHA-256 checked):
 
-For ARM64 from a PC you need that Linux's libraries (glibc, SDL3 and OpenSSL, from Arch Linux ARM, with their
-signature checked): `python3 tools/sysroot_linux.py` puts them in `~/.cache/dash-anfitrion/linux-arm64`. Without
-them, `--arm64` makes a static, console-only executable. On the PC you test it with
-`QEMU_LD_PREFIX=~/.cache/dash-anfitrion/linux-arm64/sysroot qemu-aarch64 ./program`. On a Raspberry Pi none of this
-is needed.
+- `dash --preparar windows`: llvm-mingw, the compiler and linker for Windows (about 80 MB). The Windows zip already
+  has it.
+- `dash --preparar linux-arm64`: the Linux ARM64 libraries (glibc, SDL3 and OpenSSL, from Arch Linux ARM, with their
+  signature checked), in `~/.cache/dash-anfitrion/linux-arm64`. Without them, `--arm64` makes a static, console-only
+  executable. On the PC you test it with `QEMU_LD_PREFIX=~/.cache/dash-anfitrion/linux-arm64/sysroot qemu-aarch64
+  ./program`. On a Raspberry Pi it is not needed.
 
-What is there already:
+Linux executables carry SDL3 and OpenSSL inside and need glibc 2.34 or newer (Ubuntu 22.04, Debian 12, Raspberry Pi
+OS 12 and later): they start without installing anything. Windows ones have `SDL3.dll` (and the OpenSSL DLLs if they
+use TLS) next to the `.exe`: they have to go with it. DashOS has no public image yet: what is compiled for it can
+only be tried by whoever builds DashOS.
 
-- Console programs: text, lists, files, dates, catalogs, network...
+What there is:
+
+- Console programs: text, lists, files, dates, catalogs, network, HTTPS (OpenSSL instead of AmiSSL),
+  `console_read_line`...
 - Amiga windows and graphics (`Window`, `EventLoop`, `gfx_*`, bitmaps, keyboard, mouse and joystick), imitated on
-  SDL3.
+  SDL3. Own screens (`OpenScreenTags`): a full-screen window with its palette, without changing the monitor's mode
+  (Alt+Enter turns it into a window).
+- GadTools and MUI: drawn with the DashOS kit, the same on every system. `.dashui` windows work as they are.
+- Sound: `sound_*`, with Paula's four channels on SDL3.
+- 3D: `gl_*` (MiniGL's) on the system's OpenGL.
 - `@extern("lib")` calls C functions of the system's libraries (`@extern("m")`: libm; `@extern("z")`: zlib). An
   `@extern` with a builtin's name (`abs`) calls the C one.
 - `@link "c/mine.c"` links your own C: a `.c` is compiled with the system's clang; a `.o` or a `.a` goes as it is.
@@ -5621,8 +5634,11 @@ The Amiga volumes are folders of the system:
 | PROGDIR: | the executable's folder | the `.exe`'s folder |
 | SYS: | `/` | the Windows drive |
 
-A path of the system (`/home/x`, `C:/x`) works as it is too. What is not there yet (GadTools, ReAction, MUI, own
-screens, copper, sound...) gives an error when compiling or answers like an Amiga without it.
+A path of the system (`/home/x`, `C:/x`) works as it is too. What is not there yet (ReAction, copper, sprites,
+blitter, 68k assembler, `peek`/`poke` to the chipset...) gives an error when compiling or answers like an Amiga
+without it. DashOS has less: console, files, MUI windows and DashOS graphics; what of the Amiga it lacks gives an
+error when compiling. A console program started from the DashOS Shell still writes to the serial output, not into
+the Shell window (which shows code 20 at the end): fixed in 3.0.1.
 
 [Back to the index](#table-of-contents)
 
