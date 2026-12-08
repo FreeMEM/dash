@@ -214,3 +214,8 @@ Documentación
   como Proyecto:, hace el `Assign DASH:` del instalador y compila con la orden `dash` de 68k del paquete; lo hecho
   allí es idéntico byte a byte a lo de `./dash` en el PC (hola, test_list_methods, test_struct_methods: 9 de 9). El
   Installer no se prueba: pide clics.
+- 2026-12-08, DashOS x86, corrección (lo explicó dashos-27): los programas de consola de Dash sí corren. No hablan el
+  protocolo de arranque del Shell de DashOS, así que su texto va a la serie y el Shell da código 20 al acabar (pasa
+  también en main de DashOS; lo lleva jefe-dash). En la serie de la prueba: test_list_methods 13 de 14 líneas
+  esperadas (la que falta es la de `--memcheck`), test_dashos_gfx 5 de 5 y test_dashos_menus 8 de 8. dashos-27 dejó
+  imágenes de usar de main (909ab657), ARM y x86, en `~/.cache/dashos-imagenes/`: se repite con ellas y la 3.0.0.
