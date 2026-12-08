@@ -64,6 +64,9 @@ haya que tocar los programas.
   sobre un texto o un número da error al analizar; en el directo de 68k, `a = b` en el mismo registro daba por
   buenos los códigos de otra variable; un Float por un literal decimal dentro de una cuenta de Double da lo mismo por
   los dos caminos; `gfx_rgb` ya no toca un color que la pantalla no tiene.
+- **Limitación conocida en DashOS:** un programa de consola lanzado desde el Shell de DashOS escribe por la salida
+  serie y no en la ventana del Shell, que da el código 20 al acabar aunque el programa acabe bien: Dash aún no habla
+  el protocolo de arranque del Shell. Se arregla en 3.0.1. Los programas con ventana, desde el lanzador, van bien.
 - **Queda para 3.1:** PowerPC (MorphOS y AmigaOS 4), macOS, ReAction y los controles nativos (GTK, Qt, Win32) en el
   escritorio, el compilador corriendo dentro de DashOS.
 

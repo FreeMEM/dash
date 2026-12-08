@@ -5637,7 +5637,8 @@ The Amiga volumes are folders of the system:
 A path of the system (`/home/x`, `C:/x`) works as it is too. What is not there yet (ReAction, copper, sprites,
 blitter, 68k assembler, `peek`/`poke` to the chipset...) gives an error when compiling or answers like an Amiga
 without it. DashOS has less: console, files, MUI windows and DashOS graphics; what of the Amiga it lacks gives an
-error when compiling.
+error when compiling. A console program started from the DashOS Shell still writes to the serial output, not into
+the Shell window (which shows code 20 at the end): fixed in 3.0.1.
 
 [Back to the index](#table-of-contents)
 

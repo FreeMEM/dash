@@ -63,6 +63,9 @@ programs need touching.
   gives an error when analysing; in the 68k direct path, `a = b` in the same register took another variable's codes
   as good; a Float by a decimal literal inside a Double calculation gives the same both ways; `gfx_rgb` no longer
   touches a colour the screen does not have.
+- **Known limitation on DashOS:** a console program started from the DashOS Shell writes to the serial output and
+  not into the Shell window, which shows code 20 at the end even though the program ends well: Dash does not yet
+  speak the Shell's start protocol. Fixed in 3.0.1. Programs with windows, from the launcher, work well.
 - **Left for 3.1:** PowerPC (MorphOS and AmigaOS 4), macOS, ReAction and native controls (GTK, Qt, Win32) on the
   desktop, the compiler running inside DashOS.
 

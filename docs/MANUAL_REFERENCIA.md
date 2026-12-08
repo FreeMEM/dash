@@ -5639,7 +5639,8 @@ Los volúmenes del Amiga son carpetas del sistema:
 Un camino del sistema (`/home/x`, `C:/x`) también vale tal cual. Lo que aún no está (ReAction, copper, sprites,
 blitter, ensamblador 68k, `peek`/`poke` al chipset...) da un error al compilar o responde como un Amiga que no lo
 tiene. En DashOS hay menos: consola, ficheros, ventanas MUI y gráficos de DashOS; lo del Amiga que no tiene da un
-error al compilar.
+error al compilar. Un programa de consola lanzado desde el Shell de DashOS escribe aún por la salida serie, no en la
+ventana del Shell (que da el código 20 al acabar): se arregla en 3.0.1.
 
 [Volver al índice](#tabla-de-contenidos)
 
