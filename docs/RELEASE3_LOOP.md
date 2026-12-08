@@ -100,7 +100,7 @@ Amiga
 - [x] `tools/paquete_amiga.py`: lha, readme y tar (con Forja e Inferencia al día)
 - [ ] `make -C dashc test` (A1200 y A500) y `tests/run_tests.py --emu --emu-a500 --emu-32`
 - [x] instalar desde cero en FS-UAE (A1200 3.1 limpio): `Instalar`, `dash DASH:examples/hola.dash -o RAM:hola`, ejecutarlo
-      (`tools/probar_paquete_amiga.py`: 9 de 9; sin el Installer, que pide clics)
+      (`tools/probar_paquete_amiga.py`: 12 de 12, con el Installer pulsado con el ratón en el Amiga de Coffin)
 
 Linux x86-64
 - [x] `tools/paquete_pc.py linux-x64`: el tar.gz con todo hecho (runtimes de todas las variantes: normal, gui, tls,
@@ -219,3 +219,8 @@ Documentación
   también en main de DashOS; lo lleva jefe-dash). En la serie de la prueba: test_list_methods 13 de 14 líneas
   esperadas (la que falta es la de `--memcheck`), test_dashos_gfx 5 de 5 y test_dashos_menus 8 de 8. dashos-27 dejó
   imágenes de usar de main (909ab657), ARM y x86, en `~/.cache/dashos-imagenes/`: se repite con ellas y la 3.0.0.
+- 2026-12-08, Amiga con su instalador (lo pidió el usuario: el emulador con JIT, como las pruebas de Titán, y las
+  pruebas sin esperar turno): `tools/probar_paquete_amiga.py` va por omisión en `--machine coffin` (68040 con JIT, 9 s
+  en vez de 10 minutos). Quita el `DASH:` que trae Coffin, ejecuta `paquete/Instalar` con el Installer como usuario
+  nuevo y pulsa "Seguir" con `input_click` (4 clics); comprueba el `Assign DASH:` a `SYS:Dash` y lo de
+  `S:User-Startup` (Assign, Path, Forja, Inferencia), y compila y ejecuta con lo instalado: 12 de 12, idéntico al PC.

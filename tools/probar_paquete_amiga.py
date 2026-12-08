@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Prueba el paquete del Amiga (tools/paquete_amiga.py) en FS-UAE: descomprime el .lha en el PC, monta lo que sale
-como Proyecto:, hace el Assign DASH: que deja el instalador y, en el Amiga emulado, compila con la orden dash del
-paquete unos programas y los ejecuta. Lo compilado allí tiene que ser idéntico, byte a byte, a lo que hace ./dash en
-el PC (docs/RELEASE3_LOOP.md).
+como Proyecto:, lo instala y, en el Amiga emulado, compila con la orden dash instalada unos programas y los ejecuta.
+Lo compilado allí tiene que ser idéntico, byte a byte, a lo que hace ./dash en el PC (docs/RELEASE3_LOOP.md).
 
-    python3 tools/probar_paquete_amiga.py build/dash-3.0.0-amiga.lha [--machine a500]
+    python3 tools/probar_paquete_amiga.py build/dash-3.0.0-amiga.lha [--machine a1200]
 
-El Installer (paquete/Instalar) no se ejecuta: pide clics. Usa $DASH_KICKSTART (o el de la máquina) como emu_run."""
+Por omisión, en el Amiga de CoffinOS (--machine coffin: 68040 con JIT; $DASH_EMU_DISK_COFFIN y $DASH_KICKSTART_32), y
+con su Installer: quita el DASH: que ya tenga, ejecuta paquete/Instalar como usuario nuevo y pulsa sus botones con el
+ratón (input_click), como una persona; luego mira el Assign y S:User-Startup. Con otra máquina (A1200, A500, que no
+traen Installer), solo el Assign DASH: que hace el instalador."""
 import argparse
 import shutil
 import subprocess
@@ -15,13 +17,43 @@ import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+# (Installer como un usuario: cada 3 s, en su ventana, un clic en "Seguir": el de la izquierda de la fila de arriba
+# en las de dos filas, y el del centro abajo en la última, que solo tiene ese)
+INSTALADOR = """Main
+    r = run_start("Execute Proyecto:instalar.script", 0)
+    vueltas = 0
+    clics = 0
+    while not run_ready(r) and vueltas < 60
+        Wait 3
+        vueltas = vueltas + 1
+        n = wm_read()
+        for i in (0..n - 1)
+            if "Instalar" in wm_title(i)
+                if wm_activate(wm_id(i))
+                    Wait 1
+                    w = wm_box(i, 2)
+                    h = wm_box(i, 3)
+                    clics = clics + 1
+                    if clics % 2 == 1
+                        input_click(w / 4, h - 29, 0)
+                    else
+                        input_click(w / 2, h - 12, 0)
+                    end
+                end
+                break
+            end
+        end
+    end
+    Print("instalador acabado: #{run_ready(r)}, #{clics} clics")
+    Print(run_capture("Assign DASH: EXISTS", 5000))
+    Print(run_capture("Search S:User-Startup DASH NONUM", 5000))"""
 PRUEBAS = ["examples/hola.dash", "tests/test_list_methods.dash", "examples/test_struct_methods.dash"]
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("lha")
-    ap.add_argument("--machine", default="a1200")
+    ap.add_argument("--machine", default="coffin")
     args = ap.parse_args()
     lha = Path(args.lha).resolve()
     bien = mal = 0
@@ -36,8 +68,14 @@ def main():
         for p in PRUEBAS:
             shutil.copy(REPO / p, caja)
             nombres.append(Path(p).stem)
-        # (el programa que hace en el Amiga lo de un usuario tras instalar: Assign DASH:, compilar y ejecutar)
-        lineas = ["Main", '    run_command("Assign DASH: Proyecto:Dash")']
+        # (el programa que hace en el Amiga lo de un usuario: instalar, compilar y ejecutar)
+        if args.machine == "coffin":
+            (caja / "instalar.script").write_text(
+                "Assign DASH: REMOVE\nCD Proyecto:Dash\n"
+                "Installer Instalar APPNAME Dash MINUSER NOVICE DEFUSER NOVICE LOGFILE RAM:instalar.log\n")
+            lineas = INSTALADOR.splitlines()
+        else:
+            lineas = ["Main", '    run_command("Assign DASH: Proyecto:Dash")']
         for n in nombres:
             lineas += [f'    rc = run_command("DASH:dash {n}.dash -o {n}.amiga")',
                        f'    Print("compilar {n}: #{{rc}}")',
@@ -49,6 +87,14 @@ def main():
                             "--timeout", "900", "--cd", str(caja), str(caja / "prueba.dash")],
                            capture_output=True, text=True)
         print(r.stdout[-4000:], r.stderr[-2000:])
+        if args.machine == "coffin":
+            for que, ok in (("el Installer acaba", "instalador acabado: true" in r.stdout),
+                            ("Assign DASH: al cajón instalado", "DASH:sys:dash" in r.stdout.replace(" ", "").lower()
+                             or "dashsystem:dash" in r.stdout.replace(" ", "").lower()),
+                            ("S:User-Startup con el Assign y el Path", 'Assign DASH: "SYS:Dash"' in r.stdout
+                             and "Path DASH: ADD" in r.stdout)):
+                bien, mal = bien + ok, mal + (not ok)
+                print(f"{'ok   ' if ok else 'FALLO'} {que}")
         for n in nombres:
             for paso in ("compilar", "ejecutar"):
                 ok = f"{paso} {n}: 0" in r.stdout
