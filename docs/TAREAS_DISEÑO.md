@@ -221,6 +221,30 @@ pequeños. Los píxeles, en búferes, que viajan como número.
   un 19 % según cómo quedó la memoria antes; medido solo, va un 15 % más rápido que antes. Si hiciera falta, el
   directo podría volver a mirarlo en línea leyendo el contador por el registro del hilo (`%fs` en x86-64).
 
+### T2 por dentro: la copia
+
+- **El mapa de cada struct.** El tipo de cada struct (`_DashType`) gana una lista de sus campos de texto, de objeto
+  y `weak`, con su posición. Lo emiten los dos compiladores. Las listas y los diccionarios ya dicen qué llevan
+  (números, textos, objetos o `Double`), y cada objeto sabe su tipo. Con eso basta una sola función del runtime para
+  copiar cualquier valor, en C, que vale para los dos caminos y para todas las máquinas.
+- **Empaquetar** (`_dash_msg_pack`) recorre el valor sin recursión, con una cola: así una lista enlazada de miles de
+  structs no gasta pila. Cada objeto entra una vez en una tabla (puntero a número), y lo que apunta a él guarda su
+  número: así salen bien los objetos compartidos y los ciclos. Los textos se copian en cada sitio. Los `weak` se
+  resuelven al final: el número de su destino si va en el mensaje, y si no, `nil`. Todo va en un bloque de memoria
+  del sistema.
+- **Desempaquetar** (`_dash_msg_unpack`) hace dos pasadas sobre el bloque, en el montón de quien recibe: primero
+  crea los objetos y después pone los punteros y las cuentas de referencias. El valor de arriba sale como temporal,
+  como el de cualquier función.
+- **`task_start(f, v)`** empaqueta `v` y la tarea lo desempaqueta en su montón. Al acabar `f`, la tarea empaqueta el
+  resultado antes de vaciar su montón. `task_result` lo desempaqueta en el montón de quien lo pide (cada vez una
+  copia nueva), y `task_free` libera el bloque. Con números, nada cambia: van como hoy, sin bloque.
+- **Por C**, una función pequeña por cada `f` hace de puente entre el `_DashP` del runtime y los tipos de C de `f`
+  (un `Float` va en otro registro en x86-64). **Por el directo**, las funciones ya reciben y dan un número del tamaño
+  de un puntero.
+- **`Task[R]`** es un tipo nuevo del analizador, en los dos compiladores. Se puede guardar en un `Int`, y
+  `task_result` de un `Task[R]` es de tipo `R`. Un `Double` suelto todavía no se puede mandar: dentro de un struct,
+  sí.
+
 ## Fases
 
 | Fase | Qué | Cómo se prueba |
