@@ -3240,6 +3240,11 @@ static void _dash_chan_cleanup(void) {
         dash_plat_lock_free(c->lock);
         dash_plat_buffer_free(c);
 #else
+        if (c->sigtask && c->sigtask == FindTask(NULL)) {    /* the signal of its c.signal(), back */
+            BYTE bit = 0;
+            while (!(c->sigmask & (1UL << bit))) bit++;
+            FreeSignal(bit);
+        }
         FreeVec(c);
 #endif
     }
