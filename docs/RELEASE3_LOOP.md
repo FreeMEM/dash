@@ -98,7 +98,7 @@ En el Amiga, como siempre.
 Amiga
 - [x] versión 3.0.0 en `compiler/__init__.py` y `dashc/src/main.c`
 - [x] `tools/paquete_amiga.py`: lha, readme y tar (con Forja e Inferencia al día)
-- [ ] `make -C dashc test` (A1200 y A500) y `tests/run_tests.py --emu --emu-a500 --emu-32`
+- [x] `make -C dashc test` (A1200 y A500) y `tests/run_tests.py --emu --emu-a500 --emu-32`
 - [x] instalar desde cero en FS-UAE (A1200 3.1 limpio): `Instalar`, `dash DASH:examples/hola.dash -o RAM:hola`, ejecutarlo
       (`tools/probar_paquete_amiga.py`: 12 de 12, con el Installer pulsado con el ratón en el Amiga de Coffin)
 
@@ -234,3 +234,7 @@ Documentación
   (en las notas). `make -C dashc test`: todo bien. `tests/run_tests.py`: 910 de 915; los 5 fallos eran `/tmp` lleno
   (14 GB de restos de `portables.py` de procesos matados el 7-12; borrados) y `test_dash2_cli`, que esperaba "Dash 2.x"
   (c208d079); repetidos, pasan.
+- 2026-12-08, baterías con emulador en 3.0.0: `tests/run_tests.py --emu --emu-a500 --emu-32` 2221 de 2230; los 9 que
+  fallaron (test_text, test_tilemap_grande, test_tls_async, test_tls_verificados, test_wm, test_asm_directo,
+  test_window_to_back, emu500/test_sha256, emu32/test_struct) coincidieron con `/tmp` lleno o con el emulador colgado
+  bajo carga; repetidos uno a uno, pasan todos (72 de 72).
