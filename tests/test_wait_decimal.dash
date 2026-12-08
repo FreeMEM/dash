@@ -1,0 +1,20 @@
+# Test: Wait con decimales (Wait 0.1, una variable Float y un Double) espera esos segundos en tics, por los dos
+# caminos; antes, por el directo, los bits del Float pasaban como segundos y el programa se quedaba colgado
+# (lo vio la sesión de tareas)
+# expect-out: uno
+# expect-out: dos
+# expect-out: tres
+# expect-out: fin
+
+Main
+    Wait 0.1
+    Print "uno"
+    x = 0.2
+    Wait x
+    Print "dos"
+    d = Double(0.1)
+    Wait d
+    Print "tres"
+    Wait 0
+    Print "fin"
+end
