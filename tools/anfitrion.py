@@ -19,6 +19,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 RT = REPO / "runtime" / "dashos"
+# Dash instalado de un paquete (tools/paquete_pc.py, docs/RELEASE3_LOOP.md): trae hechos el runtime, el kit de DashOS y lo
+# de Windows (terceros/), y no se rehace nada con cargo ni se clona DashOS
+PAQUETE = (REPO / "PAQUETE").exists()
+TERCEROS = REPO / "terceros"
 sys.path.insert(0, str(REPO))
 
 # (-ffp-contract=off: sin FMA, como el 68k y el directo; si no, clang junta z * 50.0 + 40.0 y el Float da otro valor)
@@ -114,6 +118,8 @@ def sdl3_mingw():
     ~/.local/opt/sdl3-mingw; su cajón x86_64-w64-mingw32 (include, lib, bin/SDL3.dll), o None"""
     if os.environ.get("DASH_SDL3_MINGW"):
         return Path(os.environ["DASH_SDL3_MINGW"])
+    if (TERCEROS / "sdl3-mingw" / "lib").exists():
+        return TERCEROS / "sdl3-mingw"
     found = sorted(Path.home().glob(".local/opt/sdl3-mingw/*/SDL3-*/x86_64-w64-mingw32"))
     return found[-1] if found else None
 
@@ -135,6 +141,9 @@ def mingw():
     cc = shutil.which("x86_64-w64-mingw32-clang")
     if cc:
         return cc
+    # (el del paquete: dash --preparar windows lo baja a terceros/llvm-mingw)
+    if (TERCEROS / "llvm-mingw" / "bin" / "x86_64-w64-mingw32-clang").exists():
+        return str(TERCEROS / "llvm-mingw" / "bin" / "x86_64-w64-mingw32-clang")
     found = sorted(Path.home().glob(".local/opt/toolchains/llvm-mingw-*/bin/x86_64-w64-mingw32-clang"))
     return str(found[-1]) if found else None
 
@@ -421,10 +430,15 @@ def kit_c(sistema="linux", cpu="x64"):
     """libkit_c.a de DashOS para el escritorio: kit-c/src/lib.rs de DashOS como biblioteca, con el crate `dashos` de
     runtime/anfitrion/kit/dashos (canales, memoria y un compositor pequeño que enseña las ventanas con
     kit_ventanas.c). Se rehace con cargo si cambia algo (cargo lo sabe). Devuelve su ruta"""
+    target = RUST_TARGETS[(sistema, cpu)]
+    if PAQUETE:         # (el que trae el paquete, hecho al empaquetar)
+        lib = out_dir(sistema, cpu) / "kit" / "target" / target / "release" / "libkit_c.a"
+        if not lib.exists():
+            raise FileNotFoundError(f"este paquete de Dash no trae el kit de las ventanas MUI para {sistema}-{cpu}")
+        return _kit_viejo(lib, sistema, cpu)
     dashos = dashos_dir()
     if not (dashos / "kit-c" / "src" / "lib.rs").exists():
         raise FileNotFoundError(f"falta el kit de DashOS ({dashos}/kit-c): los mui_* en el escritorio lo usan")
-    target = RUST_TARGETS[(sistema, cpu)]
     mio = REPO / "runtime" / "anfitrion" / "kit" / "dashos"
     with _lib_lock:
         d = out_dir(sistema, cpu) / "kit"
@@ -747,6 +761,8 @@ def openssl_mingw():
     extraído en ~/.local/opt/openssl-mingw, o $DASH_OPENSSL_MINGW; su cajón clang64 (include, lib), o None"""
     if os.environ.get("DASH_OPENSSL_MINGW"):
         return Path(os.environ["DASH_OPENSSL_MINGW"])
+    if (TERCEROS / "openssl-mingw" / "lib" / "libssl.a").exists():
+        return TERCEROS / "openssl-mingw"
     d = Path.home() / ".local" / "opt" / "openssl-mingw" / "clang64"
     return d if (d / "lib" / "libssl.a").exists() else None
 

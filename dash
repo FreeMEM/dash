@@ -37,7 +37,11 @@ Con --linux, el programa es para Linux (Dash 3.0, docs/DASH3_LOOP.md), de moment
             bibliotecas de ese Linux: python3 tools/sysroot_linux.py (si no, un ELF estático solo de consola); se
             ejecuta con QEMU_LD_PREFIX=~/.cache/dash-anfitrion/linux-arm64/sysroot qemu-aarch64.
 Con --windows, un .exe de Windows de 64 bits (10 o más nuevo), directo o, con --gcc, por C; los dos enlazan con
-llvm-mingw (x86_64-w64-mingw32-clang en el PATH, o DASH_MINGW). --macos llegará después."""
+llvm-mingw (x86_64-w64-mingw32-clang en el PATH, o DASH_MINGW; o dash --preparar windows, que lo baja).
+--macos llegará después.
+
+    ./dash --preparar windows       baja llvm-mingw para compilar para Windows
+    ./dash --preparar linux-arm64   baja las bibliotecas de Linux ARM64 para compilar para él desde un PC"""
 import os
 import re
 import subprocess
@@ -177,6 +181,10 @@ def anfitrion(args):
 
 def main():
     args = sys.argv[1:]
+    if args[:1] == ["--preparar"]:          # (lo que un destino necesita y no viene con Dash: tools/preparar.py)
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import preparar
+        return preparar.main(args[1:])
     if any(a in SISTEMAS for a in args):
         return anfitrion(args)
     if "--dashos" in args:
