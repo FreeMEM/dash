@@ -5358,6 +5358,10 @@ TASK_FUNCTIONS = {
         name="vblank_server", params=["func", "data"], return_type="LONG",
         c_template="_dash_irq_add(5, (APTR)${func}, (LONG)(${data}))",
         description="int_server_add on the VBlank (50 times a second in PAL): f(data) in each frame"),
+    "cpu_cores": BuiltinFunc(
+        name="cpu_cores", params=[], return_type="LONG",
+        c_template="1",
+        description="How many tasks can run at the same time: the cores of the computer (1 on the Amiga, one CPU)"),
     "task_done": BuiltinFunc(
         name="task_done", params=["task"], return_type="BOOL",
         c_template="_dash_task_done(${task})",
@@ -6788,6 +6792,7 @@ DASHOS_FUNCTIONS = {
 
 # On DashOS some builtins have another C (A7): their own runtime there is AmigaOS's (SYSINFO_RUNTIME...)
 DASHOS_TEMPLATES = {
+    "cpu_cores": "dash_plat_cpu_cores()",
     "program_exit": "_dash_exit((int)(${rc}))",
     # The file requesters: DashOS's file selector (docs/DASHOS_VENTANAS_LOOP.md, phase 2; DASHOS_ASL_RUNTIME)
     "file_open_dialog": "_dash_dos_choose(${title}, ${pattern}, FALSE, NULL, NULL)",

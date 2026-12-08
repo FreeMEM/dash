@@ -271,6 +271,17 @@ class OnTimerHandler(ASTNode):
 
 
 @dataclass
+class OnMessageHandler(ASTNode):
+    """On Message c: c (a Channel[T]) has messages (docs/TAREAS_DISEÑO.md, T3). The EventLoop waits for its windows and
+    for c's signal; compiler/channels.py puts in signal and pending the calls that give them."""
+    channel: Optional[ASTNode] = None
+    body: List[ASTNode] = field(default_factory=list)
+    location: Optional[SourceLocation] = None
+    signal: Optional[ASTNode] = None
+    pending: Optional[ASTNode] = None
+
+
+@dataclass
 class OnKeyHandler(ASTNode):
     """On Key handler: any key (key None), one character ('"a"'), a key name
     ('"ESC"', see KEY_NAMES) or a raw key code (int)."""

@@ -7,7 +7,7 @@
 The ones marked **not implemented** are declared but have no C code:
 using them gives the error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1150 functions, 1150 implemented, 0 not implemented.
+Total: 1151 functions, 1151 implemented, 0 not implemented.
 
 <a id="index"></a>
 
@@ -51,7 +51,7 @@ Total: 1150 functions, 1150 implemented, 0 not implemented.
   - [Debugger (the debugged program, built with dash --debug)](#debugger_functions) (32 functions)
   - [System and memory](#system_functions) (32 functions)
   - [System and program](#sysprog_functions) (50 functions)
-  - [Tasks, clock, translations and desktop](#task_functions) (93 functions)
+  - [Tasks, clock, translations and desktop](#task_functions) (94 functions)
 - **[Text](#theme_text)**
   - [Clipboard](#clip_functions) (5 functions)
   - [Regular expressions and wildcards](#regex_functions) (11 functions)
@@ -8776,6 +8776,7 @@ end
 | [`clock_second()`](#clock_second) | Int | The second of the last clock_read |  |
 | [`clock_weekday()`](#clock_weekday) | Int | The day of the week of the last clock_read: 0 Sunday, 1 Monday ... 6 Saturday |  |
 | [`clock_year()`](#clock_year) | Int | The year of the last clock_read (1978...) |  |
+| `cpu_cores()` | Int | How many tasks can run at the same time: the cores of the computer (1 on the Amiga, one CPU) |  |
 | [`cpu_sample()`](#cpu_sample) | Int | Take a sample: the number of tasks, with the CPU each took since the previous sample (or cpu_start), most first; also hooks the tasks started since |  |
 | [`cpu_start()`](#cpu_start) | Bool | Start counting the CPU of every task (exec's switch hooks; a task with hooks of another program is not counted): false without EClock or before OS 2.04 |  |
 | [`cpu_stop()`](#cpu_stop) | — | Take the hooks out of the tasks (the program's end does it too) |  |

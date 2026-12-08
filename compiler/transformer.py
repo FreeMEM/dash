@@ -9,7 +9,7 @@ from typing import List, Any, Optional
 
 from compiler.ast_nodes import (AmigaStructDef, AmigaField, AmigaCast,
     ASTNode, Program, WindowDef, WindowProperty, MainBlock, EventLoop,
-    OnCloseHandler, OnKeyHandler, OnGadgetHandler, OnMenuHandler, OnClickHandler, OnRightClickHandler, OnInactiveHandler, OnTimerHandler, WindowOpen, WindowClose, PrintStmt, WaitStmt,
+    OnCloseHandler, OnKeyHandler, OnGadgetHandler, OnMenuHandler, OnClickHandler, OnRightClickHandler, OnInactiveHandler, OnTimerHandler, OnMessageHandler, WindowOpen, WindowClose, PrintStmt, WaitStmt,
     FloatLiteral, StopStmt, BreakStmt, ContinueStmt, Comment, IfStmt, WhileStmt, ForRangeStmt, ForEachStmt,
     VarDecl, VarAssign, VarRef, FunctionDef, FunctionCall, MethodCall,
     ReturnStmt, BinaryOp, UnaryOp, StringLiteral, NumberLiteral, BoolLiteral, NilLiteral,
@@ -679,7 +679,8 @@ class DashASTBuilder(Transformer):
         """Build an event loop node."""
         handlers = [item for item in items if isinstance(item, (OnCloseHandler, OnKeyHandler, OnGadgetHandler,
                                                                 OnMenuHandler, OnClickHandler, OnRightClickHandler,
-                                                                OnInactiveHandler, OnTimerHandler))]
+                                                                OnInactiveHandler, OnTimerHandler,
+                                                                OnMessageHandler))]
         return EventLoop(handlers=handlers)
 
     def event_handler(self, items):
@@ -710,6 +711,10 @@ class DashASTBuilder(Transformer):
         token = items.pop(0)
         interval = parse_int(token.value) if token.type == 'INT' else token.value
         return OnTimerHandler(interval=interval, body=self._flatten_statements(items))
+
+    def on_message(self, items) -> OnMessageHandler:
+        channel = items.pop(0)
+        return OnMessageHandler(channel=channel, body=self._flatten_statements(items))
 
     def on_key(self, items) -> OnKeyHandler:
         """Build an On Key handler node."""

@@ -906,6 +906,14 @@ static int expr_type(Node *n)
         if (!strncmp(n->name, "__dash_asm", 10)) return n->name[10] ? TY_INT : TY_VOID;   /* asm (asm68k.c) */
         if (find_func(n->name, &idx)) return func_ret(idx);
         if (!strcmp(n->name, "@task_result")) return (int)n->val;   /* (task_types) */
+        if (!strncmp(n->name, "@ch_", 4)) {                         /* (chan_rewrite) */
+            if (!strcmp(n->name, "@ch_recv") || !strcmp(n->name, "@ch_try") || !strcmp(n->name, "@ch_got"))
+                return (int)n->val;
+            if (!strcmp(n->name, "@ch_close")) return TY_VOID;
+            if (!strcmp(n->name, "@ch_send") || !strcmp(n->name, "@ch_next") || !strcmp(n->name, "@ch_closed"))
+                return TY_BOOL;
+            return TY_INT;
+        }
         if (!strcmp(n->name, "Float")) return TY_FLOAT;
         if (!strcmp(n->name, "Double")) return TY_DOUBLE;
         if (!strcmp(n->name, "Fixed") || !strcmp(n->name, "fx_sqrt") || !strcmp(n->name, "fx_sin") ||
@@ -2949,104 +2957,18 @@ static int gen_dash_builtin(Node *n)
     }
 }
 
-/* task_start con una función de Dash: corre en otro proceso a la vez que el programa, y la memoria del runtime
-   (textos, listas, structs, Double, sus temporales) es de uno solo. Solo enteros, Bool, Float, globales de esos,
-   builtins que no dan textos ni listas, @extern y otras funciones así; un texto literal, solo para Print o
-   como argumento. Da por qué no (y dónde), o NULL. */
-static const char *task_impure(Node *n, int lit_ok, int *visited, Node **at);
-
-static const char *task_impure_list(NodeList *l, int lit_ok, int *visited, Node **at)
-{
-    int i;
-    const char *r;
-    for (i = 0; i < l->n; i++)
-        if ((r = task_impure(l->v[i], lit_ok, visited, at))) return r;
-    return NULL;
-}
-
-static const char *task_impure_func(int idx, int *visited, Node **at)
-{
-    Func *f = &prog->funcs.v[idx];
-    int i;
-    if (visited[idx]) return NULL;
-    visited[idx] = 1;
-    if (f->native) return f->ret == TY_STR ? "llamar a una función de C que da un texto" : NULL;
-    for (i = 0; i < f->params.n; i++)
-        if (f->params.v[i].type != TY_INT && f->params.v[i].type != TY_BOOL && f->params.v[i].type != TY_FLOAT)
-            return "recibir un parámetro que no es Int, Bool ni Float";
-    if (f->ret != TY_VOID && f->ret != TY_INT && f->ret != TY_BOOL && f->ret != TY_FLOAT)
-        return "devolver algo que no es Int, Bool ni Float";
-    return task_impure_list(&f->body, 0, visited, at);
-}
-
-static const char *task_impure(Node *n, int lit_ok, int *visited, Node **at)
-{
-    const char *r = NULL;
-    int i;
-    if (!n) return NULL;
-    *at = n;
-    switch (n->kind) {
-    case E_STR:
-        return lit_ok ? NULL : "usar textos";
-    case E_INTERP: case E_LIST: case E_DICT: case E_INDEX: case E_SLICE: case E_FIELD: case E_MCALL:
-        return "usar textos, listas, diccionarios ni structs";
-    case S_STORE: case S_FOREACH:
-        return "usar listas ni structs";
-    case S_WINDOW: case S_EVLOOP: case S_ON: case S_STOP:
-        return "usar ventanas ni eventos";
-    case E_VAR:
-        for (i = 0; i < prog->globals.n; i++)
-            if (!strcmp(prog->globals.v[i].name, n->name)) {
-                int t = global_type[i];
-                if (IS_STRLIKE(t) || IS_OBJ(t) || t == TY_FIXED) return "usar un global que no es Int, Bool ni Float";
-            }
-        for (i = 0; i < prog->consts.n; i++)
-            if (!strcmp(prog->consts.v[i].name, n->name) && prog->consts.v[i].value->kind == E_STR && !lit_ok)
-                return "usar textos";
-        return NULL;
-    case S_VAR:
-        if (n->x->type && n->x->type != TY_INT && n->x->type != TY_BOOL && n->x->type != TY_FLOAT)
-            return "tener una variable que no es Int, Bool ni Float";
-        break;
-    case S_PRINT:
-        return task_impure(n->a, 1, visited, at);
-    case E_CALL: {
-        int idx, b;
-        Func *f = find_func(n->name, &idx);
-        if (!f && find_struct(n->name) >= 0) return "crear structs";
-        if (!f && lookup(n->name).kind != V_NONE) return "llamar a una función guardada en una variable";
-        if (f) {
-            if ((r = task_impure_func(idx, visited, at))) return r;
-        } else {
-            for (b = 0; builtins[b].name; b++)
-                if (!strcmp(builtins[b].name, n->name)) break;
-            if (!builtins[b].name) {
-                if (!strcmp(n->name, "Fixed") || !strcmp(n->name, "Double") || !strcmp(n->name, "String"))
-                    return "usar Fixed, Double ni textos";
-            } else if (builtins[b].ret >= 3) {
-                return "llamar a un builtin que da un texto, una lista o un Double";
-            }
-        }
-        *at = n;
-        return task_impure_list(&n->args, 1, visited, at);
-    }
-    default:
-        break;
-    }
-    if ((r = task_impure(n->a, 0, visited, at)) || (r = task_impure(n->b, 0, visited, at)) ||
-        (r = task_impure(n->x->c, 0, visited, at)) || (r = task_impure_list(&n->args, 0, visited, at)) ||
-        (r = task_impure_list(&n->x->body, 0, visited, at)) || (r = task_impure_list(&n->x->els, 0, visited, at)))
-        return r;
-    return NULL;
-}
-
 static int task_bridged(Func *f);
 static int task_values_ok(void);
+static int task_plain(int t);
 
 /* Lo que no puede hacer una tarea de valores (docs/TAREAS_DISEÑO.md, "Qué no puede hacer una tarea"), en su función
    y en lo que llama: usar una variable global (son de la tarea principal; una constante, sí) o la interfaz (ventanas,
    su EventLoop). Da por qué no (y dónde), o NULL. Los builtins que no son para tareas, en T4 */
 static const char *task_forbidden_func(int idx, int *visited, Node **at);
+
+/* una tarea de solo números (sin puente) puede usar las globales de números, como antes de T1, cuando su función
+   corría con la memoria del programa: así siguen compilando los programas de entonces */
+static int task_numbers;
 
 static int task_is_local(Func *f, const char *name)
 {
@@ -3077,7 +2999,8 @@ static const char *task_forbidden(Func *f, Node *n, int *visited, Node **at)
     case S_WINDOW: case S_EVLOOP: case S_ON: case S_STOP:
         return "usar ventanas ni su EventLoop (solo la tarea principal)";
     case E_VAR: case S_ASSIGN:
-        if (first_global(n->name, 0) >= 0 && !task_is_local(f, n->name) && !task_declares(&f->body, n->name)) {
+        if ((i = first_global(n->name, 0)) >= 0 && !task_is_local(f, n->name) && !task_declares(&f->body, n->name) &&
+            !(task_numbers && !IS_STRLIKE(global_type[i]) && !IS_OBJ(global_type[i]) && global_type[i] != TY_FIXED)) {
             snprintf(why, sizeof why, "usar la variable global %s (es de la tarea principal: que le llegue por su "
                      "argumento)", n->name);
             return why;
@@ -3136,6 +3059,40 @@ static int gen_builtin(Node *n)
         store_d0(&v);
         return TY_VOID;
     }
+    if (!strncmp(n->name, "@ch_", 4)) {
+        /* un canal (chan_rewrite): las dl_chan_* de api.c, del CHAN_RUNTIME de ./dash */
+        static const struct { const char *name, *sym; int nargs, ret; } ch[] = {
+            {"@ch_new", "_dl_chan_new", 2, TY_INT},   {"@ch_send", "_dl_chan_send", 2, TY_BOOL},
+            {"@ch_recv", "_dl_chan_receive", 2, -1},  {"@ch_try", "_dl_chan_receive", 2, -1},
+            {"@ch_next", "_dl_chan_next", 1, TY_BOOL}, {"@ch_got", "_dl_chan_got", 1, -1},
+            {"@ch_pending", "_dl_chan_pending", 1, TY_INT}, {"@ch_close", "_dl_chan_close", 1, TY_VOID},
+            {"@ch_closed", "_dl_chan_closed", 1, TY_BOOL}, {"@ch_signal", "_dl_chan_signal", 1, TY_INT}};
+        int k, t = (int)n->val;
+        for (k = 0; strcmp(ch[k].name, n->name); k++) ;
+        if (!task_values_ok())
+            fatal_node(n, "Channel: en DashOS las tareas todavía comparten la memoria y no hay canales "
+                       "(docs/TAREAS_DISEÑO.md)");
+        reserve_args(ch[k].nargs);
+        if (k == 0) {                                   /* channel(T, n): cómo viaja un T, el tope */
+            load_imm(0, n->val);
+            store_d0_arg(0);
+            value(n->args.v[0]);
+            store_d0_arg(1);
+        } else {
+            value(n->args.v[0]);                         /* el canal */
+            store_d0_arg(0);
+            if (k == 1) {                                /* send: el valor */
+                if (t == TY_FLOAT) float_value(n->args.v[1]);
+                else value(n->args.v[1]);
+                store_d0_arg(1);
+            } else if (k <= 3) {                         /* receive espera; try_receive, no */
+                load_imm(0, k == 2);
+                store_d0_arg(1);
+            }
+        }
+        rt_call(ch[k].sym, ch[k].nargs, ch[k].ret < 0 && !task_plain(t));
+        return ch[k].ret < 0 ? t : ch[k].ret;
+    }
     if (!strcmp(n->name, "@task_result")) {
         /* task_result de una tarea de valores (task_types): una copia en el montón de quien lo pide */
         args_to_stack(n->args.v, 1, NULL);
@@ -3191,8 +3148,10 @@ static int gen_builtin(Node *n)
             const char *why;
             memset(visited, 0, sizeof(int) * (prog->funcs.n + 1));
             if (f->params.n != 1) fatal_node(n, "task_start: %s tiene que recibir un Int", f->name);
-            if ((why = task_impure_func(idx, visited, &at)))
-                fatal_node(at, "task_start: %s corre a la vez que el programa y no puede %s", f->name, why);
+            task_numbers = 1;                              /* (sus globales de números, como antes de T1) */
+            why = task_forbidden_func(idx, visited, &at);
+            task_numbers = 0;
+            if (why) fatal_node(at, "task_start: %s corre en una tarea con su propia memoria y no puede %s", f->name, why);
             xfree(visited);
         }
     }
@@ -6251,12 +6210,17 @@ static int cur_window = -1;
 /* EventLoop: cada mensaje (dl_event_next) con su marca de temporales; según su clase, los On */
 static void gen_evloop(Node *n)
 {
-    int top = new_label(), done = new_label(), i, wi = cur_window, timer = -1;
+    int top = new_label(), done = new_label(), i, wi = cur_window, timer = -1, nmsg = 0;
+    Node *chans[4];
     MarkScope ms;
     Loop lp;
     if (wi < 0) fatal_node(n, "EventLoop sin ventana abierta antes");
     for (i = 0; i < n->x->body.n; i++)
         if (n->x->body.v[i]->val == ON_TIMER) timer = i;
+        else if (n->x->body.v[i]->val == ON_MESSAGE) {
+            if (nmsg == 4) fatal_node(n->x->body.v[i], "un EventLoop espera a 4 canales como mucho (On Message)");
+            chans[nmsg++] = n->x->body.v[i]->a;
+        }
     if (uses_gadgets) {
         /* los mensajes con GT_GetIMsg, y el del gadget apuntado (gadget_id) */
         load_imm(0, gadget_keys);
@@ -6267,7 +6231,21 @@ static void gen_evloop(Node *n)
     enter_loop();
     def_label(top);
     mark_release(&ms);
-    if (timer >= 0) {
+    if (nmsg) {
+        /* On Message (T3): dl_event_next_ch(ventana, ms o -1, n, c1..c4); los argumentos, del último al primero */
+        for (i = 3; i >= 0; i--) {
+            if (i < nmsg) value(chans[i]);
+            else zero_d0();
+            push_d0();
+        }
+        load_imm(0, nmsg);
+        push_d0();
+        if (timer >= 0) value(n->x->body.v[timer]->a);
+        else load_imm(0, -1);
+        push_d0();
+        pea_window(wi);
+        rt_call("_dl_event_next_ch", 7, 0);
+    } else if (timer >= 0) {
         Node *a[1];
         a[0] = n->x->body.v[timer]->a;
         args_to_stack(a, 1, NULL);                     /* el intervalo, en la pila */
@@ -6289,7 +6267,7 @@ static void gen_evloop(Node *n)
     for (i = 0; i < n->x->body.n; i++) {
         Node *h = n->x->body.v[i];
         static const nlong cls[] = {0x200 /* CLOSEWINDOW */, 0x400 /* RAWKEY */, 0x8 /* MOUSEBUTTONS */, -1, 0x40, 0x100,
-                                   0x8 /* MOUSEBUTTONS */, 0x80000 /* INACTIVEWINDOW */};
+                                   0x8 /* MOUSEBUTTONS */, 0x80000 /* INACTIVEWINDOW */, -2 /* un canal (T3) */};
         int next = new_label(), skip = new_label();
         /* la clase está en d0 hasta aquí: cada On la compara y, si no es la suya, salta al siguiente */
         cmp_d0_k(cls[h->val], 1);
@@ -6324,6 +6302,18 @@ static void gen_evloop(Node *n)
                     branch(CC_NE, skip);
                 }
             }
+        } else if (h->val == ON_MESSAGE) {
+            /* el suyo tiene algo (pueden ser de otro canal) */
+            Node *p = node_alloc();
+            p->kind = E_CALL;
+            p->name = "@ch_pending";
+            p->line = h->line;
+            p->col = h->col;
+            p->file = h->file;
+            NL_PUSH(p->args, h->a);
+            value(p);
+            tst_d0();
+            branch(CC_EQ, skip);
         } else if (h->val == ON_CLICK || h->val == ON_RIGHTCLICK) {
             call_sym("_dl_event_code", 0);
             cmp_d0_k(h->val == ON_CLICK ? 0x68 : 0x69, 0);   /* SELECTDOWN (MENUDOWN) */
@@ -7251,7 +7241,9 @@ static int resolve_type(int t, int line, int col)
         t -= TY_ARR;
         d++;
     }
-    if (t >= TY_NAMED && !strncmp(type_names.v[t - TY_NAMED], "Task#", 5)) return TY_INT + d * TY_ARR;
+    if (t >= TY_NAMED && (!strncmp(type_names.v[t - TY_NAMED], "Task#", 5) ||
+                          !strncmp(type_names.v[t - TY_NAMED], "Chan#", 5)))
+        return TY_INT + d * TY_ARR;
     if (t >= TY_NAMED && !strncmp(type_names.v[t - TY_NAMED], "Ptr ", 4))
         return aptr_of(type_names.v[t - TY_NAMED] + 4, line, col) + d * TY_ARR;
     if (t >= TY_NAMED) {
@@ -7360,8 +7352,206 @@ static void task_mark(Node *n)
     for (i = 0; i < n->x->els.n; i++) task_mark(n->x->els.v[i]);
 }
 
+/* ---- canales (docs/TAREAS_DISEÑO.md, T3): Channel[T] es un Int para todo lo demás; lo que se hace con un canal
+   pasa a "@ch_..." (gen_builtin), con val su T (resuelto) o, en "@ch_new", cómo viaja un T ---- */
+
+/* el T de un "Chan#T" sin resolver, resuelto; -1 si no lo es */
+static int chan_of_type(int t, int line, int col)
+{
+    if (t < TY_NAMED || t >= TY_ARR || strncmp(type_names.v[t - TY_NAMED], "Chan#", 5)) return -1;
+    return resolve_type(atoi(type_names.v[t - TY_NAMED] + 5), line, col);
+}
+
+/* el tipo escrito como argumento de channel(T): Pedido, String, [Int], {String: Punto}; -1 si no es un tipo */
+static int type_of_expr(Node *e)
+{
+    static const char *const names[] = {"Int", "Bool", "String", "Float", "Double", "Fixed", "Pointer", "Func", NULL};
+    static const int types[] = {TY_INT, TY_BOOL, TY_STR, TY_FLOAT, TY_DOUBLE, TY_FIXED, TY_INT, TY_INT};
+    int i, k, v;
+    if (e->kind == E_VAR) {
+        for (i = 0; names[i]; i++)
+            if (!strcmp(e->name, names[i])) return types[i];
+        if ((i = find_struct(e->name)) >= 0) return TY_STRUCT + i;
+        if (first_enum(e->name) >= 0) return TY_INT;
+        return -1;
+    }
+    if (e->kind == E_LIST && e->args.n == 1)
+        return (k = type_of_expr(e->args.v[0])) < 0 ? -1 : k + TY_ARR;
+    if (e->kind == E_DICT && e->args.n == 2) {
+        if ((k = type_of_expr(e->args.v[0])) < 0 || (v = type_of_expr(e->args.v[1])) < 0) return -1;
+        return dict_type(k, v);
+    }
+    return -1;
+}
+
+static int msg_kind(Node *at, int t)                  /* _DASH_MSG_VAL, _OBJ o _STR */
+{
+    if (t == TY_DOUBLE) fatal_node(at, "channel: un Double todavía no viaja solo por un canal; dentro de un struct, sí");
+    return t == TY_STR ? 2 : IS_OBJ(t) ? 1 : 0;
+}
+
+typedef struct { const char *name; int type; } ChanVar;
+static struct { ChanVar *v; int n, cap; } chan_vars, struct_vars;   /* (de un cuerpo) su T; su struct (TY_STRUCT+n) */
+
+static int cv_find(void *vars, const char *name)
+{
+    struct { ChanVar *v; int n, cap; } *l = vars;
+    int i;
+    for (i = l->n - 1; i >= 0; i--)
+        if (!strcmp(l->v[i].name, name)) return l->v[i].type;
+    return -1;
+}
+
+static void cv_add(void *vars, const char *name, int type)
+{
+    struct { ChanVar *v; int n, cap; } *l = vars;
+    ChanVar cv;
+    if (type < 0) return;
+    cv.name = name;
+    cv.type = type;
+    VEC_PUSH(*l, cv);
+}
+
+static int field_type_of(int st, const char *name)    /* (sin resolver) -1 si no lo tiene */
+{
+    int j;
+    if (st < TY_STRUCT || !IS_STRUCT(st)) return -1;
+    for (j = 0; j < prog->structs.v[st - TY_STRUCT].fields.n; j++)
+        if (!strcmp(prog->structs.v[st - TY_STRUCT].fields.v[j].name, name))
+            return prog->structs.v[st - TY_STRUCT].fields.v[j].type;
+    return -1;
+}
+
+static int struct_of(Node *e)                          /* TY_STRUCT + n, o -1 */
+{
+    int t = -1, idx;
+    Func *f;
+    if (!e) return -1;
+    if (e->kind == E_VAR) return cv_find(&struct_vars, e->name);
+    if (e->kind == E_CALL) {
+        if ((idx = find_struct(e->name)) >= 0) return TY_STRUCT + idx;
+        if ((f = find_func(e->name, NULL)) && f->declared) t = resolve_type(f->ret, f->line, f->col);
+    } else if (e->kind == E_FIELD) {
+        if ((t = field_type_of(struct_of(e->a), e->name)) >= 0) t = resolve_type(t, e->line, e->col);
+    }
+    return t >= 0 && IS_STRUCT(t) ? t : -1;
+}
+
+static int chan_of(Node *e)                            /* su T, o -1 si no es un canal conocido */
+{
+    Func *f;
+    if (!e) return -1;
+    if (e->kind == E_CALL && !strcmp(e->name, "channel") && e->args.n >= 1) return type_of_expr(e->args.v[0]);
+    if (e->kind == E_CALL && !strcmp(e->name, "@ch_new")) return (int)e->b->val;
+    if (e->kind == E_CALL && (f = find_func(e->name, NULL))) return chan_of_type(f->ret, f->line, f->col);
+    if (e->kind == E_VAR) return cv_find(&chan_vars, e->name);
+    if (e->kind == E_FIELD) return chan_of_type(field_type_of(struct_of(e->a), e->name), e->line, e->col);
+    return -1;
+}
+
+static void chan_collect(NodeList *l)
+{
+    int i, t;
+    for (i = 0; i < l->n; i++) {
+        Node *n = l->v[i];
+        if (n->kind == S_VAR) {
+            if ((t = chan_of_type(n->x->type, n->line, n->col)) >= 0) cv_add(&chan_vars, n->name, t);
+            else if ((t = resolve_type(n->x->type, n->line, n->col)) >= 0 && IS_STRUCT(t)) cv_add(&struct_vars, n->name, t);
+        } else if (n->kind == S_ASSIGN) {
+            if ((t = chan_of(n->a)) >= 0) cv_add(&chan_vars, n->name, t);
+            else cv_add(&struct_vars, n->name, struct_of(n->a));
+        }
+        chan_collect(&n->x->body);
+        chan_collect(&n->x->els);
+    }
+}
+
+static Node *ch_call(Node *like, const char *name, nlong val)
+{
+    Node *n = node_alloc();
+    n->kind = E_CALL;
+    n->name = (char *)name;
+    n->val = val;
+    n->line = like->line;
+    n->col = like->col;
+    n->file = like->file;
+    return n;
+}
+
+static void chan_rewrite(Node *n)
+{
+    static const char *const methods[] = {"send", "receive", "try_receive", "pending", "close", "closed", "signal",
+                                          NULL};
+    static const char *const calls[] = {"@ch_send", "@ch_recv", "@ch_try", "@ch_pending", "@ch_close", "@ch_closed",
+                                        "@ch_signal"};
+    static const int nargs[] = {1, 0, 0, 0, 0, 0, 0};
+    int i, t = -1;
+    if (!n) return;
+    chan_rewrite(n->a);
+    chan_rewrite(n->b);
+    chan_rewrite(n->x->c);
+    for (i = 0; i < n->args.n; i++) chan_rewrite(n->args.v[i]);
+    for (i = 0; i < n->x->body.n; i++) chan_rewrite(n->x->body.v[i]);
+    for (i = 0; i < n->x->els.n; i++) chan_rewrite(n->x->els.v[i]);
+    if (n->kind == E_CALL && !strcmp(n->name, "channel")) {
+        /* channel(T) o channel(T, n): "@ch_new" (b, un E_INT con su T) con su tope (0: sin tope) */
+        Node *cap;
+        if (n->args.n < 1 || n->args.n > 2 || (t = type_of_expr(n->args.v[0])) < 0)
+            fatal_node(n, "channel(T) o channel(T, n): T es un tipo (Int, String, Punto, [Int]...)");
+        cap = n->args.n == 2 ? n->args.v[1] : ch_call(n, "", 0);
+        if (n->args.n < 2) cap->kind = E_INT;
+        n->name = "@ch_new";
+        n->val = msg_kind(n, t);
+        n->b = ch_call(n, "", t);
+        n->b->kind = E_INT;
+        n->args.v[0] = cap;
+        n->args.n = 1;
+    } else if (n->kind == E_MCALL && (t = chan_of(n->a)) >= 0) {
+        NodeList args = {0};
+        for (i = 0; methods[i] && strcmp(methods[i], n->name); i++) ;
+        if (!methods[i]) fatal_node(n, "un canal no tiene el método %s (send, receive, try_receive, pending, close, "
+                                       "closed, signal)", n->name);
+        if (n->args.n != nargs[i]) fatal_node(n, "%s de un canal lleva %d argumento(s)", n->name, nargs[i]);
+        NL_PUSH(args, n->a);
+        if (nargs[i]) NL_PUSH(args, n->args.v[0]);
+        n->kind = E_CALL;
+        n->name = (char *)calls[i];
+        n->val = t;
+        n->a = NULL;
+        n->args = args;
+    } else if (n->kind == S_FOREACH && (t = chan_of(n->a)) >= 0) {
+        /* for m in c: while "@ch_next"(c) con m = "@ch_got"(c) delante */
+        Node *c = n->a, *got = ch_call(n, "@ch_got", t), *set = ch_call(n, "", 0);
+        NodeList body = {0};
+        NL_PUSH(got->args, c);
+        set->kind = S_ASSIGN;
+        set->name = n->name;
+        set->a = got;
+        NL_PUSH(body, set);
+        for (i = 0; i < n->x->body.n; i++) NL_PUSH(body, n->x->body.v[i]);
+        n->kind = S_WHILE;
+        n->a = ch_call(n, "@ch_next", 0);
+        NL_PUSH(n->a->args, c);
+        node_ext(n)->body = body;
+    }
+}
+
+/* los canales de un cuerpo: sus variables (y las de struct, para s.c), y lo que se hace con ellos */
+static void chan_types(NodeList *body, Func *f)
+{
+    int j, t;
+    chan_vars.n = struct_vars.n = 0;
+    for (j = 0; f && j < f->params.n; j++) {
+        if ((t = chan_of_type(f->params.v[j].type, f->line, f->col)) >= 0) cv_add(&chan_vars, f->params.v[j].name, t);
+        else if ((t = resolve_type(f->params.v[j].type, f->line, f->col)) >= 0 && IS_STRUCT(t))
+            cv_add(&struct_vars, f->params.v[j].name, t);
+    }
+    chan_collect(body);
+    for (j = 0; j < body->n; j++) chan_rewrite(body->v[j]);
+}
+
 /* antes de resolver los tipos (después, un Task[R] ya es un Int): las variables globales, los parámetros y las
-   locales de cada cuerpo que guardan una tarea de valores, por su nombre, y sus task_result */
+   locales de cada cuerpo que guardan una tarea de valores, por su nombre, y sus task_result; y los canales */
 static void task_types(Program *p)
 {
     int i, j, globals;
@@ -7380,6 +7570,7 @@ static void task_types(Program *p)
                          task_ret_of(p->funcs.v[i].params.v[j].type, p->funcs.v[i].line, p->funcs.v[i].col));
         task_collect(body);
         for (j = 0; j < body->n; j++) task_mark(body->v[j]);
+        chan_types(body, i < p->funcs.n ? &p->funcs.v[i] : NULL);
     }
 }
 
@@ -7688,6 +7879,7 @@ void gen_program(Program *p, Obj *o)
     for (i = 0; i < p->amiga.n; i++) amiga_lay(i);
     /* los nombres de tipos, a sus structs (también lo que guarda cada diccionario) */
     for (i = 0; i < dict_types.n; i++) dict_types.v[i].val = resolve_type(dict_types.v[i].val, 0, 0);
+    task_types(p);       /* (Task[R] y Channel[T]: antes de que sean un Int) */
     desc_label = xmalloc(sizeof(int) * (p->structs.n + 1));
     for (i = 0; i < p->structs.n; i++) {
         int j;
@@ -7700,7 +7892,6 @@ void gen_program(Program *p, Obj *o)
             st->fields.v[j].type = resolve_type(st->fields.v[j].type, st->fields.v[j].line, st->fields.v[j].col);
         desc_label[i] = new_label();
     }
-    task_types(p);
     for (i = 0; i < p->globals.n; i++) {
         p->globals.v[i].type = resolve_type(p->globals.v[i].type, p->globals.v[i].line, p->globals.v[i].col);
         subst_consts(&p->globals.v[i].init);

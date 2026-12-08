@@ -646,6 +646,28 @@ LONG dl_event_next_timer(struct Window **pw, LONG ms)
     }
 }
 
+/* Con On Message (T3): -2 cuando hay algo en uno de los canales c1..cn (n de 1 a 4; su signal()); con ms >= 0, también
+   On Timer */
+#ifdef _DASH_CHAN_RUNTIME
+LONG dl_event_next_ch(struct Window **pw, LONG ms, LONG n, LONG c1, LONG c2, LONG c3, LONG c4)
+{
+    LONG c[4];
+    int i;
+    c[0] = c1, c[1] = c2, c[2] = c3, c[3] = c4;
+    for (;;) {
+        LONG cls;
+        ULONG mask = 0, got;
+        if (!*pw) return 0;
+        if ((cls = dl_take(*pw)) != 0) return cls;
+        for (i = 0; i < n && i < 4; i++) mask |= (ULONG)_dash_chan_signal(c[i]);
+        if (ms >= 0) _dash_lt_send(ms);
+        got = Wait(dl_wait_mask(*pw) | mask | (ms >= 0 ? _dash_lt_signal() : 0));
+        if (ms >= 0 && _dash_lt_fired()) return -1;
+        if (got & mask) return -2;
+    }
+}
+#endif
+
 /* ---- textos ---- */
 ULONG dl_tmp_mark(void) { return _dash_tmp_mark(); }
 void dl_tmp_release(ULONG m) { _dash_tmp_release(m); }
@@ -804,6 +826,19 @@ LONG dl_task_start_g(APTR f, _DashP v, LONG kind, LONG rkind, LONG stack, LONG p
     return _dash_task_start_g(f, v, kind, rkind, stack, pri);
 }
 _DashP dl_task_result_v(LONG h) { return _dash_task_result_v(h); }
+#endif
+
+/* ---- canales (docs/TAREAS_DISEÑO.md, T3): Channel[T] es un número, el de su _DashChan ---- */
+#ifdef _DASH_CHAN_RUNTIME
+LONG dl_chan_new(LONG kind, LONG cap) { return _dash_chan_new(kind, cap); }
+LONG dl_chan_send(LONG h, _DashP v) { return _dash_chan_send(h, v); }
+_DashP dl_chan_receive(LONG h, LONG wait) { return _dash_chan_receive(h, wait); }
+LONG dl_chan_next(LONG h) { return _dash_chan_next(h); }
+_DashP dl_chan_got(LONG h) { return _dash_chan_got(h); }
+LONG dl_chan_pending(LONG h) { return _dash_chan_pending(h); }
+void dl_chan_close(LONG h) { _dash_chan_close(h); }
+LONG dl_chan_closed(LONG h) { return _dash_chan_closed(h); }
+LONG dl_chan_signal(LONG h) { return _dash_chan_signal(h); }
 #endif
 
 /* ---- diccionarios: clave texto (dl_dict_*) o nÃºmero (dl_dict_*i) ---- */

@@ -7,7 +7,7 @@
 Las marcadas **sin implementar** están declaradas pero no tienen código C:
 usarlas da el error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1150 funciones, 1150 implementadas, 0 sin implementar.
+Total: 1151 funciones, 1151 implementadas, 0 sin implementar.
 
 <a id="indice"></a>
 
@@ -58,7 +58,7 @@ Total: 1150 funciones, 1150 implementadas, 0 sin implementar.
   - [Depurador (el programa depurado, con dash --debug)](#debugger_functions) (32 funciones)
   - [Sistema y memoria](#system_functions) (32 funciones)
   - [Sistema y programa](#sysprog_functions) (50 funciones)
-  - [Tareas, reloj, traducciones y escritorio](#task_functions) (93 funciones)
+  - [Tareas, reloj, traducciones y escritorio](#task_functions) (94 funciones)
 - **[Sonido](#tema_sonido)**
   - [Audio](#audio_functions) (27 funciones)
 - **[Texto](#tema_texto)**
@@ -12888,6 +12888,7 @@ end
 | [`clock_second()`](#clock_second) | Int | El segundo del último clock_read |  |
 | [`clock_weekday()`](#clock_weekday) | Int | El día de la semana del último clock_read: 0 domingo, 1 lunes ... 6 sábado |  |
 | [`clock_year()`](#clock_year) | Int | El año del último clock_read (1978...) |  |
+| `cpu_cores()` | Int | Cuántas tareas pueden correr a la vez: los núcleos del ordenador (1 en el Amiga, una CPU) |  |
 | [`cpu_sample()`](#cpu_sample) | Int | Toma una muestra: el número de tareas, con la CPU que gastó cada una desde la muestra anterior (o cpu_start), de más a menos; también engancha las tareas empezadas desde entonces |  |
 | [`cpu_start()`](#cpu_start) | Bool | Empieza a contar la CPU de cada tarea (los ganchos de cambio de tarea de exec; una tarea con ganchos de otro programa no se cuenta): false sin EClock o antes del OS 2.04 |  |
 | [`cpu_stop()`](#cpu_stop) | — | Quita los ganchos de las tareas (al acabar el programa también) |  |

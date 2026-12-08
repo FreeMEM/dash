@@ -10,7 +10,7 @@ import re
 import argparse
 from dataclasses import dataclass, field
 from lark import Lark
-from compiler import asm68k, task_values
+from compiler import asm68k, channels, task_values
 from lark.exceptions import UnexpectedInput, UnexpectedCharacters, VisitError
 from typing import Optional, Set, List, Dict, Tuple
 
@@ -669,6 +669,7 @@ class DashCompiler:
         if self.verbose:
             print("Stage 2: Analyzing...", file=sys.stderr)
 
+        channels.rewrite(ast)          # (Channel[T]: what is done with a channel, by its T)
         task_values.rewrite(ast)           # (task_result of a task of values: the type of its function)
         analyzer = SemanticAnalyzer()
         return analyzer.analyze(ast)
@@ -791,6 +792,7 @@ class DashCompiler:
         if self.verbose:
             print("Stage 3: Analyzing...", file=sys.stderr)
 
+        channels.rewrite(merged_ast)          # (Channel[T]: what is done with a channel, by its T)
         task_values.rewrite(merged_ast)
         analyzer = SemanticAnalyzer()
         analysis = analyzer.analyze(merged_ast)

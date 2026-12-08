@@ -267,6 +267,8 @@ const BuiltinInfo builtin_info[] = {
     {"copper_wait", 2, 0, 1, 0, 0, 0u, 0u},
     {"cos", 1, 5, 0, 1, 0, 0u, 0u},
     {"cos", 1, 5, 0, 1, 0, 0u, 0u},
+    {"cpu_cores", 0, 1, 1, 0, 0, 0u, 0u},
+    {"cpu_cores", 0, 1, 1, 0, 0, 0u, 0u},
     {"cpu_model", 0, 1, 1, 0, 0, 0u, 0u},
     {"cpu_model", 0, 1, 1, 0, 0, 0u, 0u},
     {"cpu_sample", 0, 1, 1, 0, 0, 0u, 0u},
@@ -2302,7 +2304,7 @@ const BuiltinInfo builtin_info[] = {
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u},
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u},
 };
-const int builtin_count = 2300;
+const int builtin_count = 2302;
 /* On Key "NOMBRE": su código de tecla (compiler/ast_nodes.py KEY_NAMES) */
 const KeyName key_names[] = {
     {"BACKSPACE", 65},
