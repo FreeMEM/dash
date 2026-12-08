@@ -12,6 +12,7 @@
 #include "dashc.h"
 
 int x64_win;
+int x64_dashos;
 
 enum { R_ABS64 = 1, R_PC32 = 2, R_PLT32 = 4 };         /* (las de tx64_base.c, de ELF) */
 enum { IMAGE_REL_AMD64_ADDR64 = 1, IMAGE_REL_AMD64_REL32 = 4 };

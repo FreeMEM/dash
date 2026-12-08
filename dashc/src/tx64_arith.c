@@ -9,17 +9,17 @@ static int popcount(uint32_t m)
 }
 
 /* d0 = d0 * k; src: un registro que ya tiene el valor de d0 (-1: ninguno) */
-static void mul_const(long k, int src)
+static void mul_const(nlong k, int src)
 {
     int s = src >= 0 ? XREG(src) : 0;
-    mov_imm(XT, (long)(int32_t)k);
+    mov_imm(XT, (nlong)(int32_t)k);
     wop('*', 0, s, XT);
 }
 
-static __attribute__((unused)) void divmod_pow2(int op, long k, int s)        /* d0 = d0 / k o d0 % k, con k = ±2^s */
+static __attribute__((unused)) void divmod_pow2(int op, nlong k, int s)        /* d0 = d0 / k o d0 % k, con k = ±2^s */
 {
     (void)s;
-    mov_imm(XT, (long)(int32_t)k);
+    mov_imm(XT, (nlong)(int32_t)k);
     wop(op == P_SLASH ? '/' : '%', 0, 0, XT);
 }
 

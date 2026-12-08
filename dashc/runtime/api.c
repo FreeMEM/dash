@@ -307,6 +307,12 @@ void _dash_wait(LONG s)
     Delay(s * 50);
 }
 
+/* Wait con decimales (Wait 0.1): ya en tics */
+void _dash_wait_ticks(LONG t)
+{
+    Delay(t);
+}
+
 void _dash_print_int(LONG v)
 {
     VPrintf((CONST_STRPTR)"%ld\n", (APTR)&v);
@@ -644,8 +650,11 @@ LONG dl_event_next_timer(struct Window **pw, LONG ms)
 ULONG dl_tmp_mark(void) { return _dash_tmp_mark(); }
 void dl_tmp_release(ULONG m) { _dash_tmp_release(m); }
 /* el número del último temporal hecho: dashc lo compara en línea con la marca y llama a dl_tmp_release solo si se
-   hizo alguno después (el atajo de _dash_tmp_release) */
+   hizo alguno después (el atajo de _dash_tmp_release). Solo con un montón fijo: en un PC es de cada hilo y no se mira
+   en línea (tmp_newer de tx64_ops.c y ta64_ops.c) */
+#ifdef _DASH_HEAP_GLOBAL
 ULONG *dl_tmp_serial_p = &_dash_tmp_serial;
+#endif
 /* al salir de una función: fuera sus temporales menos el texto que devuelve, que sigue en d0 */
 STRPTR dl_tmp_release_keep(ULONG m, STRPTR keep) { _dash_tmp_release_keep(m, keep); return keep; }
 _DashP dl_tmp_release_ret(ULONG m, _DashP v) { _dash_tmp_release(m); return v; }
@@ -786,6 +795,16 @@ void *dl_hold_r(void *p) { _dash_hold(p); return p; }
 /* var = valor para una lista o un struct, devolviendo lo que queda en var */
 void *dl_obj_assign(void *var, void *v) { _dash_obj_set(&var, v); return var; }
 void *dl_obj_assign_new(void *var, void *v) { _dash_obj_set_new(&var, v); return var; }
+
+/* ---- tareas de valores (docs/TAREAS_DISE�O.md, T2): f recibe una copia de v y da un valor de tipo rkind
+   (_DASH_MSG_VAL, _OBJ o _STR), que task_result copia a quien lo pide ---- */
+#ifdef _DASH_MSG_RUNTIME
+LONG dl_task_start_g(APTR f, _DashP v, LONG kind, LONG rkind, LONG stack, LONG pri)
+{
+    return _dash_task_start_g(f, v, kind, rkind, stack, pri);
+}
+_DashP dl_task_result_v(LONG h) { return _dash_task_result_v(h); }
+#endif
 
 /* ---- diccionarios: clave texto (dl_dict_*) o número (dl_dict_*i) ---- */
 DashDict *dl_dict_new(LONG kind) { return DashDict_new(kind); }

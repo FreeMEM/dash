@@ -5,13 +5,13 @@
 /* con rangos conocidos: sin comprobar si cabe en 16 bits */
 static int gen_ranged(Node *n)
 {
-    long k, alo, ahi, blo, bhi;
+    nlong k, alo, ahi, blo, bhi;
     Var v;
     int op = n->op;
     if (!var_range(n->a, &alo, &ahi)) return 0;
     if ((op == P_SLASH || op == P_PERCENT) && alo >= 0 && fold(n->b, &k) && k > 1 && k <= 65535) {
         int s = pow2(k);
-        if (!s && ahi >= (long)((uint32_t)k << 16)) return 0;   /* el cociente no cabe */
+        if (!s && ahi >= (nlong)((uint32_t)k << 16)) return 0;   /* el cociente no cabe */
         value(n->a);
         if (s && op == P_SLASH) shift_d0(0, s);
         else if (s) { w(0x0280); l((uint32_t)k - 1); }  /* andi.l #k-1,d0 */

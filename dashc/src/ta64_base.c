@@ -39,14 +39,14 @@ static uint32_t x0_dirty = 0;   /* x0 cambió después de la última comparació
 /* Las tablas que el recorrido pone "en el código" (descriptores de tipos, ventanas, ficheros) van a los datos: llevan
    punteros que se reubican al cargar (PIE), y el código no se escribe nunca. Empiezan en code_align y acaban en la
    siguiente instrucción; sus etiquetas llevan DATA_LABEL. */
-#define DATA_LABEL (1L << 40)
+#define DATA_LABEL (1LL << 40)
 static int in_table = 0;
 static void data_start(void);
 /* Una etiqueta puesta con in_table es de la tabla o de lo que viene detrás (un destructor, la función siguiente):
    queda pendiente y la sitúa lo siguiente que se escriba, un dato (l) o una instrucción (ins) */
 static struct { int *v; int n, cap; } pend_labels;
-static struct { long *v; int n, cap; } labels;  /* posición en el código, -1 sin poner */
-static void place_pending(long at)
+static struct { nlong *v; int n, cap; } labels;  /* posición en el código, -1 sin poner */
+static void place_pending(nlong at)
 {
     int i;
     for (i = 0; i < pend_labels.n; i++) labels.v[pend_labels.v[i]] = at;
@@ -55,7 +55,7 @@ static void place_pending(long at)
 
 static void ins(uint32_t v)
 {
-    if (pend_labels.n) place_pending((long)obj->code.n);
+    if (pend_labels.n) place_pending((nlong)obj->code.n);
     in_table = 0;
     buf_byte(&obj->code, (int)(v & 0xFF));
     buf_byte(&obj->code, (int)(v >> 8 & 0xFF));
@@ -87,7 +87,7 @@ static void dlong(uint32_t v)
 static void l(uint32_t v)
 {
     if (!in_table) { buf_long(&obj->code, v); return; }
-    if (pend_labels.n) place_pending((long)obj->data.n | DATA_LABEL);
+    if (pend_labels.n) place_pending((nlong)obj->data.n | DATA_LABEL);
     dlong(v);
 }
 
@@ -109,7 +109,7 @@ static int new_label(void)
 }
 
 /* (lo que en el 68000 lleva las etiquetas por posición: t68k_base.c) */
-static void label_put(int l, long v) { labels.v[l] = v; }
+static void label_put(int l, nlong v) { labels.v[l] = v; }
 static void labels_undo(int labels_n, int fixups_n) { (void)labels_n; (void)fixups_n; }
 
 /* Las banderas, como en el 68000 (donde mover a d0 las pone): cada camino que llega a una etiqueta las deja puestas
@@ -119,14 +119,14 @@ static void def_label(int l)
 {
     if (in_table) { VEC_PUSH(pend_labels, l); return; }
     if (x0_dirty) cmp_x0_zero();       /* (el camino que sigue de largo) */
-    labels.v[l] = (long)obj->code.n;
+    labels.v[l] = (nlong)obj->code.n;
     x0_dirty = 0;
 }
 static void def_label_fwd(int l) { def_label(l); }
 
 static void flags_set(int reg, int full) { (void)reg; (void)full; }   /* (ARM no compara al mover) */
 
-static void add_reloc_t(uint32_t off, int hunk, const char *sym, int type, long addend)
+static void add_reloc_t(uint32_t off, int hunk, const char *sym, int type, nlong addend)
 {
     Reloc r;
     r.off = off;
@@ -139,7 +139,7 @@ static void add_reloc_t(uint32_t off, int hunk, const char *sym, int type, long 
 }
 
 /* una reubicación en una tabla de los datos */
-static void add_reloc_d(uint32_t off, int hunk, int type, long addend)
+static void add_reloc_d(uint32_t off, int hunk, int type, nlong addend)
 {
     add_reloc_t(off, hunk, NULL, type, addend);
     obj->relocs.v[obj->relocs.n - 1].in_data = 1;
@@ -174,12 +174,21 @@ static void branch(int cc, int label)
 }
 
 /* ---- llamadas: los argumentos que dejó el recorrido en la pila (el 0, arriba) a x0..x7 ---- */
+/* (del noveno en adelante, a la pila como pide AAPCS64: el k-ésimo de los de más, en [sp, #8k]. Se mueven en su sitio,
+   de menor a mayor: [sp, #8k] cae en el hueco de un argumento anterior, ya leído) */
+static void stack_arg(int i, int k, int fp)
+{
+    if (k >= 4096 || i >= 2048) a64_todo("una llamada con tantos argumentos");
+    ins((fp ? 0xFD400000 : 0xF9400000) | (uint32_t)(i * 2) << 10 | 31 << 5 | (fp ? 16u : (uint32_t)XT));   /* ldr */
+    ins((fp ? 0xFD000000 : 0xF9000000) | (uint32_t)k << 10 | 31 << 5 | (fp ? 16u : (uint32_t)XT));         /* str [sp, #8k] */
+}
+
 static void load_args(int nargs)
 {
     int i;
-    if (nargs > 8) a64_todo("una llamada con más de 8 argumentos");
-    for (i = 0; i < nargs; i++)
+    for (i = 0; i < nargs && i < 8; i++)
         ins(0xF9400000 | (uint32_t)(i * 16 / 8) << 10 | 31 << 5 | (uint32_t)i);   /* ldr xi, [sp, #16i] */
+    for (i = 8; i < nargs; i++) stack_arg(i, i - 8, 0);
 }
 
 static void jsr_label(int label)
@@ -247,16 +256,19 @@ static void call_label(int label, int nargs) { load_args(nargs); jsr_label(label
    en x0-x7 */
 static void call_ffi(const char *sym, int nargs, unsigned fmask)
 {
-    int i, ri = 0, fi = 0;
+    int i, ri = 0, fi = 0, k = 0;
     for (i = 0; i < nargs; i++) {
         if (fmask >> i & 1) {
-            if (fi >= 8) a64_todo("una llamada con más de 8 argumentos de coma flotante");
-            ins(0xFD400000 | (uint32_t)(i * 16 / 8) << 10 | 31 << 5 | (uint32_t)fi++);   /* ldr dN, [sp, #16i] */
+            if (fi < 8) ins(0xFD400000 | (uint32_t)(i * 16 / 8) << 10 | 31 << 5 | (uint32_t)fi);   /* ldr dN, [sp, #16i] */
+            fi++;
         } else {
-            if (ri >= 8) a64_todo("una llamada con más de 8 argumentos");
-            ins(0xF9400000 | (uint32_t)(i * 16 / 8) << 10 | 31 << 5 | (uint32_t)ri++);   /* ldr xN, [sp, #16i] */
+            if (ri < 8) ins(0xF9400000 | (uint32_t)(i * 16 / 8) << 10 | 31 << 5 | (uint32_t)ri);   /* ldr xN, [sp, #16i] */
+            ri++;
         }
     }
+    /* los que no caben en registros, a la pila (AAPCS64: 8 bytes cada uno, en orden; un Float también) */
+    for (i = 0, ri = fi = 0; i < nargs; i++)
+        if (fmask >> i & 1 ? fi++ >= 8 : ri++ >= 8) stack_arg(i, k++, (int)(fmask >> i & 1));
     jsr_sym(sym);
 }
 
@@ -266,23 +278,23 @@ static void ffi_ret_double(void) { ins(0x9E660000); x0_dirty = 1; }             
 static void resolve_fixups(void)
 {
     int i;
-    if (pend_labels.n) place_pending((long)obj->code.n);   /* (detrás de la última tabla no hay nada) */
+    if (pend_labels.n) place_pending((nlong)obj->code.n);   /* (detrás de la última tabla no hay nada) */
     for (i = 0; i < fixups.n; i++) {
         Fixup *f = &fixups.v[i];
-        long target = labels.v[f->label], d;
+        nlong target = labels.v[f->label], d;
         int sec = HK_CODE;
         uint32_t v;
         if (target < 0) fatal("etiqueta sin poner (fallo de dashc)");
         if (target & DATA_LABEL) { sec = HK_DATA; target &= ~DATA_LABEL; }
         if (f->kind != 3 && f->kind != 4 && (sec != HK_CODE || f->in_data)) fatal("salto a una tabla (fallo de dashc)");
-        d = (target - (long)f->at) / 4;
+        d = (target - (nlong)f->at) / 4;
         switch (f->kind) {
         case 0: case 2:
-            if (d < -(1L << 25) || d >= (1L << 25)) fatal("salto de más de 128 MB");
+            if (d < -(1LL << 25) || d >= (1LL << 25)) fatal("salto de más de 128 MB");
             ins_put(f->at, ins_at(f->at) | ((uint32_t)d & 0x3FFFFFF));
             break;
         case 1: case 5:
-            if (d < -(1L << 18) || d >= (1L << 18)) fatal("salto condicional de más de 1 MB (aún no)");
+            if (d < -(1LL << 18) || d >= (1LL << 18)) fatal("salto condicional de más de 1 MB (aún no)");
             ins_put(f->at, ins_at(f->at) | ((uint32_t)d & 0x7FFFF) << 5);
             break;
         case 3:   /* adrp + add a una etiqueta: a su sección más la posición */
@@ -306,14 +318,14 @@ static void data_start(void)
     if (!obj->data.n) { buf_long(&obj->data, 0); buf_long(&obj->data, 0); buf_long(&obj->data, 0); buf_long(&obj->data, 0); }
 }
 
-static long data_word(long v)                          /* una palabra (8 bytes) de los datos; devuelve dónde está */
+static nlong data_word(nlong v)                          /* una palabra (8 bytes) de los datos; devuelve dónde está */
 {
-    long off;
+    nlong off;
     data_start();
     while (obj->data.n & 7) buf_byte(&obj->data, 0);
-    off = (long)obj->data.n;
-    if (elf_be) { dlong((uint32_t)((unsigned long)v >> 32)); dlong((uint32_t)v); }
-    else { dlong((uint32_t)v); dlong((uint32_t)((unsigned long)v >> 32)); }
+    off = (nlong)obj->data.n;
+    if (elf_be) { dlong((uint32_t)((unsigned nlong)v >> 32)); dlong((uint32_t)v); }
+    else { dlong((uint32_t)v); dlong((uint32_t)((unsigned nlong)v >> 32)); }
     return off;
 }
 
@@ -324,4 +336,4 @@ static uint32_t data_align(void)
     return (uint32_t)obj->data.n;
 }
 
-static void data_elem(long v) { data_word(v); }        /* un elemento de lista: un _DashP */
+static void data_elem(nlong v) { data_word(v); }        /* un elemento de lista: un _DashP */

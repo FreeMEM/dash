@@ -7,6 +7,7 @@
 # expect-out: números: [12]
 # expect-out: Ctrl + C: [copiado] [copiado]
 # expect-out: Amiga izquierda + X: [] [cortado]
+# expect-out: Inicio y Fin: [XabcdefY]
 # expect-out: fin
 
 # a key with left Amiga, which input_key does not have (its 8 is right Amiga)
@@ -44,6 +45,12 @@ func en_campo(y: Int, paso: String)
         input_key(0x33, 2)
     elif paso == "cortar"
         amiga_izq(0x32)
+    elif paso == "inicio"
+        # (Inicio y Fin de un teclado de PC, lo pidió el usuario: el cursor al principio y al final)
+        input_key(0x70, 0)
+        input_text("X")
+        input_key(0x71, 0)
+        input_text("Y")
     end
     time_delay(10)
     input_key(0x44, 0)
@@ -95,6 +102,7 @@ Main
         Print "Ctrl + C: " + c + " [" + clip_read_text() + "]"
         c = probar(s, 48, "cortar", "cortado")
         Print "Amiga izquierda + X: " + c + " [" + clip_read_text() + "]"
+        Print "Inicio y Fin: " + probar(s, 48, "inicio", "abcdef")
         gt_cleanup()
         Print "fin"
     end

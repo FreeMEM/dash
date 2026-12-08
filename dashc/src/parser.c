@@ -120,6 +120,18 @@ static int parse_type(void)
         VEC_PUSH(type_names, name);
         return TY_NAMED + type_names.n - 1;
     }
+    if (!strcmp(t->text, "Task") && peek()->kind == P_LB) {
+        /* Task[R]: una tarea que da un R (docs/TAREAS_DISEÑO.md, T2). Un número para todo lo demás; gen68k.c
+           (task_types) mira el R de "Task#R" para el tipo de su task_result */
+        char *name = xmalloc(24);
+        next();
+        sprintf(name, "Task#%d", parse_type());
+        expect(P_RB);
+        for (i = 0; i < type_names.n; i++)
+            if (!strcmp(type_names.v[i], name)) return TY_NAMED + i;
+        VEC_PUSH(type_names, name);
+        return TY_NAMED + type_names.n - 1;
+    }
     if (!strcmp(t->text, "Int")) return TY_INT;
     if (!strcmp(t->text, "Bool")) return TY_BOOL;
     if (!strcmp(t->text, "String")) return TY_STR;
@@ -927,7 +939,7 @@ static void parse_into(Program *p)
         if (t->kind == T_ID && !strcmp(t->text, "enum") && peek()->kind == T_ID) {
             /* enum Nombre A, B = 5, C ... end: cada uno vale el anterior + 1 (el primero, 0) */
             Enum e = {0};
-            long v = 0;
+            nlong v = 0;
             e.name = next()->text;
             while (!accept(K_END)) {
                 Token *m = expect(T_ID);
@@ -953,7 +965,7 @@ static void parse_into(Program *p)
             continue;
         }
         if (t->kind == T_ID && !strcmp(t->text, "@stack")) {
-            long n = expect(T_INT)->val;
+            nlong n = expect(T_INT)->val;
             if (n > p->stack_min) p->stack_min = n;
             continue;
         }
@@ -1074,7 +1086,7 @@ static void parse_into(Program *p)
                     Token *n = expect(T_INT);
                     expect(P_RB);
                     f.ftype = xmalloc(strlen(ty->text) + 24);
-                    sprintf(f.ftype, "%s[%ld]", ty->text, n->val);
+                    sprintf(f.ftype, "%s[%ld]", ty->text, (long)n->val);
                 } else {
                     f.ftype = ty->text;
                 }

@@ -5,8 +5,8 @@
    - DashOS (por defecto; llamadas provisionales de su C19): escribir = 1 (256 bytes como mucho por llamada),
      salir = 2, canal_crear = 3, canal_leer = 5, cerrar = 6, memoria_crear = 7 (4 MB como mucho por objeto),
      memoria_proyectar = 8 (no encima de algo), temporizador_crear = 24 (C49, para esperar).
-   - Linux (-DDASH_PLAT_LINUX), para probar en el PC con qemu-aarch64 (o qemu-aarch64_be): write = 64, exit_group = 94,
-     mmap = 222, nanosleep = 101.
+   - Linux (-DDASH_PLAT_LINUX), para probar en el PC con qemu-aarch64 (o qemu-aarch64_be) y, en x86-64, tal cual
+     (E12b): los números de linux_nr.h.
 
    - Un sistema de escritorio (-DDASH_PLAT_POSIX: Linux y macOS, Dash 3.0, docs/DASH3_LOOP.md): sobre la libc del
      sistema (runtime/anfitrion/posix.h), que pone el arranque, malloc y lo de string.h; aquí quedan la memoria con los
@@ -15,12 +15,36 @@
    La memoria de Dash empieza en 4 GB (DASH_HEAP_BASE): un puntero cortado a 32 bits cae fuera y el programa se
    para en el acto, en vez de seguir con datos de otro sitio. */
 #include "dash_dashos.h"
+#ifdef DASH_PLAT_LINUX
+#include "linux_nr.h"
+#endif
 
 #ifdef DASH_PLAT_POSIX
 #include "../anfitrion/posix.h"
 #else
 
 /* ---- llamadas al sistema ---- */
+#if defined(__x86_64__)
+/* DashOS en x86-64 (Dash 3.0, E12b): los mismos números; el número en rax, los argumentos en rdi, rsi, rdx, r10 y
+   r8 (Linux: y r9); el resultado en rax (y rdx, y r8). syscall pisa rcx y r11. */
+static long _svc(long n, long a, long b, long c, long d, long e, long f)
+{
+    register long r10 __asm__("r10") = d;
+    register long r8 __asm__("r8") = e;
+    register long r9 __asm__("r9") = f;
+    __asm__ volatile("syscall" : "+a"(n), "+d"(c) : "D"(a), "S"(b), "r"(r10), "r"(r8), "r"(r9) : "rcx", "r11", "memory");
+    return n;
+}
+
+static long _svc2(long n, long a, long b, long c, long *x1_out)
+{
+    register long r10 __asm__("r10") = 0;
+    register long r8 __asm__("r8") = 0;
+    __asm__ volatile("syscall" : "+a"(n), "+d"(c) : "D"(a), "S"(b), "r"(r10), "r"(r8) : "rcx", "r11", "memory");
+    *x1_out = c;
+    return n;
+}
+#else
 static long _svc(long n, long a, long b, long c, long d, long e, long f)
 {
     register long x8 __asm__("x8") = n;
@@ -48,6 +72,7 @@ static long _svc2(long n, long a, long b, long c, long *x1_out)
     return x0;
 }
 #endif
+#endif
 
 #define DASH_HEAP_BASE 0x100000000UL
 #ifndef DASH_PLAT_POSIX
@@ -57,13 +82,14 @@ static unsigned long heap_next = DASH_HEAP_BASE;   /* (los PIE de DashOS van de 
 #ifdef DASH_PLAT_POSIX
 /* (las funciones de plataforma: posix.h) */
 #elif defined(DASH_PLAT_LINUX)
-long dash_plat_write(const void *buf, long len) { return _svc(64, 1, (long)buf, len, 0, 0, 0); }
-void dash_plat_exit(int code) { for (;;) _svc(94, code, 0, 0, 0, 0, 0); }
+long dash_plat_write(const void *buf, long len) { return _svc(LX_WRITE, 1, (long)buf, len, 0, 0, 0); }
+long dash_plat_read(void *buf, long len) { return _svc(LX_READ, 0, (long)buf, len, 0, 0, 0); }
+void dash_plat_exit(int code) { for (;;) _svc(LX_EXIT_GROUP, code, 0, 0, 0, 0, 0); }
 void dash_plat_sleep(unsigned long us)
 {
     long ts[2] = { (long)(us / 1000000), (long)(us % 1000000) * 1000 };
     (void)_svc2;
-    _svc(101, (long)ts, 0, 0, 0, 0, 0);   /* nanosleep */
+    _svc(LX_NANOSLEEP, (long)ts, 0, 0, 0, 0, 0);   /* nanosleep */
 }
 /* ---- las llamadas de DashOS imitadas en Linux (A7), para probar los builtins con qemu-aarch64 en un solo
    programa: canales (de dos lados, colas de 16), llaves con derechos, marca y revocador, temporizadores (vencen
@@ -88,7 +114,7 @@ static struct { unsigned long at, tam; } em_proy[64];
 static unsigned long em_ahora(void)
 {
     long ts[2];
-    _svc(113, 1, (long)ts, 0, 0, 0, 0);   /* clock_gettime(CLOCK_MONOTONIC) */
+    _svc(LX_CLOCK_GETTIME, 1, (long)ts, 0, 0, 0, 0);   /* clock_gettime(CLOCK_MONOTONIC) */
     return (unsigned long)ts[0] * 1000000UL + (unsigned long)ts[1] / 1000;
 }
 
@@ -143,7 +169,7 @@ static void em_soltar(int obj)
         /* sin llaves, el lado queda cerrado (el otro recibe E_CERRADO); los dos se sueltan cuando lo están ambos */
         if (em_o[o->par].refs == 0) em_o[o->par].tipo = o->tipo = EM_LIBRE;
     } else {
-        if (o->tipo == EM_MEMORIA) _svc(57, o->fd, 0, 0, 0, 0, 0);   /* close (las proyecciones siguen) */
+        if (o->tipo == EM_MEMORIA) _svc(LX_CLOSE, o->fd, 0, 0, 0, 0, 0);   /* close (las proyecciones siguen) */
         o->tipo = EM_LIBRE;
     }
 }
@@ -263,9 +289,9 @@ long dash_os_call(long n, long a, long b, long c, long d, long e, long out[2])
         int o;
         if (a <= 0 || a > 0x400000) return -5;
         if (!(o = em_obj_nuevo(EM_MEMORIA))) return -7;
-        em_o[o].fd = _svc(279, (long)"dash", 0, 0, 0, 0, 0);   /* memfd_create */
+        em_o[o].fd = _svc(LX_MEMFD_CREATE, (long)"dash", 0, 0, 0, 0, 0);   /* memfd_create */
         em_o[o].tam = (a + 4095) & ~4095L;
-        if (em_o[o].fd < 0 || _svc(46, em_o[o].fd, em_o[o].tam, 0, 0, 0, 0) < 0) { em_o[o].tipo = EM_LIBRE; return -7; }
+        if (em_o[o].fd < 0 || _svc(LX_FTRUNCATE, em_o[o].fd, em_o[o].tam, 0, 0, 0, 0) < 0) { em_o[o].tipo = EM_LIBRE; return -7; }
         return em_llave_nueva(o, 7, 0, 0);
     }
     case 8:                                       /* memoria_proyectar */
@@ -273,7 +299,7 @@ long dash_os_call(long n, long a, long b, long c, long d, long e, long out[2])
         if (em_o[k->obj].tipo != EM_MEMORIA) return -6;
         if ((c & 2 && !(k->derechos & 2)) || !(k->derechos & 1)) return -3;
         /* MAP_SHARED | MAP_FIXED_NOREPLACE */
-        r = _svc(222, b, em_o[k->obj].tam, c & 2 ? 3 : 1, 0x01 | 0x100000, em_o[k->obj].fd, 0);
+        r = _svc(LX_MMAP, b, em_o[k->obj].tam, c & 2 ? 3 : 1, 0x01 | 0x100000, em_o[k->obj].fd, 0);
         if (r != b) return -1;
         for (i = 0; i < 64; i++)
             if (!em_proy[i].tam) { em_proy[i].at = (unsigned long)b; em_proy[i].tam = (unsigned long)em_o[k->obj].tam; break; }
@@ -281,7 +307,7 @@ long dash_os_call(long n, long a, long b, long c, long d, long e, long out[2])
     case 21:                                      /* memoria_quitar */
         for (i = 0; i < 64; i++)
             if (em_proy[i].tam && em_proy[i].at == (unsigned long)a) {
-                _svc(215, a, (long)em_proy[i].tam, 0, 0, 0, 0);   /* munmap */
+                _svc(LX_MUNMAP, a, (long)em_proy[i].tam, 0, 0, 0, 0);   /* munmap */
                 em_proy[i].tam = 0;
                 return 0;
             }
@@ -326,7 +352,7 @@ long dash_os_call(long n, long a, long b, long c, long d, long e, long out[2])
 void *dash_plat_pages(unsigned long bytes)
 {
     /* MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, PROT_READ | PROT_WRITE */
-    long r = _svc(222, (long)heap_next, (long)bytes, 3, 0x02 | 0x20 | 0x100000, -1, 0);
+    long r = _svc(LX_MMAP, (long)heap_next, (long)bytes, 3, 0x02 | 0x20 | 0x100000, -1, 0);
     if (r < 0 || (unsigned long)r != heap_next) return NULL;
     heap_next += bytes;
     return (void *)r;
@@ -344,6 +370,8 @@ long dash_plat_write(const void *buf, long len)
     return done;
 }
 void dash_plat_exit(int code) { for (;;) _svc(2, code, 0, 0, 0, 0, 0); }
+/* (DashOS aún no da una entrada a los programas: console_read y console_read_line son DASHOS_NOT_YET) */
+long dash_plat_read(void *buf, long len) { (void)buf; (void)len; return 0; }
 
 /* Esperar sin gastar CPU (DashOS C49): un canal nuevo, un temporizador de una vez que avisa por él, y leer. La
    resolución es la del tic de DashOS, 10 ms. Si el kernel no tiene temporizadores, se espera girando sobre el
@@ -359,10 +387,8 @@ void dash_plat_sleep(unsigned long us)
         _svc(5, a, (long)aviso, sizeof aviso, 0, 0, 0);   /* canal_leer: llega a los us */
         _svc(6, t, 0, 0, 0, 0, 0);
     } else {
-        unsigned long f, c0, c;
-        __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
-        __asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(c0));
-        do __asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(c)); while ((c - c0) < us * (f / 1000000));
+        unsigned long long t0 = dash_plat_now_us();
+        while (dash_plat_now_us() - t0 < us) ;
     }
     if (a > 0) {
         _svc(6, a, 0, 0, 0, 0, 0);
@@ -388,6 +414,14 @@ static unsigned long dashos_map(unsigned long at, unsigned long bytes)
 
 long dash_os_call(long n, long a, long b, long c, long d, long e, long out[2])
 {
+#if defined(__x86_64__)
+    register long r10 __asm__("r10") = d;
+    register long r8 __asm__("r8") = e;
+    __asm__ volatile("syscall" : "+a"(n), "+d"(c), "+r"(r8) : "D"(a), "S"(b), "r"(r10) : "rcx", "r11", "memory");
+    out[0] = c;
+    out[1] = r8;
+    return n;
+#else
     register long x8 __asm__("x8") = n;
     register long x0 __asm__("x0") = a;
     register long x1 __asm__("x1") = b;
@@ -398,6 +432,7 @@ long dash_os_call(long n, long a, long b, long c, long d, long e, long out[2])
     out[0] = x1;
     out[1] = x2;
     return x0;
+#endif
 }
 
 void *dash_plat_pages(unsigned long bytes)
@@ -406,6 +441,34 @@ void *dash_plat_pages(unsigned long bytes)
     heap_next += got;                     /* (lo proyectado no se vuelve a proyectar, aunque falte el resto) */
     return got == bytes ? (void *)at : NULL;
 }
+#endif
+
+/* Los µs desde el arranque, con el contador de la CPU (la gráfica imitada de E4 en DashOS: E12a C3) */
+#ifndef DASH_PLAT_POSIX
+#if defined(__x86_64__) && defined(DASH_PLAT_LINUX)
+/* (Linux en x86-64: el reloj de Linux, sin la frecuencia del TSC que da DashOS) */
+unsigned long _dash_tsc_hz __attribute__((used)) = 0;
+unsigned long long dash_plat_now_us(void) { return em_ahora(); }
+#elif defined(__x86_64__)
+/* (el TSC; su frecuencia la da el kernel en rdi al arrancar el programa y la guarda _start) */
+unsigned long _dash_tsc_hz __attribute__((used)) = 0;
+unsigned long long dash_plat_now_us(void)
+{
+    unsigned lo, hi;
+    unsigned long f = _dash_tsc_hz, c;
+    __asm__ volatile("lfence; rdtsc" : "=a"(lo), "=d"(hi));
+    c = (unsigned long)hi << 32 | lo;
+    return f ? (unsigned long long)(c / f * 1000000u + c % f * 1000000u / f) : 0;
+}
+#else
+unsigned long long dash_plat_now_us(void)
+{
+    unsigned long f, c;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
+    __asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(c));
+    return f ? (unsigned long long)(c / f * 1000000u + c % f * 1000000u / f) : 0;
+}
+#endif
 #endif
 
 /* ---- memoria de la caja Amiga (amiga_alloc): por debajo de 4 GB, desde 1 GB. Provisional: sin devolverla (en
@@ -421,7 +484,7 @@ void *dash_plat_box_alloc(unsigned long bytes)
 #if defined(DASH_PLAT_POSIX)
         if (!dash_posix_map(box_end, want)) return NULL;
 #elif defined(DASH_PLAT_LINUX)
-        long r = _svc(222, (long)box_end, (long)want, 3, 0x02 | 0x20 | 0x100000, -1, 0);
+        long r = _svc(LX_MMAP, (long)box_end, (long)want, 3, 0x02 | 0x20 | 0x100000, -1, 0);
         if (r < 0 || (unsigned long)r != box_end) return NULL;
 #else
         unsigned long got = dashos_map(box_end, want);
@@ -493,7 +556,7 @@ static void *buffer_alloc_(unsigned long bytes)
         if (!dash_posix_map(buf_end, want)) return NULL;
         buf_end += want;
 #elif defined(DASH_PLAT_LINUX)
-        long r = _svc(222, (long)buf_end, (long)want, 3, 0x02 | 0x20 | 0x100000, -1, 0);
+        long r = _svc(LX_MMAP, (long)buf_end, (long)want, 3, 0x02 | 0x20 | 0x100000, -1, 0);
         if (r < 0 || (unsigned long)r != buf_end) return NULL;
         buf_end += want;
 #else
@@ -539,7 +602,11 @@ void _dash_relocate(void)
     }
     for (i = 0; i < size / 24; i++) {
         const unsigned long *r = (const unsigned long *)(base + rela) + 3 * i;
+#if defined(__x86_64__)
+        if ((r[1] & 0xFFFFFFFF) == 8)                 /* R_X86_64_RELATIVE */
+#else
         if ((r[1] & 0xFFFFFFFF) == 1027)              /* R_AARCH64_RELATIVE */
+#endif
             *(unsigned long *)(base + r[0]) = base + r[2];
     }
 }
@@ -548,10 +615,20 @@ void _dash_relocate(void)
    _dashc_start (no tiene main) */
 int main() __attribute__((weak));
 void _dash_atexit_run(void);
+#if defined(__x86_64__)
+/* (x86-64: la frecuencia del TSC llega en rdi; la pila, alineada a 16 antes de cada call) */
+__asm__(".text\n.global _start\n.type _start, @function\n_start:\n"
+        "    mov %rdi, _dash_tsc_hz(%rip)\n    xor %ebp, %ebp\n    and $-16, %rsp\n"
+        "    call _dash_relocate\n    call _dash_keys_at_start\n    call _dash_start_c\n    ud2\n"
+        ".global _dash_entry\n.type _dash_entry, @function\n.weak _dashc_start\n_dash_entry:\n"
+        "    mov %rdi, _dash_tsc_hz(%rip)\n    xor %ebp, %ebp\n    and $-16, %rsp\n"
+        "    call _dash_relocate\n    call _dash_keys_at_start\n    sub $8, %rsp\n    jmp _dashc_start\n");
+#else
 __asm__(".text\n.global _start\n.type _start, %function\n_start:\n"
         "    mov x29, #0\n    mov x30, #0\n    bl _dash_relocate\n    bl _dash_keys_at_start\n    bl _dash_start_c\n    b .\n"
         ".global _dash_entry\n.type _dash_entry, %function\n.weak _dashc_start\n_dash_entry:\n"
         "    mov x29, #0\n    mov x30, #0\n    bl _dash_relocate\n    bl _dash_keys_at_start\n    b _dashc_start\n");
+#endif
 
 /* Qué llaves trae el programa al nacer, antes de crear ninguna, y así dónde está cada una: lo que lanza `sesiones` tiene
    3, 1 su canal, 2 archivos y 3 ventanas; lo que lanza `inicio` con "ventanas" y "archivos", esas dos (1 y 2), y con
@@ -559,10 +636,16 @@ __asm__(".text\n.global _start\n.type _start, %function\n_start:\n"
    van en el orden de su lista de programas, y "ventanas" es el primero). DashOS no dice qué es cada llave. */
 static long keys_at_start = 0;
 void _dash_keys_at_start(void) __attribute__((used));
+#if defined(__x86_64__)
+void dash_ui_tsc(unsigned long hz) __attribute__((weak));   /* (kit-c: sus temporizadores) */
+#endif
 void _dash_keys_at_start(void)
 {
 #ifndef DASH_PLAT_LINUX
     long out[2];
+#if defined(__x86_64__)
+    if (dash_ui_tsc) dash_ui_tsc(_dash_tsc_hz);
+#endif
     /* (memoria_tamano da -2 sin esa llave) */
     while (keys_at_start < 8 && dash_os_call(27, keys_at_start + 1, 0, 0, 0, 0, out) != -2) keys_at_start++;
 #endif
@@ -580,6 +663,7 @@ static LONG dos_flush(BPTR fh);
 
 LONG Flush(BPTR fh)
 {
+    if (fh == 2) return 1;
     if (fh != 1) return dos_flush(fh);
     if (out_n) dash_plat_write(out_buf, out_n);
     out_n = 0;
@@ -597,16 +681,25 @@ void exit(int code)
 
 /* ---- memoria ----
    Bloques con una cabecera de 16 bytes (su tamaño útil y, en los de un pool, el pool). Los de hasta 4 KB van por
-   clases de 16 bytes con una lista de libres cada una; los grandes, a una lista de libres por tamaño (el primero
-   que cabe). Se sacan de trozos de 1 MB (o del tamaño del bloque) que da dash_plat_pages; no se devuelven. */
+   clases de 16 bytes con una lista de libres cada una. Los grandes, a una lista por potencia de dos (la k, de 2^k a
+   2^(k+1) - 1 bytes): se busca el primero que cabe en la suya y, si no, se toma uno de la siguiente lista con algo
+   (una máscara dice cuáles); lo que sobra de él, 64 bytes o más, se parte y queda libre. Antes iban todos a una
+   sola lista recorrida entera y sin partir: un bloque de 5 KB podía llevarse un hueco de 2 MB. Se sacan de trozos de
+   1 MB (o del tamaño del bloque) que da dash_plat_pages; no se devuelven. Libres sin juntar. */
 typedef struct Blk { unsigned long size; struct Pool *pool; } Blk;   /* 16 bytes */
 typedef struct Free { struct Free *next; } Free;
 typedef struct Big { Blk h; struct Big *next; } Big;
 #define CLASSES 256
 #define CHUNK (1UL << 20)
+#define BIG_SPLIT 64                    /* lo que sobra de un grande, si llega, queda libre aparte */
 static Free *small_free[CLASSES + 1];
-static Big *big_free;
+static Big *big_bins[64];
+static unsigned long big_mask;          /* el bit k: big_bins[k] tiene algo */
 static unsigned char *chunk_p, *chunk_end;
+
+static void blk_free_(void *p);
+
+static inline int big_bin(unsigned long n) { return 63 - __builtin_clzl(n); }
 
 static void *raw(unsigned long n)   /* n múltiplo de 16 */
 {
@@ -615,12 +708,49 @@ static void *raw(unsigned long n)   /* n múltiplo de 16 */
         unsigned long want = n > CHUNK ? (n + 4095) & ~4095UL : CHUNK;
         unsigned char *c = dash_plat_pages(want);
         if (!c) return NULL;
-        if (c != chunk_end) chunk_p = c;   /* (si sigue al anterior, se aprovecha lo que quedaba) */
+        if (c != chunk_end) {
+            /* (lo que quedaba del trozo anterior, libre: antes se perdía) */
+            unsigned long rest = (unsigned long)(chunk_end - chunk_p);
+            if (chunk_p && rest >= sizeof(Blk) + 16) {
+                Blk *r = (Blk *)chunk_p;
+                r->size = rest - sizeof(Blk);
+                r->pool = NULL;
+                blk_free_(r + 1);
+            }
+            chunk_p = c;
+        }
         chunk_end = c + want;
     }
     p = chunk_p;
     chunk_p += n;
     return p;
+}
+
+/* Un grande de al menos n bytes de las listas, partido si sobra; NULL si no hay */
+static Blk *big_take(unsigned long n)
+{
+    int k = big_bin(n);
+    Big **pp, *g = NULL;
+    unsigned long rest, above;
+    for (pp = &big_bins[k]; (g = *pp) && g->h.size < n; pp = &g->next) ;
+    if (!g) {
+        above = k < 63 ? big_mask >> (k + 1) << (k + 1) : 0;
+        if (!above) return NULL;
+        k = __builtin_ctzl(above);
+        pp = &big_bins[k];
+        g = *pp;
+    }
+    *pp = g->next;
+    if (!big_bins[k]) big_mask &= ~(1UL << k);
+    rest = g->h.size - n;
+    if (rest >= sizeof(Blk) + BIG_SPLIT) {
+        Blk *r = (Blk *)((unsigned char *)(&g->h + 1) + n);
+        r->size = rest - sizeof(Blk);
+        r->pool = NULL;
+        g->h.size = n;
+        blk_free_(r + 1);
+    }
+    return &g->h;
 }
 
 static void *blk_alloc_(unsigned long size, int clear)
@@ -636,13 +766,9 @@ static void *blk_alloc_(unsigned long size, int clear)
         } else if (!(b = raw(n + sizeof(Blk))))
             return NULL;
     } else {
-        Big **pp, *g;
-        for (pp = &big_free; (g = *pp) && g->h.size < n; pp = &g->next) ;
-        if (g) {
-            *pp = g->next;
-            b = &g->h;
+        if ((b = big_take(n)))
             n = b->size;
-        } else if (!(b = raw(n + sizeof(Blk))))
+        else if (!(b = raw(n + sizeof(Blk))))
             return NULL;
     }
     b->size = n;
@@ -662,8 +788,10 @@ static void blk_free_(void *p)
         small_free[b->size >> 4] = f;
     } else {
         Big *g = (Big *)b;
-        g->next = big_free;
-        big_free = g;
+        int k = big_bin(b->size);
+        g->next = big_bins[k];
+        big_bins[k] = g;
+        big_mask |= 1UL << k;
     }
 }
 
@@ -766,11 +894,14 @@ void *realloc(void *p, size_t n)
 /* ---- salida ---- */
 APTR DOSBase = (APTR)1, IntuitionBase = (APTR)1;   /* (no son NULL: el runtime pregunta si hay dos.library) */
 BPTR Output(void) { return 1; }
+BPTR Input(void) { return 2; }      /* (Read en dos.c) */
+STRPTR GetArgStr(void) { return NULL; }
 
 LONG Write(BPTR fh, const void *buf, LONG len)
 {
     const char *s = buf;
     LONG i;
+    if (fh == 2) return -1;
     if (fh != 1) return dos_write(fh, buf, len);
     for (i = 0; i < len; i++) {
         if (out_n == (int)sizeof out_buf) Flush(1);

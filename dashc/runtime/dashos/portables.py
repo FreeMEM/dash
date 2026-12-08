@@ -26,11 +26,22 @@ HOST = sys.argv[sys.argv.index("--anfitrion") + 1] if "--anfitrion" in sys.argv 
 
 GUI_INCLUDE = '#include "amiga/amiga_gui.h"'
 GL_INCLUDE = '#include "amiga/amiga_gl.h"'       # (gl_*, fase E5: van con los de ventanas)
+AUDIO_INCLUDE = '#include "amiga/amiga_audio.h"'  # (sound_*, E12e: Paula sobre SDL3, también con los de ventanas)
 
 
 def try_one(name, b, tmp):
     """0 si no compila; 1 si compila; 2 si compila con intuition y graphics imitadas (amiga_gui.h, fase E4 de Dash
     3.0): van en el runtime de los programas con ventanas"""
+    # (TLS en el escritorio: en un runtime de un solo objeto, la tabla de limpiezas la deja viva en todos los programas,
+    # y todos pedirían libssl; en el Amiga lo evita hunk.c. Va en un runtime aparte, el de los que la usan: 3. En
+    # Windows, con el OpenSSL de MSYS2 si está: anfitrion.openssl_mingw)
+    tls = name.startswith("tls_") or name == "net_bg_open_tls"
+    if tls and (not HOST or (HOST.startswith("windows") and not anfitrion.openssl_mingw())):
+        return 0
+    # (las fuentes web, en DashOS mismo no: runtime/fontweb aún no compila para él, y su limpieza al salir las pediría
+    # en todos los programas)
+    if not HOST and (name == "font_from_ttf" or name.startswith("font_ttf_")):
+        return 0
     d = Path(tempfile.mkdtemp(dir=tmp))
     src = d / "p.dash"
     src.write_text("Main\n    " + f"{name}({', '.join('0' for _ in b.params)})\n" + "end\n", encoding="utf-8")
@@ -43,10 +54,11 @@ def try_one(name, b, tmp):
     flags = anfitrion.cflags(*HOST.split("-")) if HOST else dashos_run.CFLAGS
     cc = anfitrion.cc(*HOST.split("-")) if HOST else "clang"         # (Windows: el de llvm-mingw)
     text = c.read_text(encoding="latin-1")
-    gui = HOST and (GUI_INCLUDE in text or GL_INCLUDE in text)
+    # (en DashOS mismo también, sin pantalla: E12a C3)
+    gui = GUI_INCLUDE in text or GL_INCLUDE in text or AUDIO_INCLUDE in text
     extra = ["-I" + str(REPO / "runtime" / "anfitrion")] if gui else []
     r = subprocess.run([cc, *flags, *extra, "-c", str(c), "-o", str(d / "p.o")], capture_output=True)
-    return 0 if r.returncode else 2 if gui else 1
+    return 0 if r.returncode else 3 if tls else 2 if gui else 1
 
 
 def main():
@@ -58,9 +70,9 @@ def main():
     out = (anfitrion.out_dir(*HOST.split("-")) if HOST else REPO / "build" / "dashos") / "portables.txt"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(ok) + "\n")
-    if HOST:
-        out.with_name("portables_gui.txt").write_text("\n".join(gui) + "\n")
-    print(f"{len(ok)} de {len(bs)} builtins compilan para DashOS: {out}" + (f"; {len(gui)} más con ventanas" if HOST else ""))
+    out.with_name("portables_gui.txt").write_text("\n".join(gui) + "\n")
+    out.with_name("portables_tls.txt").write_text("".join(n + "\n" for n, v in sorted(res.items()) if v == 3))
+    print(f"{len(ok)} de {len(bs)} builtins compilan para DashOS: {out}; {len(gui)} más con ventanas o gráficos")
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 # image_decode (gl_texture aún no está en el escritorio), con lo que Wazp3D no hace (la niebla de verdad), más
 # gl_look_at, gl_viewport, gl_rotate, gl_scale y el búfer Z. Al final, un cubo con luz y un triángulo de colores:
 # DASH_SHOT deja la foto del último gl_swap al cerrar.
+# qemu-skip: en un PC, ARM64 va con qemu-aarch64 y sin el OpenGL de ARM
 # anfitrion-only: el OpenGL del sistema, solo en el escritorio
 # anfitrion-env: DASH_SHOT={dir}/RAM/gl.png
 # expect-out: sin contexto: -1 0 false 0

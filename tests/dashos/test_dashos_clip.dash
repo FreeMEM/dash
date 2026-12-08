@@ -1,0 +1,22 @@
+# El portapapeles en el escritorio y en DashOS (Dash 3.0, E12a, por Tachyon): clipboard.device es memoria del
+# programa (con ventanas, el texto de la unidad 0 es también el del sistema). El texto va y vuelve en UTF-8; un
+# bloque propio en otra unidad, con su tipo (-1 si no hay de ese tipo).
+# expect-out: true
+# expect-out: hola ñu
+# expect-out: true
+# expect-out: 4
+# expect-out: 65
+# expect-out: -1
+
+Main
+    Print clip_write_text("hola ñu")
+    Print clip_read_text()
+    b = buffer_alloc(4)
+    poke_byte(b, 65)
+    Print clip_write_block(1, "PRUE", b, 4)
+    Print clip_block_size(1, "PRUE")
+    c = buffer_alloc(4)
+    clip_read_block(1, "PRUE", c, 4)
+    Print peek_byte(c)
+    Print clip_block_size(1, "OTRO")
+end

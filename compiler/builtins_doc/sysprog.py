@@ -108,6 +108,14 @@ Returns the Amiga's chipset: `"AGA"` (A1200, A4000, CD32), `"ECS"` (A500+, A600,
 and A2000). An A500 with an ECS Agnus and an old Denise gives `"ECS"`. To warn before opening a 256-colour screen on
 an Amiga that cannot.
 """, ["cpu_model", "fpu_model"]),
+    "os_name": _f("""\
+Devuelve el sistema en el que corre el programa: `"AmigaOS"` en un Amiga, `"DashOS"`, y en el escritorio `"Linux"`,
+`"Windows"` o `"macOS"`. Para lo que solo conviene en un sitio: Tachyon baja Font Awesome (700 KB) solo fuera del
+Amiga.
+""", """\
+Returns the system the program runs on: `"AmigaOS"` on an Amiga, `"DashOS"`, and on a desktop `"Linux"`,
+`"Windows"` or `"macOS"`. For what only suits one place: Tachyon fetches Font Awesome (700 KB) only off the Amiga.
+""", ["cpu_model", "chipset_model"]),
     "library_version": _f("""\
 - `name`: el nombre de la librería: `"muimaster.library"`.
 

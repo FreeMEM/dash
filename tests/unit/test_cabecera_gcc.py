@@ -72,7 +72,7 @@ class TestCabeceraGcc(unittest.TestCase):
             self.assertIn("    struct _Dash_Caja *padre;   /* weak */\n", t)
             self.assertIn("STRPTR dash_nombre(LONG n, struct _Dash_Caja *c);", t)
             self.assertIn("void dash_nada(BOOL /* Bool: 0 o 1, 2 bytes */ b);", t)
-            self.assertIn("LONG dl_arr_get(DashArray *a, LONG i);", t)
+            self.assertIn("DL_P dl_arr_get(DashArray *a, LONG i);", t)
             # without -o, only the header: no executable
             self.assertFalse(os.path.exists(os.path.join(tmp, "p")))
 

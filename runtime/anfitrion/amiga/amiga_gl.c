@@ -40,12 +40,14 @@
     X(void, Begin, (GLenum)) \
     X(void, End, (void)) \
     X(void, Vertex3f, (GLfloat, GLfloat, GLfloat)) \
+    X(void, Vertex4f, (GLfloat, GLfloat, GLfloat, GLfloat)) \
     X(void, Color4f, (GLfloat, GLfloat, GLfloat, GLfloat)) \
     X(void, Normal3f, (GLfloat, GLfloat, GLfloat)) \
     X(void, TexCoord2f, (GLfloat, GLfloat)) \
     X(void, ClearColor, (GLfloat, GLfloat, GLfloat, GLfloat)) \
     X(void, Clear, (GLbitfield)) \
     X(void, Viewport, (GLint, GLint, GLsizei, GLsizei)) \
+    X(void, Scissor, (GLint, GLint, GLsizei, GLsizei)) \
     X(void, BlendFunc, (GLenum, GLenum)) \
     X(void, ShadeModel, (GLenum)) \
     X(void, CullFace, (GLenum)) \
@@ -100,6 +102,17 @@ static SDL_GLContext ctx = NULL;   /* NULL: sin gl_open, cada gl_* no hace nada 
 static SDL_WindowID ventana_id = 0;
 static int ancho = 0, alto = 0;
 static int cerrada = 0;            /* se pidió cerrar la ventana */
+static int pantalla = 0;           /* gl_open_screen: a pantalla completa, con el ratón atrapado */
+static int vx = 0, vy = 0;         /* la imagen de ancho x alto en la ventana: su esquina y su escala (a pantalla */
+static float vesc = 1.0f;          /* completa, lo más grande que quepa con su forma, centrada, con bandas negras) */
+/* gl_side_open: los monitores de los lados, una ventana a pantalla completa en cada uno (0 izquierda, 1 derecha), con el
+   mismo contexto; gl_side elige en cuál se dibuja (lado: -1, 1, o 0 la principal) */
+static SDL_Window *lados[2] = {NULL, NULL};
+static SDL_WindowID lados_id[2] = {0, 0};
+static int lado = 0;
+static int lvx[3], lvy[3];          /* la imagen en cada ventana (0 la principal, 1 izquierda, 2 derecha) */
+static float lesc[3] = {1.0f, 1.0f, 1.0f};
+static int vsync_on = 1;
 static int32_t teclas[16];
 static int n_teclas = 0;
 static Uint64 t_abierta = 0;
@@ -143,9 +156,72 @@ static void tecla(int32_t c)
     if (n_teclas < 16) teclas[n_teclas++] = c;
 }
 
+/* lo que leen los registros del chipset imitados (key_down, los botones, mouse_dx: amiga_gui.c, que lo pone si está;
+   si no, nada) con los eventos de la ventana de 3D, que no llegan allí; esc pasa del movimiento en la ventana al de la
+   imagen */
+__attribute__((weak)) void dash_gui_entrada_gl(const SDL_Event *e, float esc) { (void)e; (void)esc; }
+
+/* La imagen en la ventana: a su tamaño (una ventana) o, a pantalla completa, escalada con su forma y centrada; las
+   bandas, negras (los dos búferes), y Scissor para que gl_clear no las pinte */
+static void vista(void)
+{
+    int pw = ancho, ph = alto;
+    if (pantalla) SDL_GetWindowSizeInPixels(ventana, &pw, &ph);
+    vesc = (float)pw / (float)ancho < (float)ph / (float)alto ? (float)pw / (float)ancho : (float)ph / (float)alto;
+    if (vesc <= 0.0f) vesc = 1.0f;
+    vx = (pw - (int)(ancho * vesc)) / 2;
+    vy = (ph - (int)(alto * vesc)) / 2;
+    if (!pantalla) return;
+    gl_Disable(GL_SCISSOR_TEST);
+    gl_ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    gl_Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    SDL_GL_SwapWindow(ventana);
+    gl_Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    gl_Viewport(vx, vy, (int)(ancho * vesc), (int)(alto * vesc));
+    gl_Scissor(vx, vy, (int)(ancho * vesc), (int)(alto * vesc));
+    gl_Enable(GL_SCISSOR_TEST);
+}
+
+/* La escala de la ventana de 3D (de su movimiento al de la imagen) si id es ella; 0 si no (amiga_gui.c la mira) */
+float dash_gl_de(SDL_WindowID id)
+{
+    int ww = ancho, wh = alto;
+    float k;
+    if (!ventana || id != ventana_id) return 0.0f;
+    SDL_GetWindowSize(ventana, &ww, &wh);
+    k = (float)ww / (float)ancho < (float)wh / (float)alto ? (float)ww / (float)ancho : (float)wh / (float)alto;
+    return k > 0.0f ? 1.0f / k : 1.0f;
+}
+
 static bool SDLCALL filtro(void *datos, SDL_Event *e)
 {
     (void)datos;
+    if (lados[0] || lados[1]) {
+        SDL_WindowID w = 0;
+        if (e->type >= SDL_EVENT_WINDOW_FIRST && e->type <= SDL_EVENT_WINDOW_LAST) w = e->window.windowID;
+        else if (e->type >= SDL_EVENT_MOUSE_MOTION && e->type <= SDL_EVENT_MOUSE_WHEEL) w = e->motion.windowID;
+        else if (e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_KEY_UP) w = e->key.windowID;
+        if (w && (w == lados_id[0] || w == lados_id[1])) {
+            int i = w == lados_id[0] ? 0 : 1;
+            if (e->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
+                int pw = 0, ph = 0;
+                SDL_GetWindowSizeInPixels(lados[i], &pw, &ph);
+                lesc[i + 1] = (float)pw / (float)ancho < (float)ph / (float)alto ? (float)pw / (float)ancho : (float)ph / (float)alto;
+                if (lesc[i + 1] <= 0.0f) lesc[i + 1] = 1.0f;
+                lvx[i + 1] = (pw - (int)(ancho * lesc[i + 1])) / 2;
+                lvy[i + 1] = (ph - (int)(alto * lesc[i + 1])) / 2;
+            }
+            return false;
+        }
+    }
+    if (ventana && ((e->type >= SDL_EVENT_MOUSE_MOTION && e->type <= SDL_EVENT_MOUSE_WHEEL && e->motion.windowID == ventana_id) ||
+                    ((e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_KEY_UP) && e->key.windowID == ventana_id))) {
+        dash_gui_entrada_gl(e, dash_gl_de(ventana_id));
+    }
+    if (pantalla && e->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED && e->window.windowID == ventana_id) {
+        vista();
+        return false;
+    }
     switch (e->type) {
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
         if (e->window.windowID != ventana_id) return true;
@@ -203,6 +279,11 @@ static void cerrar(void)
     }
     free(foto_px);
     foto_px = NULL;
+    {
+        int i;
+        for (i = 0; i < 2; i++) if (lados[i]) { SDL_DestroyWindow(lados[i]); lados[i] = NULL; lados_id[i] = 0; }
+        lado = 0;
+    }
     SDL_GL_DestroyContext(ctx);
     ctx = NULL;
     SDL_DestroyWindow(ventana);
@@ -221,39 +302,59 @@ void _dash_gl_cleanup(void)
     }
 }
 
-static int16_t abrir(int32_t w, int32_t h)
+static int16_t abrir(int32_t w, int32_t h, int propia)
 {
     static int funciones = 0;
     const char *e;
+    int muestras;
     cerrar();
     if (w <= 0 || h <= 0) return 0;
     if (!sdl_iniciado) {
+        /* (SDL 3 elige X11 antes que Wayland si el compositor no tiene wp_fifo, como niri; por XWayland la pantalla completa
+           se quedaba en una ventana en mosaico: Wayland primero, salvo que SDL_VIDEO_DRIVER diga otra cosa) */
+        if (getenv("WAYLAND_DISPLAY") && !getenv("SDL_VIDEO_DRIVER")) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland,x11");
         if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) return 0;
         sdl_iniciado = 1;
     }
-    SDL_GL_ResetAttributes();
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_COMPATIBILITY);
-    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 16);
-    SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
-    SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
-    SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
-    if (!(ventana = SDL_CreateWindow("Dash", w, h, SDL_WINDOW_OPENGL))) return 0;
-    if (!(ctx = SDL_GL_CreateContext(ventana)) || !SDL_GL_MakeCurrent(ventana, ctx) ||
-        (!funciones && !(funciones = cargar_funciones()))) {
-        if (ctx) SDL_GL_DestroyContext(ctx);
-        ctx = NULL;
-        SDL_DestroyWindow(ventana);
-        ventana = NULL;
-        return 0;
+    /* (con la tarjeta, los bordes suavizados: 4 muestras por pixel, o DASH_GL_MSAA=n, 0 sin; si no se puede, sin) */
+    muestras = (e = getenv("DASH_GL_MSAA")) ? atoi(e) : 4;
+    for (;;) {
+        SDL_GL_ResetAttributes();
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_COMPATIBILITY);
+        SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+        SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 16);
+        SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
+        SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
+        SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
+        if (muestras > 0) {
+            SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1);
+            SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, muestras);
+        }
+        pantalla = propia;
+        if (!(ventana = SDL_CreateWindow("Dash", w, h, SDL_WINDOW_OPENGL | (propia ? SDL_WINDOW_RESIZABLE : 0)))) {
+            if (muestras > 0) { muestras = 0; continue; }
+            return 0;
+        }
+        if (!(ctx = SDL_GL_CreateContext(ventana)) || !SDL_GL_MakeCurrent(ventana, ctx) ||
+            (!funciones && !(funciones = cargar_funciones()))) {
+            if (ctx) SDL_GL_DestroyContext(ctx);
+            ctx = NULL;
+            SDL_DestroyWindow(ventana);
+            ventana = NULL;
+            if (muestras > 0) { muestras = 0; continue; }
+            return 0;
+        }
+        break;
     }
+    if (muestras > 0) gl_Enable(0x809D);  /* (GL_MULTISAMPLE) */
     ventana_id = SDL_GetWindowID(ventana);
     ancho = w;
     alto = h;
     cerrada = 0;
     n_teclas = 0;
     SDL_StartTextInput(ventana);
-    SDL_GL_SetSwapInterval(1);            /* (gl_vsync: la espera al refresco, puesta) */
+    /* (gl_vsync: la espera al refresco, puesta; DASH_GL_VSYNC=0 la quita, para medir) */
+    SDL_GL_SetSwapInterval(getenv("DASH_GL_VSYNC") && !strcmp(getenv("DASH_GL_VSYNC"), "0") ? 0 : 1);
     gl_Viewport(0, 0, w, h);
     gl_MatrixMode(GL_PROJECTION);
     gl_LoadIdentity();
@@ -265,6 +366,15 @@ static int16_t abrir(int32_t w, int32_t h)
     gl_Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     SDL_GL_SwapWindow(ventana);
     gl_Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    if (propia) {
+        /* (ya enseñada: el gestor la pone en el monitor en el que se trabaja y la pantalla completa va a ese; niri,
+           además, no hace caso de la que se pide antes) y el ratón, atrapado: mouse_dx */
+        SDL_SyncWindow(ventana);
+        SDL_SetWindowFullscreen(ventana, true);
+        SDL_SyncWindow(ventana);
+        SDL_SetWindowRelativeMouseMode(ventana, true);
+    }
+    vista();
     gl_GetError();
     foto = getenv("DASH_SHOT");
     if (foto && !*foto) foto = NULL;
@@ -273,21 +383,160 @@ static int16_t abrir(int32_t w, int32_t h)
     return 1;
 }
 
-int16_t _dash_gl_open(int32_t w, int32_t h) { return abrir(w, h); }
-int16_t _dash_gl_open_screen(int32_t w, int32_t h) { return abrir(w, h); }
+int16_t _dash_gl_open(int32_t w, int32_t h) { return abrir(w, h, 0); }
+/* (en el Amiga, una pantalla propia; aquí, la ventana a pantalla completa, salvo DASH_SCREEN_WINDOW=1, como las
+   pantallas de amiga_gui.c) */
+int16_t _dash_gl_open_screen(int32_t w, int32_t h)
+{
+    const char *e = getenv("DASH_SCREEN_WINDOW");
+    return abrir(w, h, !(e && *e && strcmp(e, "0")));
+}
+
+/* Dibujar en la ventana de un lado (-1 izquierda, 1 derecha) o en la principal (0): su contexto y su imagen
+   (Viewport y Scissor) */
+static void poner_lado(int l)
+{
+    int i = l < 0 ? 1 : l > 0 ? 2 : 0;
+    SDL_Window *w = i ? lados[i - 1] : ventana;
+    if (!ctx || !w) return;
+    if (i == 0) { lvx[0] = vx; lvy[0] = vy; lesc[0] = vesc; }
+    SDL_GL_MakeCurrent(w, ctx);
+    lado = l;
+    if (!pantalla && i == 0) return;
+    gl_Viewport(lvx[i], lvy[i], (int)(ancho * lesc[i]), (int)(alto * lesc[i]));
+    gl_Scissor(lvx[i], lvy[i], (int)(ancho * lesc[i]), (int)(alto * lesc[i]));
+    gl_Enable(GL_SCISSOR_TEST);
+}
+
+void _dash_gl_side(int32_t l)
+{
+    if (l < -1 || l > 1 || (l && !lados[l < 0 ? 0 : 1])) return;
+    poner_lado(l);
+}
+
+/* Los monitores a los lados del de la pantalla completa (pegados a su izquierda y a su derecha): una ventana a pantalla
+   completa en cada uno, sin foco, con la imagen de ancho x alto escalada con su forma. Da 1 si hay el de la izquierda,
+   2 el de la derecha, 3 los dos; 0 sin ninguno o sin gl_open_screen. */
+int32_t _dash_gl_side_open(void)
+{
+    SDL_DisplayID *ds, d;
+    SDL_Rect b, o;
+    int n = 0, i, k, hay = 0;
+    if (!ctx || !pantalla) return 0;
+    if (lados[0] || lados[1]) return (lados[0] ? 1 : 0) | (lados[1] ? 2 : 0);
+    /* (en Wayland, el monitor de la ventana se sabe cuando llega su evento: antes, SDL daba el primero) */
+    SDL_SyncWindow(ventana);
+    SDL_PumpEvents();
+    d = SDL_GetDisplayForWindow(ventana);
+
+    if (!d || !SDL_GetDisplayBounds(d, &b) || !(ds = SDL_GetDisplays(&n))) return 0;
+    for (k = 0; k < 2; k++) {
+        for (i = 0; i < n; i++) {
+            const SDL_DisplayMode *m;
+            SDL_Window *w;
+            if (ds[i] == d || !SDL_GetDisplayBounds(ds[i], &o)) continue;
+            if (o.y >= b.y + b.h || o.y + o.h <= b.y) continue;
+            if (k == 0 ? o.x + o.w != b.x : o.x != b.x + b.w) continue;
+            if (!(w = SDL_CreateWindow("Dash", o.w, o.h, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN | SDL_WINDOW_BORDERLESS |
+                                                         SDL_WINDOW_NOT_FOCUSABLE)))
+                break;
+            SDL_SetWindowPosition(w, o.x, o.y);
+            m = SDL_GetDesktopDisplayMode(ds[i]);
+            SDL_SetWindowFullscreenMode(w, m);
+            SDL_ShowWindow(w);
+            SDL_SyncWindow(w);
+            SDL_SetWindowFullscreen(w, true);
+            SDL_SyncWindow(w);
+            if (!SDL_GL_MakeCurrent(w, ctx)) { SDL_DestroyWindow(w); break; }
+            lados[k] = w;
+            lados_id[k] = SDL_GetWindowID(w);
+            {
+                int pw = o.w, ph = o.h;
+                SDL_GetWindowSizeInPixels(w, &pw, &ph);
+                lesc[k + 1] = (float)pw / (float)ancho < (float)ph / (float)alto ? (float)pw / (float)ancho : (float)ph / (float)alto;
+                if (lesc[k + 1] <= 0.0f) lesc[k + 1] = 1.0f;
+                lvx[k + 1] = (pw - (int)(ancho * lesc[k + 1])) / 2;
+                lvy[k + 1] = (ph - (int)(alto * lesc[k + 1])) / 2;
+            }
+            gl_Disable(GL_SCISSOR_TEST);
+            gl_ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+            gl_Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+            SDL_GL_SetSwapInterval(0);
+            SDL_GL_SwapWindow(w);
+            gl_Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+            hay |= 1 << k;
+            break;
+        }
+    }
+    SDL_free(ds);
+    SDL_GL_MakeCurrent(ventana, ctx);
+    SDL_GL_SetSwapInterval(vsync_on);
+    poner_lado(0);
+    SDL_RaiseWindow(ventana);
+    return hay;
+}
+
+/* screen_save_png (SHOT_RUNTIME del escritorio, E12e): lo último que se enseñó, de arriba abajo, en 0xRRGGBB (malloc;
+   lo libera quien llama), o NULL sin ventana de 3D. Desde la primera vez, cada gl_swap guarda una copia antes de
+   enseñar (después de SDL_GL_SwapWindow el búfer de atrás ya no vale); esa primera vez lee lo que hay en él. */
+static unsigned char *copia_px = NULL;
+static int copia_w = 0, copia_h = 0, copiar_cada = 0;
+
+static void copia_leer(void)
+{
+    if (copia_w != ancho || copia_h != alto) {
+        free(copia_px);
+        copia_px = malloc((size_t)ancho * (size_t)alto * 4);
+        copia_w = copia_px ? ancho : 0;
+        copia_h = copia_px ? alto : 0;
+    }
+    if (!copia_px) return;
+    gl_PixelStorei(GL_PACK_ALIGNMENT, 1);
+    gl_ReadPixels(0, 0, copia_w, copia_h, GL_RGBA, GL_UNSIGNED_BYTE, copia_px);
+}
+
+uint32_t *dash_gl_frente_rgb(int32_t *w, int32_t *h)
+{
+    uint32_t *rgb;
+    int x, y;
+    if (!ctx || ancho <= 0 || alto <= 0) return NULL;
+    if (!copiar_cada) { copiar_cada = 1; copia_leer(); }
+    if (!copia_px || !(rgb = malloc(sizeof(uint32_t) * (size_t)copia_w * (size_t)copia_h))) return NULL;
+    for (y = 0; y < copia_h; y++) {
+        const unsigned char *p = copia_px + (size_t)(copia_h - 1 - y) * copia_w * 4;
+        for (x = 0; x < copia_w; x++, p += 4) rgb[(size_t)y * copia_w + x] = ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
+    }
+    *w = copia_w;
+    *h = copia_h;
+    return rgb;
+}
 
 void _dash_gl_swap(void)
 {
     if (!ctx) return;
+    if (copiar_cada) copia_leer();
     if (foto && !foto_hecha && (foto_ms < 0 || SDL_GetTicks() - t_abierta >= (Uint64)foto_ms)) {
         foto_leer();
         if (foto_ms >= 0) foto_guardar();
+    }
+    if (lados[0] || lados[1]) {
+        /* (los de los lados sin esperar al refresco: si no, cada uno esperaba el suyo; la principal, la última) */
+        int i;
+        for (i = 0; i < 2; i++) {
+            if (!lados[i]) continue;
+            SDL_GL_MakeCurrent(lados[i], ctx);
+            SDL_GL_SetSwapInterval(0);
+            SDL_GL_SwapWindow(lados[i]);
+        }
+        SDL_GL_MakeCurrent(ventana, ctx);
+        SDL_GL_SetSwapInterval(vsync_on);
+        poner_lado(0);
     }
     SDL_GL_SwapWindow(ventana);
     recoger();
 }
 
-void _dash_gl_vsync(int16_t on) { if (ctx) SDL_GL_SetSwapInterval(on ? 1 : 0); }
+void _dash_gl_vsync(int16_t on) { vsync_on = on ? 1 : 0; if (ctx) SDL_GL_SetSwapInterval(vsync_on); }
 
 int16_t _dash_gl_closed(void)
 {
@@ -311,7 +560,10 @@ void _dash_gl_enable(int32_t cap) { if (ctx) gl_Enable((GLenum)cap); }
 void _dash_gl_disable(int32_t cap) { if (ctx) gl_Disable((GLenum)cap); }
 void _dash_gl_clear_color(float r, float g, float b) { if (ctx) gl_ClearColor(r, g, b, 1.0f); }
 void _dash_gl_clear(void) { if (ctx) gl_Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT); }
-void _dash_gl_viewport(int32_t x, int32_t y, int32_t w, int32_t h) { if (ctx) gl_Viewport(x, y, w, h); }
+void _dash_gl_viewport(int32_t x, int32_t y, int32_t w, int32_t h)
+{
+    if (ctx) gl_Viewport(vx + (int)(x * vesc), vy + (int)(y * vesc), (int)(w * vesc), (int)(h * vesc));
+}
 void _dash_gl_blend_func(int32_t src, int32_t dst) { if (ctx) gl_BlendFunc((GLenum)src, (GLenum)dst); }
 void _dash_gl_shade_model(int32_t mode) { if (ctx) gl_ShadeModel((GLenum)mode); }
 void _dash_gl_cull_face(int32_t mode) { if (ctx) gl_CullFace((GLenum)mode); }
@@ -423,6 +675,7 @@ void _dash_gl_mult_matrix(float a, float b, float c, float tx, float d, float e,
 }
 
 void _dash_gl_vertex(float x, float y, float z) { if (ctx) gl_Vertex3f(x, y, z); }
+void _dash_gl_vertex_w(float x, float y, float z, float w) { if (ctx) gl_Vertex4f(x * w, y * w, z * w, w); }
 void _dash_gl_color_alpha(float r, float g, float b, float a) { if (ctx) gl_Color4f(r, g, b, a); }
 void _dash_gl_color(float r, float g, float b) { _dash_gl_color_alpha(r, g, b, 1.0f); }
 void _dash_gl_normal(float x, float y, float z) { if (ctx) gl_Normal3f(x, y, z); }
@@ -438,8 +691,13 @@ int32_t _dash_gl_texture(const void *pixels, int32_t w, int32_t h, int16_t alpha
     gl_GenTextures(1, &id);
     if (!id) return 0;
     gl_BindTexture(GL_TEXTURE_2D, id);
-    gl_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    /* (con mipmaps: de lejos, la textura reducida, sin el centelleo de los texels que saltan; y anisotrópico si lo
+       hay, para el suelo y las fachadas de lado) */
+    gl_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, 0x2703);       /* GL_LINEAR_MIPMAP_LINEAR */
     gl_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    gl_TexParameteri(GL_TEXTURE_2D, 0x8191, 1);                           /* GL_GENERATE_MIPMAP */
+    gl_TexParameteri(GL_TEXTURE_2D, 0x84FE, 8);                           /* GL_TEXTURE_MAX_ANISOTROPY */
+    gl_GetError();
     gl_PixelStorei(GL_UNPACK_ALIGNMENT, 1);
     gl_TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, alpha ? GL_RGBA : GL_RGB, GL_UNSIGNED_BYTE, pixels);
     if (gl_GetError() != GL_NO_ERROR) {   /* (más grande de lo que admite la tarjeta) */

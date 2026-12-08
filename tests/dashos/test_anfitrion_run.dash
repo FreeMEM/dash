@@ -1,0 +1,38 @@
+# Otros programas en el escritorio (Dash 3.0, E12c): run_capture, run_start y run_program por el intérprete del
+# sistema (sh, o cmd en Windows). Para el tiempo agotado se lanza a sí mismo: la copia ve el fichero de aviso y espera.
+# El ARexx no hay: rexx_send da "" y rexx_rc() -1.
+# qemu-skip: en un PC, el ARM64 que se lanza a sí mismo por sh no arranca sin binfmt de qemu
+# anfitrion-only: los programas de DashOS mismo llegarán con su lanzador
+# expect-out: hola
+# expect-out: 0
+# expect-out: 3
+# expect-out: -2
+# expect-out: true
+# expect-out: -1
+# expect-out: 0
+Main
+    var aviso: String = program_path() + ".dormir"
+    if file_exists(aviso)
+        file_delete(aviso)
+        time_delay(250)
+        return
+    end
+    var s: String = run_capture("echo hola", 5000)
+    Print str_trim(s)
+    Print run_rc()
+    run_capture("exit 3", 5000)
+    Print run_rc()
+    f = file_open(aviso, 1006)
+    file_write_line(f, "1")
+    file_close(f)
+    h = run_start("\"" + program_path() + "\"", 300)
+    while not run_ready(h)
+        time_delay(1)
+    end
+    run_finish(h)
+    Print run_rc()
+    Print run_program("exit 0")
+    rexx_send("NADIE", "QUIT")
+    Print rexx_rc()
+    Print ports_read()
+end

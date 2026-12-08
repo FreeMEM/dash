@@ -1,0 +1,96 @@
+# La red en el escritorio (Dash 3.0, E12c): los sockets del sistema (runtime/anfitrion/red.c). Un servidor TCP en un
+# puerto libre, una conexión que espera y otra sin esperar (con el nombre buscado en un hilo), UDP, un puerto que
+# rechaza y una conexión de fondo (net_bg_*, la de Tachyon) contra el mismo servidor.
+# anfitrion-only: la red de DashOS mismo llegará con su pila
+# expect-out: 4
+# expect-out: hola
+# expect-out: 127.0.0.1
+# expect-out: conectada
+# expect-out: adiós
+# expect-out: udp 3 127.0.0.1
+# expect-out: rechazada
+# expect-out: de fondo: abierta
+# expect-out: de fondo: eco
+# expect-out: fin
+
+Main
+    s = net_listen(0)
+    p = net_port(s)
+    c = net_connect("127.0.0.1", p, 2000)
+    a = net_accept(s, 2000)
+    Print net_send(c, "hola")
+    Print net_recv(a, 100, 2000)
+    Print net_peer(a)
+    net_close(c)
+    net_close(a)
+
+    # sin esperar, con el nombre buscado aparte
+    c = net_connect_start("localhost", p, 3000)
+    r = 0
+    vueltas = 0
+    while r == 0 and vueltas < 300
+        r = net_connect_poll(c)
+        vueltas = vueltas + 1
+        if r == 0
+            time_delay(1)
+        end
+    end
+    if r == 1
+        Print "conectada"
+    else
+        Print "falló: " + net_error()
+    end
+    a = net_accept(s, 2000)
+    net_send(a, "adiós")
+    Print net_recv(c, 100, 2000)
+    net_close(c)
+    net_close(a)
+
+    # UDP
+    u1 = net_udp_open(0)
+    u2 = net_udp_open(0)
+    net_udp_send(u1, "127.0.0.1", net_port(u2), "uno")
+    t = net_udp_recv(u2, 100, 2000)
+    Print "udp #{t.length} #{net_udp_from()}"
+    net_close(u1)
+    net_close(u2)
+
+    # un puerto sin nadie (el del servidor, ya cerrado)
+    net_close(s)
+    if net_connect("127.0.0.1", p, 2000) < 0
+        Print "rechazada"
+    end
+
+    # de fondo
+    s = net_listen(0)
+    p = net_port(s)
+    b = net_bg_open("127.0.0.1", p, 3000)
+    a = net_accept(s, 3000)
+    vueltas = 0
+    while net_bg_state(b) < 4 and vueltas < 300
+        time_delay(1)
+        vueltas = vueltas + 1
+    end
+    if net_bg_state(b) == 4
+        Print "de fondo: abierta"
+    end
+    net_bg_send(b, "eco")
+    t = net_recv(a, 100, 2000)
+    net_send(a, t)
+    buf = buffer_alloc(100)
+    n = 0
+    vueltas = 0
+    while n == 0 and vueltas < 300
+        n = net_bg_recv(b, buf, 100)
+        if n == 0
+            time_delay(1)
+        end
+        vueltas = vueltas + 1
+    end
+    Print "de fondo: " + str_from_buffer(buf, 0, n)
+    net_bg_close(b)
+    net_bg_stop()
+    net_close(a)
+    net_close(s)
+    Print "fin"
+end

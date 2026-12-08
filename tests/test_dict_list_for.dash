@@ -1,0 +1,32 @@
+# for v in d[k] con d: {String: [String]} (también de un campo de struct): v es un String, y vale como clave de otro
+# diccionario. Antes, por C, v salía Int y vias[v] daba "Dictionary keys are Strings" (lo vio Tachyon en Linux).
+# expect-out: bc
+# expect-out: 2
+
+struct Hojas
+    via_de: {String: [String]} = nil
+end
+
+Main
+    h = Hojas(nil)
+    h.via_de = {}
+    var lv: [String] = []
+    lv.push("b")
+    lv.push("c")
+    h.via_de["a"] = lv
+    var vias: {String: Int} = {}
+    var d: {String: [String]} = {}
+    d["x"] = lv
+    t = ""
+    for v in h.via_de["a"]
+        if not vias.has(v)
+            vias[v] = 1
+        end
+        t = t + v
+    end
+    for v in d["x"]
+        vias[v] = vias[v] + 1
+    end
+    Print t
+    Print vias["c"]
+end

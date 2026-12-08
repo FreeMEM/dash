@@ -10,6 +10,9 @@
 #include <string.h>
 #include <stdarg.h>
 #include "amiga_motor.h"
+#ifdef DASH_SIN_SDL
+#include "sdl_nada.h"     /* (DashOS mismo: lo que falta de la biblioteca de C; E12a C3) */
+#endif
 
 /* ---------------------------------------------------------------------------------------------------------------
    el motor y los gadgets de este programa */
@@ -19,8 +22,18 @@ static int n_todos = 0;
 static const struct DashGtMotor *motor(void)
 {
     if (!dash_gt_motor) {
-        /* DASH_GUI_MOTOR: el que se pida (hoy solo "amiga"; los nativos, en el paso siguiente de E8) */
+        /* DASH_GUI_MOTOR: el que se pida ("amiga": dibujados como en Workbench 3.1). Si no, el nativo del sistema
+           cuando las ventanas son de verdad (en Windows, sus controles: amiga_motor_win32.c) */
+        const char *m = getenv("DASH_GUI_MOTOR");
         dash_gt_motor = &dash_gt_motor_amiga;
+#ifdef _WIN32
+        if ((!m || strcmp(m, "amiga")) && dash_gui_nativa()) {
+            dash_gt_motor = &dash_gt_motor_win32;
+            dash_gt_motor_win32_arranca();
+        }
+#else
+        (void)m;
+#endif
     }
     return dash_gt_motor;
 }

@@ -7,7 +7,7 @@
 The ones marked **not implemented** are declared but have no C code:
 using them gives the error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1142 functions, 1142 implemented, 0 not implemented.
+Total: 1150 functions, 1150 implemented, 0 not implemented.
 
 <a id="index"></a>
 
@@ -22,7 +22,7 @@ Total: 1142 functions, 1142 implemented, 0 not implemented.
   - [DOS handlers (file systems)](#handler_functions) (19 functions)
   - [Files (DOS)](#dos_functions) (43 functions)
 - **[Graphics](#theme_graphics)**
-  - [3D with MiniGL](#gl_functions) (44 functions)
+  - [3D with MiniGL](#gl_functions) (48 functions)
   - [Advanced graphics](#graphics_advanced) (113 functions)
   - [Basic graphics](#graphics_basic) (30 functions)
   - [Fonts and colors](#font_functions) (10 functions)
@@ -34,7 +34,7 @@ Total: 1142 functions, 1142 implemented, 0 not implemented.
   - [Pictures decoded by the program (no datatypes)](#imgdec_functions) (11 functions)
   - [RGB images from a buffer (video)](#rgb_functions) (3 functions)
 - **[Input](#theme_input)**
-  - [Input (keyboard, mouse, joystick)](#input_functions) (37 functions)
+  - [Input (keyboard, mouse, joystick)](#input_functions) (40 functions)
   - [Simulated keyboard and mouse](#siminput_functions) (10 functions)
 - **[Network](#theme_network)**
   - [Network (TCP)](#net_functions) (26 functions)
@@ -50,7 +50,7 @@ Total: 1142 functions, 1142 implemented, 0 not implemented.
   - [DashOS (only with ./dash --dashos)](#dashos_functions) (32 functions)
   - [Debugger (the debugged program, built with dash --debug)](#debugger_functions) (32 functions)
   - [System and memory](#system_functions) (32 functions)
-  - [System and program](#sysprog_functions) (49 functions)
+  - [System and program](#sysprog_functions) (50 functions)
   - [Tasks, clock, translations and desktop](#task_functions) (93 functions)
 - **[Text](#theme_text)**
   - [Clipboard](#clip_functions) (5 functions)
@@ -1534,13 +1534,17 @@ end
 | `gl_rotate(angle, x, y, z)` | — | Turns what is drawn next by angle degrees around the axis (x, y, z) |  |
 | `gl_scale(x, y, z)` | — | Scales what is drawn next |  |
 | `gl_shade_model(mode)` | — | GL_SMOOTH (colors blended between the corners, the default) or GL_FLAT |  |
+| [`gl_side(side)`](#gl_side) | — | Where the next drawing goes: -1 the left monitor, 1 the right one (gl_side_open), 0 the main screen; gl_swap shows them all |  |
+| [`gl_side_open()`](#gl_side_open) | Int | On a desktop, after gl_open_screen: a full screen window on each monitor next to it (1 the left one, 2 the right one, 3 both; 0 none). On the Amiga, 0 |  |
 | [`gl_swap()`](#gl_swap) | — | Shows what was drawn (the other buffer is drawn next) |  |
 | `gl_tex_coord(s, t)` | — | The point of the texture (0.0 to 1.0 across and down) of the next corner |  |
 | [`gl_texture(d)`](#gl_texture) | Int | A texture from an image decoded with image_decode (scaled to powers of two, up to 256 x 256): its number, or 0. The decoded image can be freed afterwards |  |
 | `gl_texture_bind(texture)` | — | Draws the next shapes with that texture (0: without one) |  |
 | `gl_texture_free(texture)` | — | Frees a texture |  |
+| `gl_texture_rgba(buffer, width, height)` | Int | A texture from a buffer of width x height texels, 4 bytes each (red, green, blue, alpha; alpha 0 is a hole, with gl_enable(GL_ALPHA_TEST) or GL_BLEND): its number, or 0 |  |
 | `gl_translate(x, y, z)` | — | Moves what is drawn next by x, y, z |  |
 | `gl_vertex(x, y, z)` | — | A corner, with the color, normal and texture point set last |  |
+| `gl_vertex_w(x, y, z, w)` | — | As gl_vertex, but sent as (x*w, y*w, z*w, w): with gl_ortho and w the distance to the camera, corners already projected get their texture and colors in perspective (not stretched across the screen) |  |
 | `gl_viewport(x, y, width, height)` | — | The part of the window drawn on (gl_open sets the whole window) |  |
 | `gl_vsync(on)` | — | With true (the default), gl_swap waits for the screen's refresh: no tearing, at most its rate (50 to 60 a second); false draws as fast as it can |  |
 
@@ -1661,6 +1665,26 @@ Returns the colour of that pixel of the picture being drawn, before `gl_swap`, a
 is slow: for tests or to know what is under the mouse, not for every pixel.
 
 See also: [`gl_swap`](#gl_swap).
+
+<a id="gl_side"></a>
+
+#### [`gl_side(side)`](#gl_functions_table) · [index](#index)
+
+Chooses where the next drawing goes: -1 the left monitor, 1 the right one, 0 the main screen. `gl_clear` clears only
+that one. `gl_swap` shows them all at once; after it, drawing goes to the main screen again.
+
+See also: [`gl_side_open`](#gl_side_open), [`gl_swap`](#gl_swap).
+
+<a id="gl_side_open"></a>
+
+#### [`gl_side_open()`](#gl_functions_table) → `Int` · [index](#index)
+
+Only on a desktop (Linux, Windows, macOS), after `gl_open_screen`: opens a full screen window on the monitor next to
+the left and another on the one to the right, if there are, with the same GL context. Returns 1 if it opened the left
+one, 2 the right one, 3 both and 0 none (on the Amiga, always 0). Each frame is drawn three times, one per monitor,
+choosing with `gl_side`, with the camera turned to each side for a wider view.
+
+See also: [`gl_side`](#gl_side), `gl_open_screen`.
 
 <a id="gl_swap"></a>
 
@@ -4784,7 +4808,10 @@ end
 | [`key_raw()`](#key_raw) | Int | Get raw key code (no translation) |  |
 | [`key_text(keycode)`](#key_text) | String | Convert keycode to text |  |
 | [`key_wait()`](#key_wait) | Int | Wait for and return key |  |
-| [`mouse_button(btn)`](#mouse_button) | Bool | Check mouse button (0=left, 1=right) |  |
+| [`mouse_button(btn)`](#mouse_button) | Bool | Check mouse button (0=left, 1=right, 2=middle) |  |
+| [`mouse_dx()`](#mouse_dx) | Int | How far the mouse moved to the right since the last call (left: negative), from the mouse port's counters |  |
+| [`mouse_dy()`](#mouse_dy) | Int | How far the mouse moved down since the last call (up: negative), from the mouse port's counters |  |
+| [`mouse_hide(hide)`](#mouse_hide) | — | Hides the pointer in the current window (true) or shows it again (false); on a desktop an own screen's window then keeps the mouse |  |
 | [`mouse_x()`](#mouse_x) | Int | Mouse X position relative to window inner area (0 without a window) |  |
 | [`mouse_y()`](#mouse_y) | Int | Mouse Y position relative to window inner area (0 without a window) |  |
 | [`screen_clone_wb(name)`](#screen_clone_wb) | Bool | Open a public screen like the Workbench's (mode, size, depth, pens, font) with that name, where other programs can open windows; false if it cannot (or the name is taken). screen_close waits for their windows to close |  |
@@ -4996,12 +5023,43 @@ See also: [`key_get`](#key_get), [`wait_key`](#wait_key), [`key_text`](#key_text
 
 #### [`mouse_button(btn)`](#input_functions_table) → `Bool` · [index](#index)
 
-- `btn`: 0 the left one, 1 the right one.
+- `btn`: 0 the left one, 1 the right one, 2 the middle one (on a three-button mouse).
 
 Returns `true` if that button is held now. It reads the mouse port's hardware: it needs no window and sees clicks
 anywhere on the screen. In a program with a window, `On Click` is better.
 
 See also: [`mouse_x`](#mouse_x), [`check_lmb`](#check_lmb), [`wait_click`](#wait_click).
+
+<a id="mouse_dx"></a>
+
+#### [`mouse_dx()`](#input_functions_table) → `Int` · [index](#index)
+
+Returns how far the mouse moved to the right since the last call (to the left, negative). It reads the mouse port's
+counters, as Amiga games do: they count with the pointer at the edge of the screen or hidden (`mouse_hide`), so it
+can turn the view with the mouse. The first call gives 0. More than 127 between two calls would come back the other
+way: a call each frame is enough. On a desktop it counts in pixels of the program's screen.
+
+See also: [`mouse_dy`](#mouse_dy), [`mouse_hide`](#mouse_hide), [`mouse_x`](#mouse_x).
+
+<a id="mouse_dy"></a>
+
+#### [`mouse_dy()`](#input_functions_table) → `Int` · [index](#index)
+
+Returns how far the mouse moved down since the last call (up, negative), like `mouse_dx`.
+
+See also: [`mouse_dx`](#mouse_dx).
+
+<a id="mouse_hide"></a>
+
+#### [`mouse_hide(hide)`](#input_functions_table) · [index](#index)
+
+- `hide`: `true` hides it, `false` puts it back.
+
+Hides the pointer in the current window. On a desktop (Linux, Windows), if the window is on the program's own
+screen, it also keeps the mouse while active: it does not leave it and `mouse_dx` and `mouse_dy` go on counting, as
+on an Amiga. Without a window it does nothing.
+
+See also: [`mouse_dx`](#mouse_dx).
 
 <a id="mouse_x"></a>
 
@@ -8152,6 +8210,7 @@ end
 | [`locale_language()`](#locale_language) | String | The user's first preferred language in Locale prefs ("español"), "" without one |  |
 | [`mem_largest()`](#mem_largest) | Int | The largest free block of memory, chip or fast, in bytes |  |
 | [`notify(title, text)`](#notify) | Bool | A notification for the desktop, with the program's name: to Trasfondo's bar by ARexx (port TRASFONDO) or, without it, into its list (ENV:Trasfondo.avisos), which it shows when it starts. False if it got to neither |  |
+| [`os_name()`](#os_name) | String | The system the program runs on: "AmigaOS", "DashOS", "Linux", "Windows" or "macOS" |  |
 | [`port_name(i)`](#port_name) | String | Name of port i (from 0) of the last ports_read |  |
 | [`ports_read()`](#ports_read) | Int | Read the names of the public message ports open now (ARexx ports among them): how many, for port_name, until the next ports_read |  |
 | [`program_exit(rc)`](#program_exit) | — | Ends the program now with that return code (5 warning, 10 error, 20 failure), after the usual cleanup: windows, files and memory |  |
@@ -8344,6 +8403,15 @@ See also: [`mem_total`](#mem_total).
 
 Sends a notice to the desktop, with the program's name: to Trasfondo's bar if it is running; otherwise to its list,
 shown when it starts. Returns `false` if it reached neither.
+
+<a id="os_name"></a>
+
+#### [`os_name()`](#sysprog_functions_table) → `String` · [index](#index)
+
+Returns the system the program runs on: `"AmigaOS"` on an Amiga, `"DashOS"`, and on a desktop `"Linux"`,
+`"Windows"` or `"macOS"`. For what only suits one place: Tachyon fetches Font Awesome (700 KB) only off the Amiga.
+
+See also: [`cpu_model`](#cpu_model), [`chipset_model`](#chipset_model).
 
 <a id="port_name"></a>
 

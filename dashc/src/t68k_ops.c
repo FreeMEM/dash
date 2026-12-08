@@ -49,7 +49,7 @@ static void op_ea(int opcode, Var *v)
 }
 
 /* una instrucción con un inmediato de 32 bits y la variable como destino (addi, cmpi...) */
-static void op_imm_ea(int opcode, long k, Var *v)
+static void op_imm_ea(int opcode, nlong k, Var *v)
 {
     w(opcode | ea_bits(v));
     l((uint32_t)k);
@@ -63,7 +63,7 @@ static void tst_d0(void)
     if (d0_loaded != obj->code.n) w(0x4A80);           /* tst.l d0 */
 }
 
-static void load_imm(int reg, long v)
+static void load_imm(int reg, nlong v)
 {
     int32_t x = (int32_t)v;
     if (x >= -128 && x <= 127) {
@@ -99,7 +99,7 @@ static int take_move_to_d0(void)
     x = p[1] & 7;
     if (x < 2) return -1;
     (void)i;
-    lpos_move((long)obj->code.n, (long)obj->code.n - 2);   /* una etiqueta de justo detrás */
+    lpos_move((nlong)obj->code.n, (nlong)obj->code.n - 2);   /* una etiqueta de justo detrás */
     obj->code.n -= 2;
     d0_loaded = (uint32_t)-1;
     /* lo que se sabía de la instrucción quitada ya no vale: con el código más corto, su posición podría coincidir
@@ -151,7 +151,7 @@ static void store_d0_stmt(Var *v)
 }
 
 /* suma k a la variable, sin pasar por d0 */
-static void add_imm_ea(long k, Var *v)
+static void add_imm_ea(nlong k, Var *v)
 {
     if (k >= 1 && k <= 8) op_ea(0x5080 | (k & 7) << 9, v);          /* addq.l #k,v */
     else if (k <= -1 && k >= -8) op_ea(0x5180 | (-k & 7) << 9, v);  /* subq.l #k,v */
@@ -230,7 +230,7 @@ static void dash_lits_undo(uint32_t data_n)
 }
 
 /* move.l #texto (o #n),var: una variable del runtime, al arrancar */
-static void set_rt_var(const char *sym, const char *str, long n)
+static void set_rt_var(const char *sym, const char *str, nlong n)
 {
     w(0x23FC);
     if (str) {
@@ -405,7 +405,7 @@ static void load_arg_d0(int i)
 }
 
 /* v a una variable de los datos (sin pasar por d0) */
-static void store_var_data(Var *v, long off)
+static void store_var_data(Var *v, nlong off)
 {
     op_ea(0x23C0, v);                                  /* move.l v,abs */
     add_reloc((uint32_t)obj->code.n, HK_DATA, NULL);
@@ -686,7 +686,7 @@ static void dict_slot_val(void)                        /* d0 = el valor de la ca
 /* ---- comparaciones: dejan los códigos de condición para la condición que devuelve el recorrido (CC_*) ---- */
 static void test_d0(void) { w(0x4A80); }               /* tst.l d0 (siempre: tst_d0 se lo salta si ya vale) */
 static void tst_ea(Var *v) { op_ea(0x4A80, v); }       /* tst.l v */
-static void cmp_imm_ea(long k, Var *v) { op_imm_ea(0x0C80, k, v); }   /* cmpi.l #k,v */
+static void cmp_imm_ea(nlong k, Var *v) { op_imm_ea(0x0C80, k, v); }   /* cmpi.l #k,v */
 static void cmp_d0_d1(void) { w(0xB081); }             /* cmp.l d1,d0: d0 con d1 */
 static void set_ne(void) { w(0x7001); }                /* moveq #1,d0: Z = 0 */
 static void test_bit0(int reg) { w(0x0800 | reg); w(0); }   /* btst #0,dN: Z si es par */
@@ -725,7 +725,7 @@ static void dbl_cmp_order(int gt)
     def_label(done);
 }
 
-static void push_data_long(long off)                   /* lo que hay en una variable de los datos */
+static void push_data_long(nlong off)                   /* lo que hay en una variable de los datos */
 {
     w(0x2F39);                                         /* move.l datos,-(sp) */
     add_reloc((uint32_t)obj->code.n, HK_DATA, NULL);
@@ -778,7 +778,7 @@ static void push_ea(Var *v)                            /* una variable a la pila
     sp_depth += 4;
 }
 
-static void store_arg_imm(int i, long k)               /* un número al argumento i (reserve_args) */
+static void store_arg_imm(int i, nlong k)               /* un número al argumento i (reserve_args) */
 {
     w(0x2F7C);                                         /* move.l #k,d16(sp) */
     l((uint32_t)k);
@@ -802,7 +802,7 @@ static void op_reg_to(int op, int x, Var *v)           /* v op= dX */
 }
 
 /* v op= k con op = P_AMP, P_BAR, P_CARET (v cualquiera) o P_SHL, P_SHR (v en un registro, k de 1 a 8) */
-static void op_imm_into(int op, long k, Var *v)
+static void op_imm_into(int op, nlong k, Var *v)
 {
     switch (op) {
     case P_AMP: op_imm_ea(0x0280, k, v); break;                /* andi.l #k,v */
@@ -859,7 +859,7 @@ static void cmp_reg_a0(int reg, int off) { w(0xB0A8 | reg << 9); w(off); }   /* 
 static void dict_test_ikeys(void) { w(0x4A68); w(24); }                       /* tst.w 24(a0): ikeys */
 
 /* d0 -= k o v; dN += v */
-static void sub_imm(long k)
+static void sub_imm(nlong k)
 {
     if (k >= 1 && k <= 8) w(0x5180 | (k & 7) << 9);   /* subq.l #k,d0 */
     else { w(0x0480); l((uint32_t)k); }                /* subi.l #k,d0 */
@@ -897,7 +897,7 @@ static void loop_count(Var *vc, int top, int big)
 }
 
 /* d0 con un número; small: con moveq a d1 si cabe en 8 bits (más corto) */
-static void cmp_d0_k(long k, int small)
+static void cmp_d0_k(nlong k, int small)
 {
     if (small && k >= -128 && k <= 127) {
         w(0x7200 | (k & 0xFF));                        /* moveq #k,d1 */
@@ -997,7 +997,7 @@ static void fn_epilogue(int frameless, int used, int nframe)
     w(0x4E75);                                         /* rts */
 }
 
-static void clear_global(long off)                     /* una global a 0 */
+static void clear_global(nlong off)                     /* una global a 0 */
 {
     w(0x42B9);                                         /* clr.l g */
     add_reloc((uint32_t)obj->code.n, HK_DATA, NULL);
@@ -1084,7 +1084,7 @@ static void lit_init_end(void)
 
 static void or_ea(Var *v) { op_ea(0x8080, v); }        /* or.l v,d0 */
 
-static void ptr_add(long k, Var *v) { add_imm_ea(k, v); }   /* un puntero += k (en el 68000, como un Int) */
+static void ptr_add(nlong k, Var *v) { add_imm_ea(k, v); }   /* un puntero += k (en el 68000, como un Int) */
 
 /* la dirección de un array de n cosas que el recorrido dejó en la pila desde off(sp) (lng: de LONG; si no, de
    punteros): en el 68000 cada una ocupa ya 4 bytes */

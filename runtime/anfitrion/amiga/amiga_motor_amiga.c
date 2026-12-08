@@ -16,6 +16,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "amiga_motor.h"
+#ifdef DASH_SIN_SDL
+#include "sdl_nada.h"     /* (DashOS mismo: lo que falta de la biblioteca de C; E12a C3) */
+#endif
 
 /* ---------------------------------------------------------------------------------------------------------------
    dibujo */

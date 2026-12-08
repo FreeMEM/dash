@@ -1,0 +1,48 @@
+# MUI en el escritorio con el kit de DashOS (Dash 3.0, E12a, C4): el temporizador (uno solo; 0 lo quita), un botón
+# pulsado por el programa (mui_press) y la barra entre dos partes (mui_balance). Sin guion: el temporizador llega,
+# pulsa el botón y cierra.
+# anfitrion-only: ventanas de SDL3, solo en el escritorio
+# expect-out: temporizador
+# expect-out: pulsado
+# expect-out: segundo temporizador
+# expect-out: fin
+
+const ID_TIC = 5
+const ID_BOTON = 6
+const ID_NUNCA = 7
+
+Main
+    mui_app_begin("Prueba", "PRUEBA")
+    win = mui_window_begin("C4", 0)
+        mui_vgroup_begin()
+            boton = mui_button("Botón")
+            mui_balance()
+            mui_text("abajo")
+        mui_group_end()
+    mui_window_end()
+    mui_on_press(boton, ID_BOTON)
+    mui_window_open(win)
+    mui_timer(5000, ID_NUNCA)
+    mui_timer(0, 0)
+    mui_timer(100, ID_TIC)
+    veces = 0
+    ev = mui_wait_event_signals(0)
+    while ev != -1
+        if ev == ID_TIC and veces == 0
+            Print "temporizador"
+            mui_press(boton)
+        elif ev == ID_BOTON
+            Print "pulsado"
+            mui_timer(50, ID_TIC)
+        elif ev == ID_TIC
+            Print "segundo temporizador"
+            break
+        elif ev == ID_NUNCA
+            Print "el temporizador quitado llegó"
+        end
+        veces = veces + 1
+        ev = mui_wait_event_signals(0)
+    end
+    mui_app_end()
+    Print "fin"
+end

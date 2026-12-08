@@ -1,0 +1,18 @@
+# Test: os_name() dice en qué sistema corre el programa (Dash 3.0, E12c): "AmigaOS" en el Amiga, "DashOS" y, en el
+# escritorio, "Linux", "Windows" o "macOS". Tachyon baja Font Awesome solo fuera del Amiga.
+# expect-c: _dash_os_name(
+# expect-out: escritorio: false
+# expect-out: amiga: true
+# expect-out: dashos: false
+# dashos-line 2: amiga: false
+# dashos-line 3: dashos: true
+# anfitrion-line 1: escritorio: true
+# anfitrion-line 2: amiga: false
+# anfitrion-line 3: dashos: false
+
+Main
+    s = os_name()
+    Print "escritorio: #{s == "Linux" or s == "Windows" or s == "macOS"}"
+    Print "amiga: #{s == "AmigaOS"}"
+    Print "dashos: #{s == "DashOS"}"
+end

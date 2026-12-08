@@ -82,6 +82,12 @@ struct DashGtMotor {
 /* el motor de las ventanas de este programa (amiga_gui.c lo mira; NULL hasta que hay gadgets o menús) */
 extern const struct DashGtMotor *dash_gt_motor;
 extern const struct DashGtMotor dash_gt_motor_amiga;
+#ifdef _WIN32
+extern const struct DashGtMotor dash_gt_motor_win32;   /* (amiga_motor_win32.c: los controles de Windows) */
+void dash_gt_motor_win32_arranca(void);
+#endif
+/* de amiga_gui.c: ¿ventanas de verdad, del sistema? (el vídeo de SDL no es "offscreen" ni "dummy") */
+int dash_gui_nativa(void);
 
 /* de amiga_gui.c */
 void dash_gui_mensaje(struct Window *w, ULONG clase, UWORD code, APTR iaddr);
@@ -104,6 +110,7 @@ void dash_gui_capa(struct Window *w, struct BitMap *bm, const struct Rectangle *
 
 /* un chunky de w x h (para lo que el motor pinta aparte); FreeBitMap lo libera */
 struct BitMap *dash_gui_bitmap(LONG w, LONG h);
+struct BitMap *dash_gui_bitmap_rgb(LONG w, LONG h);
 
 /* de amiga_gadtools.c, para el motor */
 void dash_gt_bisel(struct RastPort *rp, LONG x, LONG y, LONG w, LONG h, int hundido);

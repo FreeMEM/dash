@@ -1,0 +1,14 @@
+# Mayúsculas y minúsculas de un texto en Latin-1 en DashOS y el escritorio (Dash 3.0, E12c): allí los textos son UTF-8,
+# pero un programa del Amiga como Tachyon guarda los suyos en Latin-1 (una "ó" es el byte 0xF3). Un byte desde 0xC0
+# que no empieza una secuencia de UTF-8 es Latin-1: text-transform: uppercase de menéame daba "ASóMATE". UTF-8, igual.
+# expect-out: 211 65
+# expect-out: 243 105
+# expect-out: ÁRBOL ÑANDÚ
+Main
+    s = "as" + str_char(243) + "mate"
+    u = str_upper(s)
+    Print "#{str_code(u, 2)} #{str_code(u, 0)}"
+    l = str_lower("M" + str_char(211) + "I")
+    Print "#{str_code(l, 1)} #{str_code(l, 2)}"
+    Print str_upper("árbol ñandú")
+end

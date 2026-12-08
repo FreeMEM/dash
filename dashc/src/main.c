@@ -95,7 +95,7 @@ static uint8_t *slurp(FILE *f, size_t *len)
     Buf b = {0};
     char tmp[4096];
     size_t n;
-    long size = -1;
+    nlong size = -1;
     if (!fseek(f, 0, SEEK_END)) size = ftell(f);
     if (size >= 0 && !fseek(f, 0, SEEK_SET)) {
         b.p = xmalloc((size_t)size + 1);
@@ -201,6 +201,10 @@ static void find_dash_home(const char *argv0)
 #endif
 }
 
+#if defined(DASH_A64) && !defined(DASH_X64)
+int a64_escritorio;   /* dashc-a64 --escritorio (Dash 3.0, E12d): Linux ARM64 con su libc, con los builtins del escritorio */
+#endif
+
 int main(int argc, char **argv)
 {
     mem_init();
@@ -214,7 +218,7 @@ int main(int argc, char **argv)
     uint8_t *src;
     Program *prog;
     static Obj obj;
-    long cli_stack = 0;
+    nlong cli_stack = 0;
     int i, fpu = 0, check = 0;
 
     for (i = 1; i < argc; i++) {
@@ -225,6 +229,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--be")) elf_be = 1;
 #ifdef DASH_X64
         else if (!strcmp(argv[i], "--windows")) x64_win = 1;   /* (Dash 3.0, E6: COFF y la convención de Microsoft) */
+        else if (!strcmp(argv[i], "--dashos")) x64_dashos = 1;   /* (E12b: DashOS en x86-64) */
 #endif
         else if (!strcmp(argv[i], "--debug")) debug = 1;
         else if (!strcmp(argv[i], "--debug-info") && i + 1 < argc) return debug_info_show(argv[i + 1]);
@@ -234,6 +239,9 @@ int main(int argc, char **argv)
 #ifdef DASH_A64
         /* --enlaces f: lo de @link, una ruta por línea, para quien enlaza el objeto (tools/anfitrion.py) */
         else if (!strcmp(argv[i], "--enlaces") && i + 1 < argc) links_out = argv[++i];
+#ifndef DASH_X64
+        else if (!strcmp(argv[i], "--escritorio")) a64_escritorio = 1;   /* (E12d: Linux ARM64 con su libc) */
+#endif
 #endif
         else if (!strcmp(argv[i], "--cpu") && i + 1 < argc) {
             const char *c = argv[++i];

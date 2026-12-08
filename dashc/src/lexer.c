@@ -33,11 +33,11 @@ const char *tok_name(int kind)
 
 typedef struct { Token *v; int n, cap; } TokVec;
 
-long float_bits(double d)
+nlong float_bits(double d)
 {
     union { float f; uint32_t u; } x;
     x.f = (float)d;
-    return (long)(int32_t)x.u;
+    return (nlong)(int32_t)x.u;
 }
 
 /* un fuente que no es UTF-8 válido está en Latin-1, el del Amiga (Forja, los editores del Amiga): cada byte es
@@ -345,7 +345,7 @@ Token *lex(const char *src)
 
         if (isdigit((unsigned char)*s) || (*s == '$' && isxdigit((unsigned char)s[1]))) {
             const char *b = s;
-            unsigned long v = 0;
+            unsigned nlong v = 0;
             int base = 10;
             if (*s == '$') { base = 16; s++; }
             else if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { base = 16; s += 2; }
@@ -374,7 +374,7 @@ Token *lex(const char *src)
                 t->dval = d;
             } else {
                 t->kind = T_INT;
-                t->val = (long)(int32_t)(uint32_t)v;
+                t->val = (nlong)(int32_t)(uint32_t)v;
             }
         } else if (isalpha((unsigned char)*s) || *s == '_') {
             const char *b = s;

@@ -14,6 +14,18 @@
 
 long dash_zlib_inflate_auto(const void *src, long n, void *dst, long max);
 
+/* The font goes back to Dash as an Int: on a 64-bit desktop (Dash 3.0) its block is in the memory of Dash's buffers,
+   below 2 GB, so that it fits. On the Amiga, exec's */
+#ifdef __amigaos__
+#define _FW_BLOQUE(n) AllocVec((n), MEMF_CLEAR)
+#define _FW_SOLTAR(p) FreeVec(p)
+#else
+void *dash_plat_buffer_alloc(unsigned long bytes);
+void dash_plat_buffer_free(void *p);
+#define _FW_BLOQUE(n) dash_plat_buffer_alloc((unsigned long)(n))
+#define _FW_SOLTAR(p) dash_plat_buffer_free(p)
+#endif
+
 /* stb_truetype's and Brotli's memory (Brotli is compiled with -Dmalloc=dash_fontweb_malloc...: compiler/clibs.py),
    from exec with the size in front */
 void *dash_fontweb_malloc(size_t n)
@@ -56,6 +68,15 @@ double __ieee754_acos(double);
 #include "stb_truetype.h"
 
 static char _fw_nombre[] = "dash-web.font";
+/* (en un escritorio, Dash 3.0: además del plano de 1 bit, los glifos en grises, un byte por punto, justo detrás del
+   plano y con tf_Modulo * 8 bytes por fila; Text de amiga_gui.c los mezcla con el fondo en un bitmap de color
+   directo: bordes suaves, como en cualquier escritorio. Se reconoce por el nombre) */
+static char _fw_nombre_gris[] = "dash-web-gris.font";
+#ifdef __amigaos__
+#define _FW_GRIS 0
+#else
+#define _FW_GRIS 1
+#endif
 
 /* El fichero entero en memoria (AllocVec); NULL si no se puede */
 static UBYTE *_fw_leer(const char *fichero, LONG *largo) {
@@ -452,6 +473,7 @@ static struct TextFont *_fw_crear(UBYTE *datos, LONG largo, LONG tam, LONG ancho
         if (_fw_icono && c != 'A') {
             /* (una fuente para un icono: solo su "A"; las demás letras, vacías) */
             gl[i] = 0; ads[i] = 0; ws[i] = 0; xs[i] = 0;
+            igual[i] = -1;          /* (sin esto quedaba sin valor y se usaba de índice: caía con Font Awesome) */
             continue;
         }
         gl[i] = stbtt_FindGlyphIndex(&fi, _fw_icono ? _fw_icono : c);
@@ -470,8 +492,9 @@ static struct TextFont *_fw_crear(UBYTE *datos, LONG largo, LONG tam, LONG ancho
     }
     modulo = ((total + 15) / 16) * 2;
     if (modulo < 2) modulo = 2;
-    tam_bloque = sizeof(struct TextFont) + _FW_N * (sizeof(ULONG) + 2 * sizeof(WORD)) + modulo * alto;
-    bloque = (UBYTE *)AllocVec(tam_bloque, MEMF_CLEAR);
+    tam_bloque = sizeof(struct TextFont) + _FW_N * (sizeof(ULONG) + 2 * sizeof(WORD)) + modulo * alto
+                 + (_FW_GRIS ? modulo * 8 * alto : 0);
+    bloque = (UBYTE *)_FW_BLOQUE(tam_bloque);
     if (!bloque) return NULL;
     tf = (struct TextFont *)bloque;
     loc = (ULONG *)(bloque + sizeof(struct TextFont));
@@ -496,18 +519,20 @@ static struct TextFont *_fw_crear(UBYTE *datos, LONG largo, LONG tam, LONG ancho
                 for (yy = 0; yy < gh; yy++) {
                     int fila = base + gy0 + yy;
                     if (fila < 0 || fila >= alto) continue;
-                    for (xx = 0; xx < w; xx++)
+                    for (xx = 0; xx < w; xx++) {
                         if (_fw_tinta(gris, w, gh, xx, yy)) {
                             int bit = total + xx;
                             plano[fila * modulo + (bit >> 3)] |= 0x80 >> (bit & 7);
                         }
+                        if (_FW_GRIS) plano[modulo * alto + fila * modulo * 8 + total + xx] = gris[yy * w + xx];
+                    }
                 }
                 FreeVec(gris);
             }
         }
         total += w;
     }
-    tf->tf_Message.mn_Node.ln_Name = _fw_nombre;
+    tf->tf_Message.mn_Node.ln_Name = _FW_GRIS ? _fw_nombre_gris : _fw_nombre;
     tf->tf_Message.mn_Node.ln_Type = NT_FONT;
     tf->tf_YSize = alto;
     tf->tf_Style = 0;
@@ -594,7 +619,7 @@ void dash_fontweb_free(void *f)
     if (!f) return;
     for (i = 0; i < _FW_HECHAS; i++)
         if (_fw_hechas[i] == f) _fw_hechas[i] = NULL;
-    FreeVec(f);
+    _FW_SOLTAR(f);
 }
 
 /* font_ttf_forget: the file's data, read again next time (it may have changed) */
@@ -614,7 +639,7 @@ void dash_fontweb_cleanup(void)
     LONG i;
     for (i = 0; i < _FW_HECHAS; i++)
         if (_fw_hechas[i]) {
-            FreeVec(_fw_hechas[i]);
+            _FW_SOLTAR(_fw_hechas[i]);
             _fw_hechas[i] = NULL;
         }
     for (i = 0; i < _FW_GUARDADAS; i++)

@@ -873,6 +873,10 @@ def run_emu_tests(tests: List[Path], compiled: set, machine: dict = EMU_MACHINES
         return [TestResult(name=prefix, passed=False, transpile_ok=True, compile_ok=True,
                            error_message=f"--{machine['option'].replace('_', '-')} needs ${machine['rom_env']}")]
     runnable = [t for t in tests if t.stem in compiled and expected_output(t)]
+    # "# anfitrion-only: motivo" (tests/dashos_tests.py): solo para el escritorio, no para el Amiga
+    for t in [t for t in runnable if "# anfitrion-only:" in t.read_text(encoding="utf-8", errors="replace")]:
+        print(f"  {prefix}/{t.stem}: SKIP (desktop only: # anfitrion-only)")
+    runnable = [t for t in runnable if "# anfitrion-only:" not in t.read_text(encoding="utf-8", errors="replace")]
     if machine.get("disk_env"):
         return run_disk_tests(runnable, machine, rom, memcheck)
     if memcheck:

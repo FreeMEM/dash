@@ -1,0 +1,41 @@
+# Un carácter (t[i]) comparado con un texto que no es un literal de uno (str_char(255), una variable): como texto
+# de un carácter, no como un número contra una dirección. Una lista de listas con una constante de texto dentro
+# es una [[String]]. Un buffer_alloc en una variable Pointer (en 64 bits, por _DashP). Lo sacó Tachyon al
+# compilarlo para Linux (Dash 3.0, E12c).
+# expect-out: distinto
+# expect-out: barra
+# expect-out: be
+# expect-out: no
+# expect-out: aX
+# expect-out: cX
+# expect-out: ok
+const F = "X"
+var g: Pointer = nil
+Main
+    var t: String = "ab/"
+    var u: String = str_char(255)
+    if t[t.length - 1] != u
+        Print "distinto"
+    end
+    if t[2] == str_char(47)
+        Print "barra"
+    end
+    if str_char(98) == t[1]
+        Print "be"
+    end
+    if t[0] == u
+        Print "si"
+    else
+        Print "no"
+    end
+    for par in [["a", F], ["c", F]]
+        Print par[0] + str_upper(par[1])
+    end
+    var p: Pointer = buffer_alloc(16)
+    g = buffer_alloc(8)
+    if p != nil and g != nil
+        buffer_free(p)
+        buffer_free(g)
+        Print "ok"
+    end
+end

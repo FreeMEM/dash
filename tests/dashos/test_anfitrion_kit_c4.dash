@@ -1,0 +1,50 @@
+# MUI en el escritorio con el kit de DashOS (Dash 3.0, E12a, C4): ocultar un grupo entero (no ocupa sitio), el tamaño
+# de un control, el foco del teclado y el cursor de un campo. El guion pulsa Medir, escribe una z (va al campo con el
+# foco, donde está el cursor) y vuelve a pulsar Medir.
+# anfitrion-only: ventanas de SDL3, solo en el escritorio
+# anfitrion-env: DASH_EVENTS=click@600:140,26,text@900:z,click@1200:140,26,close@1500
+# expect-out: campo con tamaño: true
+# expect-out: grupo con tamaño: true
+# expect-out: foco en el campo: true, cursor 2
+# expect-out: Amzisa
+# expect-out: grupo oculto, sin tamaño: true
+# expect-out: fin
+
+const ID_MEDIR = 1
+const ID_CERRAR = 2
+
+Main
+    mui_app_begin("Prueba", "PRUEBA")
+    win = mui_window_begin("C4", 0)
+        mui_vgroup_begin()
+            medir = mui_button("Medir")
+            campo = mui_string("Amisa", 40)
+            grupo = mui_hgroup_begin()
+                mui_button("Uno")
+                mui_button("Dos")
+            mui_group_end()
+        mui_group_end()
+    mui_window_end()
+    mui_on_press(medir, ID_MEDIR)
+    mui_on_close(win, ID_CERRAR)
+    mui_window_open(win)
+    veces = 0
+    ev = mui_wait_event()
+    while ev != -1 and ev != ID_CERRAR
+        if ev == ID_MEDIR and veces == 0
+            Print "campo con tamaño: #{mui_width(campo) > 50 and mui_height(campo) > 10}"
+            Print "grupo con tamaño: #{mui_width(grupo) > 50}"
+            mui_set_active(win, campo)
+            mui_set_string_pos(campo, 2)
+            Print "foco en el campo: #{mui_active_object(win) == campo}, cursor #{mui_string_pos(campo)}"
+            mui_set_visible(grupo, false)
+        elif ev == ID_MEDIR
+            Print mui_get_text(campo)
+            Print "grupo oculto, sin tamaño: #{mui_width(grupo) == 0}"
+        end
+        veces = veces + 1
+        ev = mui_wait_event()
+    end
+    mui_app_end()
+    Print "fin"
+end

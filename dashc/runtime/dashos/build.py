@@ -41,13 +41,14 @@ def host_out(host):
     return anfitrion.out_dir(*host.split("-"))
 
 
-def portables(host=None, gui=False):
+def portables(host=None, gui=False, tls=False):
     """Los builtins que compilan para DashOS o para el escritorio (runtime/dashos/portables.py, que se ejecuta si
-    hace falta); con gui, también los de ventanas y gráficos del escritorio (fase E4: portables_gui.txt)"""
+    hace falta); con gui, también los de ventanas y gráficos del escritorio (fase E4: portables_gui.txt); con tls, los
+    de TLS del escritorio, con el OpenSSL del sistema (E12c: portables_tls.txt)"""
     f = (host_out(host) if host else OUT) / "portables.txt"
     fuentes = [REPO / "compiler" / "codegen.py", REPO / "compiler" / "amiga_builtins.py", HERE / "portables.py",
                *(REPO / "runtime" / "dashos").glob("*.h"),
-               *((REPO / "runtime" / "anfitrion" / "amiga").glob("*.h") if host else [])]
+               *(REPO / "runtime" / "anfitrion" / "amiga").glob("*.h")]
     viejo = lambda: not f.exists() or f.stat().st_mtime < max(x.stat().st_mtime for x in fuentes)
     if viejo():   # (unos 30 s)
         # Con cerrojo: si muchos tests compilan a la vez, uno solo la rehace y los demás esperan y la leen. Sin él,
@@ -60,20 +61,22 @@ def portables(host=None, gui=False):
                 subprocess.run([sys.executable, str(HERE / "portables.py"), *(["--anfitrion", host] if host else [])],
                                check=True)
     names = [n for n in f.read_text().split() if n]
-    if host and gui:
+    if gui:
         names += [n for n in f.with_name("portables_gui.txt").read_text().split() if n]
+    if tls and f.with_name("portables_tls.txt").exists():
+        names += [n for n in f.with_name("portables_tls.txt").read_text().split() if n]
     return names
 
 
-def runtime_c(memcheck, host=None, gui=False):
+def runtime_c(memcheck, host=None, gui=False, tls=False):
     """El C del runtime: el de la cocina (más una llamada a cada builtin que se puede usar) sin lo del programa"""
     sys.path.insert(0, str(DASHC / "runtime"))
     import gen_lib
     bs = gen_lib.builtins(dashos=True)
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "cocina.dash"
-        src.write_text(cocina(gui) + "\nfunc _cocina_builtins()\n" +
-                       "".join(f"    {n}({', '.join('0' for _ in bs[n].params)})\n" for n in portables(host, gui)) +
+        src.write_text(cocina(gui) + (TAREA if host else "") + "\nfunc _cocina_builtins()\n" +
+                       "".join(f"    {n}({', '.join('0' for _ in bs[n].params)})\n" for n in portables(host, gui, tls)) +
                        "end\n",
                        encoding="utf-8")
         c = Path(tmp) / "cocina.c"
@@ -150,6 +153,21 @@ def api_wrappers(gui=False):
     return text
 
 
+# una tarea de valores (T2): el MSG_RUNTIME de ./dash, solo en el escritorio (en DashOS las tareas aún comparten la
+# memoria)
+TAREA = """
+func _cocina_tarea(s: String) -> String
+    return s
+end
+
+func _cocina_tareas()
+    ta = task_start(_cocina_tarea, "x")
+    Print task_result(ta)
+    task_free(ta)
+end
+"""
+
+
 def cocina(gui=False):
     """El programa del que sale el runtime: el de DashOS; con gui, más la ventana y su EventLoop de la cocina del
     68000 (runtime/cocina.dash), para que entren las plantillas de ventanas"""
@@ -162,7 +180,7 @@ def cocina(gui=False):
     return text
 
 
-def builtin_wrappers(host=None, gui=False):
+def builtin_wrappers(host=None, gui=False, tls=False):
     """Cada builtin que se puede usar como db_nombre(_DashP...), como gen_lib.builtin_wrappers pero de 64 bits"""
     from string import Template
     sys.path.insert(0, str(DASHC / "runtime"))
@@ -175,7 +193,7 @@ def builtin_wrappers(host=None, gui=False):
            "#pragma clang diagnostic ignored \"-Wpointer-to-int-cast\"\n"
            "static inline float dl_fget(_DashP v) { union { unsigned u; float f; } x; x.u = (unsigned)v; return x.f; }\n"]
     from compiler.codegen import builtin_float_params
-    for n in portables(host, gui):
+    for n in portables(host, gui, tls):
         b = bs[n]
         params = ", ".join(f"_DashP _a{i}" for i in range(len(b.params))) or "void"
         dp = gen_lib.double_params(n, b)
@@ -203,17 +221,19 @@ int main(int argc, char **argv)
 """
 
 
-def build(memcheck=False, be=False, host=None, gui=False):
+def build(memcheck=False, be=False, host=None, gui=False, tls=False):
     """El runtime de dashc (un .a). En el escritorio, con gui, el de los programas con ventanas: lleva además los
     builtins de intuition y graphics imitadas (runtime/anfitrion/amiga, fase E4), que piden SDL3"""
     import dashos_run
     import anfitrion
     out = host_out(host) if host else dashos_run.out_dir(be)
     out.mkdir(parents=True, exist_ok=True)
-    gui = bool(host and gui)
-    lib = out / ("dashc_rt" + ("_gui" if gui else "") + ("_mc" if memcheck else "") + ".a")
+    gui = bool(gui and not be)       # (DashOS mismo: los gráficos sin pantalla, E12a C3; la caja Amiga, no)
+    tls = bool(tls and host)         # (TLS: solo en el escritorio, en un runtime aparte que pide OpenSSL)
+    lib = out / ("dashc_rt" + ("_gui" if gui else "") + ("_tls" if tls else "") + ("_mc" if memcheck else "") + ".a")
     srcs = [HERE / "cocina.dash", HERE / "start.c", DASHC / "runtime" / "api.c", Path(__file__),
-            REPO / "compiler" / "codegen.py", REPO / "compiler" / "latin1.py", REPO / "tools" / "dashos_run.py",
+            REPO / "compiler" / "codegen.py", REPO / "compiler" / "amiga_builtins.py", REPO / "compiler" / "latin1.py",
+            REPO / "tools" / "dashos_run.py",
             REPO / "tools" / "anfitrion.py", REPO / "runtime" / "anfitrion" / "posix.h",
             *(REPO / "runtime" / "dashos").glob("*.h"),
             *((REPO / "runtime" / "anfitrion" / "amiga").glob("*.h") if gui else [])]
@@ -222,16 +242,21 @@ def build(memcheck=False, be=False, host=None, gui=False):
     sys.path.insert(0, str(REPO))
     from compiler.latin1 import latin1_escapes_to_utf8      # (los textos de DashOS son UTF-8)
     # (con ventanas, las teclas de los gadgets, "_Vale": dl_event_gt_on(1) las mira, como en gen_lib.py)
-    text = ("#define _DASH_GADGET_KEYS\n" if gui else "") + runtime_c(memcheck, host, gui) + \
+    text = ("#define _DASH_GADGET_KEYS\n" if gui else "") + runtime_c(memcheck, host, gui, tls) + \
         "\n/* ---- runtime/api.c ---- */\n" + \
         latin1_escapes_to_utf8(api_wrappers(gui) + "\n" + (HERE / "start.c").read_text(encoding="utf-8")) + \
-        builtin_wrappers(host, gui)
+        builtin_wrappers(host, gui, tls)
     if host:
         text += HOST_MAIN % (("    _dash_argc = argc;\n    _dash_argv = argv;\n" if "_dash_argc" in text else
                               "    (void)argc; (void)argv;\n") +
+                             # (tooltype lee NOMBRE=valor de los argumentos: HOST_CX_RUNTIME, E12e)
+                             ("    _dash_cx_argc = argc;\n    _dash_cx_argv = argv;\n" if "_dash_cx_argc" in text else "") +
                              # (GadTools, que ./dash abre al empezar: la imitada no falla ni abre nada más)
                              ('    GadToolsBase = OpenLibrary((CONST_STRPTR)"gadtools.library", 37);\n'
-                              if "struct Library *GadToolsBase" in text else ""))
+                              if "struct Library *GadToolsBase" in text else "") +
+                             # (graphics.library, que en el Amiga abre libnix: gfx_pens_draw mira su versión, E12e)
+                             ('    GfxBase = (struct GfxBase *)OpenLibrary((CONST_STRPTR)"graphics.library", 37);\n'
+                              if gui and "struct GfxBase *GfxBase" in text else ""))
     with tempfile.TemporaryDirectory() as tmp:
         c = Path(tmp) / "dashc_rt.c"
         c.write_text(text, encoding="utf-8")
@@ -257,4 +282,5 @@ def build(memcheck=False, be=False, host=None, gui=False):
 
 if __name__ == "__main__":
     print(build("--memcheck" in sys.argv, "--be" in sys.argv,
-                sys.argv[sys.argv.index("--anfitrion") + 1] if "--anfitrion" in sys.argv else None, "--gui" in sys.argv))
+                sys.argv[sys.argv.index("--anfitrion") + 1] if "--anfitrion" in sys.argv else None, "--gui" in sys.argv,
+                "--tls" in sys.argv))

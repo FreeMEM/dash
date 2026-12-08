@@ -22,8 +22,11 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 RT = REPO / "runtime" / "dashos"
+ANF = REPO / "runtime" / "anfitrion"
 sys.path.insert(0, str(REPO))
-CFLAGS = ["--target=aarch64-none-elf", "-ffreestanding", "-fno-builtin", "-O2", "-fPIE",
+# (-ffp-contract=off: sin FMA, como el 68k, el directo y el escritorio, tools/anfitrion.py; si no, clang junta z * 50.0 +
+# 40.0 en una fmadd y el resultado cambia en el último bit: test_float_literal_double)
+CFLAGS = ["--target=aarch64-none-elf", "-ffreestanding", "-fno-builtin", "-O2", "-fPIE", "-ffp-contract=off",
           # con la FPU y SIMD: DashOS guarda sus registros por hilo (C28)
           "-march=armv8-a",
           "-fno-delete-null-pointer-checks", "-fno-strict-aliasing", "-Wno-unknown-attributes", "-Wno-pointer-sign",
@@ -32,14 +35,22 @@ CFLAGS = ["--target=aarch64-none-elf", "-ffreestanding", "-fno-builtin", "-O2", 
           "-I" + str(RT / "include"), "-I" + str(RT)]
 
 
+def x64():
+    """¿DashOS en x86-64 (Dash 3.0, E12b: ./dash --dashos --x64)? Lo dice DASH_DASHOS_CPU=x64"""
+    return os.environ.get("DASH_DASHOS_CPU") == "x64"
+
+
 def cflags(be=False):
-    """Las opciones de clang: little-endian (lo nativo de DashOS) o big-endian (la caja Amiga)"""
+    """Las opciones de clang: little-endian (lo nativo de DashOS) o big-endian (la caja Amiga); en x86-64 (E12b), con
+    SSE (DashOS guarda la FPU de cada hilo con XSAVE)"""
+    if x64():
+        return ["--target=x86_64-none-elf", *[f for f in CFLAGS[1:] if f != "-march=armv8-a"]]
     return ["--target=aarch64_be-none-elf", *CFLAGS[1:]] if be else CFLAGS
 
 
 def out_dir(be=False):
-    """Donde van las bibliotecas compiladas: build/dashos (little-endian) o build/dashos/be"""
-    return REPO / "build" / "dashos" / ("be" if be else "")
+    """Donde van las bibliotecas compiladas: build/dashos (little-endian), build/dashos/be o, en x86-64, build/dashos/x64"""
+    return REPO / "build" / "dashos" / ("x64" if x64() else "be" if be else "")
 
 
 _lib_lock = threading.Lock()
@@ -92,7 +103,11 @@ def kit_c(be=False):
         return None, "las ventanas (mui_*) en DashOS son de los programas nativos, no de la caja Amiga (--be)\n"
     dashos = Path(os.environ.get("DASHOS_DIR") or Path.home() / "Projects" / "dashos")
     cands = [Path(os.environ["DASH_KIT_C"])] if os.environ.get("DASH_KIT_C") else []
-    cands += [dashos / "build" / "libkit_c.a", dashos / "kit-c" / "target" / "aarch64-unknown-none" / "release" / "libkit_c.a"]
+    if x64():       # (E12b: el de x86-64, de cargo build --target x86_64-unknown-none en kit-c/)
+        cands += [dashos / "build" / "x64" / "libkit_c.a",
+                  dashos / "kit-c" / "target" / "x86_64-unknown-none" / "release" / "libkit_c.a"]
+    else:
+        cands += [dashos / "build" / "libkit_c.a", dashos / "kit-c" / "target" / "aarch64-unknown-none" / "release" / "libkit_c.a"]
     src = next((c for c in cands if c.exists()), None)
     if not src:
         return None, (f"falta libkit_c.a de DashOS para las ventanas (mui_*): make -C kernel kit-c en DashOS, o "
@@ -124,14 +139,23 @@ def build(src, exe, linux=True, memcheck=False, pie=False, be=False):
         m = re.search(r"^#define DASH_STACK (\d+)", text, re.M)
         stack = max(int(m.group(1)) if m else 16384, 16384)
         objs = []
-        for f, defs in ((c, ["-DDASH_MEMCHECK"] if memcheck else []), (RT / "plat.c", ["-DDASH_PLAT_LINUX"] if linux else [])):
+        # (con gráficos: intuition y graphics imitadas de E4, sin pantalla: amiga_gui.c con DASH_SIN_SDL; E12a C3)
+        gui = '#include "amiga/amiga_gui.h"' in text
+        extra = ["-I" + str(ANF)] if gui else []
+        fuentes = [(c, ["-DDASH_MEMCHECK"] if memcheck else []), (RT / "plat.c", ["-DDASH_PLAT_LINUX"] if linux else [])]
+        if gui:
+            fuentes.append((ANF / "amiga" / "amiga_gui.c", ["-DDASH_SIN_SDL"]))
+        for f, defs in fuentes:
             o = Path(tmp) / (f.stem + ".o")
-            r = subprocess.run(["clang", *cflags(be), *defs, "-c", str(f), "-o", str(o)], capture_output=True, text=True)
+            r = subprocess.run(["clang", *cflags(be), *extra, *defs, "-c", str(f), "-o", str(o)], capture_output=True, text=True)
             if r.returncode:
                 return False, r.stderr.replace(str(c), "prog.c")
             objs.append(str(o))
         from compiler.clibs import LIBRARIES, uses_library
-        objs += [str(library(n, be)) for n in LIBRARIES if uses_library(n, text)]
+        try:
+            objs += [str(library(n, be)) for n in LIBRARIES if uses_library(n, text)]
+        except subprocess.CalledProcessError as e:   # (una biblioteca de C que aún no compila para DashOS)
+            return False, f"una biblioteca de C aún no está en DashOS: {' '.join(map(str, e.cmd[-3:]))}\n"
         if "dash_ui_" in text:                       # (mui_*: las ventanas de kit-c)
             ui, err = kit_c(be)
             if not ui:
@@ -144,21 +168,32 @@ def build(src, exe, linux=True, memcheck=False, pie=False, be=False):
     return True, ""
 
 
+# (lo de E4 que va en DashOS sin pantalla)
+GUI_SOURCES = ("amiga_gui.c", "amiga_gadtools.c", "amiga_motor_amiga.c", "amiga_faltan.c")
+
+
+def _direct_gui(nm, rt_build):
+    """¿El objeto de dashc (sus símbolos sin definir, de llvm-nm -u) pide gráficos o ventanas?"""
+    names = set(rt_build.portables(None, True)) - set(rt_build.portables(None, False))
+    pide = {"db_" + n for n in names} | {"dl_window_open", "dl_event_next", "dl_win_member"}
+    return any(ln.split()[-1] in pide for ln in nm.splitlines() if ln.strip())
+
+
 def _no_core():
     import resource
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))   # (un volcado de qemu lleva el entorno: secretos)
 
 
 def build_direct(src, exe, linux=True, memcheck=False, pie=False, be=False):
-    """Por el compilador directo (dashc-a64: docs/AARCH64_LOOP.md, A4), sin C: el objeto ELF del programa, enlazado
-    con el runtime de dashc para ARM (runtime/dashos/build.py)"""
+    """Por el compilador directo (dashc-a64: docs/AARCH64_LOOP.md, A4; en x86-64, dashc-x64), sin C: el objeto ELF
+    del programa, enlazado con el runtime de dashc para DashOS (runtime/dashos/build.py)"""
     sys.path.insert(0, str(REPO / "dashc" / "runtime" / "dashos"))
     import build as rt_build
-    dashc = REPO / "dashc" / "dashc-a64"
+    dashc = REPO / "dashc" / ("dashc-x64" if x64() else "dashc-a64")   # (x86-64: el de escritorio, E2; E12b)
     with tempfile.TemporaryDirectory() as tmp:
         o = Path(tmp) / "prog.o"
         r = subprocess.run([str(dashc), str(src), "-o", str(o), *(["--memcheck"] if memcheck else []),
-                            *(["--be"] if be else [])],
+                            *(["--be"] if be else []), *(["--dashos"] if x64() else [])],
                            cwd=REPO, capture_output=True, text=True)
         if r.returncode:
             return False, r.stdout + r.stderr
@@ -172,6 +207,17 @@ def build_direct(src, exe, linux=True, memcheck=False, pie=False, be=False):
         libs = [str(library(n, be)) for n in ("ryu", "fdlibm", "zlib")]
         stack = 65536
         nm = subprocess.run(["llvm-nm", "-u", str(o)], capture_output=True, text=True).stdout
+        # (con gráficos: el runtime con la graphics imitada de E4, sin pantalla, y amiga_gui.c con DASH_SIN_SDL; C3)
+        if not be and _direct_gui(nm, rt_build):
+            with _lib_lock:
+                rt = rt_build.build(memcheck, be, gui=True)
+            for f in GUI_SOURCES:
+                go = Path(tmp) / (Path(f).stem + ".o")
+                r = subprocess.run(["clang", *cflags(be), "-I" + str(ANF), "-DDASH_SIN_SDL", "-c", str(ANF / "amiga" / f),
+                                    "-o", str(go)], capture_output=True, text=True)
+                if r.returncode:
+                    return False, r.stderr
+                libs.insert(0, str(go))
         if "db_mui_" in nm:                          # (mui_*: las ventanas de kit-c)
             ui, err = kit_c(be)
             if not ui:
@@ -188,8 +234,11 @@ def build_direct(src, exe, linux=True, memcheck=False, pie=False, be=False):
 def run(exe, timeout=30, cwd=None, env=None):
     """Lo ejecuta en qemu: (código, salida, errores). env, variables de más (DASH_LANGUAGE, DASH_LOCALE_DIR...)"""
     with open(exe, "rb") as f:
-        be = f.read(6)[5] == 2                         # (EI_DATA)
-    r = subprocess.run(["qemu-aarch64_be" if be else "qemu-aarch64", str(Path(exe).resolve())], capture_output=True,
+        cab = f.read(20)
+    be = cab[5] == 2                                   # (EI_DATA)
+    x86 = cab[18] == 62 and cab[19] == 0               # (e_machine: x86-64, tal cual en el PC; E12b)
+    r = subprocess.run([*([] if x86 else ["qemu-aarch64_be" if be else "qemu-aarch64"]), str(Path(exe).resolve())],
+                       capture_output=True,
                        timeout=timeout, preexec_fn=_no_core, cwd=cwd, env=dict(os.environ, **(env or {})))
     return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")   # (DashOS: UTF-8)
 

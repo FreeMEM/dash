@@ -10,7 +10,7 @@ import re
 import argparse
 from dataclasses import dataclass, field
 from lark import Lark
-from compiler import asm68k
+from compiler import asm68k, task_values
 from lark.exceptions import UnexpectedInput, UnexpectedCharacters, VisitError
 from typing import Optional, Set, List, Dict, Tuple
 
@@ -260,8 +260,12 @@ class DashCompiler:
     def _resolve_links(ast: Program, base_dir: str) -> None:
         """@link paths are relative to the file that has them, and must exist."""
         ast.links = [os.path.normpath(os.path.join(base_dir, os.path.expanduser(p))) for p in ast.links]
+        import glob
         for path in ast.links:
-            if not os.path.isfile(path):
+            # (on a desktop, a .a or .o of the Amiga may be only in the drawer of the system next to it:
+            # lib/linux-x64/libx.a, which tools/anfitrion.py takes)
+            if not os.path.isfile(path) and not (os.environ.get("DASH_HOST") and glob.glob(
+                    os.path.join(glob.escape(os.path.dirname(path)), "*-*", glob.escape(os.path.basename(path))))):
                 raise CompilationError(f"@link: file not found: {path}", stage="import")
 
     def _rename_private(self, module_ast, full_path: str):
@@ -665,6 +669,7 @@ class DashCompiler:
         if self.verbose:
             print("Stage 2: Analyzing...", file=sys.stderr)
 
+        task_values.rewrite(ast)           # (task_result of a task of values: the type of its function)
         analyzer = SemanticAnalyzer()
         return analyzer.analyze(ast)
 
@@ -786,6 +791,7 @@ class DashCompiler:
         if self.verbose:
             print("Stage 3: Analyzing...", file=sys.stderr)
 
+        task_values.rewrite(merged_ast)
         analyzer = SemanticAnalyzer()
         analysis = analyzer.analyze(merged_ast)
 
@@ -1032,7 +1038,8 @@ def run_deep(fn):
         except BaseException as e:   # (lo de main que no sea un error de compilación)
             box["error"] = e
 
-    old = threading.stack_size(256 * 1024 * 1024)
+    # (en Windows, Python solo acepta menos de 256 MB)
+    old = threading.stack_size((256 if os.name != "nt" else 255) * 1024 * 1024)
     sys.setrecursionlimit(200000)
     try:
         t = threading.Thread(target=body)

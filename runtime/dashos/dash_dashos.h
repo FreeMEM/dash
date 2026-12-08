@@ -57,6 +57,10 @@ void CopyMem(const void *src, void *dst, ULONG size);
    %%, ancho, relleno con 0 y "-"); un %d sin l es también un LONG (todos los argumentos lo son) */
 extern APTR DOSBase, IntuitionBase;
 BPTR Output(void);
+/* la entrada estándar del sistema (console_read, console_read_line): Read y FGets en Input(). GetArgStr da NULL: fuera
+   del Amiga los argumentos no van a la entrada */
+BPTR Input(void);
+STRPTR GetArgStr(void);
 LONG Printf(CONST_STRPTR fmt, ...);
 LONG VPrintf(CONST_STRPTR fmt, const intptr_t *args);
 LONG PutStr(CONST_STRPTR s);
@@ -135,6 +139,7 @@ void free(void *p);
 /* Las funciones de plataforma (plat.c tiene las de DashOS y las de Linux, para qemu-aarch64; quien aloje el
    runtime de otra manera pone las suyas): */
 long dash_plat_write(const void *buf, long len);      /* a la salida del programa */
+long dash_plat_read(void *buf, long len);             /* de su entrada: bytes leídos, 0 al final, < 0 si falla */
 void dash_plat_exit(int code) __attribute__((noreturn));
 void *dash_plat_pages(unsigned long bytes);           /* páginas nuevas, a cero, alineadas a 4 KB; NULL sin memoria */
 void dash_plat_sleep(unsigned long us);               /* esperar sin gastar CPU (A7: Delay) */

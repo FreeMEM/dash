@@ -21,7 +21,12 @@
 
 #include "dash_dashos.h"
 
+/* (en DashOS mismo, sin biblioteca de C completa ni SDL: amiga_gui.c va sin pantalla, con DASH_SIN_SDL; E12a C3) */
+/* (fontweb solo toma de aquí TextFont y Node: sin pedir SDL3, que un programa de consola por el directo no enlazaba
+   donde no hay SDL3: tools/anfitrion.py HOST_DEFINES; lo vio dash3-release en un Debian 12 limpio) */
+#if __STDC_HOSTED__ && !defined(DASH_SIN_LIB_SDL)
 #pragma comment(lib, "SDL3")
+#endif
 
 typedef uintptr_t IPTR;           /* un valor de etiqueta: cabe un puntero (como en AROS) */
 typedef UBYTE *PLANEPTR;
@@ -38,6 +43,7 @@ typedef struct _Object Object;   /* (datatypes: opaco) */
 #define NT_MSGPORT 4
 #define NT_MESSAGE 5
 #define NT_REPLYMSG 7
+#define NT_FONT 12
 #define NT_PROCESS 13
 #define PA_SIGNAL 0
 #define SIGBREAKF_CTRL_C (1L << 12)
@@ -243,6 +249,7 @@ struct Hook {
 #define LAYERS_BACKFILL ((struct Hook *)0)
 #define LAYERS_NOBACKFILL ((struct Hook *)1)
 #define DASH_BM_CHUNKY 0x44415348UL   /* (Flags privado de amiga_gui.c: bitmap de 8 bits por píxel) */
+#define DASH_BM_RGB 0x52474233UL      /* (el de color directo: un 0x00RRGGBB por píxel) */
 
 struct Rectangle { WORD MinX, MinY, MaxX, MaxY; };
 struct RegionRectangle { struct RegionRectangle *Next, *Prev; struct Rectangle bounds; };
@@ -349,6 +356,12 @@ struct BitScaleArgs {
 #define GFXF_HR_DENISE 2
 #define GFXF_AA_ALICE 4
 #define GFXF_AA_LISA 8
+/* SetChipRev: fuera del Amiga no hay chips que elegir (la pantalla de scroll de 8 planos la pide en AGA) */
+#define SETCHIPREV_BEST 0xFFFFFFFFUL
+static inline ULONG SetChipRev(ULONG want) { (void)want; return 0; }
+/* las bases de color de los sprites pares e impares (VideoControl), para el multiplexor de sprites */
+#define VTAG_SPEVEN_BASE_SET 0x8000002CUL
+#define VTAG_SPODD_BASE_SET 0x8000002DUL
 #define SPRITE_ATTACHED 0x80
 #define SPRITEA_Width 0x81000000UL
 #define SPRITEA_XReplication 0x81000002UL
@@ -1010,7 +1023,7 @@ LONG MapANSI(CONST_STRPTR s, LONG n, STRPTR buf, LONG len, const void *keymap);
 UWORD PeekQualifier(void);
 
 /* ---------------------------------------------------------------------------------------------------------------
-   diskfont, cybergraphics, datatypes: no hay (dan NULL); las constantes, para que el runtime compile */
+   diskfont y datatypes: no hay (dan NULL); cybergraphics, sobre los bitmaps de color directo (amiga_gui.c) */
 struct TextFont *OpenDiskFont(struct TextAttr *ta);
 
 #define CYBRMATTR_XMOD 0x80000001UL
@@ -1027,8 +1040,18 @@ struct TextFont *OpenDiskFont(struct TextAttr *ta);
 #define RECTFMT_ARGB 2
 #define RECTFMT_LUT8 3
 #define RECTFMT_GREY8 4
+#ifndef RECTFMT_RAW
+#define RECTFMT_RAW 5UL
+#endif
 extern struct Library *CyberGfxBase;
 ULONG GetCyberMapAttr(struct BitMap *bm, ULONG attr);
+#define CYBRBIDTG_Depth 0x80050000UL
+#define CYBRBIDTG_NominalWidth 0x80050001UL
+#define CYBRBIDTG_NominalHeight 0x80050002UL
+#define CYBRBIDTG_MonitorID 0x80050003UL
+#define CYBRBIDTG_BoardName 0x80050005UL
+ULONG BestCModeIDTagList(const struct TagItem *tags);
+ULONG *dash_gui_frente_rgb(LONG *w, LONG *h);   /* (screen_save_png: la ventana de delante en 0xRRGGBB; malloc) */     /* (no hay modos de pantalla: INVALID_ID, como BestModeID) */
 ULONG ReadRGBPixel(struct RastPort *rp, UWORD x, UWORD y);
 LONG WriteRGBPixel(struct RastPort *rp, UWORD x, UWORD y, ULONG argb);
 ULONG ReadPixelArray(APTR dst, UWORD dx, UWORD dy, UWORD dmod, struct RastPort *rp, UWORD sx, UWORD sy, UWORD w,
@@ -1036,6 +1059,8 @@ ULONG ReadPixelArray(APTR dst, UWORD dx, UWORD dy, UWORD dmod, struct RastPort *
 ULONG WritePixelArray(APTR src, UWORD sx, UWORD sy, UWORD smod, struct RastPort *rp, UWORD dx, UWORD dy, UWORD w,
                       UWORD h, UBYTE fmt);
 ULONG FillPixelArray(struct RastPort *rp, UWORD x, UWORD y, UWORD w, UWORD h, ULONG argb);
+ULONG ScalePixelArray(APTR src, UWORD sw, UWORD sh, UWORD smod, struct RastPort *rp, UWORD dx, UWORD dy, UWORD dw,
+                      UWORD dh, UBYTE fmt);
 
 #define DTA_Dummy (TAG_USER + 0x1000)
 #define DTA_GroupID (DTA_Dummy + 31)

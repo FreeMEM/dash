@@ -18,6 +18,8 @@ void _dash_gl_swap(void);
 void _dash_gl_vsync(int16_t on);
 int16_t _dash_gl_closed(void);
 int32_t _dash_gl_key(void);
+int32_t _dash_gl_side_open(void);
+void _dash_gl_side(int32_t side);
 void _dash_gl_enable(int32_t cap);
 void _dash_gl_disable(int32_t cap);
 void _dash_gl_clear_color(float r, float g, float b);
@@ -44,6 +46,7 @@ void _dash_gl_draw_elements(int32_t mode, const void *vertices, const void *colo
 void _dash_gl_mult_matrix(float a, float b, float c, float tx, float d, float e, float f, float ty, float g, float h,
                           float i, float tz);
 void _dash_gl_vertex(float x, float y, float z);
+void _dash_gl_vertex_w(float x, float y, float z, float w);
 void _dash_gl_color(float r, float g, float b);
 void _dash_gl_color_alpha(float r, float g, float b, float a);
 void _dash_gl_normal(float x, float y, float z);

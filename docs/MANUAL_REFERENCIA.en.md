@@ -58,7 +58,7 @@ Dash is a high-level programming language designed for writing applications and 
 - Clear, modern syntax inspired by Ruby and Python
 - Native integration with AmigaOS (Intuition, Graphics, DOS, Exec, Commodities, Locale...)
 - Simplified window and graphics system
-- 1140 built-in functions (each one explained in [BUILTINS.en.md](BUILTINS.en.md)) for graphics, audio, files, networking (TCP, UDP,
+- 1150 built-in functions (each one explained in [BUILTINS.en.md](BUILTINS.en.md)) for graphics, audio, files, networking (TCP, UDP,
   TLS), GUI (GadTools, ReAction, MUI), commodities, catalogs, date and time, disks and WiFi, and more
 - Structs with methods (lightweight object-oriented programming)
 - Automatic memory management with Reference Counting
@@ -475,11 +475,14 @@ const SCREEN_HEIGHT = 200
 const GAME_TITLE = "Space Invaders"
 const DEBUG_MODE = true
 const AREA = SCREEN_WIDTH * SCREEN_HEIGHT   # integer expression: computed at compile time
+const NOMBRES = ["uno", "dos"]               # any other expression (list, dict...): it goes as is where it is used
 const BIT_FUEGO = 1 << 7
 ```
 
 The value is a literal (number, string, `true`/`false`, `Float`) or an integer expression of numbers and
 constants declared earlier (`+ - * / %` and the bitwise operators); it is computed at compile time, in 32 bits.
+Any other expression (a list, a dict...) goes as is in each place where the constant is used: each use is a
+new value, and changing it does not change the constant. The same with `./dash` and with `--gcc`.
 
 ### Using Constants
 
@@ -5019,6 +5022,12 @@ laid out differently (a `Bool` takes 2 bytes, a `Double` 8), so that C is compil
 its header: `./dash --gcc --cabecera tipos.h programa.dash` writes the one for the C path, with the same names.
 C that reads fields by name works as it is for both.
 
+**On Linux and Windows.** Each path lays out the structs its own way, and the header is asked for the one in use:
+`./dash --linux programa.dash --cabecera tipos.h` gives the straight compiler's (each field takes 8 bytes; an `Int`
+or a `Bool` is an `int64_t`), and with `--gcc`, the C path's. `dl_arr_get` and `dl_dict_get` return `DL_P`, the size
+of a pointer. `--windows` works the same. (Since Dash 3.0; before, the straight compiler's header was the Amiga's and
+that C read the fields wrong: Tachyon found it.)
+
 ### --memcheck, --fpu and --stack
 
 `--memcheck` is the one from 1.x (section 1): it warns as soon as something is freed twice or used after being
@@ -5466,6 +5475,12 @@ and status are in `docs/DASH3_LOOP.md`. macOS will come later.
 Windows needs llvm-mingw (`x86_64-w64-mingw32-clang` in the PATH, or `DASH_MINGW`). For windows, SDL3 for mingw too
 (the `SDL3-devel-...-mingw` package from libsdl.org in `~/.local/opt/sdl3-mingw`, or `DASH_SDL3_MINGW`). `SDL3.dll`
 is left next to the `.exe` and has to go with it.
+
+For ARM64 from a PC you need that Linux's libraries (glibc, SDL3 and OpenSSL, from Arch Linux ARM, with their
+signature checked): `python3 tools/sysroot_linux.py` puts them in `~/.cache/dash-anfitrion/linux-arm64`. Without
+them, `--arm64` makes a static, console-only executable. On the PC you test it with
+`QEMU_LD_PREFIX=~/.cache/dash-anfitrion/linux-arm64/sysroot qemu-aarch64 ./program`. On a Raspberry Pi none of this
+is needed.
 
 What is there already:
 

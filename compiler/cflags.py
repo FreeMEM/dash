@@ -111,8 +111,10 @@ def amissl_flags(sources) -> list:
 LINK_MARK = "/* dash-link: "
 
 
-def link_flags(sources) -> tuple:
-    """(-I options, files to link) of the @link lines in the C sources; FileNotFoundError if one is missing."""
+def link_flags(sources, drawer: str = "") -> tuple:
+    """(-I options, files to link) of the @link lines in the C sources; FileNotFoundError if one is missing.
+    drawer (a desktop, Dash 3.0: "linux-x64"): a .a or .o is taken from that drawer next to it if it is there
+    (lib/libx.a is lib/linux-x64/libx.a), with the headers of both drawers."""
     import os
     files = []
     for s in sources:
@@ -121,11 +123,14 @@ def link_flags(sources) -> tuple:
                 path = line[len(LINK_MARK):-3]
                 if path not in files:
                     files.append(path)
-    for path in files:
-        if not os.path.isfile(path):
-            raise FileNotFoundError(f"@link: {path} not found")
     includes = []
-    for path in files:
+    for k, path in enumerate(files):
+        own = os.path.join(os.path.dirname(path), drawer, os.path.basename(path)) if drawer else ""
+        if own and not path.endswith(".c") and os.path.isfile(own):
+            includes.append("-I" + os.path.dirname(own))
+            files[k] = own
+        elif not os.path.isfile(path):
+            raise FileNotFoundError(f"@link: {path} not found")
         d = "-I" + os.path.dirname(path)
         if d not in includes:
             includes.append(d)

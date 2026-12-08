@@ -1,0 +1,56 @@
+# La barra de desplazamiento de MUI en el escritorio (Dash 3.0, E12c): una zona del kit que Dash pinta, con su pomo.
+# El pomo se arrastra, la rueda mueve un octavo de página y un clic en la pista, una página; cada cambio es un evento
+# de mui_on_change y mui_get_value da desde dónde se ve (de 0 a total - visible, como en MUI). Así baja Tachyon por
+# la página. Como en MUI, mui_set_value también avisa (Tachyon baja así con las teclas y la rueda). La barra va a la izquierda y el pomo arriba: los clics no dependen del tamaño de la ventana.
+# anfitrion-only: ventanas de SDL3, solo en el escritorio
+# anfitrion-env: DASH_EVENTS=down@600:18,16,move@700:18,80,up@800:18,80,wheel@900:-1,click@1000:18,14,close@1300
+# expect-out: valor 0: 0
+# expect-out: valor 900: 900
+# expect-out: valor 20000: 9600
+# expect-out: aviso de mui_set_value: true
+# expect-out: arrastrado: true
+# expect-out: cambio -50
+# expect-out: cambio -400
+# expect-out: fin
+
+const ID_BARRA = 1
+const ID_CERRAR = 2
+
+Main
+    mui_app_begin("Prueba", "PRUEBA")
+    win = mui_window_begin("Barra", 0)
+        mui_hgroup_begin()
+            barra = mui_scrollbar(true)
+            mui_canvas(200, 160)
+        mui_group_end()
+    mui_window_end()
+    mui_on_change(barra, ID_BARRA)
+    mui_on_close(win, ID_CERRAR)
+    mui_window_open(win)
+    mui_set_range(barra, 10000, 400)
+    Print "valor 0: #{mui_get_value(barra)}"
+    mui_set_value(barra, 900)
+    Print "valor 900: #{mui_get_value(barra)}"
+    mui_set_value(barra, 20000)
+    Print "valor 20000: #{mui_get_value(barra)}"
+    mui_set_value(barra, 0)
+    Print "aviso de mui_set_value: #{mui_poll_event() == ID_BARRA}"
+    antes = 0
+    primero = true
+    ev = mui_wait_event()
+    while ev != -1 and ev != ID_CERRAR
+        if ev == ID_BARRA
+            v = mui_get_value(barra)
+            if primero
+                Print "arrastrado: #{v > 400}"
+                primero = false
+            else
+                Print "cambio #{v - antes}"
+            end
+            antes = v
+        end
+        ev = mui_wait_event()
+    end
+    mui_app_end()
+    Print "fin"
+end

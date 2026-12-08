@@ -181,7 +181,10 @@ DESC_ES = {
     "key_text": "Pasa un código de tecla a texto",
     "mouse_x": "La X del ratón dentro del interior de la ventana (0 sin ventana)",
     "mouse_y": "La Y del ratón dentro del interior de la ventana (0 sin ventana)",
-    "mouse_button": "Mira un botón del ratón (0 izquierdo, 1 derecho)",
+    "mouse_button": "Mira un botón del ratón (0 izquierdo, 1 derecho, 2 el del medio)",
+    "mouse_dx": "Lo que se movió el ratón a la derecha desde la última vez (a la izquierda, negativo), con los contadores del puerto",
+    "mouse_dy": "Lo que se movió el ratón hacia abajo desde la última vez (hacia arriba, negativo), con los contadores del puerto",
+    "mouse_hide": "Esconde el puntero en la ventana actual (true) o lo vuelve a poner (false); en un escritorio, la ventana de una pantalla propia se queda además con el ratón",
     "event_window": "En un EventLoop: la ventana de la que vino el evento (window_create), 0 para la del propio bucle",
     "window_check_close": "Mira si se pulsó el botón de cerrar (sin esperar)",
     "close_window": "Cierra la ventana actual",
@@ -725,6 +728,7 @@ DESC_ES = {
                        "hay",
     "cpu_model": "El procesador: 68000, 68010, 68020, 68030, 68040 o 68060",
     "chipset_model": "El chipset: \"AGA\", \"ECS\" u \"OCS\"",
+    "os_name": "El sistema en el que corre el programa: \"AmigaOS\", \"DashOS\", \"Linux\", \"Windows\" o \"macOS\"",
     "fpu_model": "La FPU: 68881, 68882, 68040 o 68060 (la del procesador); 0 si no hay",
     "library_version": "La versión de una librería (\"muimaster.library\"), cargándola si no está en memoria; -1 si no "
                        "está",
@@ -1479,6 +1483,12 @@ DESC_ES = {
     "gl_swap": "Enseña lo dibujado (lo siguiente se dibuja en el otro búfer)",
     "gl_vsync": "Con true (lo normal), gl_swap espera al refresco de la pantalla: sin cortes, como mucho a su ritmo (50 a 60 por segundo); con false dibuja tan rápido como puede",
     "gl_closed": "True desde que se pulsó el botón de cerrar de la ventana de MiniGL",
+    "gl_side_open": "En un escritorio, después de gl_open_screen: una ventana a pantalla completa en cada monitor de "
+                    "al lado (1 el de la izquierda, 2 el de la derecha, 3 los dos; 0 ninguno). En el Amiga, 0",
+    "gl_side": "Adónde va lo que se dibuja: -1 el monitor de la izquierda, 1 el de la derecha (gl_side_open), 0 la "
+               "pantalla principal; gl_swap los enseña todos",
+    "gl_texture_rgba": "Una textura de un búfer de ancho x alto texels, de 4 bytes cada uno (rojo, verde, azul, alfa; alfa "
+                       "0 es un hueco, con gl_enable(GL_ALPHA_TEST) o GL_BLEND): su número, o 0",
     "gl_key": "La siguiente tecla pulsada en la ventana de MiniGL (su código de carácter), 0 si no hay",
     "gl_enable": "Activa un estado de GL (glEnable): GL_DEPTH_TEST, GL_CULL_FACE, GL_BLEND, GL_FOG, GL_LIGHTING... (sus nombres con import \"lib/amiga/gl.dash\")",
     "gl_disable": "Desactiva un estado de GL (glDisable)",
@@ -1501,6 +1511,7 @@ DESC_ES = {
     "gl_begin": "Empieza una figura: GL_TRIANGLES, GL_QUADS, GL_TRIANGLE_STRIP, GL_TRIANGLE_FAN, GL_LINES, GL_POLYGON...; sus esquinas con gl_vertex hasta gl_end",
     "gl_end": "Acaba la figura de gl_begin",
     "gl_vertex": "Una esquina, con el color, la normal y el punto de textura puestos los últimos",
+    "gl_vertex_w": "Como gl_vertex, pero va como (x*w, y*w, z*w, w): con gl_ortho y w la distancia a la cámara, las esquinas ya proyectadas llevan la textura y los colores en perspectiva (sin estirarse por la pantalla)",
     "gl_draw_arrays": "Dibuja count esquinas de una vez desde búferes (vértices: 3 float; colores: 4 bytes, o 0)",
     "gl_draw_elements": "Dibuja count esquinas de una vez por sus números (2 bytes cada uno), con las esquinas bloqueadas (glLockArrays)",
     "gl_mult_matrix": "Multiplica la matriz activa por una de 3x4 dada por filas (giro y desplazamiento)",

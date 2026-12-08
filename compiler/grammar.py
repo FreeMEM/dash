@@ -37,7 +37,8 @@ dash_grammar_minimal = r"""
     struct_method: "func" ID "(" param_list? ")" return_type? instruction* "end"
     // [T]: a list whose elements are T ("[String]", "[Nodo]", "[[Int]]")
     // {String: T}: a dictionary from String to T; {Int: T} from Int (Lorraine D9)
-    TYPE_NAME: /Ptr[ \t]+[A-Za-z_][A-Za-z0-9_]*/ | "Int" | "Float" | "String" | "Bool" | "Pointer" | "Func" | ID | /\[[ \t]*[\[{A-Za-z_][\[\]{}:A-Za-z0-9_ \t]*\]/ | /\{[ \t]*(?:String|Int)[ \t]*:[ \t]*[\[{A-Za-z_][\[\]{}:A-Za-z0-9_ \t]*\}/
+    // Task[R]: a task whose function gives an R (docs/TAREAS_DISEÑO.md, T2; compiler/task_values.py)
+    TYPE_NAME: /Task[ \t]*\[[ \t]*[\[{A-Za-z_][\[\]{}:A-Za-z0-9_ \t]*\]/ | /Ptr[ \t]+[A-Za-z_][A-Za-z0-9_]*/ | "Int" | "Float" | "String" | "Bool" | "Pointer" | "Func" | ID | /\[[ \t]*[\[{A-Za-z_][\[\]{}:A-Za-z0-9_ \t]*\]/ | /\{[ \t]*(?:String|Int)[ \t]*:[ \t]*[\[{A-Za-z_][\[\]{}:A-Za-z0-9_ \t]*\}/
 
     // Enum definition
     enum_def: "enum" ID (enum_value ","? | comment_line)* "end"

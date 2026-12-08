@@ -1306,7 +1306,31 @@ INPUT_FUNCTIONS = {
         params=["btn"],
         return_type="BOOL",
         c_template="_dash_mouse_button(${btn})",
-        description="Check mouse button (0=left, 1=right)"
+        description="Check mouse button (0=left, 1=right, 2=middle)"
+    ),
+    "mouse_dx": BuiltinFunc(
+        name="mouse_dx",
+        params=[],
+        return_type="LONG",
+        c_template="_dash_mouse_delta(0)",
+        needs_gfx=True,
+        description="How far the mouse moved to the right since the last call (left: negative), from the mouse port's counters"
+    ),
+    "mouse_dy": BuiltinFunc(
+        name="mouse_dy",
+        params=[],
+        return_type="LONG",
+        c_template="_dash_mouse_delta(1)",
+        needs_gfx=True,
+        description="How far the mouse moved down since the last call (up: negative), from the mouse port's counters"
+    ),
+    "mouse_hide": BuiltinFunc(
+        name="mouse_hide",
+        params=["hide"],
+        return_type="void",
+        c_template="_dash_mouse_hide(${hide})",
+        needs_gfx=True,
+        description="Hides the pointer in the current window (true) or shows it again (false); on a desktop an own screen's window then keeps the mouse"
     ),
 
     # Window events
@@ -5074,11 +5098,11 @@ NET_FUNCTIONS = {
         description="Put text to send (the task sends it as soon as the connection is open); false without memory"),
     "net_bg_send_buffer": BuiltinFunc(
         name="net_bg_send_buffer", params=["c", "buffer", "n"], return_type="BOOL",
-        c_template="_dash_net_bg_send_buffer(${c}, (APTR)${buffer}, ${n})",
+        c_template="_dash_net_bg_send_buffer(${c}, ${buffer}, ${n})",
         description="net_bg_send of n bytes of a buffer"),
     "net_bg_recv": BuiltinFunc(
         name="net_bg_recv", params=["c", "buffer", "max"], return_type="LONG",
-        c_template="_dash_net_bg_recv(${c}, (APTR)${buffer}, ${max})",
+        c_template="_dash_net_bg_recv(${c}, ${buffer}, ${max})",
         description="Up to max bytes of what has come, to a buffer, without waiting: how many (0: nothing yet), -1 "
                     "if it is closed and nothing is left. task_signal wakes the program when something comes"),
     "net_bg_pending": BuiltinFunc(
@@ -6004,6 +6028,9 @@ TASK_FUNCTIONS = {
     "chipset_model": BuiltinFunc(
         name="chipset_model", params=[], return_type="STRPTR", c_template="_dash_chipset_model()",
         description="The chipset: \"AGA\", \"ECS\" or \"OCS\""),
+    "os_name": BuiltinFunc(
+        name="os_name", params=[], return_type="STRPTR", c_template="_dash_os_name()",
+        description="The system the program runs on: \"AmigaOS\", \"DashOS\", \"Linux\", \"Windows\" or \"macOS\""),
     "library_version": BuiltinFunc(
         name="library_version", params=["name"], return_type="LONG", c_template="_dash_library_version(${name})",
         reads_only=True,
@@ -6639,7 +6666,7 @@ def _move(src, names):
 
 SYSPROG_FUNCTIONS = _move(TASK_FUNCTIONS, [
     "time_unix", "clock_days", "mem_largest", "program_exit", "run_command", "wb_open", "program_path", "locale_language",
-    "cpu_model", "fpu_model", "chipset_model", "library_version", "library_revision", "resident_version", "task_priority",
+    "cpu_model", "fpu_model", "chipset_model", "os_name", "library_version", "library_revision", "resident_version", "task_priority",
     "build_date", "build_time", "console_flush", "run_capture", "run_start", "run_ready", "run_break",
     "run_finish", "run_rc", "env_get", "env_get_text", "env_set", "rexx_send", "rexx_send_wait", "rexx_rc", "rexx_port", "rexx_get", "rexx_signal", "rexx_reply", "notify", "ports_read", "port_name", "tasks_read",
     "task_entry_name", "task_entry_command", "task_entry_state", "task_entry_priority", "task_entry_cli",
@@ -6775,6 +6802,7 @@ DASHOS_TEMPLATES = {
     "file_read_line": "FGets(${handle}, (STRPTR)(_DashP)(${buffer}), ${maxlen})",
     "file_read": "Read(${handle}, (APTR)(_DashP)(${buffer}), ${length})",
     "file_write": "Write(${handle}, (APTR)(_DashP)(${buffer}), ${length})",
+    "console_read": "Read(Input(), (APTR)(_DashP)(${buffer}), ${maxlen})",
 }
 # Those of DASHOS_TEMPLATES that on the Amiga need asl.library and GadTools: not on DashOS
 DASHOS_DIALOGS = {"file_open_dialog", "file_save_dialog", "file_get_path", "file_get_name", "file_fullpath",
@@ -6788,7 +6816,15 @@ DASHOS_MUI = {
     "mui_checkbox", "mui_cycle", "mui_list", "mui_list_add", "mui_list_add_lines", "mui_list_insert", "mui_list_remove", "mui_list_clear",
     "mui_list_count", "mui_list_get", "mui_on_double", "mui_menu_begin", "mui_menu_item", "mui_menu_separator",
     "mui_menu_end", "mui_menu_check", "mui_menu_radio", "mui_submenu_begin", "mui_submenu_end", "mui_on_press",
-    "mui_on_change", "mui_on_close", "mui_get_text", "mui_set_text", "mui_get_value", "mui_set_value", "mui_set_enabled", "mui_request", "mui_wait_event",
+    "mui_on_change", "mui_on_close", "mui_get_text", "mui_set_text", "mui_get_value", "mui_set_value", "mui_set_enabled", "mui_request", "mui_wait_event", "mui_poll_event",
+    # E12a C4
+    "mui_set_visible", "mui_width", "mui_height", "mui_set_active", "mui_active_object", "mui_string_pos",
+    "mui_set_string_pos", "mui_timer", "mui_press", "mui_window_active", "mui_balance", "mui_help", "mui_on_drop",
+    "mui_window_move", "mui_window_fullscreen", "mui_window_screen", "mui_app_icon", "mui_app_iconify",
+    "mui_app_iconified", "mui_wait_event_signals", "mui_signals",
+    # (Tachyon's toolbar: an image button is a button with the file's name, a space an empty label, until the kit has them)
+    "mui_image_button", "mui_space", "mui_image", "mui_gauge", "mui_weight", "mui_window_size", "mui_on_ack",
+    "mui_context_menu_begin", "mui_set_context_menu",
 }
 
 
@@ -6815,6 +6851,12 @@ GL_FUNCTIONS = {
                     "With true (the default), gl_swap waits for the screen's refresh: no tearing, at most its rate "
                     "(50 to 60 a second); false draws as fast as it can"),
     "gl_closed": _gl("gl_closed", [], "BOOL", "True once the close gadget of the MiniGL window was clicked"),
+    "gl_side_open": _gl("gl_side_open", [], "LONG",
+                        "On a desktop, after gl_open_screen: a full screen window on each monitor next to it (1 the "
+                        "left one, 2 the right one, 3 both; 0 none). On the Amiga, 0"),
+    "gl_side": _gl("gl_side", ["side"], "void",
+                   "Where the next drawing goes: -1 the left monitor, 1 the right one (gl_side_open), 0 the main "
+                   "screen; gl_swap shows them all"),
     "gl_key": _gl("gl_key", [], "LONG", "The next key typed in the MiniGL window (its character code), 0 if none"),
     "gl_enable": _gl("gl_enable", ["cap"], "void",
                      "Turns on a GL state (glEnable): GL_DEPTH_TEST, GL_CULL_FACE, GL_BLEND, GL_FOG, GL_LIGHTING... "
@@ -6868,6 +6910,10 @@ GL_FUNCTIONS = {
                           "a rotation and a translation in one call, as the bones of a model"),
     "gl_vertex": _gl("gl_vertex", ["x", "y", "z"], "void",
                      "A corner, with the color, normal and texture point set last"),
+    "gl_vertex_w": _gl("gl_vertex_w", ["x", "y", "z", "w"], "void",
+                       "As gl_vertex, but sent as (x*w, y*w, z*w, w): with gl_ortho and w the distance to the camera, "
+                       "corners already projected get their texture and colors in perspective (not stretched across "
+                       "the screen)"),
     "gl_color": _gl("gl_color", ["r", "g", "b"], "void", "The color of the next corners, each part from 0.0 to 1.0"),
     "gl_color_alpha": _gl("gl_color_alpha", ["r", "g", "b", "a"], "void",
                           "As gl_color, with the opacity a (0.0 to 1.0; with GL_BLEND)"),
@@ -6880,6 +6926,10 @@ GL_FUNCTIONS = {
                       "its number, or 0. The decoded image can be freed afterwards",
                       c_template="_dash_gl_texture(_dash_image_decoded_pixels(${d}), _dash_image_decoded_width(${d}), "
                                  "_dash_image_decoded_height(${d}), _dash_image_decoded_alpha(${d}))"),
+    "gl_texture_rgba": _gl("gl_texture_rgba", ["buffer", "width", "height"], "LONG",
+                           "A texture from a buffer of width x height texels, 4 bytes each (red, green, blue, alpha; "
+                           "alpha 0 is a hole, with gl_enable(GL_ALPHA_TEST) or GL_BLEND): its number, or 0",
+                           c_template="_dash_gl_texture(${buffer}, ${width}, ${height}, 1)"),
     "gl_texture_bind": _gl("gl_texture_bind", ["texture"], "void",
                            "Draws the next shapes with that texture (0: without one)"),
     "gl_texture_free": _gl("gl_texture_free", ["texture"], "void", "Frees a texture"),
@@ -6964,13 +7014,24 @@ HANDLER_FUNCTIONS = {
 
 
 # not in DashOS yet, besides mui_* and gl_*: the program's arguments (their runtime reads the Workbench's message,
-# and DashOS's start does not pass argc/argv to the runtime; the help said "yes", asked by Forja)
-DASHOS_NOT_YET = {"arg", "arg_count"}
+# and DashOS's start does not pass argc/argv to the runtime; the help said "yes", asked by Forja), and its input
+# (console_read, console_read_line: DashOS gives a program an output, not an input)
+DASHOS_NOT_YET = {"arg", "arg_count", "console_read", "console_read_line"}
 
 
 # Dash 3.0 (docs/DASH3_LOOP.md): what a desktop (DASH_HOST: linux, windows, macos) has beyond DashOS
 # (gl_*: over the system's OpenGL, E5, runtime/anfitrion/amiga/amiga_gl.c)
-HOST_HAS = {"arg", "arg_count"} | set(GL_FUNCTIONS)
+# (mui_canvas*: a drawing area of DashOS's kit, drawn with the graphics imitated on the desktop, E4; E12a. DashOS itself
+# has no graphics.library yet: C3 of docs/DASH3_LOOP.md)
+HOST_MUI_CANVAS = {
+    "mui_canvas", "mui_canvas_on_draw", "mui_canvas_on_input", "mui_canvas_on_move", "mui_canvas_on_drag",
+    "mui_canvas_redraw", "mui_canvas_buffered", "mui_canvas_update", "mui_canvas_update_area", "mui_canvas_updating",
+    "mui_canvas_pointer_x", "mui_canvas_pointer_y", "mui_canvas_pointer_inside", "mui_canvas_set_pointer",
+    "mui_canvas_take_tab", "mui_canvas_take_keys", "mui_canvas_mouse_x", "mui_canvas_mouse_y", "mui_canvas_button",
+    "mui_canvas_wheel", "mui_canvas_key", "mui_canvas_drag", "mui_canvas_qualifiers", "mui_canvas_char",
+    "mui_scrollbar", "mui_set_range",
+}
+HOST_HAS = {"arg", "arg_count", "console_read", "console_read_line"} | set(GL_FUNCTIONS) | HOST_MUI_CANVAS
 # ... and only by C (./dash --linux --gcc): nothing now
 HOST_HAS_BY_C = set()
 
@@ -6980,7 +7041,9 @@ def dashos_missing(name: str, host: str = "", by_c: bool = False) -> bool:
     error. by_c: the C way (the analyzer of ./dash --gcc), not the direct one (dashc's table)"""
     if host and (name in HOST_HAS or by_c and name in HOST_HAS_BY_C):
         return False
-    return name.startswith("mui_") and name not in DASHOS_MUI or name.startswith("gl_") or name in DASHOS_NOT_YET \
+    # (mui_canvas*: también en DashOS mismo, con la graphics imitada sin pantalla: E12a C3)
+    return name.startswith("mui_") and name not in DASHOS_MUI and name not in HOST_MUI_CANVAS or name.startswith("gl_") \
+        or name in DASHOS_NOT_YET \
         or name in HANDLER_FUNCTIONS
 
 ALL_BUILTINS = {

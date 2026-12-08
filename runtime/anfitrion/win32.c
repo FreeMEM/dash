@@ -35,6 +35,17 @@ long dash_plat_write(const void *buf, long len)
     return len;
 }
 
+/* (el final de una tubería es ERROR_BROKEN_PIPE: el final de la entrada, como 0 bytes) */
+long dash_plat_read(void *buf, long len)
+{
+    static HANDLE in;
+    DWORD r = 0;
+    if (!in) in = GetStdHandle(STD_INPUT_HANDLE);
+    if (!in || in == INVALID_HANDLE_VALUE) return 0;
+    if (!ReadFile(in, buf, (DWORD)len, &r, NULL)) return GetLastError() == ERROR_BROKEN_PIPE ? 0 : -1;
+    return (long)r;
+}
+
 void dash_plat_exit(int code) { exit(code); }
 
 void dash_plat_sleep(unsigned long us)
@@ -198,6 +209,65 @@ int dash_win_open(const char *path)
     return (INT_PTR)ShellExecuteW(NULL, L"open", w, NULL, NULL, SW_SHOWNORMAL) > 32;
 }
 
+/* run_program, run_start y compañía (E12c, Tachyon): una línea de órdenes de cmd.exe en otro proceso, sin ventana.
+   Con out, su salida y sus errores van a un fichero temporal, cuyo nombre (UTF-8) queda en out (260 bytes). El asa
+   del proceso, o NULL */
+void *dash_win_spawn(const char *cmd, char *out)
+{
+    WCHAR wcmd[4200], wtmp[MAX_PATH], wfile[MAX_PATH];
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    SECURITY_ATTRIBUTES sa;
+    HANDLE f = INVALID_HANDLE_VALUE;
+    int n;
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    memset(&sa, 0, sizeof(sa));
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    wcscpy(wcmd, L"cmd.exe /c ");
+    n = (int)wcslen(wcmd);
+    if (!MultiByteToWideChar(CP_UTF8, 0, cmd, -1, wcmd + n, 4200 - n)) return NULL;
+    if (out) {
+        if (!GetTempPathW(MAX_PATH, wtmp) || !GetTempFileNameW(wtmp, L"dsh", 0, wfile)) return NULL;
+        f = CreateFileW(wfile, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, CREATE_ALWAYS,
+                        FILE_ATTRIBUTE_TEMPORARY, NULL);
+        if (f == INVALID_HANDLE_VALUE) return NULL;
+        WideCharToMultiByte(CP_UTF8, 0, wfile, -1, out, 260, NULL, NULL);
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        si.hStdOutput = si.hStdError = f;
+    }
+    if (!CreateProcessW(NULL, wcmd, NULL, NULL, out != NULL, CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP, NULL, NULL,
+                        &si, &pi)) {
+        if (f != INVALID_HANDLE_VALUE) { CloseHandle(f); DeleteFileW(wfile); }
+        return NULL;
+    }
+    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+    CloseHandle(pi.hThread);
+    return pi.hProcess;
+}
+
+/* ¿Ha acabado? 1 y su código en rc, o 0 */
+int dash_win_spawn_done(void *h, long *rc)
+{
+    DWORD c;
+    if (WaitForSingleObject((HANDLE)h, 0) != WAIT_OBJECT_0) return 0;
+    if (rc) *rc = GetExitCodeProcess((HANDLE)h, &c) ? (long)c : -1;
+    return 1;
+}
+
+/* Que acabe (Ctrl-C no llega a un proceso sin consola: se termina) */
+void dash_win_spawn_stop(void *h)
+{
+    TerminateProcess((HANDLE)h, 1);
+}
+
+void dash_win_spawn_free(void *h)
+{
+    CloseHandle((HANDLE)h);
+}
+
 /* la prioridad del programa, como en el Amiga (-128..127), sobre las clases de Windows; da la de antes */
 int dash_win_priority(int n)
 {
@@ -222,4 +292,66 @@ __attribute__((constructor)) static void dash_posix_inicio(void)
     SetConsoleOutputCP(CP_UTF8);                  /* (los textos de Dash son UTF-8) */
     setlocale(LC_CTYPE, ".UTF-8");                /* (fopen, stat... de la ucrt: los nombres en UTF-8) */
     atexit(dash_posix_fin);
+}
+
+/* Los certificados raíz en los que confía Windows (su almacén ROOT), para el TLS de Dash (E12d): OpenSSL no trae
+   ninguno en Windows. Llama a add con cada uno (DER) y da cuántos hubo. Con -lcrypt32 en todos los .exe
+   (tools/anfitrion.py: clang con mingw no hace caso de #pragma comment(lib)) */
+#include <wincrypt.h>
+int dash_win_roots(void (*add)(const unsigned char *der, long len, void *ctx), void *ctx)
+{
+    HCERTSTORE h = CertOpenSystemStoreW(0, L"ROOT");
+    PCCERT_CONTEXT c = NULL;
+    int n = 0;
+    if (!h) return 0;
+    while ((c = CertEnumCertificatesInStore(h, c)) != NULL) {
+        add(c->pbCertEncoded, (long)c->cbCertEncoded, ctx);
+        n++;
+    }
+    CertCloseStore(h, 0);
+    return n;
+}
+
+/* ¿Da Windows por buena esta cadena de un servidor TLS para ese nombre? (E12d) La primera, la del servidor; las
+   demás, las que mandó. Windows construye la cadena con su almacén y, si le falta la raíz, la baja de Windows Update
+   (un Windows recién instalado trae pocas: OpenSSL solo con el almacén ROOT no verificaba menéame). 1: sí */
+int dash_win_verify(const unsigned char *const *ders, const long *lens, int n, const char *host)
+{
+    HCERTSTORE mem = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, NULL);
+    PCCERT_CONTEXT leaf = NULL;
+    PCCERT_CHAIN_CONTEXT chain = NULL;
+    CERT_CHAIN_PARA para;
+    LPSTR usage[1] = { (LPSTR)szOID_PKIX_KP_SERVER_AUTH };
+    int i, ok = 0;
+    if (!mem || n < 1) return 0;
+    for (i = 0; i < n; i++)
+        CertAddEncodedCertificateToStore(mem, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, ders[i], (DWORD)lens[i],
+                                         CERT_STORE_ADD_ALWAYS, i == 0 ? &leaf : NULL);
+    memset(&para, 0, sizeof para);
+    para.cbSize = sizeof para;
+    para.RequestedUsage.dwType = USAGE_MATCH_TYPE_OR;
+    para.RequestedUsage.Usage.cUsageIdentifier = 1;
+    para.RequestedUsage.Usage.rgpszUsageIdentifier = usage;
+    if (leaf && CertGetCertificateChain(NULL, leaf, NULL, mem, &para, 0, NULL, &chain)) {
+        wchar_t whost[256];
+        SSL_EXTRA_CERT_CHAIN_POLICY_PARA ex;
+        CERT_CHAIN_POLICY_PARA pp;
+        CERT_CHAIN_POLICY_STATUS st;
+        whost[0] = 0;
+        if (host) MultiByteToWideChar(CP_UTF8, 0, host, -1, whost, 256);
+        memset(&ex, 0, sizeof ex);
+        ex.cbSize = sizeof ex;
+        ex.dwAuthType = AUTHTYPE_SERVER;
+        ex.pwszServerName = whost[0] ? whost : NULL;
+        memset(&pp, 0, sizeof pp);
+        pp.cbSize = sizeof pp;
+        pp.pvExtraPolicyPara = &ex;
+        memset(&st, 0, sizeof st);
+        st.cbSize = sizeof st;
+        ok = CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, chain, &pp, &st) && st.dwError == 0;
+        CertFreeCertificateChain(chain);
+    }
+    if (leaf) CertFreeCertificateContext(leaf);
+    CertCloseStore(mem, 0);
+    return ok;
 }

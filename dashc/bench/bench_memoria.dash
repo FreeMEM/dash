@@ -1,0 +1,68 @@
+# Velocidad de dashc frente a gcc -O2 (./dash) en lo que pide memoria: textos, listas y structs.
+# Sirve para ver lo que cuesta el montón por tarea (docs/TAREAS_DISEÑO.md, T1).
+# bench_run.py añade el import de bench_lib.dash para compilarlo con ./dash.
+
+struct Punto
+    x: Int
+    y: Int
+end
+
+func etiqueta(n)
+    return "n" + n
+end
+
+Main
+    n = 5000
+
+    bench_start()
+    for i in (1..n)
+        s = "Puntos: " + i
+        bench_sink(s.length)
+    end
+    bench_end("str_concat", n)
+
+    bench_start()
+    for i in (1..n)
+        s = "x=#{i} y=#{i + 1}"
+        bench_sink(s.length)
+    end
+    bench_end("str_interp", n)
+
+    bench_start()
+    t = 0
+    for i in (1..n)
+        t = t + etiqueta(i).length
+    end
+    bench_sink(t)
+    bench_end("str_return", n)
+
+    bench_start()
+    for i in (1..n)
+        p = Punto(i, i + 1)
+        bench_sink(p.x + p.y)
+    end
+    bench_end("struct_new", n)
+
+    bench_start()
+    for i in (1..n)
+        l = [i, i + 1, i + 2]
+        bench_sink(l[1])
+    end
+    bench_end("list_literal", n)
+
+    bench_start()
+    var l: [Int] = []
+    for i in (1..n)
+        l.push(i)
+    end
+    bench_sink(l.length)
+    bench_end("list_push", n)
+
+    bench_start()
+    var d: {String: Int} = {}
+    for i in (1..1000)
+        d["k" + i] = i
+    end
+    bench_sink(d.length)
+    bench_end("dict_set", 1000)
+end

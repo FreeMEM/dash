@@ -1,0 +1,63 @@
+# Un parámetro diccionario al que la función le asigna otro (lo sacó YouTube en Tachyon, Dash 3.0 E12c): por C,
+# `r = nueva` copiaba el puntero sin quedarse con él y al salir del bloque se liberaba nueva; r[k] escribía en
+# memoria libre (en el escritorio, SIGSEGV al crecer el diccionario). Como los structs y las listas, ahora el
+# parámetro asignado es de la función.
+# memcheck
+# expect-out: total 174000
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+var _inv: {String: {String: Int}} = {}
+
+func _claves_con(r: {String: Int}, claves: {String: Int}, mas: {String: Int}) -> {String: Int}
+    if r == nil
+        var nueva: {String: Int} = {}
+        for k in claves.keys()
+            nueva[k] = 1
+        end
+        r = nueva
+    end
+    for k in mas.keys()
+        r[k] = 1
+    end
+    return r
+end
+
+func bajo(claves: {String: Int}, nombre: String, clases: [String]) -> {String: Int}
+    var r: {String: Int} = nil
+    if _inv.has(nombre)
+        r = _claves_con(r, claves, _inv[nombre])
+    end
+    for c in clases
+        if _inv.has("." + c)
+            r = _claves_con(r, claves, _inv["." + c])
+        end
+    end
+    if r == nil
+        return claves
+    end
+    return r
+end
+
+Main
+    var a: {String: Int} = {}
+    a["color"] = 1
+    a["width"] = 1
+    _inv["div"] = a
+    var b: {String: Int} = {}
+    b["height"] = 1
+    _inv[".x"] = b
+    _inv[".y"] = b
+    total = 0
+    for i in (1..2000)
+        var cl: {String: Int} = {}
+        cl["top"] = 1
+        for j in (1..40)
+            cl["k#{j}"] = 1
+        end
+        cl["left#{i % 7}"] = 1
+        r = bajo(cl, "div", ["x", "y", "z"])
+        total = total + r.keys().length
+        r2 = bajo(cl, "span", ["q"])
+        total = total + r2.keys().length
+    end
+    Print "total #{total}"
+end

@@ -7,7 +7,7 @@
 Las marcadas **sin implementar** están declaradas pero no tienen código C:
 usarlas da el error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1142 funciones, 1142 implementadas, 0 sin implementar.
+Total: 1150 funciones, 1150 implementadas, 0 sin implementar.
 
 <a id="indice"></a>
 
@@ -19,13 +19,13 @@ Total: 1142 funciones, 1142 implementadas, 0 sin implementar.
   - [Compresión (zlib)](#zlib_functions) (23 funciones)
   - [JSON leído en C (para lib/json.dash)](#json_functions) (6 funciones)
 - **[Entrada](#tema_entrada)**
-  - [Entrada (teclado, ratón, joystick)](#input_functions) (37 funciones)
+  - [Entrada (teclado, ratón, joystick)](#input_functions) (40 funciones)
   - [Simular teclado y ratón](#siminput_functions) (10 funciones)
 - **[Ficheros](#tema_ficheros)**
   - [Ficheros (DOS)](#dos_functions) (43 funciones)
   - [Handlers de DOS (sistemas de archivos)](#handler_functions) (19 funciones)
 - **[Gráficos](#tema_graficos)**
-  - [3D con MiniGL](#gl_functions) (44 funciones)
+  - [3D con MiniGL](#gl_functions) (48 funciones)
   - [Fuentes TrueType, WOFF y WOFF2](#ttf_functions) (4 funciones)
   - [Fuentes y colores](#font_functions) (10 funciones)
   - [Gráficos avanzados](#graphics_advanced) (113 funciones)
@@ -57,7 +57,7 @@ Total: 1142 funciones, 1142 implementadas, 0 sin implementar.
   - [DashOS (solo con ./dash --dashos)](#dashos_functions) (32 funciones)
   - [Depurador (el programa depurado, con dash --debug)](#debugger_functions) (32 funciones)
   - [Sistema y memoria](#system_functions) (32 funciones)
-  - [Sistema y programa](#sysprog_functions) (49 funciones)
+  - [Sistema y programa](#sysprog_functions) (50 funciones)
   - [Tareas, reloj, traducciones y escritorio](#task_functions) (93 funciones)
 - **[Sonido](#tema_sonido)**
   - [Audio](#audio_functions) (27 funciones)
@@ -774,7 +774,10 @@ end
 | [`key_raw()`](#key_raw) | Int | El código de tecla en bruto (sin traducir) |  |
 | [`key_text(keycode)`](#key_text) | String | Pasa un código de tecla a texto |  |
 | [`key_wait()`](#key_wait) | Int | Espera una tecla y da su código |  |
-| [`mouse_button(btn)`](#mouse_button) | Bool | Mira un botón del ratón (0 izquierdo, 1 derecho) |  |
+| [`mouse_button(btn)`](#mouse_button) | Bool | Mira un botón del ratón (0 izquierdo, 1 derecho, 2 el del medio) |  |
+| [`mouse_dx()`](#mouse_dx) | Int | Lo que se movió el ratón a la derecha desde la última vez (a la izquierda, negativo), con los contadores del puerto |  |
+| [`mouse_dy()`](#mouse_dy) | Int | Lo que se movió el ratón hacia abajo desde la última vez (hacia arriba, negativo), con los contadores del puerto |  |
+| [`mouse_hide(hide)`](#mouse_hide) | — | Esconde el puntero en la ventana actual (true) o lo vuelve a poner (false); en un escritorio, la ventana de una pantalla propia se queda además con el ratón |  |
 | [`mouse_x()`](#mouse_x) | Int | La X del ratón dentro del interior de la ventana (0 sin ventana) |  |
 | [`mouse_y()`](#mouse_y) | Int | La Y del ratón dentro del interior de la ventana (0 sin ventana) |  |
 | [`screen_clone_wb(name)`](#screen_clone_wb) | Bool | Abre una pantalla pública igual que la del Workbench (modo, tamaño, profundidad, lápices y fuente) con ese nombre, donde otros programas pueden abrir ventanas; falso si no se puede (o el nombre ya está). screen_close espera a que se cierren sus ventanas |  |
@@ -987,12 +990,44 @@ Ver también: [`key_get`](#key_get), [`wait_key`](#wait_key), [`key_text`](#key_
 
 #### [`mouse_button(btn)`](#input_functions_table) → `Bool` · [índice](#indice)
 
-- `btn`: 0 el izquierdo, 1 el derecho.
+- `btn`: 0 el izquierdo, 1 el derecho, 2 el del medio (en un ratón de tres botones).
 
 Devuelve `true` si ese botón está pulsado ahora. Lee el hardware del puerto del ratón: no necesita ventana y ve
 los clics en cualquier sitio de la pantalla. En un programa con ventana, `On Click` es mejor.
 
 Ver también: [`mouse_x`](#mouse_x), [`check_lmb`](#check_lmb), [`wait_click`](#wait_click).
+
+<a id="mouse_dx"></a>
+
+#### [`mouse_dx()`](#input_functions_table) → `Int` · [índice](#indice)
+
+Devuelve lo que se ha movido el ratón hacia la derecha desde la última llamada (hacia la izquierda, negativo). Lee
+los contadores del puerto del ratón, como los juegos del Amiga: cuentan aunque el puntero esté en el borde de la
+pantalla o escondido (`mouse_hide`), así que sirve para girar la vista con el ratón. La primera llamada da 0. Con
+más de 127 entre dos llamadas saldría al revés: basta con llamarla en cada fotograma. En un escritorio cuenta en
+píxeles de la pantalla del programa.
+
+Ver también: [`mouse_dy`](#mouse_dy), [`mouse_hide`](#mouse_hide), [`mouse_x`](#mouse_x).
+
+<a id="mouse_dy"></a>
+
+#### [`mouse_dy()`](#input_functions_table) → `Int` · [índice](#indice)
+
+Devuelve lo que se ha movido el ratón hacia abajo desde la última llamada (hacia arriba, negativo), como `mouse_dx`.
+
+Ver también: [`mouse_dx`](#mouse_dx).
+
+<a id="mouse_hide"></a>
+
+#### [`mouse_hide(hide)`](#input_functions_table) · [índice](#indice)
+
+- `hide`: `true` lo esconde, `false` lo vuelve a poner.
+
+Esconde el puntero en la ventana actual. En un escritorio (Linux, Windows), si la ventana es de una pantalla propia
+del programa, se queda además con el ratón mientras está activa: no sale de ella y `mouse_dx` y `mouse_dy` siguen
+contando, como en un Amiga. Sin ventana no hace nada.
+
+Ver también: [`mouse_dx`](#mouse_dx).
 
 <a id="mouse_x"></a>
 
@@ -2202,13 +2237,17 @@ end
 | `gl_rotate(angle, x, y, z)` | — | Gira lo que se dibuja después angle grados alrededor del eje (x, y, z) |  |
 | `gl_scale(x, y, z)` | — | Cambia de tamaño lo que se dibuja después |  |
 | `gl_shade_model(mode)` | — | GL_SMOOTH (los colores se mezclan entre las esquinas, lo normal) o GL_FLAT |  |
+| [`gl_side(side)`](#gl_side) | — | Adónde va lo que se dibuja: -1 el monitor de la izquierda, 1 el de la derecha (gl_side_open), 0 la pantalla principal; gl_swap los enseña todos |  |
+| [`gl_side_open()`](#gl_side_open) | Int | En un escritorio, después de gl_open_screen: una ventana a pantalla completa en cada monitor de al lado (1 el de la izquierda, 2 el de la derecha, 3 los dos; 0 ninguno). En el Amiga, 0 |  |
 | [`gl_swap()`](#gl_swap) | — | Enseña lo dibujado (lo siguiente se dibuja en el otro búfer) |  |
 | `gl_tex_coord(s, t)` | — | El punto de la textura (de 0.0 a 1.0 a lo ancho y hacia abajo) de la esquina siguiente |  |
 | [`gl_texture(d)`](#gl_texture) | Int | Una textura de una imagen decodificada con image_decode (llevada a potencias de dos, hasta 256 x 256): su número, o 0. La imagen decodificada se puede liberar después |  |
 | `gl_texture_bind(texture)` | — | Dibuja las figuras siguientes con esa textura (0: sin textura) |  |
 | `gl_texture_free(texture)` | — | Libera una textura |  |
+| `gl_texture_rgba(buffer, width, height)` | Int | Una textura de un búfer de ancho x alto texels, de 4 bytes cada uno (rojo, verde, azul, alfa; alfa 0 es un hueco, con gl_enable(GL_ALPHA_TEST) o GL_BLEND): su número, o 0 |  |
 | `gl_translate(x, y, z)` | — | Mueve lo que se dibuja después x, y, z |  |
 | `gl_vertex(x, y, z)` | — | Una esquina, con el color, la normal y el punto de textura puestos los últimos |  |
+| `gl_vertex_w(x, y, z, w)` | — | Como gl_vertex, pero va como (x*w, y*w, z*w, w): con gl_ortho y w la distancia a la cámara, las esquinas ya proyectadas llevan la textura y los colores en perspectiva (sin estirarse por la pantalla) |  |
 | `gl_viewport(x, y, width, height)` | — | La parte de la ventana donde se dibuja (gl_open pone la ventana entera) |  |
 | `gl_vsync(on)` | — | Con true (lo normal), gl_swap espera al refresco de la pantalla: sin cortes, como mucho a su ritmo (50 a 60 por segundo); con false dibuja tan rápido como puede |  |
 
@@ -2333,6 +2372,26 @@ Devuelve el color de ese píxel del dibujo en curso, antes de `gl_swap`, como `0
 para pruebas o para saber qué hay bajo el ratón, no para cada píxel.
 
 Ver también: [`gl_swap`](#gl_swap).
+
+<a id="gl_side"></a>
+
+#### [`gl_side(side)`](#gl_functions_table) · [índice](#indice)
+
+Elige adónde va lo que se dibuja a continuación: -1 el monitor de la izquierda, 1 el de la derecha, 0 la pantalla
+principal. `gl_clear` borra solo esa. `gl_swap` enseña todas a la vez; después se dibuja otra vez en la principal.
+
+Ver también: [`gl_side_open`](#gl_side_open), [`gl_swap`](#gl_swap).
+
+<a id="gl_side_open"></a>
+
+#### [`gl_side_open()`](#gl_functions_table) → `Int` · [índice](#indice)
+
+Solo en un escritorio (Linux, Windows, macOS), después de `gl_open_screen`: abre una ventana a pantalla completa en el
+monitor pegado a la izquierda y otra en el de la derecha, si los hay, con el mismo contexto de GL. Da 1 si abrió la de
+la izquierda, 2 la de la derecha, 3 las dos y 0 ninguna (en el Amiga, siempre 0). Cada fotograma se dibuja tres veces,
+una por monitor, eligiendo con `gl_side`, con la cámara girada a cada lado para ganar visión.
+
+Ver también: [`gl_side`](#gl_side), `gl_open_screen`.
 
 <a id="gl_swap"></a>
 
@@ -12262,6 +12321,7 @@ end
 | [`locale_language()`](#locale_language) | String | El primer idioma preferido del usuario en las preferencias de Locale ("español"); "" si no hay |  |
 | [`mem_largest()`](#mem_largest) | Int | El bloque de memoria libre más grande, chip o fast, en bytes |  |
 | [`notify(title, text)`](#notify) | Bool | Un aviso para el escritorio, con el nombre del programa: a la barra de Trasfondo por ARexx (puerto TRASFONDO) o, sin ella, a su lista (ENV:Trasfondo.avisos), que enseña al arrancar. False si no llegó a ninguno de los dos |  |
+| [`os_name()`](#os_name) | String | El sistema en el que corre el programa: "AmigaOS", "DashOS", "Linux", "Windows" o "macOS" |  |
 | [`port_name(i)`](#port_name) | String | El nombre del puerto i (desde 0) del último ports_read |  |
 | [`ports_read()`](#ports_read) | Int | Lee los nombres de los puertos públicos abiertos (los de ARexx entre ellos): cuántos, para port_name, hasta el siguiente ports_read |  |
 | [`program_exit(rc)`](#program_exit) | — | Acaba el programa ya con ese código de retorno (5 aviso, 10 error, 20 fallo), tras la limpieza de siempre: ventanas, ficheros y memoria |  |
@@ -12454,6 +12514,16 @@ Ver también: [`mem_total`](#mem_total).
 
 Manda un aviso al escritorio, con el nombre del programa: a la barra de Trasfondo si está en marcha; si no, a su
 lista, que enseña al arrancar. Devuelve `false` si no llegó a ninguno de los dos.
+
+<a id="os_name"></a>
+
+#### [`os_name()`](#sysprog_functions_table) → `String` · [índice](#indice)
+
+Devuelve el sistema en el que corre el programa: `"AmigaOS"` en un Amiga, `"DashOS"`, y en el escritorio `"Linux"`,
+`"Windows"` o `"macOS"`. Para lo que solo conviene en un sitio: Tachyon baja Font Awesome (700 KB) solo fuera del
+Amiga.
+
+Ver también: [`cpu_model`](#cpu_model), [`chipset_model`](#chipset_model).
 
 <a id="port_name"></a>
 

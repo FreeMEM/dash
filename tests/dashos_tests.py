@@ -10,6 +10,7 @@ la esperada, como en el A1200.
     python3 tests/dashos_tests.py --pie        # enlazados como PIE
     python3 tests/dashos_tests.py --be         # en big-endian (la caja Amiga), en qemu-aarch64_be
     python3 tests/dashos_tests.py --anfitrion  # en este PC, por C con su libc (Dash 3.0: tools/anfitrion.py)
+    python3 tests/dashos_tests.py --anfitrion --arm64   # Linux ARM64 (en un PC, qemu-aarch64; E12d)
     python3 tests/dashos_tests.py --anfitrion --directo   # en este PC, por el directo (dashc-x64)
     DASH_WINE_HOST=pegaso python3 tests/dashos_tests.py --windows   # .exe de Windows por C, con wine (aquí o por ssh)
 
@@ -19,6 +20,8 @@ idioma (el castellano de serie). En DashOS los textos son UTF-8 (en el Amiga, La
 línea "# dashos-line N: texto" cambia la línea N de la salida esperada, y "# dashos-skip: motivo" deja fuera el test;
 con --anfitrion, "# anfitrion-line N: texto" y "# anfitrion-skip: motivo" (el escritorio no tiene chip RAM...).
 "# anfitrion-only: motivo" lo deja solo para el escritorio (las librerías del sistema...).
+En el escritorio, "<DH0:x.txt" en "# emu-args:" (la entrada redirigida en el Shell) es la entrada del programa, desde
+el fichero de "# emu-file:" con ese nombre; sin él, la entrada está vacía.
 "# anfitrion-env: VAR=valor" pone esa variable al ejecutarlo en el escritorio ({dir}: su cajón), p. ej.
 DASH_EVENTS="close@500" o DASH_SHOT={dir}/foto.png para las ventanas (runtime/anfitrion/amiga/amiga_gui.c, sin
 pantalla: SDL_VIDEO_DRIVER=offscreen).
@@ -48,7 +51,12 @@ DIRECT = False
 PIE = False
 BE = False
 HOST = False
+X64 = False          # (DashOS en x86-64, E12b: con la plataforma de Linux, tal cual en el PC; la de DashOS, con --compilar)
+COMPILAR = False     # (--compilar: solo se compila, con la plataforma de DashOS)
 SISTEMA = "linux"
+CPU = "x64"
+QEMU = False
+NATIVO = False
 
 
 # Con --anfitrion, lo que es de una fase posterior de Dash 3.0 (docs/DASH3_LOOP.md): gráficos, ventanas, sonido,
@@ -77,11 +85,35 @@ def with_imports(f, seen=None):
     return text
 
 
+import threading  # noqa: E402
+_NET_LOCK = threading.Lock()
+
+
+def _servers(f):
+    """En Linux, los servidores de "# emu-net:" y compañía (los del Amiga emulado, tests/run_tests.py: eco, eco con TLS,
+    HTTP, certificados autofirmados) en 127.0.0.1 de este PC, para la red del escritorio (E12c); None si no lleva"""
+    sys.path.insert(0, str(REPO / "tests"))
+    import run_tests
+    port = run_tests.emu_net_port(f)
+    if port is None:
+        return None
+    certs = run_tests.emu_tls_certs(f)
+    hurry = run_tests.emu_hurry_ports([f])
+    return run_tests._EchoServer({port, *certs, *hurry}, tls_ports={port} if run_tests.emu_net_tls(f) else set(),
+                                 http_ports={port} if run_tests.emu_http(f) else set(), cert_ports=certs,
+                                 hurry_ports=hurry)
+
+
 def one(f, tmp):
     k, m = _one(f, tmp)
     if (HOST and k in ("rc", "salida", "timeout") and POSTERIOR.search(with_imports(f.resolve()))
             and "# anfitrion-only:" not in f.read_text(encoding="utf-8", errors="replace")):
         return "posterior", m                        # (compila, pero lo que prueba es de una fase posterior)
+    # En DashOS mismo, los gráficos de E4 van sin pantalla (E12a C3): un test del Amiga con ventanas, pantallas o
+    # sonido compila, pero lo que prueba llega con las ventanas de DashOS. Los de tests/dashos/ sí cuentan
+    if (not HOST and k in ("rc", "salida", "timeout") and f.resolve().parent != (REPO / "tests" / "dashos")
+            and POSTERIOR.search(with_imports(f.resolve()))):
+        return "posterior", m
     return k, m
 
 
@@ -91,10 +123,11 @@ def _one(f, tmp):
     memcheck = any(l.strip() == "# memcheck" for l in text.splitlines())
     if HOST:
         ok, msg = (anfitrion.build_direct if DIRECT else anfitrion.build)(f.relative_to(REPO), exe, memcheck=memcheck,
-                                                                          sistema=SISTEMA)
+                                                                          sistema=SISTEMA, cpu=CPU)
     else:
         ok, msg = (dashos_run.build_direct if DIRECT else dashos_run.build)(f.relative_to(REPO), exe, memcheck=memcheck,
-                                                                            pie=PIE, be=BE)   # (relativo: como en los errores del A1200)
+                                                                            pie=PIE, be=BE,   # (relativo: como en los errores del A1200)
+                                                                            **({"linux": False} if COMPILAR else {}))
     if not ok:
         if msg.startswith("falta libkit_c.a"):
             return "sin-kit-c", msg                  # (no cuenta como fallo: lo dice el recuento)
@@ -103,6 +136,8 @@ def _one(f, tmp):
         if HOST and POSTERIOR.search(with_imports(f.resolve())):
             return "posterior", msg
         return "build", msg
+    if COMPILAR:
+        return "compila", ""
     # Cada test, en su cajón (PROGDIR:), con RAM:, T: y ENV: dentro (runtime/dashos/dos.c: $DASH_X_DIR)
     cwd = Path(tmp) / (f.stem + ".dir")
     vols = {}
@@ -134,6 +169,7 @@ def _one(f, tmp):
             (cwd / "Locale" / "Catalogs" / language).mkdir(parents=True, exist_ok=True)
             (cwd / "Locale" / "Catalogs" / language / name).write_bytes(data)
         env = {**vols, "DASH_LANGUAGE": "", "DASH_LOCALE_DIR": str(cwd / "Locale")}
+    nativo = False
     try:
         if HOST:      # ("# emu-args:", los argumentos del programa, como en el Shell; en inglés, como el Amiga emulado)
             import shlex
@@ -147,8 +183,36 @@ def _one(f, tmp):
             for m in marks(text, "# anfitrion-env:"):
                 k, _, v = m.partition("=")
                 env[k.strip()] = v.strip().replace("{dir}", str(cwd))
-            rc, out, err = anfitrion.run(exe, timeout=30, cwd=cwd, env=env,
-                                         args=shlex.split((marks(text, "# emu-args:") or [""])[0]))
+            # ("# windows-raton: <órdenes>": en el escritorio de Windows, con los controles nativos (el motor win32 de
+            # GadTools) y tools/windows/raton.c en vez de DASH_EVENTS; "# windows-out:", la salida de ahí si cambia)
+            if NATIVO and marks(text, "# windows-raton:"):
+                env["SDL_VIDEO_DRIVER"] = "windows"
+                env.pop("DASH_EVENTS", None)
+                env["DASH_RATON"] = marks(text, "# windows-raton:")[0]
+                nativo = True
+            args = shlex.split((marks(text, "# emu-args:") or [""])[0])
+            # ("<DH0:x.txt" en "# emu-args:", la entrada redirigida en el Shell del Amiga: aquí, la del programa, desde
+            # el fichero de "# emu-file:" con ese nombre)
+            stdin = None
+            for a in [a for a in args if a.startswith("<")]:
+                args.remove(a)
+                name = a[1:].split(":")[-1]
+                stdin = next((f.parent / e for e in marks(text, "# emu-file:") if Path(e).name == name), None)
+            if SISTEMA == "linux" and "# emu-net" in text or "# emu-http:" in text:
+                # (los puertos son fijos: un test de red a la vez; la CA de las pruebas, la del Amiga emulado)
+                with _NET_LOCK:
+                    try:
+                        servers = _servers(f)
+                    except OSError as e:     # (los usa otra batería, como los del Amiga emulado: no es un fallo)
+                        return "puerto", f"puerto ocupado: {e}"
+                    env["SSL_CERT_FILE"] = os.path.expanduser("~/.cache/dash-amissl/testca/ca.pem")
+                    try:
+                        rc, out, err = anfitrion.run(exe, timeout=30, cwd=cwd, env=env, args=args, stdin=stdin)
+                    finally:
+                        if servers:
+                            servers.close()
+            else:
+                rc, out, err = anfitrion.run(exe, timeout=30, cwd=cwd, env=env, args=args, stdin=stdin)
         else:
             rc, out, err = dashos_run.run(exe, timeout=30, cwd=cwd, env=env)
     except subprocess.TimeoutExpired:
@@ -158,6 +222,8 @@ def _one(f, tmp):
     for m in marks(text, "# dashos-line") + (marks(text, "# anfitrion-line") if HOST else []):
         n, line = m.split(":", 1)
         want[int(n) - 1] = line.strip()
+    if nativo and marks(text, "# windows-out:"):
+        want = marks(text, "# windows-out:")
     ignore = marks(text, "# ignore-out:")
     got = [l.rstrip() for l in out.splitlines() if not any(l.startswith(i) for i in ignore)]
     want = [l for l in want if not any(l.startswith(i) for i in ignore)]
@@ -177,19 +243,32 @@ def main():
     ap.add_argument("--directo", action="store_true")
     ap.add_argument("--pie", action="store_true", help="enlazados como PIE (qemu los carga en otra dirección)")
     ap.add_argument("--be", action="store_true", help="big-endian (la caja Amiga)")
+    ap.add_argument("--x64", action="store_true", help="DashOS en x86-64 (E12b): en el PC, tal cual")
+    ap.add_argument("--compilar", action="store_true", help="solo compila, con la plataforma de DashOS (no la de Linux)")
     ap.add_argument("--anfitrion", action="store_true", help="en este PC, por C con su libc (tools/anfitrion.py)")
     ap.add_argument("--windows", action="store_true",
                     help="con --anfitrion: .exe de Windows (llvm-mingw), con wine o en $DASH_WINE_HOST")
+    ap.add_argument("--arm64", action="store_true",
+                    help="con --anfitrion: Linux ARM64 (en un PC, qemu-aarch64 y tools/sysroot_linux.py)")
     a = ap.parse_args()
-    global DIRECT, PIE, BE, HOST, SISTEMA
+    global DIRECT, PIE, BE, HOST, SISTEMA, NATIVO, X64, COMPILAR, CPU, QEMU
+    CPU = "arm64" if a.arm64 and a.anfitrion else anfitrion.cpu_pc() if a.anfitrion else "x64"
+    # (ARM64 en un PC: con qemu-aarch64, sin binfmt ni OpenGL; lo que lo pide lleva "# qemu-skip:")
+    QEMU = a.anfitrion and not a.windows and CPU != anfitrion.cpu_pc()
+    X64 = a.x64
+    COMPILAR = a.compilar
+    if X64:
+        os.environ["DASH_DASHOS_CPU"] = "x64"
     HOST = a.anfitrion or a.windows
     SISTEMA = "windows" if a.windows else "linux"
+    NATIVO = SISTEMA == "windows" and bool(os.environ.get("DASH_WINDOWS_DESKTOP")) and bool(os.environ.get("DASH_WINDOWS_SSH"))
     DIRECT = a.directo
     PIE = a.pie
     BE = a.be
     fs = [f for f in sorted(REPO.glob("tests/test_*.dash")) + sorted(REPO.glob("tests/dashos/test_*.dash"))
           if a.k in f.name and "# expect-out:" in (t := f.read_text(encoding="utf-8", errors="replace"))
           and "# dashos-skip:" not in t and not (HOST and "# anfitrion-skip:" in t)
+          and not (QEMU and "# qemu-skip:" in t)
           and (HOST or "# anfitrion-only:" not in t)]
     with tempfile.TemporaryDirectory() as tmp, cf.ThreadPoolExecutor(6 if SISTEMA == "windows" else os.cpu_count()) as ex:   # (ssh: pocas a la vez)
         res = dict(zip(fs, ex.map(lambda f: one(f, tmp), fs)))
