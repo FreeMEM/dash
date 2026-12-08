@@ -939,7 +939,7 @@ static void parse_into(Program *p)
         if (t->kind == T_ID && !strcmp(t->text, "enum") && peek()->kind == T_ID) {
             /* enum Nombre A, B = 5, C ... end: cada uno vale el anterior + 1 (el primero, 0) */
             Enum e = {0};
-            long v = 0;
+            nlong v = 0;
             e.name = next()->text;
             while (!accept(K_END)) {
                 Token *m = expect(T_ID);
@@ -965,7 +965,7 @@ static void parse_into(Program *p)
             continue;
         }
         if (t->kind == T_ID && !strcmp(t->text, "@stack")) {
-            long n = expect(T_INT)->val;
+            nlong n = expect(T_INT)->val;
             if (n > p->stack_min) p->stack_min = n;
             continue;
         }
@@ -1086,7 +1086,7 @@ static void parse_into(Program *p)
                     Token *n = expect(T_INT);
                     expect(P_RB);
                     f.ftype = xmalloc(strlen(ty->text) + 24);
-                    sprintf(f.ftype, "%s[%ld]", ty->text, n->val);
+                    sprintf(f.ftype, "%s[%ld]", ty->text, (long)n->val);
                 } else {
                     f.ftype = ty->text;
                 }

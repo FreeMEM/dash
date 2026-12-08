@@ -9,6 +9,14 @@
 #include <stdio.h>
 #include <setjmp.h>
 
+/* nlong: el long de dashc. En el Amiga, el de siempre (32 bits); en el PC, 64 bits, también en Windows, donde un long
+   es de 32 (LLP64) y el generador de x86-64 se quedaba sin la parte alta de direcciones y constantes */
+#ifdef __amigaos__
+#define nlong long
+#else
+#define nlong long long
+#endif
+
 /* ---- utilidades (util.c) ---- */
 /* Un Buf puede tener lo de antes de base fuera (buf_spill): en trozos aparte (segs), sin moverlo más al crecer. p
    está corrido base bytes: p[i] vale para i >= base (lo de antes, tras buf_flatten) */
@@ -116,7 +124,7 @@ enum {
 /* (32 bytes: un fuente grande tiene decenas de miles, y están todos a la vez mientras se lee su fichero) */
 typedef struct {
     int line;
-    long val;      /* T_INT */
+    nlong val;      /* T_INT */
     char *text;    /* T_ID; T_STR ya en Latin-1 y sin escapes */
     int len;
     union {
@@ -170,7 +178,7 @@ enum { TY_VOID, TY_INT, TY_BOOL, TY_STR, TY_CHAR, TY_NIL, TY_FLOAT, TY_DOUBLE, T
 /* un Double es, en dashc, una caja: un texto con sus 8 bytes en hexadecimal (runtime/api.c, dl_d_*); su
    variable, campo o elemento es dueño de ella como de un texto */
 #define IS_STRLIKE(t) ((t) == TY_STR || (t) == TY_DOUBLE)
-long float_bits(double d);   /* lexer.c: los bits del float de 32 bits más cercano */
+nlong float_bits(double d);   /* lexer.c: los bits del float de 32 bits más cercano */
 #define TY_STRUCT 16
 #define TY_DICT 0x4000   /* + n: dict_types.v[n] */
 #define TY_NAMED 0x8000
@@ -221,7 +229,7 @@ NodeExt *node_ext(Node *n);      /* (parser.c) el suyo, para escribir en él */
    cabe; salen de corrido de bloques (node_alloc), sin cabecera. */
 struct Node {
     int line;
-    long val;        /* E_INT, E_BOOL */
+    nlong val;        /* E_INT, E_BOOL */
     char *name;      /* E_VAR, E_CALL, S_ASSIGN, S_VAR, S_FOR */
     Node *a, *b;     /* operandos; S_IF: a = condición; S_FOR: desde, hasta (x->c el paso) */
     NodeList args;   /* E_CALL */
@@ -297,7 +305,7 @@ typedef struct {
 typedef struct {
     char *name;
     struct { char **v; int n, cap; } names;
-    struct { long *v; int n, cap; } vals;
+    struct { nlong *v; int n, cap; } vals;
 } Enum;
 
 enum { ON_CLOSE, ON_KEY, ON_CLICK, ON_TIMER, ON_GADGET, ON_MENU, ON_RIGHTCLICK, ON_INACTIVE };
@@ -337,10 +345,10 @@ typedef struct {
     int has_main;
     char *version;   /* @version: lo que va tras "$VER: " */
     char *catalog, *catalog_lang;   /* @catalog "X.catalog" versión "idioma propio" */
-    long catalog_version;
+    nlong catalog_version;
     char *wb_output;  /* @workbench_output "NIL:": desde el Workbench, en vez de la consola */
     int wb_output_main;
-    long stack_min;  /* @stack N: al menos esa pila */
+    nlong stack_min;  /* @stack N: al menos esa pila */
     int handler;     /* @handler o --handler: un handler de DOS (docs/HANDLER_LOOP.md) */
     int nslots;      /* los métodos de interfaz del programa (tamaño de la tabla de métodos de un struct) */
 } Program;
@@ -379,7 +387,7 @@ typedef struct {
 #endif
 #ifdef DASH_A64
     int type;          /* AArch64: el tipo de reubicación de ELF (R_AARCH64_*); el 68000 no lo usa */
-    long addend;       /* AArch64: el sumando (en el 68000 va en los bytes del código) */
+    nlong addend;       /* AArch64: el sumando (en el 68000 va en los bytes del código) */
     int in_data;       /* AArch64: el sitio está en los datos (si no, en el código) */
 #endif
 } Reloc;
@@ -438,7 +446,7 @@ extern struct AsmBlocks { AsmBlock *v; int n, cap; } asm_blocks;
 /* el fuente con cada asm ... end cambiado por __dash_asm(n, entradas) var = __dash_asm_out(n, j)...; NULL si no hay */
 char *asm_extract(const char *src);
 /* una constante de Dash por su nombre (del fichero file), para las expresiones del bloque */
-typedef int (*AsmConstFn)(const char *name, int file, long *val);
+typedef int (*AsmConstFn)(const char *name, int file, nlong *val);
 /* un nombre de fuera del bloque al que se llega con una dirección de 32 bits (una función de Dash, una base de
    librería): su número (> 0), o 0 */
 typedef int (*AsmSymFn)(const char *name, int file);

@@ -95,7 +95,7 @@ static uint8_t *slurp(FILE *f, size_t *len)
     Buf b = {0};
     char tmp[4096];
     size_t n;
-    long size = -1;
+    nlong size = -1;
     if (!fseek(f, 0, SEEK_END)) size = ftell(f);
     if (size >= 0 && !fseek(f, 0, SEEK_SET)) {
         b.p = xmalloc((size_t)size + 1);
@@ -218,7 +218,7 @@ int main(int argc, char **argv)
     uint8_t *src;
     Program *prog;
     static Obj obj;
-    long cli_stack = 0;
+    nlong cli_stack = 0;
     int i, fpu = 0, check = 0;
 
     for (i = 1; i < argc; i++) {

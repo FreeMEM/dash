@@ -52,12 +52,12 @@ static int global_off(int i) { return 16 + 8 * i; }   /* (ver data_start) */
 static uint32_t x0_dirty = 0;   /* rax cambió después de la última comparación: un Bcc tiene que compararlo antes */
 
 /* Las tablas que el recorrido pone "en el código" van a los datos (como en ARM: ver ta64_base.c) */
-#define DATA_LABEL (1L << 40)
+#define DATA_LABEL (1LL << 40)
 static int in_table = 0;
 static void data_start(void);
 static struct { int *v; int n, cap; } pend_labels;
-static struct { long *v; int n, cap; } labels;  /* posición en el código, -1 sin poner */
-static void place_pending(long at)
+static struct { nlong *v; int n, cap; } labels;  /* posición en el código, -1 sin poner */
+static void place_pending(nlong at)
 {
     int i;
     for (i = 0; i < pend_labels.n; i++) labels.v[pend_labels.v[i]] = at;
@@ -67,7 +67,7 @@ static void place_pending(long at)
 /* un byte de una instrucción (el primero sitúa las etiquetas pendientes) */
 static void cb(int v)
 {
-    if (pend_labels.n) place_pending((long)obj->code.n);
+    if (pend_labels.n) place_pending((nlong)obj->code.n);
     in_table = 0;
     buf_byte(&obj->code, v & 0xFF);
 }
@@ -97,7 +97,7 @@ static void dlong(uint32_t v)
 static void l(uint32_t v)
 {
     if (!in_table) { buf_long(&obj->code, v); return; }
-    if (pend_labels.n) place_pending((long)obj->data.n | DATA_LABEL);
+    if (pend_labels.n) place_pending((nlong)obj->data.n | DATA_LABEL);
     dlong(v);
 }
 
@@ -139,10 +139,10 @@ static void op_r8(int pfx, int w, uint32_t op, int reg, int rm)
 }
 
 /* op reg, [base + index << sc + disp] (index -1: sin índice); byte: el registro de 8 bits */
-static void op_mx(int pfx, int w, uint32_t op, int reg, int base, int index, int sc, long disp, int byte)
+static void op_mx(int pfx, int w, uint32_t op, int reg, int base, int index, int sc, nlong disp, int byte)
 {
     int mod, sib = index >= 0 || (base & 7) == 4;
-    if (disp < -0x80000000L || disp > 0x7FFFFFFFL) fatal("desplazamiento de más de 2 GB (dashc para x86-64)");
+    if (disp < -0x80000000LL || disp > 0x7FFFFFFFLL) fatal("desplazamiento de más de 2 GB (dashc para x86-64)");
     rex(pfx, w, reg, index >= 0 ? index : 0, base, byte && (reg & 7) >= 4 ? 1 : 0);
     op_bytes(op);
     mod = disp == 0 && (base & 7) != 5 ? 0 : disp >= -128 && disp < 128 ? 1 : 2;
@@ -152,9 +152,9 @@ static void op_mx(int pfx, int w, uint32_t op, int reg, int base, int index, int
     else if (mod == 2) c32((uint32_t)disp);
 }
 
-static void op_m(int pfx, int w, uint32_t op, int reg, int base, long disp) { op_mx(pfx, w, op, reg, base, -1, 0, disp, 0); }
+static void op_m(int pfx, int w, uint32_t op, int reg, int base, nlong disp) { op_mx(pfx, w, op, reg, base, -1, 0, disp, 0); }
 
-static void add_reloc_t(uint32_t off, int hunk, const char *sym, int type, long addend)
+static void add_reloc_t(uint32_t off, int hunk, const char *sym, int type, nlong addend)
 {
     Reloc r;
     r.off = off;
@@ -167,7 +167,7 @@ static void add_reloc_t(uint32_t off, int hunk, const char *sym, int type, long 
 }
 
 /* una reubicación en una tabla de los datos */
-static void add_reloc_d(uint32_t off, int hunk, int type, long addend)
+static void add_reloc_d(uint32_t off, int hunk, int type, nlong addend)
 {
     add_reloc_t(off, hunk, NULL, type, addend);
     obj->relocs.v[obj->relocs.n - 1].in_data = 1;
@@ -178,7 +178,7 @@ static const char *c_name(const char *sym) { return sym[0] == '_' ? sym + 1 : sy
 
 /* op reg, [rip + algo]: algo es la posición off de los datos (sym NULL) o un símbolo de fuera; tail, los bytes que
    van detrás del desplazamiento (un inmediato) */
-static void op_rip(int pfx, int w, uint32_t op, int reg, const char *sym, long off, int tail)
+static void op_rip(int pfx, int w, uint32_t op, int reg, const char *sym, nlong off, int tail)
 {
     rex(pfx, w, reg, 0, 0, 0);
     op_bytes(op);
@@ -200,7 +200,7 @@ static int new_label(void)
     return labels.n - 1;
 }
 
-static void label_put(int l, long v) { labels.v[l] = v; }
+static void label_put(int l, nlong v) { labels.v[l] = v; }
 static void labels_undo(int labels_n, int fixups_n) { (void)labels_n; (void)fixups_n; }
 
 static void cmp_x0_zero(void);
@@ -208,7 +208,7 @@ static void def_label(int l)
 {
     if (in_table) { VEC_PUSH(pend_labels, l); return; }
     if (x0_dirty) cmp_x0_zero();       /* (el camino que sigue de largo) */
-    labels.v[l] = (long)obj->code.n;
+    labels.v[l] = (nlong)obj->code.n;
     x0_dirty = 0;
 }
 static void def_label_fwd(int l) { def_label(l); }
@@ -257,7 +257,7 @@ static uint32_t j8(int cc)
 
 static void j8_here(uint32_t at)
 {
-    long d = (long)obj->code.n - (long)at;
+    nlong d = (nlong)obj->code.n - (nlong)at;
     if (d > 127) fatal("salto corto de más de 127 bytes (fallo de dashc)");
     obj->code.p[at - 1] = (uint8_t)d;
 }
@@ -273,7 +273,7 @@ static const int win_arg_reg[4] = { 1, 2, 8, 9 };          /* rcx, rdx, r8, r9 *
 /* Windows: lo que la llamada que viene bajó rsp (los 32 bytes del llamado y los argumentos de la pila); -1, nada */
 static int w64_pending = -1;
 
-static void lea(int d, int base, long off);
+static void lea(int d, int base, nlong off);
 static void w64_reserve(int nargs)                     /* rsp -= los 32 bytes y los argumentos que no van en registros */
 {
     int x = nargs > 4 ? (32 + 8 * (nargs - 4) + 15) & ~15 : 32, i;
@@ -407,20 +407,20 @@ static void ffi_ret_double(void) { op_r(0x66, 1, 0x0F7E, 0, 0); x0_dirty = 1; } 
 static void resolve_fixups(void)
 {
     int i;
-    if (pend_labels.n) place_pending((long)obj->code.n);   /* (detrás de la última tabla no hay nada) */
+    if (pend_labels.n) place_pending((nlong)obj->code.n);   /* (detrás de la última tabla no hay nada) */
     for (i = 0; i < fixups.n; i++) {
         Fixup *f = &fixups.v[i];
-        long target = labels.v[f->label];
+        nlong target = labels.v[f->label];
         int sec = HK_CODE;
         if (target < 0) fatal("etiqueta sin poner (fallo de dashc)");
         if (target & DATA_LABEL) { sec = HK_DATA; target &= ~DATA_LABEL; }
         if (f->kind != 3 && f->kind != 4 && (sec != HK_CODE || f->in_data)) fatal("salto a una tabla (fallo de dashc)");
         switch (f->kind) {
         case 0: case 1: case 2:
-            put32(f->at, (uint32_t)(target - ((long)f->at + 4)));
+            put32(f->at, (uint32_t)(target - ((nlong)f->at + 4)));
             break;
         case 3:   /* lea reg, [rip + etiqueta] */
-            if (sec == HK_CODE) put32(f->at, (uint32_t)(target - ((long)f->at + 4)));
+            if (sec == HK_CODE) put32(f->at, (uint32_t)(target - ((nlong)f->at + 4)));
             else add_reloc_t(f->at, sec, NULL, R_PC32, target - 4);
             break;
         case 4:
@@ -438,13 +438,13 @@ static void data_start(void)
     if (!obj->data.n) { buf_long(&obj->data, 0); buf_long(&obj->data, 0); buf_long(&obj->data, 0); buf_long(&obj->data, 0); }
 }
 
-static long data_word(long v)                          /* una palabra (8 bytes) de los datos; devuelve dónde está */
+static nlong data_word(nlong v)                          /* una palabra (8 bytes) de los datos; devuelve dónde está */
 {
-    long off;
+    nlong off;
     data_start();
     while (obj->data.n & 7) buf_byte(&obj->data, 0);
-    off = (long)obj->data.n;
-    dlong((uint32_t)v); dlong((uint32_t)((unsigned long)v >> 32));
+    off = (nlong)obj->data.n;
+    dlong((uint32_t)v); dlong((uint32_t)((unsigned nlong)v >> 32));
     return off;
 }
 
@@ -455,4 +455,4 @@ static uint32_t data_align(void)
     return (uint32_t)obj->data.n;
 }
 
-static void data_elem(long v) { data_word(v); }        /* un elemento de lista: un _DashP */
+static void data_elem(nlong v) { data_word(v); }        /* un elemento de lista: un _DashP */

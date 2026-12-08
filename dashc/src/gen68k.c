@@ -89,9 +89,9 @@ static char *c_symbol(const char *name)
 typedef struct {
     char *name;
     int slot, type, depth, frame;
-    long val;
+    nlong val;
     int ranged;
-    long lo, hi;
+    nlong lo, hi;
     int entry, entry_loops;
     int owned;   /* un texto que es suyo: se libera al salir de su bloque */
 } Local;
@@ -100,14 +100,14 @@ static int depth, cur_frame, frame_count;
 
 /* Cada variable local o parámetro de la función es un "hueco": en la primera pasada
    se cuentan sus usos; en la segunda, slot_reg dice en qué registro va (o -1). */
-static struct { long *v; int n, cap; } slot_uses, slot_start, slot_end;
-static long event;   /* posición en el código de cada uso (primera pasada) */
+static struct { nlong *v; int n, cap; } slot_uses, slot_start, slot_end;
+static nlong event;   /* posición en el código de cada uso (primera pasada) */
 /* Bucles abiertos: una variable de antes del bucle que se usa dentro tiene que
    seguir viva hasta el final del bucle (la vuelta siguiente la vuelve a leer). */
-typedef struct { long start; struct { int *v; int n, cap; } slots; } LoopLife;
+typedef struct { nlong start; struct { int *v; int n, cap; } slots; } LoopLife;
 static struct { LoopLife *v; int n, cap; } lives;
 static struct { int *v; int n, cap; } slot_reg, slot_off;
-static long loop_weight = 1;
+static nlong loop_weight = 1;
 static int nframe;   /* huecos en el marco */
 static int pass;     /* 1: contando usos; 2: con los registros ya repartidos */
 static struct { int *v; int n, cap; } inl_stack;   /* funciones que se están generando o copiando */
@@ -132,7 +132,7 @@ static int cur_line;  /* la línea de la instrucción que se genera (errores: ca
 static int cur_file;  /* y su fichero (src_files) */
 static int *desc_label;   /* de cada struct: su _DashType (en el código) */
 static int *win_desc_label;   /* de cada Window: su DashWinDesc (en el código) */
-static long *win_off;         /* y dónde está su variable en los datos */
+static nlong *win_off;         /* y dónde está su variable en los datos */
 /* EventLoop abiertos: su salida y, dentro de sus On, la profundidad y la pila (Stop) */
 typedef struct { int done, depth, sp; } EvLoop;
 static struct { EvLoop *v; int n, cap; } evloops;
@@ -234,9 +234,9 @@ enum { V_NONE, V_LOCAL, V_REG, V_GLOBAL, V_CONST, V_STACK };
 /* Una función sin variables en el marco no hace link: lee sus parámetros con sp,
    sabiendo cuánto ha metido en la pila (sp_depth) en cada punto del código. */
 static int frameless, sp_depth, param_base;
-typedef struct { int kind, off, reg, type; long val; } Var;
+typedef struct { int kind, off, reg, type; nlong val; } Var;
 
-static int fold(Node *n, long *v);
+static int fold(Node *n, nlong *v);
 static int fold_literal;   /* fold sin las variables que valen una constante */
 
 /* Una global del programa principal no se ve desde sus módulos: allí ese nombre es una variable
@@ -490,7 +490,7 @@ static void enter_loop(void)
 static void leave_loop(void)
 {
     LoopLife *lf = &lives.v[--lives.n];
-    long end = ++event;
+    nlong end = ++event;
     int i;
     if (loop_weight > 1) loop_weight /= 8;
     for (i = 0; i < lf->slots.n; i++)
@@ -650,7 +650,7 @@ static int amiga_field_type(AField *f)
 }
 
 /* sizeof(S), offsetof(S, campo): constantes (0 si n no es eso) */
-static int amiga_const(Node *n, long *v)
+static int amiga_const(Node *n, nlong *v)
 {
     int si;
     if (n->kind != E_CALL || (strcmp(n->name, "sizeof") && strcmp(n->name, "offsetof")) || !n->args.n ||
@@ -666,10 +666,10 @@ static int amiga_const(Node *n, long *v)
     return 1;
 }
 
-static int fold(Node *n, long *v)
+static int fold(Node *n, nlong *v)
 {
     if (n->kind == E_CALL && amiga_const(n, v)) return 1;
-    long a, b;
+    nlong a, b;
     if (n->kind == E_BIN && expr_type(n) == TY_FIXED) {
         /* Fixed: solo lo que es una cuenta de enteros (Fixed + Fixed, Fixed * Int, Fixed / Int); Fixed * Fixed y
            un Int con un Fixed van por el runtime o se convierten */
@@ -726,7 +726,7 @@ static int fold(Node *n, long *v)
 }
 
 /* k = ±2^s con s >= 1: devuelve s; si no, 0 */
-static int pow2(long k)
+static int pow2(nlong k)
 {
     uint32_t m = k < 0 ? 0u - (uint32_t)k : (uint32_t)k;
     int s = 0;
@@ -761,7 +761,7 @@ static int fold_type(Node *n)
 
 static int simple(Node *n, Var *v)
 {
-    long k;
+    nlong k;
     if (repl_var(n, v)) return 1;
     if (fold(n, &k)) {
         v->kind = V_CONST;
@@ -902,7 +902,7 @@ static int expr_type(Node *n)
     case E_VAR:
         return var_type(n->name);
     case E_CALL:
-        if (amiga_const(n, (long[]){0})) return TY_INT;
+        if (amiga_const(n, (nlong[]){0})) return TY_INT;
         if (!strncmp(n->name, "__dash_asm", 10)) return n->name[10] ? TY_INT : TY_VOID;   /* asm (asm68k.c) */
         if (find_func(n->name, &idx)) return func_ret(idx);
         if (!strcmp(n->name, "@task_result")) return (int)n->val;   /* (task_types) */
@@ -1209,7 +1209,7 @@ static void infer_params(Program *p)
 /* ¿da dbl_value(n) una caja constante (un literal o un número fijo, ya convertido al compilar)? */
 static int dbl_const(Node *n)
 {
-    long k;
+    nlong k;
     if (n->kind == E_FLOAT || (n->kind == E_NEG && n->a->kind == E_FLOAT)) return 1;
     if (n->kind == E_CALL && !strcmp(n->name, "Double") && n->args.n == 1 && !find_func(n->name, NULL))
         return expr_type(n->args.v[0]) != TY_STR && dbl_const(n->args.v[0]);
@@ -1294,13 +1294,13 @@ static void coerce(int from, int to)
    * 65536 */
 static void fix_value(Node *n)
 {
-    long k;
+    nlong k;
     int t;
     Node *lit = n->kind == E_NEG ? n->a : n;
     if ((lit->kind == E_FLOAT || lit->kind == E_INT) && expr_type(n) != TY_FIXED) {
         double v = lit->kind == E_FLOAT ? lit->x->dval : (double)(int32_t)lit->val;
         double r = v * 65536.0;
-        long q = (long)(r < 0 ? r - 0.5 : r + 0.5);       /* (round de Python, salvo los .5 exactos) */
+        nlong q = (nlong)(r < 0 ? r - 0.5 : r + 0.5);       /* (round de Python, salvo los .5 exactos) */
         if (n->kind == E_NEG) q = -q;
         if (q > 0x7FFFFFFFL) q = 0x7FFFFFFFL;
         if (q < -0x7FFFFFFFL - 1) q = -0x7FFFFFFFL - 1;
@@ -1308,7 +1308,7 @@ static void fix_value(Node *n)
         return;
     }
     if (expr_type(n) != TY_FIXED && expr_type(n) != TY_FLOAT && fold(n, &k)) {
-        load_imm(0, (long)(int32_t)((uint32_t)k << 16));
+        load_imm(0, (nlong)(int32_t)((uint32_t)k << 16));
         return;
     }
     t = gen_expr(n);
@@ -1325,7 +1325,7 @@ static void fix_value(Node *n)
 /* el valor de n como Float (un número fijo, ya convertido al compilar) */
 static void float_value(Node *n)
 {
-    long k;
+    nlong k;
     int t;
     if (fold(n, &k)) {
         load_imm(0, float_bits((double)(int32_t)k));
@@ -1368,7 +1368,7 @@ static int args_to_stack_dbl(Node *n);
 /* el valor de n como Double; un literal o un número fijo, con todas sus cifras, al compilar */
 static void dbl_value(Node *n)
 {
-    long k;
+    nlong k;
     int t;
     if (n->kind == E_FLOAT) {
         load_dbl_lit(n->x->dval);
@@ -1702,7 +1702,7 @@ static void str_kept(Node *e)
 static void gen_list(Node *n, int fresh)
 {
     int np = n->args.n, i, kind, all_const = 1, et;
-    long k;
+    nlong k;
     if (!np) {
         zero_d0();
         push_d0();
@@ -2503,14 +2503,14 @@ static int commutative(int op)
 }
 
 static NodeList *cur_body(void);
-static long step_of(Node *s, const char *v);
+static nlong step_of(Node *s, const char *v);
 
 /* Una variable que solo se asigna con valores fijos o sumándole algo positivo nunca
    baja del menor de esos valores (como gcc, se da por hecho que no se desborda) */
-static int monotone(NodeList *l, const char *name, long *lo)
+static int monotone(NodeList *l, const char *name, nlong *lo)
 {
     int i;
-    long k;
+    nlong k;
     for (i = 0; i < l->n; i++) {
         Node *s = l->v[i];
         if ((s->kind == S_ASSIGN || s->kind == S_VAR || s->kind == S_FOR) && !strcmp(s->name, name)) {
@@ -2527,7 +2527,7 @@ static int monotone(NodeList *l, const char *name, long *lo)
 }
 
 /* entre qué valores está n, si se sabe */
-static int var_range(Node *n, long *lo, long *hi)
+static int var_range(Node *n, nlong *lo, nlong *hi)
 {
     Local *lc;
     int idx, i;
@@ -2537,7 +2537,7 @@ static int var_range(Node *n, long *lo, long *hi)
     }
     if (n->kind == E_BIN && (n->op == P_PLUS || n->op == P_MINUS) && expr_type(n) == TY_INT) {
         /* x + k, x - k y k + x: el rango de x, movido (si sigue dentro de 32 bits) */
-        long k, a, b;
+        nlong k, a, b;
         long long l2, h2;
         if (fold(n->b, &k) && var_range(n->a, &a, &b)) {
             if (n->op == P_MINUS) k = -k;
@@ -2546,8 +2546,8 @@ static int var_range(Node *n, long *lo, long *hi)
         l2 = (long long)a + k;
         h2 = (long long)b + k;
         if (l2 < INT32_MIN || h2 > INT32_MAX || b == INT32_MAX) return 0;
-        *lo = (long)l2;
-        *hi = (long)h2;
+        *lo = (nlong)l2;
+        *hi = (nlong)h2;
         return 1;
     }
     if (n->kind != E_VAR || !(lc = find_local(n->name)) || lc->slot < 0) return 0;
@@ -2579,7 +2579,7 @@ static void gen_binary(Node *n)
 {
     Var v;
     Node *x;
-    long k;
+    nlong k;
     if (gen_ranged(n)) return;
     if (n->op == P_STAR && n->a->kind == E_VAR && n->b->kind == E_VAR && !strcmp(n->a->name, n->b->name) &&
         !fold(n->a, &k)) {
@@ -2648,7 +2648,7 @@ static int swap_cc(int cc)
 static int gen_compare(Node *n)
 {
     Var va, vb;
-    long k;
+    nlong k;
     int cc = cmp_cc(n->op), ta = expr_type(n->a), tb = expr_type(n->b);
 
     /* x == nil: el puntero */
@@ -2789,7 +2789,7 @@ static int gen_compare(Node *n)
                 return cc;
             }
             if (mask <= 127) {
-                load_imm(0, (long)mask);
+                load_imm(0, (nlong)mask);
                 and_ea(&va);
                 return cc;
             }
@@ -2854,7 +2854,7 @@ static const struct { const char *name, *sym, *args; int ret; } builtins[] = {
     {"bench_end", "__bench_end", "SI", TY_VOID},
     {NULL, NULL, NULL, 0}
 };
-static long sink_off = -1;
+static nlong sink_off = -1;
 #ifndef DASH_A64
 static char builtin_warned[4096];   /* los avisos de handler, uno por builtin */
 #endif
@@ -3416,7 +3416,7 @@ static Node *try_subst(Node *call, int *idx)
     Func *f;
     Node *e;
     int i;
-    long k;
+    nlong k;
     if (call->kind != E_CALL || !(f = find_func(call->name, idx)) || call->args.n != f->params.n) return NULL;
     if (f->body.n != 1 || f->body.v[0]->kind != S_RETURN || !(e = f->body.v[0]->a)) return NULL;
     if (!can_inline(*idx) || !subst_ok(e, f)) return NULL;
@@ -3452,7 +3452,7 @@ static int gen_inline(Node *n, Func *f, int idx, int branch_to, int when_true)
     for (i = n->args.n - 1; i >= 0; i--) {
         Node *a = n->args.v[i];
         Local *b = &binds[i], *src;
-        long k;
+        nlong k;
         b->name = f->params.v[i].name;
         b->type = f->params.v[i].type;
         b->depth = depth;
@@ -3464,7 +3464,7 @@ static int gen_inline(Node *n, Func *f, int idx, int branch_to, int when_true)
         b->owned = 0;
         if (!param_set[idx][i] && b->type != TY_DOUBLE && (b->type != TY_FIXED || expr_type(a) != TY_FLOAT) &&
             fold(a, &k)) {
-            if (b->type == TY_FIXED && expr_type(a) != TY_FIXED) k = (long)(int32_t)((uint32_t)k << 16);
+            if (b->type == TY_FIXED && expr_type(a) != TY_FIXED) k = (nlong)(int32_t)((uint32_t)k << 16);
             b->val = b->type == TY_FLOAT ? float_bits((double)(int32_t)k) : k;
             continue;
         }
@@ -3561,7 +3561,7 @@ static int gen_inline(Node *n, Func *f, int idx, int branch_to, int when_true)
    va el bloque, cada salida a su hueco, se recuperan los registros y cada __dash_asm_out saca la suya (la última
    suelta los huecos que sobran). */
 #ifndef DASH_A64
-static int asm_const(const char *name, int file, long *val)
+static int asm_const(const char *name, int file, nlong *val)
 {
     int i;
     char priv[160];
@@ -3609,7 +3609,7 @@ static void asm_align_code(void)
 {
     int i;
     for (i = 0; i < asm_aligns.n; i++) {
-        long pos = labels.v[asm_aligns.v[i].label];
+        nlong pos = labels.v[asm_aligns.v[i].label];
         int k;
         if (pos < 0) continue;
         k = (int)(pos & (asm_aligns.v[i].align - 1));
@@ -3622,7 +3622,7 @@ static void asm_resolve(void)
 {
     int i;
     for (i = 0; i < sec_fix.n; i++) {
-        long v = labels.v[sec_fix.v[i].label];
+        nlong v = labels.v[sec_fix.v[i].label];
         if (v < 0) fatal("asm: etiqueta sin poner (fallo de dashc)");
         put_sec_long(sec_fix.v[i].hunk, sec_fix.v[i].off, (uint32_t)v);
     }
@@ -3765,7 +3765,7 @@ static int gen_asm(Node *n)
                     }
                 } else if (r->to == S_CODE) {
                     lab = new_label();
-                    label_put(lab, (long)(base + r->off));
+                    label_put(lab, (nlong)(base + r->off));
                 }
                 if (r->from == S_CODE) {
                     uint32_t at = base + r->at;
@@ -4045,7 +4045,7 @@ static int gen_call(Node *n)
 
 static int gen_expr(Node *n)
 {
-    long k;
+    nlong k;
     Var v;
 
     if (repl_var(n, &v)) {
@@ -4165,7 +4165,7 @@ static int gen_expr(Node *n)
             return TY_VOID;
         }
     case E_CALL: {
-        long k;
+        nlong k;
         if (amiga_const(n, &k)) {                      /* sizeof, offsetof de una @amiga struct */
             load_imm(0, k);
             return TY_INT;
@@ -4303,7 +4303,7 @@ static int gen_expr(Node *n)
 static Node *in_const(Node *n)
 {
     int i, t;
-    long a, b;
+    nlong a, b;
     for (i = 0; i < 4; i++) {
         t = expr_type(i < 3 ? n->args.v[i] : n->a);
         if (t != TY_INT && t != TY_CHAR && t != TY_BOOL)
@@ -4392,7 +4392,7 @@ static void gen_in(Node *n)
 /* salta a label si n es verdadero (when_true) o falso */
 static void gen_branch(Node *n, int label, int when_true)
 {
-    long k;
+    nlong k;
     Var v;
     switch (n->kind) {
     case E_NOT:
@@ -4475,7 +4475,7 @@ static int refs(Node *n, const char *name);
 static int list_refs(NodeList *l, const char *name);
 
 /* v = k */
-static void set_imm(Var *v, long k)
+static void set_imm(Var *v, nlong k)
 {
     if (v->kind == V_REG) load_imm(v->reg, k);
     else {
@@ -4492,7 +4492,7 @@ static Var declare_slot(const char *name, int type, int *slot)
 }
 
 /* i * k en el cuerpo de un for, con k fijo y caro de multiplicar */
-typedef struct { Node *n; long k; } Mult;
+typedef struct { Node *n; nlong k; } Mult;
 #define MAX_MULTS 16
 #define MAX_SR 3
 
@@ -4547,7 +4547,7 @@ static void find_float_inv(Node *n, NodeList *body, const char *ivar, Node **inv
 static void find_mults(Node *n, const char *name, NodeList *body, Mult *m, int *nm)
 {
     Node *o = NULL;
-    long k;
+    nlong k;
     int i;
     if (!n || *nm >= MAX_MULTS) return;
     if (n->kind == E_BIN && n->op == P_STAR) {
@@ -4573,13 +4573,13 @@ static void find_mults(Node *n, const char *name, NodeList *body, Mult *m, int *
    i * k se lleva sumando paso * k en un hueco. Si no, se compara i con el final. */
 static void gen_for(Node *n)
 {
-    long from = 0, to = 0, step = 1, count = -1;
+    nlong from = 0, to = 0, step = 1, count = -1;
     int down = 0, top = new_label(), cont = new_label(), done = new_label(), test = -1;
     int step_known = 1, from_known, end_known, counted, use_i;
     int i_slot = -1, end_slot = -1, step_slot = -1, cnt_slot = -1, repl_base = repls.n;
     int nm = 0, nsr = 0, i, j;
     Mult m[MAX_MULTS];
-    long sr_k[MAX_SR];
+    nlong sr_k[MAX_SR];
     int sr_slot[MAX_SR];
     Node *inv[MAX_INV];
     int ninv = 0, inv_slot[MAX_INV];
@@ -4609,7 +4609,7 @@ static void gen_for(Node *n)
         if (down ? from >= to : from <= to)
             c = down ? ((long long)from - to) / -step + 1 : ((long long)to - from) / step + 1;
         if (c < 1 || c > 0xFFFFFFFFLL) counted = 0;     /* ninguna vuelta: como siempre */
-        else count = (long)c;
+        else count = (nlong)c;
     } else if (counted && step != 1 && step != -1) {
         counted = 0;
     }
@@ -4647,7 +4647,7 @@ static void gen_for(Node *n)
     for (j = 0; j < nsr; j++) {
         sr_v[j] = declare_slot("", TY_INT, &sr_slot[j]);   /* "": no se puede nombrar */
         if (from_known) {
-            set_imm(&sr_v[j], (long)(int32_t)((uint32_t)from * (uint32_t)sr_k[j]));
+            set_imm(&sr_v[j], (nlong)(int32_t)((uint32_t)from * (uint32_t)sr_k[j]));
         } else {
             load_var(0, &vi);
             mul_const(sr_k[j], -1);
@@ -4747,7 +4747,7 @@ static void gen_for(Node *n)
             add_imm_ea(step, &vi);
         }
     }
-    for (j = 0; j < nsr; j++) add_imm_ea((long)(int32_t)((uint32_t)step * (uint32_t)sr_k[j]), &sr_v[j]);
+    for (j = 0; j < nsr; j++) add_imm_ea((nlong)(int32_t)((uint32_t)step * (uint32_t)sr_k[j]), &sr_v[j]);
     if (counted) {
         loop_count(&vc, top, count < 0 || count > 65536);
     } else {
@@ -4863,7 +4863,7 @@ static int gen_update(Node *n)
 {
     Node *e = n->a, *other;
     Var v;
-    long k;
+    nlong k;
     int op, kind = lookup_kind(n->name);
     if (e->kind != E_BIN) return 0;
     op = e->op;
@@ -4877,7 +4877,7 @@ static int gen_update(Node *n)
         if (v.kind == V_NONE || v.kind == V_CONST) return 0;
         for (i = 0; i < nt; i++) {
             if (i) v = lookup(n->name);                /* cuenta cada uso */
-            if (fold(t[i], &k)) add_imm_ea(neg[i] ? (long)(int32_t)(0u - (uint32_t)k) : k, &v);
+            if (fold(t[i], &k)) add_imm_ea(neg[i] ? (nlong)(int32_t)(0u - (uint32_t)k) : k, &v);
             else op_into(neg[i], &v, t[i]);
         }
         return 1;
@@ -4914,7 +4914,7 @@ static int gen_update(Node *n)
    en un registro antes de empezar, si queda alguno: cmp.l dN,dM en vez de cmpi.l. */
 static void hoist_consts(Node *c)
 {
-    long k;
+    nlong k;
     Node *side;
     if (c->kind == E_NOT) hoist_consts(c->a);
     if (c->kind == E_AND || c->kind == E_OR) {
@@ -4964,7 +4964,7 @@ static int true_at_entry(Node *c)
 {
     Node *vn;
     Local *lc;
-    long k, lo, hi;
+    nlong k, lo, hi;
     int op;
     if (c->kind != E_CMP) return 0;
     op = c->op;
@@ -4998,10 +4998,10 @@ static int has_continue(NodeList *l)
 }
 
 /* ¿es s "v = v + d" (o v - d, d + v) con d fijo? Devuelve d (0 si no) */
-static long step_of(Node *s, const char *v)
+static nlong step_of(Node *s, const char *v)
 {
     Node *e = s->a;
-    long d;
+    nlong d;
     if (s->kind != S_ASSIGN || strcmp(s->name, v) || e->kind != E_BIN) return 0;
     if (e->op == P_PLUS && e->a->kind == E_VAR && !strcmp(e->a->name, v) && fold(e->b, &d)) return d;
     if (e->op == P_PLUS && e->b->kind == E_VAR && !strcmp(e->b->name, v) && fold(e->a, &d)) return d;
@@ -5019,7 +5019,7 @@ static int gen_counted_while(Node *n)
 {
     Node *c = n->a, *vn, *end;
     Local *lc;
-    long k;
+    nlong k;
     int op, up, i, inc = 0, slot, top, done;
     Var vv, vc;
     Loop lp;
@@ -5102,7 +5102,7 @@ static int assign_in_reg(Node *n)
 {
     Node *e = n->a;
     Var v, va, vb;
-    long k;
+    nlong k;
     if (e->kind != E_BIN || (e->op != P_PLUS && e->op != P_MINUS) || expr_type(e) != TY_INT) return 0;
     v = lookup(n->name);
     if (v.kind != V_NONE && (v.kind != V_REG || v.type != TY_INT)) return 0;
@@ -5274,7 +5274,7 @@ static void gen_global_inits(void)
     for (i = 0; i < prog->globals.n; i++) {
         Global *g = &prog->globals.v[i];
         Var v;
-        long k;
+        nlong k;
         v.kind = V_GLOBAL;
         v.off = global_off(i);
         v.type = global_type[i];
@@ -6266,7 +6266,7 @@ static void gen_evloop(Node *n)
     }
     for (i = 0; i < n->x->body.n; i++) {
         Node *h = n->x->body.v[i];
-        static const long cls[] = {0x200 /* CLOSEWINDOW */, 0x400 /* RAWKEY */, 0x8 /* MOUSEBUTTONS */, -1, 0x40, 0x100,
+        static const nlong cls[] = {0x200 /* CLOSEWINDOW */, 0x400 /* RAWKEY */, 0x8 /* MOUSEBUTTONS */, -1, 0x40, 0x100,
                                    0x8 /* MOUSEBUTTONS */, 0x80000 /* INACTIVEWINDOW */};
         int next = new_label(), skip = new_label();
         /* la clase está en d0 hasta aquí: cada On la compara y, si no es la suya, salta al siguiente */
@@ -6279,7 +6279,7 @@ static void gen_evloop(Node *n)
             test_bit_d0(7);                            /* IECODE_UP_PREFIX */
             branch(CC_NE, skip);
             if (h->a) {
-                long code = -1;
+                nlong code = -1;
                 if (h->a->kind == E_INT) code = h->a->val;
                 else if (h->a->x->len == 1) {
                     load_imm(0, (unsigned char)h->a->x->str[0]);
@@ -6395,7 +6395,7 @@ static void check_assign_type(Node *n, int tt, int et)
 static void gen_stmt(Node *n)
 {
     Var v;
-    long k;
+    nlong k;
     int ty, forced = forced_type;
     forced_type = -1;
     cur_line = n->line;
@@ -6732,7 +6732,7 @@ static void gen_stmt_check(Node *n)
     int s_sp = sp_depth, s_locals = locals.n, s_depth = depth, s_loops = loops.n, s_inl = inl_stack.n,
         s_sub = sub_stack.n, s_repls = repls.n, s_lives = lives.n, s_tenv = tenv.n, s_frame = cur_frame,
         s_loop_base = loop_base, s_made = made_tmp, s_win = cur_window, s_infer = infer_on, s_cf = cur_file_g;
-    long s_weight = loop_weight;
+    nlong s_weight = loop_weight;
     if (setjmp(jb)) {
         check_jmp = prev;
         sp_depth = s_sp;
@@ -6978,7 +6978,7 @@ typedef struct {
     size_t code_n, data_n, chip_n;
     int relocs_n, fixups_n, labels_n, dlines_n, dfuncs_n, dvars_n, brk_n, srelocs_n, secfix_n, aligns_n;
     uint32_t bss, chipbss;
-    long sink;
+    nlong sink;
 } Mark;
 
 static Mark mark(void)
@@ -7125,7 +7125,7 @@ static void gen_one(int idx, int label, Func *f, NodeList *body)
     buf_spill(&obj->code, 64);
     buf_spill(&obj->data, 64);
     rel_spill();
-    lpos_trim((long)obj->code.n - 64);
+    lpos_trim((nlong)obj->code.n - 64);
 #endif
     VEC_PUSH(inl_stack, idx);
     gen_function(label, f, body);
@@ -7184,7 +7184,7 @@ static void gen_window_descs(void)
     int i, j;
     for (i = 0; i < prog->windows.n; i++) {
         WindowDef *wd = &prog->windows.v[i];
-        long left = 50, top = 50, width = 0, height = 0, flags = 1 | 2 | 4 | 32, k;
+        nlong left = 50, top = 50, width = 0, height = 0, flags = 1 | 2 | 4 | 32, k;
         const char *title = "";
         static const char *const fl[] = {"closegadget", "dragbar", "depthgadget", "sizegadget", "borderless", "activate",
                                          "rmbtrap", "backdrop"};
@@ -7379,7 +7379,7 @@ static void subst_consts(Node **pe)
 {
     Node *e = *pe;
     int i;
-    long k;
+    nlong k;
     if (!e) return;
     if (e->kind == E_VAR) {
         if (first_global(e->name, 0) >= 0) return;
@@ -7723,7 +7723,7 @@ void gen_program(Program *p, Obj *o)
     /* globales: sus valores iniciales van en el hunk de datos (los textos, al empezar Main) */
     global_type = xmalloc(sizeof(int) * (p->globals.n + 1));
     for (i = 0; i < p->globals.n; i++) {
-        long v = 0;
+        nlong v = 0;
         Global *g = &p->globals.v[i];
         global_type[i] = g->type;
         /* un número fijo va en los datos; lo demás, al empezar Main (gen_global_inits) */
@@ -7732,7 +7732,7 @@ void gen_program(Program *p, Obj *o)
     }
 
     /* las ventanas: su variable, tras las globales */
-    win_off = xmalloc(sizeof(long) * (p->windows.n + 1));
+    win_off = xmalloc(sizeof(nlong) * (p->windows.n + 1));
     win_desc_label = xmalloc(sizeof(int) * (p->windows.n + 1));
     for (i = 0; i < p->windows.n; i++) {
         win_off[i] = data_word(0);
@@ -7810,7 +7810,7 @@ void gen_program(Program *p, Obj *o)
     {
         /* la pila que pide (16 KB, como ./dash; 32 KB con MUI, 64 KB con AmiSSL; más con @stack): _dash_start
            cambia a una así si la del shell es menor */
-        long stack = uses_tls ? 65536 : uses_mui ? 32768 : 16384;
+        nlong stack = uses_tls ? 65536 : uses_mui ? 32768 : 16384;
         if (p->stack_min > stack) stack = p->stack_min;
         start_arg_long((uint32_t)stack);               /* la pila */
     }
@@ -8013,8 +8013,8 @@ void write_c_header(Program *p, FILE *f)
                "#define _dash_time_ms() db_time_ms()\nLONG db_time_ms(void);\n\n");
     fprintf(f, "typedef DashArray DashArrayLong;\n\n/* las constantes enteras del programa */\n");
     for (i = 0; i < p->consts.n; i++) {
-        long k;
-        if (fold(p->consts.v[i].value, &k)) fprintf(f, "#define %s %ldL\n", p->consts.v[i].name, k);
+        nlong k;
+        if (fold(p->consts.v[i].value, &k)) fprintf(f, "#define %s %ldL\n", p->consts.v[i].name, (long)k);
     }
     fprintf(f, "\n");
     for (i = 0; i < p->structs.n; i++)

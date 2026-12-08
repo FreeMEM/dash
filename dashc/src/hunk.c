@@ -86,11 +86,11 @@ static void add_sym(const char *name, int hunk, uint32_t val, int abs)
 /* El runtime preparado en DRT2 trae al final sus símbolos ordenados por nombre ("SIDX", runtime/rt_blob.py): un
    nombre se busca partiendo en dos, sin recorrer (ni calcular nada de) los miles que tiene. sidx_find: en el blob p,
    el número del primer símbolo con ese nombre (el de menor número entre los iguales), o -1; -2 si no trae SIDX. */
-static long sidx_find(const uint8_t *p, size_t len, const char *name)
+static nlong sidx_find(const uint8_t *p, size_t len, const char *name)
 {
     uint32_t nh, ns, nr, nrel, stl, dl, n;
     const uint8_t *sp0, *strs, *idx;
-    long lo, hi;
+    nlong lo, hi;
     if (len < 28 || get_long(p) != DRT2_MAGIC) return -2;
     nh = get_long(p + 4);
     ns = get_long(p + 8);
@@ -106,14 +106,14 @@ static long sidx_find(const uint8_t *p, size_t len, const char *name)
         return -2;
     idx += 8;
     lo = 0;
-    hi = (long)ns;
+    hi = (nlong)ns;
     while (lo < hi) {                                  /* el primero que no es menor */
-        long mid = (lo + hi) / 2;
+        nlong mid = (lo + hi) / 2;
         if (strcmp((const char *)strs + get_long(sp0 + get_long(idx + 4 * mid) * 12), name) < 0) lo = mid + 1;
         else hi = mid;
     }
-    if (lo < (long)ns && !strcmp((const char *)strs + get_long(sp0 + get_long(idx + 4 * lo) * 12), name))
-        return (long)get_long(idx + 4 * lo);
+    if (lo < (nlong)ns && !strcmp((const char *)strs + get_long(sp0 + get_long(idx + 4 * lo) * 12), name))
+        return (nlong)get_long(idx + 4 * lo);
     return -1;
 }
 
@@ -128,37 +128,37 @@ static const uint8_t *sidx_tab(const uint8_t *p, const uint8_t **sp0, const uint
     return *strs + get_long(p + 20) + get_long(p + 24) + 8;
 }
 
-static uint32_t sidx_at(const uint8_t *p, long k)
+static uint32_t sidx_at(const uint8_t *p, nlong k)
 {
     const uint8_t *sp0, *strs;
     uint32_t ns;
     return get_long(sidx_tab(p, &sp0, &strs, &ns) + 4 * k);
 }
 
-static long sidx_next_prefix(const uint8_t *p, long k, const char *pre, size_t n)
+static nlong sidx_next_prefix(const uint8_t *p, nlong k, const char *pre, size_t n)
 {
     const uint8_t *sp0, *strs, *idx = NULL;
     uint32_t ns;
     idx = sidx_tab(p, &sp0, &strs, &ns);
     k++;
-    if (k >= (long)ns) return -1;
+    if (k >= (nlong)ns) return -1;
     return strncmp((const char *)strs + get_long(sp0 + get_long(idx + 4 * k) * 12), pre, n) ? -1 : k;
 }
 
-static long sidx_first(const uint8_t *p, size_t len, const char *pre)
+static nlong sidx_first(const uint8_t *p, size_t len, const char *pre)
 {
     const uint8_t *sp0, *strs, *idx;
     uint32_t ns;
-    long lo = 0, hi;
+    nlong lo = 0, hi;
     (void)len;
     idx = sidx_tab(p, &sp0, &strs, &ns);
-    hi = (long)ns;
+    hi = (nlong)ns;
     while (lo < hi) {
-        long mid = (lo + hi) / 2;
+        nlong mid = (lo + hi) / 2;
         if (strcmp((const char *)strs + get_long(sp0 + get_long(idx + 4 * mid) * 12), pre) < 0) lo = mid + 1;
         else hi = mid;
     }
-    if (lo < (long)ns && !strncmp((const char *)strs + get_long(sp0 + get_long(idx + 4 * lo) * 12), pre, strlen(pre)))
+    if (lo < (nlong)ns && !strncmp((const char *)strs + get_long(sp0 + get_long(idx + 4 * lo) * 12), pre, strlen(pre)))
         return lo;
     return -1;
 }
@@ -174,12 +174,12 @@ static Sym *find_sym(const char *name)
     int i;
     if (sidx_base >= 0 && syms.n >= sidx_base + sidx_n) {
         int after = sidx_base + sidx_n;
-        long k;
+        nlong k;
         for (i = 0; i < sidx_base; i++)                /* (los de antes del runtime: ninguno, al enlazar) */
             if (!strcmp(syms.v[i].name, name)) return &syms.v[i];
         {
             /* (un mismo nombre llega muchas veces, con el mismo puntero: las reubicaciones del programa) */
-            static struct { const char *p; long k; } cache[256];
+            static struct { const char *p; nlong k; } cache[256];
             unsigned c = (unsigned)(((size_t)name >> 2) & 255);
             if (cache[c].p == name && !strcmp(sy(sidx_base + (int)cache[c].k)->name, name))
                 return sy(sidx_base + (int)cache[c].k);
@@ -319,7 +319,7 @@ static void read_linked(const char *path)
 {
     FILE *f = fopen(path, "rb");
     uint8_t *p;
-    long len;
+    nlong len;
     if (!f) fatal("@link: no puedo leer %s", path);
     fseek(f, 0, SEEK_END);
     len = ftell(f);
@@ -329,10 +329,10 @@ static void read_linked(const char *path)
     fclose(f);
     obj_name = path;
     if (len >= 8 && !memcmp(p, "!<arch>\n", 8)) {
-        long off = 8;
+        nlong off = 8;
         while (off + 60 <= len) {
             char size_txt[11];
-            long size;
+            nlong size;
             const uint8_t *hdr = p + off;
             memcpy(size_txt, hdr + 48, 10);
             size_txt[10] = 0;
@@ -383,7 +383,7 @@ int runtime_has(const char *sym)
         nidx_sync(&idx, names.v, sizeof(char *), 0, names.n);
     }
     if (!names.n) {
-        long k = sidx_find(rt_blob, rt_blob_len, sym);
+        nlong k = sidx_find(rt_blob, rt_blob_len, sym);
         if (k != -2) return k >= 0;
     }
     NIDX_FOR(&idx, sym, i)
@@ -1014,7 +1014,7 @@ void link_exe(Obj *obj, const uint8_t *rt, size_t rtlen, const char *out)
     memset(weak, 0, sizeof(int) * hunks.n);
     if (pr_slazy) {
         /* con SIDX, los __dash_weak_* van juntos en el orden por nombre: solo esos */
-        long k = sidx_first(sidx_blob, sidx_len, "__dash_weak_");
+        nlong k = sidx_first(sidx_blob, sidx_len, "__dash_weak_");
         for (; k >= 0; k = sidx_next_prefix(sidx_blob, k, "__dash_weak_", 12)) {
             Sym *sm = sy(sidx_base + (int)sidx_at(sidx_blob, k));
             if (sm->hunk >= 0) weak[sm->hunk] = 1;
