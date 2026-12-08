@@ -240,10 +240,20 @@ pequeños. Los píxeles, en búferes, que viajan como número.
   copia nueva), y `task_free` libera el bloque. Con números, nada cambia: van como hoy, sin bloque.
 - **Por C**, una función pequeña por cada `f` hace de puente entre el `_DashP` del runtime y los tipos de C de `f`
   (un `Float` va en otro registro en x86-64). **Por el directo**, las funciones ya reciben y dan un número del tamaño
-  de un puntero.
-- **`Task[R]`** es un tipo nuevo del analizador, en los dos compiladores. Se puede guardar en un `Int`, y
-  `task_result` de un `Task[R]` es de tipo `R`. Un `Double` suelto todavía no se puede mandar: dentro de un struct,
-  sí.
+  de un puntero: no hace falta puente. El runtime lo hace todo (`_dash_task_start_g`), con el tipo del resultado
+  (número, texto u objeto) como argumento.
+- **`Task[R]`** se puede guardar en un `Int`, y `task_result` de un `Task[R]` es de tipo `R`. El tipo se sabe cuando
+  la tarea está en una variable, un parámetro o una global declarados `Task[R]`, o en una variable que recibe
+  `task_start(f, ...)` en la misma función. Por C lo hace `compiler/task_values.py` antes del análisis; por el
+  directo, `task_types` de `dashc/src/gen68k.c` antes de resolver los tipos. Un `Double` suelto todavía no se puede
+  mandar: dentro de un struct, sí.
+- **Las comprobaciones** de una tarea de valores, en los dos compiladores, en su función y en lo que llama: nada de
+  variables globales (las constantes, sí) ni de ventanas y su `EventLoop`. Las tareas de solo números siguen con las
+  reglas de antes, para no romper programas que ya funcionan. Los builtins marcados para tareas son de T4.
+- **DashOS** todavía no tiene tareas de valores (ver "Preguntas abiertas"): los dos compiladores lo dicen con un
+  error claro. En el escritorio (Linux, Windows) y en el Amiga, sí.
+- **Pruebas:** `tests/test_task_values.dash` (escritorio, por los dos caminos) y `dashc/tests/tareas_valores.dash`
+  (Amiga A1200 y A500, los dos caminos con la misma salida).
 
 ## Fases
 
