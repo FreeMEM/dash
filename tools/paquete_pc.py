@@ -145,6 +145,18 @@ def terceros_windows(dest):
         shutil.copy(lic, t / "openssl-mingw" / "LICENSE.txt")
 
 
+def terceros_linux(dest, cpu):
+    """OpenSSL y SDL3 estáticos para Linux cpu (tools/estaticas_linux.py), en terceros/linux-<cpu>: los programas los
+    llevan dentro y arrancan en cualquier Linux, y quien instala Dash no necesita los de su sistema"""
+    import anfitrion
+    origen = anfitrion.estaticas_dir(cpu, hacer=True)
+    for parte in ("openssl", "sdl3"):
+        for d in ("include", "lib"):
+            shutil.copytree(origen / parte / d, dest / "terceros" / f"linux-{cpu}" / parte / d,
+                            ignore=shutil.ignore_patterns("cmake", "pkgconfig"))
+        shutil.copy(origen / parte / "LICENSE.txt", dest / "terceros" / f"linux-{cpu}" / parte / "LICENSE.txt")
+
+
 def calentar(dest, plat):
     """Compila las pruebas para cada destino y por los dos caminos, con y sin --memcheck: deja hechos en build/ los
     runtimes, las bibliotecas y el kit. Devuelve los fallos"""
@@ -247,6 +259,9 @@ def main():
     lark(dest)
     if "windows-x64" in DESTINOS[plat]:
         terceros_windows(dest)
+    for d in DESTINOS[plat]:
+        if d.startswith("linux-"):
+            terceros_linux(dest, d.split("-")[1])
     if plat.startswith("windows"):
         # (en Windows no se puede calentar aquí: el runtime es el del paquete de linux-x64)
         windows(dest, base, ver)

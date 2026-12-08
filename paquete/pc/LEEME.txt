@@ -34,8 +34,11 @@ Por C para el Amiga (dash --gcc sin --linux ni --windows) hace falta además el 
 
 Documentación: docs/SINTAXIS.md (el lenguaje en una página), docs/MANUAL_REFERENCIA.md y docs/BUILTINS.md.
 
-Licencias: Dash, LICENSE. Lark (lark/LICENSE, MIT), SDL3 (terceros/sdl3-mingw/LICENSE.txt, zlib) y OpenSSL
-(terceros/openssl-mingw/LICENSE.txt, Apache 2.0) van con su licencia.
+Los programas de Linux llevan SDL3 y OpenSSL dentro: arrancan en cualquier Linux de 64 bits con glibc 2.34 o más
+nueva (Ubuntu 22.04, Debian 12, Raspberry Pi OS...), sin instalar nada.
+
+Licencias: Dash, LICENSE. Lark (lark/LICENSE, MIT), SDL3 (terceros/*/sdl3/LICENSE.txt, zlib) y OpenSSL
+(terceros/*/openssl/LICENSE.txt, Apache 2.0) van con su licencia.
 
 ------------------------------------------------------------------------------------------------------------------
 
