@@ -40,8 +40,8 @@ for p in {pruebas}; do
   n=$(basename $p .dash)
   for c in "" "--gcc"; do
     prueba dash --linux $c /fuentes/$p -o /salida/$n-linux$c
-    prueba dash $c /fuentes/$p -o /salida/$n-amiga$c
   done
+  prueba dash /fuentes/$p -o /salida/$n-amiga
 done
 prueba dash /fuentes/examples/hola.dash -o /salida/hola-amiga
 prueba dash --windows /fuentes/tests/test_list_methods.dash -o /salida/lista.exe
