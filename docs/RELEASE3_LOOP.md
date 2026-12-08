@@ -117,11 +117,12 @@ Linux ARM64
 
 Windows x86-64
 - [x] dashc-x64.exe en Windows: arreglar lo de `long` de 32 bits (LLP64) en el generador x86-64 y COFF
-- [ ] el driver (`dash` y `tools/anfitrion.py`) en Windows con Python embebido: sin fcntl ni resource, rutas y
+- [x] el driver (`dash` y `tools/anfitrion.py`) en Windows con Python embebido: sin fcntl ni resource, rutas y
       llvm-mingw del paquete
 - [x] el zip y `instalar.cmd`
-- [ ] instalar desde cero en el Windows 11 de QEMU: Amiga (sale idéntico al del PC), consola, ventana, GadTools
-      nativo, MUI (kit), TLS por los dos caminos
+- [x] instalar desde cero en el Windows 11 de QEMU: Amiga (sale idéntico al del PC), consola, ventana, GadTools
+      nativo, MUI (kit), TLS por los dos caminos (ventana y kit, compilados; por ssh no hay pantalla para abrirlos)
+- [ ] rehacer el zip con la versión 3.0.0 y repetir `tools/probar_paquete_win.py`
 
 DashOS
 - [ ] runtime y kit-c de DashOS (ARM64 y x86-64) dentro de los paquetes de Linux y Windows
@@ -172,3 +173,9 @@ Documentación
   15 minutos con sus 10.000 ficheros).
 - 2026-12-08, documentación (a74e91e): README en los dos idiomas con un apartado por paquete, sección 29 del manual
   ("Linux, Windows y DashOS") al día y notas de 3.0.0 en VERSIONES (la idea, de SantiDarkG).
+- 2026-12-08, Windows instalado desde cero en el Windows 11 de QEMU (`tools/probar_paquete_win.py`): `instalar.cmd`,
+  `dash` en el PATH, 5 programas para el Amiga y para Windows por los dos caminos; `test_list_methods.exe` y `tls.exe`
+  (HTTPS a dash.freemem.space) corren bien; los 5 hunks del Amiga, idénticos a los del PC (compilados desde la
+  carpeta del fuente: el nombre del fichero va dentro del ejecutable). Un fallo: `--gcc` caía en Windows porque
+  Python allí no acepta una pila de hilo de 256 MB (`threading.stack_size`); ahora 255 MB en Windows
+  (`compiler/main.py`).

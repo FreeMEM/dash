@@ -74,7 +74,9 @@ def main():
         for p in PRUEBAS:
             n = Path(p).stem
             subprocess.run([*SCP, f"win11:r3/fuentes/{n}.amiga", tmp], timeout=120)
-            subprocess.run([str(REPO / "dashc" / "dashc"), str(REPO / p), "-o", f"{tmp}/{n}.pc"], capture_output=True)
+            # (desde la carpeta del fuente, como en Windows: el nombre del fichero va dentro del ejecutable)
+            subprocess.run(["cp", str(REPO / p), tmp], check=True)
+            subprocess.run([str(REPO / "dash"), "-q", f"{n}.dash", "-o", f"{n}.pc"], cwd=tmp, capture_output=True)
             a, b = Path(tmp, f"{n}.amiga"), Path(tmp, f"{n}.pc")
             nota(a.exists() and b.exists() and a.read_bytes() == b.read_bytes(), f"Amiga {n} idéntico al del PC")
     print(f"RESUMEN bien={bien} mal={len(mal)}")
