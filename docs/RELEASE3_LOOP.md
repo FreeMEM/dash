@@ -1,0 +1,140 @@
+# Publicar Dash 3.0: paquetes para Linux, Windows, Amiga y DashOS
+
+Plan y bitácora del /loop de la publicación de Dash 3.0 (empezado el 2026-12-08; rama `release3` desde `origin/dash3`,
+worktree `.worktrees/release3`). Encargo de jefe-dash, pedido por el usuario el 2026-12-08. La idea de Dash 3.0 fue de
+SantiDarkG. El desarrollo de 3.0 está en `docs/DASH3_LOOP.md`; aquí, lo que hace falta para que alguien lo descargue
+y compile.
+
+Reglas: no se fusiona en main (lo hace jefe-dash). Publicar (etiqueta, release, web, Telegram), solo con el sí del
+usuario. Pruebas pesadas de una en una, con la carga por debajo de 20.
+
+## 1. Inventario (2026-12-08, origin/dash3 720a082)
+
+### Dónde corre el compilador y para qué sistemas genera
+
+Hoy el compilador corre en Linux x86-64 (el PC de desarrollo) y en el Amiga. Desde Linux genera para todos los
+destinos; desde el Amiga, solo para el Amiga.
+
+| Corre en \ genera para | Amiga 68k | Linux x86-64 | Linux ARM64 | Windows x86-64 | DashOS ARM64 | DashOS x86-64 |
+|---|---|---|---|---|---|---|
+| Linux x86-64 | sí (los dos caminos) | sí | sí (con sysroot) | sí (con llvm-mingw) | sí | sí |
+| Linux ARM64 | sin probar | sin probar | sin probar | sin probar | sin probar | sin probar |
+| Windows x86-64 | `dashc.exe` hecho a mano el 08/12: da el mismo hunk que en Linux | no | no | `dashc-x64.exe` falla ("desplazamiento de más de 2 GB": `long` de 32 bits en Windows) | no | no |
+| Amiga 68k | sí, directo (paquete de siempre) | no | no | no | no | no |
+| DashOS | no | no | no | no | no | no |
+
+### Baterías (2026-12-08, release3 = origin/dash3 720a082)
+
+En el PC (32 núcleos, 12 a la vez). "posterior" = tests que piden algo que ese sistema aún no tiene (pantallas
+propias, ReAction, exec...): no cuentan como fallo. "build" en DashOS = no compila allí (lo propio del Amiga).
+
+| Sistema | Por C (`--gcc`) | Directo (`./dash`) |
+|---|---|---|
+| Linux x86-64 | 302 bien, 238 posterior, 0 fallos (de 541) | 273 bien, 267 posterior, 0 fallos |
+| Linux ARM64 (qemu-aarch64) | 290 bien, 248 posterior, 0 fallos (de 539) | 261 bien, 277 posterior, 0 fallos |
+| Windows x86-64 (wine de este PC) | 280 bien, 254 posterior, 6 salida distinta (de 541) | 253 bien, 281 posterior, 6 salida distinta |
+| DashOS ARM64 (qemu-aarch64) | 158 bien, 350 no compilan, 13 sin kit-c | 153 bien, 356 no compilan, 12 sin kit-c |
+| DashOS x86-64 (en el PC) | 158 bien, igual | 153 bien, igual |
+| Amiga (`tests/run_tests.py`, sin emulador) | 895 de 895 | |
+
+"sin kit-c": `~/Projects/dashos/build/libkit_c.a` no está hecho en esta máquina (lo hace `make -C kernel kit-c` de
+DashOS); no es un fallo de Dash.
+
+Windows: las 6 salidas distintas son de ventanas (gl_sin, gt, gt_gadgets, imagen, kit, kit_c4) con el wine de este PC,
+recién puesto (su primer arranque se colgaba sin pantalla; rehecho con `wineboot -i` sin mono ni gecko). Con el wine de
+pegaso, gt_gadgets, gl_sin y kit pasan: son del wine de aquí, no de Dash. Ojo: con wine en este PC,
+`tools/anfitrion.py` usa el de aquí antes que `DASH_WINE_HOST`; para forzar pegaso, un PATH sin wine.
+
+### Qué hace falta hoy para compilar en el escritorio
+
+Todo sale del repositorio clonado; no hay paquete. `./dash --linux` y `--windows` van por `tools/anfitrion.py`
+(Python), que en cada compilación:
+
+- compila con clang el C de la plataforma (`plat.c`, `red.c`, y con ventanas `amiga_gui.c`, GadTools, audio, GL) y
+  enlaza con lld;
+- la primera vez, rehace el runtime de ese sistema: pasa `runtime/dashos/cocina.dash` por el Dash de Python (Lark) y
+  lo compila con clang (`build/anfitrion/<sistema>-<cpu>/`);
+- con `mui_*`, compila con cargo (Rust) el kit de DashOS, de un clon de DashOS que baja de GitHub;
+- usa SDL3 y OpenSSL del sistema (Linux) o de `~/.local/opt` (Windows: SDL3 de libsdl.org, OpenSSL de MSYS2);
+- Linux ARM64 desde un PC: un sysroot de Arch Linux ARM (`tools/sysroot_linux.py`); Windows: llvm-mingw.
+
+DashOS: `./dash --dashos` (`tools/dashos_run.py`), clang con destino `aarch64-none-elf` y ld.lld; el kit de DashOS de
+`~/Projects/dashos` o `DASH_KIT_C`. DashOS no tiene imagen pública: solo quien lo construye puede ejecutar el
+programa.
+
+Amiga: el paquete de siempre (`tools/paquete_amiga.py`): `dash` de 68k, runtimes, `lib/`, ejemplos, Forja,
+Inferencia, dashgit. En el PC, `make -C dashc` y Python 3.
+
+## 2. Propuesta: qué entra en 3.0 y qué queda para 3.1
+
+Idea guía: un paquete por sistema donde corre el compilador; cada paquete dice para qué destinos compila. Nada se
+compila al instalar (ni Rust, ni el runtime, ni el kit): todo va hecho. Lo que el sistema ya da (clang, Python,
+SDL3, OpenSSL en Linux) se pide, con la orden de instalarlo.
+
+### Entra en 3.0
+
+| Paquete | Corre en | Compila para | Lleva | Pide al sistema |
+|---|---|---|---|---|
+| `dash-3.0.0-amiga.lha` (+ `.readme`, `.tar`) | Amiga 68k, OS 2.0+ | Amiga | lo de siempre (orden `dash`, runtimes, `lib/`, ejemplos, Forja, Inferencia, dashgit) | nada |
+| `dash-3.0.0-linux-x64.tar.gz` | Linux x86-64 (glibc 2.34+) | Amiga, Linux x86-64, Linux ARM64, Windows x86-64, DashOS ARM64 y x86-64 | `dash`, los tres `dashc`, el Dash de Python con Lark dentro, `lib/`, ejemplos, runtimes y kit-c hechos para cada destino, SDL3 y OpenSSL de Windows, `instalar.sh` | python3, clang, lld, llvm, SDL3 y OpenSSL (con su orden para apt, dnf y pacman); para Windows, llvm-mingw (`dash --preparar windows` lo baja); para Linux ARM64, `dash --preparar linux-arm64` (el sysroot) |
+| `dash-3.0.0-linux-arm64.tar.gz` | Linux ARM64 (Raspberry Pi OS 64 bits, Debian 12+) | Amiga, Linux ARM64, DashOS ARM64 | lo mismo, hecho para ARM64 | lo mismo |
+| `dash-3.0.0-windows-x64.zip` | Windows 10/11 x86-64 | Amiga, Windows x86-64 | `dash.exe` (el driver), `dashc.exe` y `dashc-x64.exe`, Python embebido con Lark, runtimes y kit-c de Windows, SDL3.dll, OpenSSL, `lib/`, ejemplos; llvm-mingw dentro o bajado por el instalador | nada |
+| DashOS | — | (destino de los paquetes de Linux y Windows) | runtime y kit-c de DashOS dentro de esos paquetes | clang con destino aarch64/x86_64 (el de Linux ya lo trae) |
+
+Instalar: en Linux, `tar xf` y `./instalar.sh` (deja Dash en `~/.local/share/dash` y la orden en `~/.local/bin/dash`;
+con `--sistema`, en `/opt/dash` y `/usr/local/bin`). En Windows, descomprimir y `instalar.cmd` (PATH del usuario).
+En el Amiga, como siempre.
+
+### Lista de comprobación por sistema
+
+Amiga
+- [ ] versión 3.0.0 en `compiler/__init__.py` y `dashc/src/main.c`
+- [ ] `tools/paquete_amiga.py`: lha, readme y tar (con Forja e Inferencia al día)
+- [ ] `make -C dashc test` (A1200 y A500) y `tests/run_tests.py --emu --emu-a500 --emu-32`
+- [ ] instalar desde cero en FS-UAE (A1200 3.1 limpio): `Instalar`, `dash DASH:examples/hola.dash -o RAM:hola`, ejecutarlo
+
+Linux x86-64
+- [ ] `tools/paquete_pc.py linux-x64`: el tar.gz con todo hecho (runtimes de todas las variantes: normal, gui, tls,
+      memcheck; kit-c; libs de compiler/clibs.py)
+- [ ] `tools/anfitrion.py` en modo paquete: usa lo hecho y no busca cargo, el clon de DashOS ni `~/.local/opt`
+- [ ] `instalar.sh` y `dash --preparar windows|linux-arm64`
+- [ ] instalar desde cero en un Linux limpio (contenedor de Debian 13 y de Ubuntu 24.04 con podman; Arch): consola,
+      ventana, GadTools, MUI (kit), TLS, gl_*; `--gcc` y directo; los ejecutables corren en otra distro
+- [ ] desde ese Linux: un .exe que corre en Windows 11, un ELF ARM64 que corre en qemu-aarch64, un programa de DashOS
+
+Linux ARM64
+- [ ] dashc para ARM64 (con clang --target) y el paquete
+- [ ] instalar desde cero en un Debian 13 arm64 en qemu-system-aarch64; consola, ventana (sin pantalla: DASH_SHOT),
+      MUI y TLS por los dos caminos; un programa del Amiga que sale idéntico al del PC
+
+Windows x86-64
+- [ ] dashc-x64.exe en Windows: arreglar lo de `long` de 32 bits (LLP64) en el generador x86-64 y COFF
+- [ ] el driver (`dash` y `tools/anfitrion.py`) en Windows con Python embebido: sin fcntl ni resource, rutas y
+      llvm-mingw del paquete
+- [ ] el zip y `instalar.cmd`
+- [ ] instalar desde cero en el Windows 11 de QEMU: Amiga (sale idéntico al del PC), consola, ventana, GadTools
+      nativo, MUI (kit), TLS por los dos caminos
+
+DashOS
+- [ ] runtime y kit-c de DashOS (ARM64 y x86-64) dentro de los paquetes de Linux y Windows
+- [ ] un programa de consola, uno con ventana MUI y uno con gfx_ hechos con el paquete instalado, ejecutados dentro
+      de DashOS en QEMU (ARM y x86), con captura (con quien lleve DashOS: usar su prueba de arranque)
+
+Documentación
+- [ ] README (Instalación: un apartado por sistema, con el paquete), MANUAL sección 29 al día (hoy dice que no hay
+      GadTools ni MUI) y sección "Dash 3.0", en castellano e inglés
+- [ ] notas de la versión 3.0.0 en `docs/VERSIONES.md` y `.en.md`; CHANGELOG
+- [ ] reconocimientos: la idea de Dash 3.0 fue de SantiDarkG (notas, web "Gracias")
+
+### Queda para 3.1
+
+- macOS (E7): no hay Mac; el colega con M2 aún no tiene fecha.
+- PowerPC: MorphOS y AmigaOS 4 (E13). El 2026-12-05 el usuario dijo que es parte de 3.0, pero no está empezado:
+  **el usuario decide** si 3.0 sale sin PPC o espera.
+- El compilador dentro de DashOS (hoy DashOS es solo destino; se podría probar el paquete de Linux ARM64 en su caja
+  Linux).
+- Desde Windows, compilar para Linux y DashOS; desde Linux ARM64, para x86-64 y Windows.
+- ReAction en el escritorio, motores nativos de GadTools/MUI (`--nativo`: GTK, Qt), toolkits del anfitrión (E10),
+  pantallas propias y copper (E9).
+- Paquetes de sistema: .deb, AppImage, MSI, paquete de Hangar/Paq para DashOS.
+- Forja y la extensión de VS Code con el destino elegible.
