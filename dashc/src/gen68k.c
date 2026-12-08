@@ -2963,7 +2963,7 @@ static int task_plain(int t);
 
 /* Lo que no puede hacer una tarea de valores (docs/TAREAS_DISEÑO.md, "Qué no puede hacer una tarea"), en su función
    y en lo que llama: usar una variable global (son de la tarea principal; una constante, sí) o la interfaz (ventanas,
-   su EventLoop). Da por qué no (y dónde), o NULL. Los builtins que no son para tareas, en T4 */
+   su EventLoop) o un builtin sin revisar para tareas (builtin_info[].task, T4). Da por qué no (y dónde), o NULL */
 static const char *task_forbidden_func(int idx, int *visited, Node **at);
 
 /* una tarea de solo números (sin puente) puede usar las globales de números, como antes de T1, cuando su función
@@ -3007,8 +3007,12 @@ static const char *task_forbidden(Func *f, Node *n, int *visited, Node **at)
         }
         break;
     case E_CALL: case E_FUNCREF:
-        if (find_func(n->name, &idx) && !task_is_local(f, n->name) && (r = task_forbidden_func(idx, visited, at)))
-            return r;
+        if (find_func(n->name, &idx)) {
+            if (!task_is_local(f, n->name) && (r = task_forbidden_func(idx, visited, at))) return r;
+        } else if (n->kind == E_CALL && !task_numbers && (i = find_builtin(n->name)) >= 0 && !builtin_info[i].task) {
+            snprintf(why, sizeof why, "usar %s (aún no está revisado para tareas: docs/TAREAS_DISEÑO.md)", n->name);
+            return why;
+        }
         *at = n;
         break;
     default:

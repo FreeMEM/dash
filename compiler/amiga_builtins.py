@@ -7098,6 +7098,27 @@ ALL_BUILTINS = {
 }
 
 
+# The builtins a task of values can use (docs/TAREAS_DISEÑO.md, T4): they keep nothing in globals of the runtime (each
+# task has its own heap and its own buffers for str(n)), checked in the C of each one and in what it calls. The others
+# give an error inside a task of values, until they are checked; tasks of only numbers keep the rules from before
+TASK_SAFE = frozenset(
+    [n for g in (TEXT_FUNCTIONS, BUFFER_FUNCTIONS, BUFSEARCH_FUNCTIONS, MATH_FUNCTIONS, DOUBLE_FUNCTIONS,
+                 UTF8_FUNCTIONS) for n in g]
+    # zlib, CRC and signatures (sha1_* and sha256_*, no: their states are numbers of one table for the program)
+    + [n for n in ZLIB_FUNCTIONS if not n.startswith(("sha1", "sha256"))]
+    # of the regular expressions, only wildcard_match (the others keep the last one in _dash_re, for regex_group...)
+    + ["wildcard_match"]
+    # files, but not the directory being read (dir_read, dir_entry_*: one for the program), dir_change, the console or
+    # file_copy_begin and the like (their copies in progress, a table of the program)
+    + [n for n in DOS_FUNCTIONS if n not in ("dir_change", "dir_read")
+       and not n.startswith(("dir_entry_", "console_", "file_copy_"))]
+    # decoding an image, and its pixels (image_decode_start and the images of windows, no)
+    + ["image_decode", "image_decoded_width", "image_decoded_height", "image_decoded_alpha", "image_decoded_pixels",
+       "image_decoded_free"]
+    + ["time_delay", "time_delay_ms", "cpu_cores", "mem_total", "mem_chip_free", "mem_fast_free", "mem_chip_total",
+       "mem_fast_total", "arena_new", "arena_alloc", "arena_reset", "arena_free", "arena_used", "arena_available"])
+
+
 # the @extern functions of the program being compiled that have a builtin's name (abs, adler32...): a call goes to
 # the C function, not to the builtin, as in the direct compiler (Dash 3.0, E3); set by the analyzer
 _shadowed: set = set()

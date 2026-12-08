@@ -531,6 +531,31 @@ void _dash_trap_recover(void) {
 }
 """
 
+    # The buffers of a conversion to text, one set per task (T4): in MEMORY_RUNTIME (the heap of a task on the
+    # Amiga has room for them) and before STRING_, DOUBLE_, FIXED_ and FLOAT_RUNTIME (which may come without it)
+    CONV_RUNTIME = """\
+#ifndef _DASH_CONV_NEXT
+/* The texts of a conversion to text (a number, a character): 16 buffers of each kind that rotate, so several fit in one
+   expression (DashString_concat copies them). One set per task (T4): a thread of its own on a desktop, its heap's on
+   the Amiga; the program's are these */
+typedef struct _DashConv {
+    UBYTE nc, ni, nd, nx, nf;
+    char c[16][2], i[16][12], d[16][32], x[16][16], f[16][24];
+} _DashConv;
+#if defined(_DASH_MEMORY_RUNTIME) && !defined(_DASH_HEAP_GLOBAL)
+static __thread _DashConv _dash_conv0;
+#define _dash_conv() (&_dash_conv0)
+#elif defined(_DASH_MEMORY_RUNTIME)
+static _DashConv _dash_conv0;
+#define _dash_conv() (_dash_hh.conv ? _dash_hh.conv : &_dash_conv0)
+#else
+static _DashConv _dash_conv0;
+#define _dash_conv() (&_dash_conv0)
+#endif
+#define _DASH_CONV_NEXT(k, n) ({ _DashConv *_cv = _dash_conv(); char *_b = _cv->k[_cv->n]; _cv->n = (_cv->n + 1) & 15; _b; })
+#endif
+"""
+
     # Memory runtime (included with arrays or strings): one exec pool,
     # deleted at exit, so runtime allocations never outlive the program
     MEMORY_RUNTIME = """\
@@ -558,6 +583,7 @@ typedef struct { struct _DashStrHdr *h; ULONG serial; } _DashTmp;
 #if defined(__m68k__) || defined(mc68000) || (defined(_DASH_DASHOS) && !defined(_DASH_HOST))
 #define _DASH_HEAP_GLOBAL 1
 #endif
+struct _DashConv;
 typedef struct _DashHeap {
     ULONG tmp_serial;
     LONG ts_n, ts_cap;           /* (ts_cap 0: the stack is not there yet, _dash_ts_grow puts it in ts_first) */
@@ -574,6 +600,9 @@ typedef struct _DashHeap {
     ULONG trim_mask;
     BOOL str_quiet;
     APTR chan_got;                          /* for m in c: the message taken (CHAN_RUNTIME, T3) */
+#ifdef _DASH_HEAP_GLOBAL
+    struct _DashConv *conv;                 /* its texts of str(n)...: after it (_dash_heap_new); NULL, the program's */
+#endif
 #ifdef DASH_MEMCHECK
     LONG mc_objs, mc_strs, mc_obj_esc, mc_str_esc, mc_next;
     APTR mc_held[_DASH_MC_HOLD];
@@ -591,6 +620,7 @@ static _DashHeap _dash_hh = { .ts_first = _dash_ts_first0 };
 #else
 static __thread _DashHeap _dash_hh;
 #endif
+""" + CONV_RUNTIME + """\
 #define _dash_tmp_serial (_dash_hh.tmp_serial)
 #define _dash_ts_n (_dash_hh.ts_n)
 #define _dash_ts_cap (_dash_hh.ts_cap)
@@ -1631,14 +1661,17 @@ static void _dash_mem_cleanup(void) {
 /* A heap of its own for a task of task_start (TASK_RUNTIME), empty, to be loaded in _dash_hh when the task runs (on
    the Amiga, with its stack of temporaries after it); NULL without memory. _dash_heap_dispose gives it back */
 #ifdef _DASH_HEAP_GLOBAL
-#define _DASH_HEAP_BYTES (sizeof(_DashHeap) + _DASH_TS_FIRST * sizeof(_DashTmp))
+#define _DASH_HEAP_BYTES (sizeof(_DashHeap) + _DASH_TS_FIRST * sizeof(_DashTmp) + sizeof(_DashConv))
 #else
 #define _DASH_HEAP_BYTES sizeof(_DashHeap)
 #endif
 static _DashHeap *_dash_heap_new(void) {
     _DashHeap *h = (_DashHeap *)AllocMem(_DASH_HEAP_BYTES, MEMF_ANY | MEMF_CLEAR);
 #ifdef _DASH_HEAP_GLOBAL
-    if (h) h->ts_first = (_DashTmp *)(h + 1);
+    if (h) {
+        h->ts_first = (_DashTmp *)(h + 1);
+        h->conv = (_DashConv *)(h->ts_first + _DASH_TS_FIRST);
+    }
 #endif
     return h;
 }
@@ -1808,7 +1841,7 @@ static DashArrayLong *DashArray_slice(DashArrayLong *arr, LONG start, LONG end) 
 """
 
     # String runtime (included when string operations are used)
-    STRING_RUNTIME = """\
+    STRING_RUNTIME = CONV_RUNTIME + """\
 /* Dash String Runtime */
 #include <string.h>
 
@@ -1867,10 +1900,7 @@ static STRPTR DashString_slice(STRPTR s, LONG start, LONG end) {
 
 /* Character to string, with the same rotating buffers idea as below. */
 static STRPTR DashString_from_char(char c) {
-    static char buffers[16][2];
-    static LONG next = 0;
-    STRPTR s = buffers[next];
-    next = (next + 1) & 15;
+    STRPTR s = _DASH_CONV_NEXT(c, nc);
     s[0] = c;
     s[1] = '\\0';
     return s;
@@ -1885,12 +1915,9 @@ static const char _dash_digits2[] =
 
 /* Two digits per division, from a table */
 static STRPTR DashString_from_int(LONG n) {
-    static char buffers[16][12];
-    static LONG next = 0;
-    char *end = buffers[next] + 11;
+    char *end = _DASH_CONV_NEXT(i, ni) + 11;
     ULONG u = n < 0 ? -(ULONG)n : (ULONG)n, q, rem;
     const char *d;
-    next = (next + 1) & 15;
     *end = '\\0';
     do {
 #if defined(__mc68000__) && !defined(_DASH_68020)
@@ -13628,7 +13655,7 @@ static BOOL _dash_wildcard_match(STRPTR pattern, STRPTR text, LONG icase) {
     # Lorraine D1, D3: Double is a C double (64-bit IEEE): the FPU with --fpu, else GCC's fp-bit for double
     # (compiler/softfloat.py). To and from text with Ryu (runtime/ryu, compiler/clibs.py links it when the C has
     # this template's first line).
-    DOUBLE_RUNTIME = """\
+    DOUBLE_RUNTIME = CONV_RUNTIME + """\
 /* Dash Double Runtime */
 void dash_ryu_d2d(double d, unsigned long long *mant, LONG *exp);
 int dash_ryu_s2d(const char *s, int len, double *out);
@@ -13683,13 +13710,10 @@ static const char *_dash_double_special(double d, BOOL *neg) {
 /* The shortest decimal that reads back as d: fixed while the point is within 17 digits of the first one
    (0.1, 150.0, 1234567.5, 0.00001), else with an exponent (1.5e300, 1.0e-7) */
 static STRPTR DashString_from_double(double d) {
-    static char buffers[16][32];
-    static LONG next = 0;
-    char *s = buffers[next], *p = s, digits[20];
+    char *s = _DASH_CONV_NEXT(d, nd), *p = s, digits[20];
     const char *special;
     BOOL neg;
     LONG e, n, point, i;
-    next = (next + 1) & 15;
     special = _dash_double_special(d, &neg);
     if (neg) *p++ = '-';
     if (special) {
@@ -17775,7 +17799,7 @@ static STRPTR _dash_str_replace(STRPTR s, STRPTR from, STRPTR to) {
 
     # Fixed runtime: Fixed is a 16.16 number in a LONG (task 31 of docs/MEJORAS_LOOP.md).
     # + - and comparisons are integer operations; these are the rest.
-    FIXED_RUNTIME = """\
+    FIXED_RUNTIME = CONV_RUNTIME + """\
 /* Dash Fixed Runtime: 16.16 fixed point in a LONG */
 typedef LONG DashFixed;
 
@@ -17904,12 +17928,9 @@ static __inline__ LONG _dash_fx_int(DashFixed f) {
 /* Up to 4 decimals, rounded, without trailing zeros (1.5, -0.25, 3.0); rotating buffers.
    The step is 1/65536 (0.0000153): a 5th decimal would show 0.1 as 0.09999 */
 static STRPTR DashString_from_fixed(DashFixed f) {
-    static char buffers[16][16];
-    static LONG next = 0;
-    char *s = buffers[next], *p = s, digits[8];
+    char *s = _DASH_CONV_NEXT(x, nx), *p = s, digits[8];
     ULONG u = f < 0 ? -(ULONG)f : (ULONG)f, ip = u >> 16, frac;
     LONG n, i;
-    next = (next + 1) & 15;
     frac = ((u & 0xFFFF) * 10000 + 32768) >> 16;  /* x 10000 / 65536, rounded */
     if (frac >= 10000) { ip++; frac -= 10000; }
     if (f < 0 && (ip || frac)) *p++ = '-';
@@ -17996,19 +18017,16 @@ static DashFixed _dash_fx_cos(DashFixed a) {
     # Float runtime: Float is a C float (32-bit IEEE). A 68000 has no FPU, so GCC
     # links its software floating point routines; text conversion is done here
     # (libnix printf has no %f) with about 7 significant digits, like a float.
-    FLOAT_RUNTIME = """\
+    FLOAT_RUNTIME = CONV_RUNTIME + """\
 /* Dash Float Runtime */
 /* A list of Floats keeps each one's bits in a LONG (Lorraine D2) */
 static __inline__ LONG _dash_f2l(float f) { union { float f; LONG l; } u; u.f = f; return u.l; }
 static __inline__ float _dash_l2f(LONG l) { union { float f; LONG l; } u; u.l = l; return u.f; }
 
 static STRPTR DashString_from_float(float f) {
-    static char buffers[16][24];
-    static LONG next = 0;
-    char *s = buffers[next], *p = s, digits[12];
+    char *s = _DASH_CONV_NEXT(f, nf), *p = s, digits[12];
     LONG exp10 = 0, decimals, n, i;
     ULONG ip, frac, scale;
-    next = (next + 1) & 15;
     if (f != f) { s[0] = 'n'; s[1] = 'a'; s[2] = 'n'; s[3] = 0; return s; }
     if (f < 0.0f) { *p++ = '-'; f = -f; }
     if (f > 3.4e38f) { p[0] = 'i'; p[1] = 'n'; p[2] = 'f'; p[3] = 0; return s; }

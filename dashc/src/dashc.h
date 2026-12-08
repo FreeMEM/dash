@@ -425,7 +425,7 @@ extern int fpu881;     /* --fpu: la FPU en los bloques asm */
 /* builtins (build/builtins_tab.c): ret 0 nada, 1 Int, 2 Bool, 3 String, 4 [String]; keeps: guarda lo
    que recibe (un texto o un objeto pasa escapado) */
 /* ret: 0 nada, 1 Int, 2 Bool, 3 String, 4 [String], 5 Double; dparams: los parámetros Double (bits) */
-typedef struct { const char *name; unsigned char nparams, ret, keeps, dparams, dashos; unsigned smask, fmask; } BuiltinInfo;  /* dashos: 1 solo de DashOS (A7), 2 aún no en DashOS (ni en el escritorio), 3 aún no en DashOS pero sí en el escritorio (Dash 3.0); smask: los parámetros String (un carácter va con str_char); fmask: los float de C (gl_*: van como Float) */
+typedef struct { const char *name; unsigned char nparams, ret, keeps, dparams, dashos; unsigned smask, fmask; unsigned char task; } BuiltinInfo;  /* dashos: 1 solo de DashOS (A7), 2 aún no en DashOS (ni en el escritorio), 3 aún no en DashOS pero sí en el escritorio (Dash 3.0); smask: los parámetros String (un carácter va con str_char); fmask: los float de C (gl_*: van como Float); task: se puede en una tarea de valores (T4, compiler/amiga_builtins.py TASK_SAFE) */
 extern const BuiltinInfo builtin_info[];
 extern const int builtin_count;
 typedef struct { const char *name; int code; } KeyName;

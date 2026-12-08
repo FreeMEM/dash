@@ -605,7 +605,14 @@ class DashCompiler:
             print("Stage 3: Generating C code...", file=sys.stderr)
 
         generator = CodeGenerator(analysis)
-        c_code = generator.generate()
+        try:
+            c_code = generator.generate()
+        except ValueError as e:
+            # an error of the generation with its place (file:line:column: ..., as task_start's): like the others
+            m = re.match(r"^(.+:\d+:\d+): (?!Error: )(.*)$", str(e), re.S)
+            if not m:
+                raise
+            raise CompilationError(f"{m.group(1)}: Error: {m.group(2)}", stage="generation") from None
         if os.environ.get("DASH_TARGET") != "dashos":   # AmigaOS texts are Latin-1; DashOS's, UTF-8 (as in the source)
             c_code = latin1_literals(c_code)
         self.generator = generator                       # (--cabecera: generator.c_header())

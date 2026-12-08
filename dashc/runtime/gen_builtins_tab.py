@@ -33,7 +33,9 @@ def main():
             # (2: aún no en DashOS ni en el escritorio; 3: aún no en DashOS, sí en el escritorio de Dash 3.0)
             dashos = 1 if b.needs_dashos else (2 if ab.dashos_missing(n, "linux") else 3) if ab.dashos_missing(n) else 0
             fmask = sum(1 << i for i in builtin_float_params(b))   # los float de C (gl_*): van como Float
-            rows.append(f'    {{"{n}", {len(b.params)}, {ret}, {int(keeps)}, {dmask}, {dashos}, {smask}u, {fmask}u}},\n')
+            task = int(n in ab.TASK_SAFE)   # se puede en una tarea de valores (T4)
+            rows.append(f'    {{"{n}", {len(b.params)}, {ret}, {int(keeps)}, {dmask}, {dashos}, {smask}u, {fmask}u, '
+                        f'{task}}},\n')
     from compiler.ast_nodes import KEY_NAMES
     keys = "".join(f'    {{"{k}", {v}}},\n' for k, v in sorted(KEY_NAMES.items()))
     out = Path(sys.argv[1])

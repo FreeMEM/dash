@@ -41,8 +41,9 @@ def bridged(func: Optional[FunctionDef], enums=()) -> bool:
 
 def forbidden(func: FunctionDef, program: Program) -> Optional[tuple]:
     """What a task of values cannot do (docs/TAREAS_DISEÑO.md, "Qué no puede hacer una tarea"), in func or in what it
-    calls: use a global variable (they are the main task's; a const, yes) or the interface (windows, their EventLoop).
-    (why, where) or None. The builtins that are not for tasks are T4's."""
+    calls: use a global variable (they are the main task's; a const, yes), the interface (windows, their EventLoop)
+    or a builtin not checked for tasks (amiga_builtins.TASK_SAFE). (why, where) or None."""
+    from compiler.amiga_builtins import TASK_SAFE, is_builtin
     from compiler.ast_nodes import (EventLoop, OnCloseHandler, WindowClose, WindowOpen)
     globals_ = {g.name for g in program.global_vars}
     funcs = {f.name: f for f in program.functions}
@@ -67,6 +68,9 @@ def forbidden(func: FunctionDef, program: Program) -> Optional[tuple]:
                     return "usar ventanas ni su EventLoop (solo la tarea principal)", where
                 if isinstance(node, FunctionCall) and node.name in funcs:
                     todo.append(funcs[node.name])
+                elif (isinstance(node, FunctionCall) and node.name not in local and is_builtin(node.name)
+                      and node.name not in TASK_SAFE):
+                    return f"usar {node.name} (aún no está revisado para tareas: docs/TAREAS_DISEÑO.md)", where
                 if isinstance(node, VarRef) and node.name in funcs and node.name not in local:
                     todo.append(funcs[node.name])     # (a function as a value: it may be called)
     return None
