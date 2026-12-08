@@ -255,6 +255,35 @@ pequeños. Los píxeles, en búferes, que viajan como número.
 - **Pruebas:** `tests/test_task_values.dash` (escritorio, por los dos caminos) y `dashc/tests/tareas_valores.dash`
   (Amiga A1200 y A500, los dos caminos con la misma salida).
 
+### T3 por dentro: los canales
+
+- **Un canal** es memoria del sistema, de todas las tareas, con una cola de mensajes del mismo formato que T2 (la
+  copia no está en ningún montón). Cada mensaje lo recibe una sola tarea. Viven hasta que acaba el programa: al
+  acabar se cierran primero (lo que espera en ellos se despierta: `receive` da el valor cero y un `for` sobre uno
+  acaba), después se espera a las tareas y al final se liberan.
+- **En el Amiga** basta `Forbid` para tocar la cola (una sola CPU). Quien espera duerme con una señal propia, que
+  `send` y `close` le mandan. Ctrl-C también despierta una espera.
+- **En el escritorio**, un cerrojo y una espera del sistema (`dash_plat_lock_*` y `dash_plat_cond_*`: pthreads en
+  Linux, SRWLOCK y CONDITION_VARIABLE en Windows). El canal va por debajo de 2 GB, como las tareas: su número cabe
+  en un `Int`.
+- **`Channel[T]` es un `Int`** para todo lo demás, como `Task[R]`. Por C, `compiler/channels.py` cambia antes del
+  análisis cada cosa que se hace con un canal por una llamada con los tipos de `T`. Por el directo lo hace `chan_rewrite`
+  de `dashc/src/gen68k.c`. `T` se sabe en variables, parámetros y campos declarados `Channel[T]` o que reciben
+  `channel(T)`, y en lo que devuelve una función `-> Channel[T]`.
+- **`for m in c`** pasa a `while` con el mensaje cogido en el montón de la tarea, así que varias tareas pueden
+  recorrer el mismo canal sin quitarse los mensajes.
+- **`On Message c`**: el `EventLoop` espera también a la señal de cada canal (`c.signal()`) y ejecuta el cuerpo si
+  hay mensajes. Por el directo, hasta 4 canales por `EventLoop`.
+- **`cpu_cores()`** da los núcleos del sistema en el escritorio. En el Amiga, 1. En DashOS también 1 mientras sus
+  tareas compartan la memoria.
+- **Las tareas de solo números** ya no tienen las reglas de antes de T1 en el directo: desde T1 tienen su propio
+  montón, así que pueden usar textos y listas. Siguen sin poder usar globales que no sean números, ni ventanas.
+- **Medido** (Linux, 32 núcleos, con otra batería corriendo a la vez): 64 trozos de texto contados por tareas que
+  sacan el trabajo del mismo canal. Con 1 tarea, 530 ms por C y 716 por el directo. Con 32, 56 y 75 ms: unas 9,5
+  veces más rápido.
+- **Pruebas:** `tests/test_channels.dash` y `tests/test_channels_window.dash` (con sus variantes `_directo`) en Linux,
+  Windows y el Amiga con `--memcheck`; `dashc/tests/canales.dash` en A1200 y A500.
+
 ## Fases
 
 | Fase | Qué | Cómo se prueba |
