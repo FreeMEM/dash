@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-PRUEBAS = ["examples/hola.dash", "tests/test_list_methods.dash", "examples/test_lambda.dash"]
+PRUEBAS = ["examples/hola.dash", "tests/test_list_methods.dash", "examples/test_struct_methods.dash"]
 
 
 def main():

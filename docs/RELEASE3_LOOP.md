@@ -99,7 +99,8 @@ Amiga
 - [ ] versión 3.0.0 en `compiler/__init__.py` y `dashc/src/main.c`
 - [ ] `tools/paquete_amiga.py`: lha, readme y tar (con Forja e Inferencia al día)
 - [ ] `make -C dashc test` (A1200 y A500) y `tests/run_tests.py --emu --emu-a500 --emu-32`
-- [ ] instalar desde cero en FS-UAE (A1200 3.1 limpio): `Instalar`, `dash DASH:examples/hola.dash -o RAM:hola`, ejecutarlo
+- [x] instalar desde cero en FS-UAE (A1200 3.1 limpio): `Instalar`, `dash DASH:examples/hola.dash -o RAM:hola`, ejecutarlo
+      (`tools/probar_paquete_amiga.py`: 9 de 9; sin el Installer, que pide clics)
 
 Linux x86-64
 - [ ] `tools/paquete_pc.py linux-x64`: el tar.gz con todo hecho (runtimes de todas las variantes: normal, gui, tls,
@@ -128,9 +129,11 @@ Windows x86-64
 - [ ] rehacer el zip con la versión 3.0.0 y repetir `tools/probar_paquete_win.py`
 
 DashOS
-- [ ] runtime y kit-c de DashOS (ARM64 y x86-64) dentro de los paquetes de Linux y Windows
+- [x] runtime y kit-c de DashOS (ARM64 y x86-64) dentro de los paquetes de Linux (Windows no compila para DashOS en 3.0)
 - [ ] un programa de consola, uno con ventana MUI y uno con gfx_ hechos con el paquete instalado, ejecutados dentro
-      de DashOS en QEMU (ARM y x86), con captura (con quien lleve DashOS: usar su prueba de arranque)
+      de DashOS en QEMU (ARM y x86), con captura (con quien lleve DashOS: usar su prueba de arranque). x86: la ventana
+      MUI va; la consola cae en la imagen del 2 de diciembre (también el `hola` de DashOS; lo lleva dashos-27). ARM:
+      sin imagen de usar; si no llega a tiempo, probado solo con qemu-aarch64 y dicho en las notas
 
 Documentación
 - [x] README (Instalación: un apartado por sistema, con el paquete), MANUAL sección 29 al día (hoy dice que no hay
@@ -198,3 +201,16 @@ Documentación
   `tools/probar_paquete_pc.py ... vm:debian13-arm64`: 22 de 22 (instala con apt python3 clang lld llvm e
   `instalar.sh`; consola, ventana, MUI, TLS y gl para Linux por los dos caminos, los de consola, ventana y TLS
   ejecutados allí; Amiga; DashOS ARM64). Los 5 hunks del Amiga, iguales a los del paquete de x86-64.
+- 2026-12-08, DashOS x86 con la imagen de usar de dashos-27 (del 2 de diciembre, main 9a7eff69), copiada a
+  `~/.cache/dash-emu/dashos-release3` sin tocar `~/Projects/dashos`: su `guion_caja_x86.py` copiado y apuntado a la
+  copia (`qemu_x86.sh` con KVM, sin compilar nada), con dos pasos más (`lanzador NOMBRE`, `titulo NOMBRE`), y un
+  `poner` propio compilado aparte que crea con 0755 (el de DashOS crea con 0644 y el Shell dice "no tiene permiso de
+  ejecutar"). `examples/mui_hola` hecho con el paquete de Linux (`--dashos --x64`) abre su ventana desde el lanzador
+  (kit-c en x86, que nadie había probado). Los de consola (test_list_methods, test_dashos_gfx, test_dashos_menus, un
+  hola) caen desde el Shell con "acabó sin avisar", código 20, por los dos caminos y también hechos con el árbol de
+  dash3; y lo mismo el `hola` que trae DashOS: es de la imagen, no del paquete. Pasado a jefe-dash, que se lo pidió a
+  dashos-27 con imágenes nuevas de x86 y ARM. La imagen de ARM no está hecha: no se compila aquí.
+- 2026-12-08, Amiga: `tools/probar_paquete_amiga.py` descomprime el `.lha` en el PC, lo monta en FS-UAE (A1200, 3.1)
+  como Proyecto:, hace el `Assign DASH:` del instalador y compila con la orden `dash` de 68k del paquete; lo hecho
+  allí es idéntico byte a byte a lo de `./dash` en el PC (hola, test_list_methods, test_struct_methods: 9 de 9). El
+  Installer no se prueba: pide clics.
