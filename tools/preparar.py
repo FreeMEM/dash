@@ -12,11 +12,21 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.error
 import urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 TERCEROS = REPO / "terceros"
+
+
+def extraer(t, destino, members=None, filtro="tar"):
+    """t.extractall con el filtro de tarfile; Python 3.10 y 3.11.2 (Ubuntu 22.04, Debian 12) no lo tienen, y ahí va
+    sin él (lo bajado ya se comprobó por su SHA-256 o su firma)"""
+    try:
+        t.extractall(destino, members=members, filter=filtro)
+    except TypeError:
+        t.extractall(destino, members=members)
 
 LLVM_MINGW = "20261202"
 # (el paquete de llvm-mingw para el procesador de este Linux; SHA-256 de los de su release en GitHub)
@@ -32,8 +42,16 @@ def bajar(url, destino, sha256):
     if not destino.exists():
         print(f"bajando {url}")
         parte = destino.with_suffix(destino.suffix + ".parte")
-        with urllib.request.urlopen(url) as r, open(parte, "wb") as f:
-            shutil.copyfileobj(r, f)
+        try:
+            with urllib.request.urlopen(url) as r, open(parte, "wb") as f:
+                shutil.copyfileobj(r, f)
+        except urllib.error.URLError as e:
+            parte.unlink(missing_ok=True)
+            pista = ""
+            if "CERTIFICATE_VERIFY_FAILED" in str(e):
+                pista = ("\n  faltan los certificados raíz del sistema: instala ca-certificates "
+                         "(sudo apt install ca-certificates, o el de tu sistema) y prueba otra vez")
+            sys.exit(f"dash --preparar: no se pudo bajar {url}: {e.reason}{pista}")
         parte.replace(destino)
     h = hashlib.sha256()
     with open(destino, "rb") as f:
@@ -58,7 +76,7 @@ def windows():
     bajar(f"https://github.com/mstorsjo/llvm-mingw/releases/download/{LLVM_MINGW}/{nombre}", tar, sha)
     print("descomprimiendo llvm-mingw (unos 600 MB)")
     with tempfile.TemporaryDirectory(dir=TERCEROS) as tmp, tarfile.open(tar) as t:
-        t.extractall(tmp, filter="tar")
+        extraer(t, tmp)
         (Path(tmp) / nombre[:-len(".tar.xz")]).rename(final)
     tar.unlink()
     print(f"listo: dash --windows usa {final}")

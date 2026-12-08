@@ -15,10 +15,10 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 
 DISTROS = {
-    "debian:12": "apt-get update -qq && apt-get install -y -qq python3 clang lld llvm >/dev/null",
-    "debian:trixie": "apt-get update -qq && apt-get install -y -qq python3 clang lld llvm >/dev/null",
-    "ubuntu:22.04": "apt-get update -qq && apt-get install -y -qq python3 clang lld llvm >/dev/null",
-    "ubuntu:24.04": "apt-get update -qq && apt-get install -y -qq python3 clang lld llvm >/dev/null",
+    "debian:12": "apt-get update -qq && apt-get install -y -qq python3 clang lld llvm ca-certificates >/dev/null",
+    "debian:trixie": "apt-get update -qq && apt-get install -y -qq python3 clang lld llvm ca-certificates >/dev/null",
+    "ubuntu:22.04": "apt-get update -qq && apt-get install -y -qq python3 clang lld llvm ca-certificates >/dev/null",
+    "ubuntu:24.04": "apt-get update -qq && apt-get install -y -qq python3 clang lld llvm ca-certificates >/dev/null",
     "registry.fedoraproject.org/fedora:43": "dnf install -y -q python3 clang lld llvm >/dev/null",
     "archlinux:latest": "pacman -Sy --noconfirm --needed python clang lld llvm >/dev/null",
 }

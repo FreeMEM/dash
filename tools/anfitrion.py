@@ -45,6 +45,7 @@ def cflags(sistema="linux", cpu="x64"):
     viejo = glibc_viejo(cpu) if sistema == "linux" else None
     return CFLAGS + cross(sistema, cpu) + ([f"-I{sdl / 'include'}"] if sdl else []) + \
         ([f"-I{ssl / 'include'}"] if ssl else []) + (["-include", str(viejo)] if viejo else []) + \
+        estaticas_include(sistema, cpu) + \
         os.environ.get("DASH_CFLAGS", "").split()
 
 
@@ -188,6 +189,18 @@ def estaticas(sistema="linux", cpu="x64", ssl=False, sdl=False):
     # se quedarían con las de la glibc 2.38 en vez de las de libglibc_viejo.a)
     return [f"-L{d / 'lib'}" for d in hechas.values()] + \
         ([str(hechas["sdl3"] / "lib" / "libSDL3.a"), "-pthread"] if sdl else [])
+
+
+def estaticas_include(sistema="linux", cpu="x64"):
+    """Linux, en un Dash de paquete: las cabeceras de OpenSSL y SDL3 de terceros/linux-<cpu>, las de sus .a
+    (estaticas), antes que las del sistema. Debian 12 y Ubuntu 22.04 no traen SDL3, y el paquete no pide libssl-dev.
+    Fuera del paquete, las del sistema, como antes"""
+    if sistema != "linux" or os.environ.get("DASH_LINUX_SISTEMA"):
+        return []
+    t = _terceros(cpu)
+    if not t:
+        return []
+    return [f"-I{t / n / 'include'}" for n in ("openssl", "sdl3") if (t / n / "include").is_dir()]
 
 
 def _terceros(cpu):
