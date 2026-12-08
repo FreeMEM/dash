@@ -1,0 +1,116 @@
+# Channels (docs/TAREAS_DISEÑO.md, T3): Channel[T] between tasks. What is sent is copied; each message is received by
+# one task only; for m in c ends when c is closed and empty; several tasks share the work of one channel.
+# anfitrion-only: en DashOS las tareas todavía comparten la memoria (sin canales)
+# expect-out: suma: 55
+# expect-out: vacío: 0 0 false
+# expect-out: cerrado: true '' false
+# expect-out: pedidos: 20 hechos: 20 letras: 120
+# expect-out: con tope: 6 21
+# expect-out: lista: 3 6
+# expect-out: núcleos: true
+# expect-out: fin
+struct Pedido
+    texto: String
+    veces: Int
+end
+
+struct Hecho
+    texto: String
+    largo: Int
+end
+
+struct Taller
+    pedidos: Channel[Pedido]
+    hechos: Channel[Hecho]
+end
+
+func cuenta(c: Channel[Int]) -> Int
+    for i in (1..10)
+        c.send(i)
+    end
+    c.close()
+    return 0
+end
+
+func obrero(t: Taller) -> Int
+    n = 0
+    for p in t.pedidos
+        s = ""
+        for i in (1..p.veces)
+            s = s + p.texto
+        end
+        t.hechos.send(Hecho(s, s.length))
+        n = n + 1
+    end
+    return n
+end
+
+func llena(c: Channel[Int]) -> Int
+    for i in (1..6)
+        c.send(i)
+    end
+    c.close()
+    return 0
+end
+
+func listas(c: Channel[[Int]]) -> Int
+    c.send([1, 2, 3])
+    return 0
+end
+
+Main
+    c = channel(Int)
+    t = task_start(cuenta, c)
+    suma = 0
+    for x in c
+        suma = suma + x
+    end
+    task_free(t)
+    Print "suma: #{suma}"
+
+    var v: Channel[String] = channel(String)
+    Print "vacío: #{v.pending()} #{v.try_receive().length} #{v.closed()}"
+    v.close()
+    Print "cerrado: #{v.closed()} '#{v.receive()}' #{v.send("x")}"
+
+    taller = Taller(channel(Pedido), channel(Hecho))
+    var obreros: [Int] = []
+    for i in (1..4)
+        obreros.push(task_start(obrero, taller))
+    end
+    for i in (1..20)
+        taller.pedidos.send(Pedido("ab", i % 5 + 1))
+    end
+    letras = 0
+    for i in (1..20)
+        h = taller.hechos.receive()
+        letras = letras + h.largo
+    end
+    taller.pedidos.close()
+    hechos = 0
+    for o in obreros
+        hechos = hechos + task_result(o)
+        task_free(o)
+    end
+    Print "pedidos: 20 hechos: #{hechos} letras: #{letras}"
+
+    tope = channel(Int, 2)
+    t2 = task_start(llena, tope)
+    k = 0
+    s2 = 0
+    for x in tope
+        k = k + 1
+        s2 = s2 + x
+    end
+    task_free(t2)
+    Print "con tope: #{k} #{s2}"
+
+    cl = channel([Int])
+    t3 = task_start(listas, cl)
+    l = cl.receive()
+    Print "lista: #{l.length} #{l[0] + l[1] + l[2]}"
+    task_free(t3)
+
+    Print "núcleos: #{cpu_cores() >= 1}"
+    Print "fin"
+end

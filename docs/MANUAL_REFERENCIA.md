@@ -4012,6 +4012,112 @@ programa las incluye. El C de fuera puede usar el stdio de libnix (`printf`). `.
 
 ---
 
+### Tareas de Dash con su propia memoria y canales
+
+Una función de Dash puede correr en otra tarea con textos, listas, diccionarios y structs. Cada tarea tiene su propia
+memoria y no comparte nada con las demás: lo que recibe y lo que devuelve viaja copiado. En Linux y Windows las
+tareas corren a la vez en varios núcleos; en el Amiga, en el único que hay, pero se escriben igual. En DashOS todavía
+solo pueden llevar números y C (como en la sección siguiente). El diseño completo está en `docs/TAREAS_DISEÑO.md`.
+
+```dash
+func contar(texto: String) -> {String: Int}
+    var cuenta: {String: Int} = {}
+    for p in str_split(texto, " ")
+        cuenta[p] = cuenta.get(p, 0) + 1
+    end
+    return cuenta
+end
+
+Main
+    t = task_start(contar, "la casa la")      # el texto viaja copiado a la tarea
+    # aquí el programa sigue con lo suyo
+    cuenta = task_result(t)                     # espera, y da una copia del resultado
+    Print "la: #{cuenta.get("la", 0)}"
+    task_free(t)
+end
+```
+
+`task_start(f, valor)` da un `Task[R]`, donde `R` es lo que devuelve `f`, y `task_result` tiene ese tipo. El
+compilador lo sabe si la tarea está en una variable que recibe `task_start` en la misma función, o en una variable,
+parámetro o global declarados `Task[R]` (`var t: Task[Punto] = ...`). Un `Task[R]` también se puede guardar en un
+`Int`, como antes.
+
+Viajan los números, `Bool`, `Float`, `Fixed`, los enums, los textos, las listas, los diccionarios y los structs
+(con lo que llevan dentro, ciclos incluidos). Un `Double` suelto todavía no: dentro de un struct, sí. Un búfer de
+`buffer_alloc` viaja como número: la memoria es la misma, y quien lo manda no debe tocarlo mientras lo usa otra
+tarea.
+
+**Lo que no puede hacer una tarea.** El compilador lo comprueba en su función y en lo que llama:
+
+- usar variables globales (las `const`, sí): lo que necesite, que le llegue por su argumento o por un canal;
+- abrir ventanas o tener su `EventLoop`: la interfaz es de la tarea principal;
+- usar builtins sin revisar para tareas. Se pueden los de textos, matemáticas, `Double`, UTF-8, búferes, zlib,
+  ficheros, `image_decode`, `wildcard_match`, las esperas (`time_delay_ms`), las arenas y `cpu_cores()`. La lista
+  completa está en `docs/TAREAS_DISEÑO.md`, "T4 por dentro". Los demás dan un error que los nombra.
+
+**Canales.** Para tareas que viven mucho y hablan muchas veces. Cada mensaje lo recibe una sola tarea, así que
+varias pueden repartirse el trabajo de un canal:
+
+```dash
+func obrero(c: Channel[String]) -> Int
+    n = 0
+    for texto in c                     # espera cada mensaje; acaba cuando c se cierra y se vacía
+        n = n + texto.length
+    end
+    return n
+end
+
+Main
+    c = channel(String)
+    var obreros: [Int] = []
+    for i in (1..cpu_cores())          # una tarea por núcleo (en el Amiga, 1)
+        obreros.push(task_start(obrero, c))
+    end
+    c.send("hola")
+    c.close()
+    total = 0
+    for o in obreros
+        total = total + task_result(o)
+        task_free(o)
+    end
+end
+```
+
+| Qué | Hace |
+|--|--|
+| `channel(T)` | Un canal nuevo de `T`, sin tope. Su tipo es `Channel[T]`. |
+| `channel(T, n)` | Con sitio para `n` mensajes: `send` espera si está lleno. |
+| `c.send(v)` | Copia `v` al canal. `false` si está cerrado. |
+| `c.receive()` | Espera un mensaje. Cerrado y vacío: el valor cero (`0`, `""`, `nil`). |
+| `c.try_receive()` | Como `receive`, sin esperar. |
+| `c.pending()` | Cuántos mensajes esperan. |
+| `c.close()`, `c.closed()` | Cerrar el canal (lo que tiene se puede recibir aún) y saber si lo está. |
+| `for m in c` | Recibe hasta que el canal esté cerrado y vacío. |
+| `c.signal()` | Su señal, para `mui_wait_event_signals` (después, `try_receive`). |
+
+Un canal se puede guardar en un struct, pasar a una tarea y devolver de una función: no se copia, es el mismo para
+todos. Al acabar el programa, los canales se cierran (lo que espera en uno se despierta) y después se espera a las
+tareas.
+
+**En una ventana.** La tarea principal no se queda parada en `receive`: `On Message c` la despierta cuando llega algo.
+
+```dash
+EventLoop
+    On Message c
+        while c.pending() > 0
+            Print c.receive()
+        end
+    end
+    On Close
+        Stop
+    end
+end
+```
+
+Por el directo (`./dash` sin `--gcc`), hasta 4 `On Message` en un `EventLoop`.
+
+---
+
 ### C en otro proceso: task_start
 
 Una funcion `@native` que tarda (decodificar una imagen, por ejemplo) puede ir en otro proceso de
@@ -4034,8 +4140,8 @@ t2 = task_start_with(decodificar, buffer, 65536, -1)   # pila en bytes (0: 128 K
 ev = mui_wait_event_signals(task_signal())  # despierta cuando acaba una (0 si no quedan señales)
 ```
 
-En el otro proceso solo corre C: nada de textos, listas ni `Print` de Dash, que no estan
-preparados para dos tareas a la vez. La funcion recibe un `Int` (un numero o una direccion) y
+Con una función de C, en el otro proceso no se usan textos, listas ni `Print` de Dash (una función de Dash
+lleva su propia memoria: la sección anterior). La funcion recibe un `Int` (un numero o una direccion) y
 devuelve otro. `task_start` usa 128 KB de pila y la prioridad del programa; con prioridad `-1`
 solo avanza cuando el programa espera (por ejemplo en `mui_wait_event`), y la ventana responde
 antes. Al acabar, el programa espera a las tareas que sigan en marcha.

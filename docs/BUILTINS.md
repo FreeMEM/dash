@@ -7,7 +7,7 @@
 Las marcadas **sin implementar** están declaradas pero no tienen código C:
 usarlas da el error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1150 funciones, 1150 implementadas, 0 sin implementar.
+Total: 1151 funciones, 1151 implementadas, 0 sin implementar.
 
 <a id="indice"></a>
 
@@ -58,7 +58,7 @@ Total: 1150 funciones, 1150 implementadas, 0 sin implementar.
   - [Depurador (el programa depurado, con dash --debug)](#debugger_functions) (32 funciones)
   - [Sistema y memoria](#system_functions) (32 funciones)
   - [Sistema y programa](#sysprog_functions) (50 funciones)
-  - [Tareas, reloj, traducciones y escritorio](#task_functions) (93 funciones)
+  - [Tareas, reloj, traducciones y escritorio](#task_functions) (94 funciones)
 - **[Sonido](#tema_sonido)**
   - [Audio](#audio_functions) (27 funciones)
 - **[Texto](#tema_texto)**
@@ -12888,6 +12888,7 @@ end
 | [`clock_second()`](#clock_second) | Int | El segundo del último clock_read |  |
 | [`clock_weekday()`](#clock_weekday) | Int | El día de la semana del último clock_read: 0 domingo, 1 lunes ... 6 sábado |  |
 | [`clock_year()`](#clock_year) | Int | El año del último clock_read (1978...) |  |
+| `cpu_cores()` | Int | Cuántas tareas pueden correr a la vez: los núcleos del ordenador (1 en el Amiga, una CPU) |  |
 | [`cpu_sample()`](#cpu_sample) | Int | Toma una muestra: el número de tareas, con la CPU que gastó cada una desde la muestra anterior (o cpu_start), de más a menos; también engancha las tareas empezadas desde entonces |  |
 | [`cpu_start()`](#cpu_start) | Bool | Empieza a contar la CPU de cada tarea (los ganchos de cambio de tarea de exec; una tarea con ganchos de otro programa no se cuenta): false sin EClock o antes del OS 2.04 |  |
 | [`cpu_stop()`](#cpu_stop) | — | Quita los ganchos de las tareas (al acabar el programa también) |  |
@@ -12952,9 +12953,9 @@ end
 | [`single_instance(name)`](#single_instance) | Bool | Una sola copia a la vez: false si corre otra copia del programa (un puerto público con ese nombre), que recibe un Ctrl-C; si no, true (el puerto es del programa hasta que acaba) |  |
 | [`task_done(task)`](#task_done) | Bool | True cuando la función ha acabado (no espera) |  |
 | [`task_free(task)`](#task_free) | — | Olvida la tarea (la espera si sigue en marcha); al acabar, el programa espera a las que queden |  |
-| [`task_result(task)`](#task_result) | Int | Lo que devolvió la función (la espera si no ha acabado) |  |
+| [`task_result(task)`](#task_result) | Int | Una copia de lo que devolvió la función, en la memoria de quien la pide (la espera si no ha acabado); de un Task[R], un R |  |
 | [`task_signal()`](#task_signal) | Int | La máscara de señal que cada tarea envía al programa cuando acaba su función (para mui_wait_event_signals); 0 si no queda ninguna libre |  |
-| [`task_start(func, arg)`](#task_start) | Int | Ejecuta una función f(arg: Int) -> Int en otro proceso: una de Dash que solo use Int, Bool, Float y builtins que no den textos ni listas (el compilador lo comprueba), o una de C (@extern, @native: malloc/free sí, textos y listas de Dash no); 128 KB de pila, la prioridad del programa: la tarea, o 0 |  |
+| [`task_start(func, arg)`](#task_start) | Int | Ejecuta f(valor) en otra tarea con su propia memoria: una función de Dash (el valor y el resultado viajan copiados: números, textos, listas, diccionarios, structs; sin globales, ventanas ni builtins sin revisar para tareas, el compilador lo comprueba) o una de C (@extern, @native: f(arg: Int) -> Int; malloc/free sí, textos y listas de Dash no); 128 KB de pila, la prioridad del programa: la tarea (un Task[R], R lo que devuelve f), o 0 |  |
 | [`task_start_with(func, arg, stack, priority)`](#task_start_with) | Int | task_start con su pila en bytes (0: 128 KB) y su prioridad respecto a la del programa (-1: solo corre cuando el programa espera) |  |
 | [`tooltype(name, default)`](#tooltype) | String | Un tooltype del programa: desde el Shell, el argumento NOMBRE=valor (también NOMBRE="a b"); si no (o desde el Workbench), el tooltype del icono de proyecto con el que se abrió (uno de WBStartup, por ejemplo) y, si no está ahí, el del icono del programa; default si no está en ninguno |  |
 | [`tr(id, text)`](#tr) | String | El texto número id del catálogo del programa (@catalog) en el idioma del usuario; text (el del propio programa) sin catálogo, sin ese número o sin locale.library |  |

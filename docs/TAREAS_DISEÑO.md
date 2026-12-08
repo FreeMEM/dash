@@ -162,8 +162,9 @@ El compilador lo comprueba en la función de la tarea y en todo lo que llama, co
 - **La interfaz.** Ventanas, `EventLoop`, MUI, GadTools, menús y dibujo en ventanas, solo desde la tarea principal.
   Una tarea puede dibujar en su propio búfer de píxeles y mandarlo.
 - **Builtins sin revisar.** Cada builtin queda marcado como "se puede en tareas" o no. Al principio entran los de
-  textos, listas, diccionarios, matemáticas, búferes, ficheros y decodificar imágenes. Los demás se van añadiendo
-  según se revisen (los que guardan cosas en globales necesitan su propio sitio por tarea o un cerrojo).
+  textos, matemáticas, búferes, zlib, ficheros y decodificar imágenes (la lista, en "T4 por dentro"; las listas y
+  los diccionarios son del lenguaje, no builtins: se pueden). Los demás se van añadiendo según se revisen (los que
+  guardan cosas en globales necesitan su propio sitio por tarea o un cerrojo).
 
 ## Cómo se copia por dentro
 
@@ -249,11 +250,72 @@ pequeños. Los píxeles, en búferes, que viajan como número.
   mandar: dentro de un struct, sí.
 - **Las comprobaciones** de una tarea de valores, en los dos compiladores, en su función y en lo que llama: nada de
   variables globales (las constantes, sí) ni de ventanas y su `EventLoop`. Las tareas de solo números siguen con las
-  reglas de antes, para no romper programas que ya funcionan. Los builtins marcados para tareas son de T4.
+  reglas de antes, para no romper programas que ya funcionan. Los builtins, solo los revisados para tareas (T4).
 - **DashOS** todavía no tiene tareas de valores (ver "Preguntas abiertas"): los dos compiladores lo dicen con un
   error claro. En el escritorio (Linux, Windows) y en el Amiga, sí.
 - **Pruebas:** `tests/test_task_values.dash` (escritorio, por los dos caminos) y `dashc/tests/tareas_valores.dash`
   (Amiga A1200 y A500, los dos caminos con la misma salida).
+
+### T3 por dentro: los canales
+
+- **Un canal** es memoria del sistema, de todas las tareas, con una cola de mensajes del mismo formato que T2 (la
+  copia no está en ningún montón). Cada mensaje lo recibe una sola tarea. Viven hasta que acaba el programa: al
+  acabar se cierran primero (lo que espera en ellos se despierta: `receive` da el valor cero y un `for` sobre uno
+  acaba), después se espera a las tareas y al final se liberan.
+- **En el Amiga** basta `Forbid` para tocar la cola (una sola CPU). Quien espera duerme con una señal propia, que
+  `send` y `close` le mandan. Ctrl-C también despierta una espera.
+- **En el escritorio**, un cerrojo y una espera del sistema (`dash_plat_lock_*` y `dash_plat_cond_*`: pthreads en
+  Linux, SRWLOCK y CONDITION_VARIABLE en Windows). El canal va por debajo de 2 GB, como las tareas: su número cabe
+  en un `Int`.
+- **`Channel[T]` es un `Int`** para todo lo demás, como `Task[R]`. Por C, `compiler/channels.py` cambia antes del
+  análisis cada cosa que se hace con un canal por una llamada con los tipos de `T`. Por el directo lo hace `chan_rewrite`
+  de `dashc/src/gen68k.c`. `T` se sabe en variables, parámetros y campos declarados `Channel[T]` o que reciben
+  `channel(T)`, y en lo que devuelve una función `-> Channel[T]`.
+- **`for m in c`** pasa a `while` con el mensaje cogido en el montón de la tarea, así que varias tareas pueden
+  recorrer el mismo canal sin quitarse los mensajes.
+- **`On Message c`**: el `EventLoop` espera también a la señal de cada canal (`c.signal()`) y ejecuta el cuerpo si
+  hay mensajes. Por el directo, hasta 4 canales por `EventLoop`.
+- **`cpu_cores()`** da los núcleos del sistema en el escritorio. En el Amiga, 1. En DashOS también 1 mientras sus
+  tareas compartan la memoria.
+- **Las tareas de solo números** ya no tienen las reglas de antes de T1 en el directo: desde T1 tienen su propio
+  montón, así que pueden usar textos y listas. Siguen sin poder usar globales que no sean números, ni ventanas.
+- **Medido** (Linux, 32 núcleos, con otra batería corriendo a la vez): 64 trozos de texto contados por tareas que
+  sacan el trabajo del mismo canal. Con 1 tarea, 530 ms por C y 716 por el directo. Con 32, 56 y 75 ms: unas 9,5
+  veces más rápido.
+- **Pruebas:** `tests/test_channels.dash` y `tests/test_channels_window.dash` (con sus variantes `_directo`) en Linux,
+  Windows y el Amiga con `--memcheck`; `dashc/tests/canales.dash` en A1200 y A500.
+
+### T4 por dentro: qué builtins se pueden en una tarea
+
+- **La lista** está en `compiler/amiga_builtins.py` (`TASK_SAFE`). Por el directo va en la tabla de builtins de
+  dashc (`builtin_info[].task`, sacada de esa lista). Una tarea de valores que llama a otro builtin, en su función o
+  en lo que llama, da un error que lo nombra. Las tareas de solo números siguen como antes.
+- **Entran** los textos, las matemáticas, `Double`, UTF-8, los búferes y la búsqueda en ellos, zlib (`inflate`,
+  `deflate`, `crc32`, `adler32`), las firmas `ed25519_verify`, `wildcard_match`, los ficheros, decodificar una imagen
+  (`image_decode` y sus píxeles), las esperas (`time_delay`, `time_delay_ms`), las arenas, lo que mide la memoria y
+  `cpu_cores()`.
+- **Cómo se revisó:** el C de cada builtin y lo que llama, compilado con una sección por función, para ver qué datos
+  escribibles toca de verdad (las relocaciones del objeto). Lo de cada tarea (su montón, `__thread`) vale; lo que es
+  uno para todo el programa, no.
+- **Arreglado para entrar:** los textos de una conversión (`"#{n}"`, `str_char`, un `Float`, un `Double`, un
+  `Fixed`) salían de 16 búferes por tipo que rotaban, de todo el programa. Varias tareas a la vez se pisaban: en
+  Linux, unos 6.000 fallos en 60.000 conversiones. Ahora cada tarea tiene los suyos (`_DashConv`): en el escritorio,
+  `__thread`; en el Amiga, detrás de su montón, con un puntero en él (exec copia el montón en cada cambio de tarea:
+  así no copia 1,4 KB más).
+- **Fuera por ahora**, porque guardan su estado en un sitio del programa:
+  - las expresiones regulares menos `wildcard_match` (`_dash_re` guarda la última búsqueda, para `regex_group`);
+  - `sha1_*` y `sha256_*` (sus estados son números de una tabla del programa);
+  - `file_copy_begin` y compañía (sus copias, otra tabla), `dir_read` y `dir_entry_*` (el directorio leído),
+    `dir_change` y la consola;
+  - `str_compare_locale` en el escritorio (pone el idioma la primera vez, sin cerrojo);
+  - `json_scan`, `random`, la red, TLS, `run_*`, ARexx y todo lo que es de ventanas o pantallas.
+
+  Cada uno necesita su estado por tarea o un cerrojo. Con eso hecho, se añade a la lista.
+- **Arreglado de T3:** la señal que pide `c.signal()` (la de `On Message`) no se devolvía al acabar el programa. El
+  AmigaOS de las pruebas lo dice ("returned with unfreed signal"); ahora se devuelve al liberar el canal.
+- **Pruebas:** `tests/test_task_builtins.dash` (cuatro tareas a la vez con cada grupo, y la tarea principal
+  convirtiendo números al mismo tiempo) por los dos caminos en Linux, Windows y el Amiga, y
+  `tests/errors/tarea_builtin_sin_revisar.dash` (el error, por los dos compiladores).
 
 ## Fases
 

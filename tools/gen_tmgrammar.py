@@ -27,7 +27,7 @@ OUTPUT = PROJECT_ROOT / "editor" / "vscode" / "syntaxes" / "dash.tmLanguage.json
 KEYWORDS = {
     "keyword.control": ["if", "elif", "else", "while", "for", "in", "step", "return", "break", "continue", "end"],
     "keyword.other": ["import", "Main", "EventLoop", "On", "Print", "Wait", "Stop"],
-    "keyword.other.event": ["Close", "Key", "Gadget", "Menu", "Click", "RightClick", "Inactive", "Timer"],
+    "keyword.other.event": ["Close", "Key", "Gadget", "Menu", "Click", "RightClick", "Inactive", "Timer", "Message"],
     "keyword.operator.logical": ["and", "or", "not"],
     "storage.type": ["func", "fn", "struct", "interface", "enum", "Window", "Ptr"],
     "storage.modifier": ["const", "var", "weak", "borrow", "byval"],
@@ -145,7 +145,7 @@ def build():
                  "captures": {"1": {"name": "storage.modifier.dash"}, "2": {"name": "variable.other.constant.dash"}}},
                 {"match": r"\b(var)\s+(" + IDENT + r")",
                  "captures": {"1": {"name": "storage.modifier.dash"}, "2": {"name": "variable.other.dash"}}},
-                {"match": r"\b(On)\s+(Close|Key|Gadget|Menu|Click|Timer)\b",
+                {"match": r"\b(On)\s+(Close|Key|Gadget|Menu|Click|Timer|Message)\b",
                  "captures": {"1": {"name": "keyword.other.dash"}, "2": {"name": "keyword.other.event.dash"}}},
                 # a parameter or a field: "name: Type"
                 {"match": r"\b(" + IDENT + r")\s*(?=:\s*[\[{A-Za-z_])",

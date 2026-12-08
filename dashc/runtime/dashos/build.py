@@ -153,7 +153,7 @@ def api_wrappers(gui=False):
     return text
 
 
-# una tarea de valores (T2): el MSG_RUNTIME de ./dash, solo en el escritorio (en DashOS las tareas aún comparten la
+# una tarea de valores (T2) y un canal (T3): el MSG_RUNTIME y el CHAN_RUNTIME de ./dash, solo en el escritorio (en DashOS las tareas aún comparten la
 # memoria)
 TAREA = """
 func _cocina_tarea(s: String) -> String
@@ -164,6 +164,13 @@ func _cocina_tareas()
     ta = task_start(_cocina_tarea, "x")
     Print task_result(ta)
     task_free(ta)
+    ch = channel(String)
+    ch.send("x")
+    Print "#{ch.receive()} #{ch.try_receive()} #{ch.pending()} #{ch.closed()} #{ch.signal()}"
+    ch.close()
+    for x in ch
+        Print x
+    end
 end
 """
 

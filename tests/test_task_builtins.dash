@@ -1,0 +1,140 @@
+# Builtins in tasks of values (docs/TAREAS_DISEÑO.md, T4): the groups checked for tasks (texts, numbers, UTF-8,
+# buffers, zlib, wildcards, files), used by four tasks at once while the program works too.
+# A conversion to text (an Int, a Float, a Double, a character) has its buffers in each task: none sees another's.
+# anfitrion-only: en DashOS las tareas todavía comparten la memoria (solo números)
+# expect-out: textos: 4 HOLA-MUNDO a+b+c 3
+# expect-out: números: 4 12 2
+# expect-out: utf8: 4 3
+# expect-out: búfer: 4 6 true
+# expect-out: crc: 4 true
+# expect-out: comodines: 4 true
+# expect-out: ficheros: 4 true
+# expect-out: conversiones: 0
+# expect-out: fin
+struct Trabajo
+    id: Int
+    vueltas: Int
+end
+
+struct Hecho
+    textos: String
+    numeros: String
+    utf8: Int
+    bufer: Int
+    crc: Int
+    regex: Int
+    fichero: Int
+    errores: Int
+end
+
+# each conversion read back: a buffer shared with another task would give another number now and then
+func convierte(id: Int, vueltas: Int) -> Int
+    errores = 0
+    for i in (1..vueltas)
+        n = i * 7 + id
+        s = "#{n}"
+        if str_to_int(s, 10) != n
+            errores = errores + 1
+        end
+        c = str_char(65 + (i + id) % 26)
+        if str_code(c, 0) != 65 + (i + id) % 26
+            errores = errores + 1
+        end
+        var d: Double = Double(n) / 4.0
+        if str_to_double(str_from_double(d, 2)) != d
+            errores = errores + 1
+        end
+        f = Float(n) / 2.0
+        if "#{f}" != "#{n / 2}.#{(n % 2) * 5}"
+            errores = errores + 1
+        end
+    end
+    return errores
+end
+
+func trabaja(t: Trabajo) -> Hecho
+    partes = str_split("a,b,c", ",")
+    textos = str_upper(str_replace("hola mundo", " ", "-")) + " " + str_join(partes, "+") + " " +
+             "#{str_find("abcd", "d")}"
+    var r: Double = sqrt(16.0)
+    numeros = "#{Int(floor(r * 3.0))} #{Int(round(2.4))}"
+    u = "a" + utf8_char(241) + "o"
+    b = buffer_alloc(8)
+    for i in (0..5)
+        buffer_set_byte(b, i, i + 1)
+    end
+    suma = 0
+    for i in (0..5)
+        suma = suma + buffer_get_byte(b, i)
+    end
+    crc = crc32(b, 6, 0)
+    buffer_free(b)
+    nombre = "tarea_#{t.id}.txt"
+    escrito = file_write_text(nombre, "tarea #{t.id}")
+    leido = file_read_text(nombre)
+    file_delete(nombre)
+    errores = convierte(t.id, t.vueltas)
+    regex = 0
+    if wildcard_match("*.txt", nombre, false) and not wildcard_match("*.dat", nombre, false)
+        regex = 1
+    end
+    fichero = 0
+    if escrito and leido == "tarea #{t.id}"
+        fichero = 1
+    end
+    return Hecho(textos, numeros, utf8_length(u), suma / 3 - 1, crc, regex, fichero, errores)
+end
+
+Main
+    var tareas: [Int] = []
+    for i in (1..4)
+        tareas.push(task_start(trabaja, Trabajo(i, 3000)))
+    end
+    errores = convierte(9, 3000)
+    var hechos: [Hecho] = []
+    for t in tareas
+        var tarea: Task[Hecho] = t
+        hechos.push(task_result(tarea))
+        task_free(t)
+    end
+    textos = 0
+    crc = 0
+    numeros = 0
+    utf8 = 0
+    bufer = 0
+    regex = 0
+    ficheros = 0
+    for h in hechos
+        if h.textos == "HOLA-MUNDO a+b+c 3"
+            textos = textos + 1
+        end
+        if h.numeros == "12 2"
+            numeros = numeros + 1
+        end
+        if h.utf8 == 3
+            utf8 = utf8 + 1
+        end
+        if h.crc == hechos[0].crc and h.crc != 0
+            crc = crc + 1
+        end
+        if h.bufer == 6
+            bufer = bufer + 1
+        end
+        if h.regex == 1
+            regex = regex + 1
+        end
+        if h.fichero == 1
+            ficheros = ficheros + 1
+        end
+        errores = errores + h.errores
+    end
+    Print "textos: #{textos} HOLA-MUNDO a+b+c 3"
+    Print "números: #{numeros} 12 2"
+    Print "utf8: #{utf8} 3"
+    Print "búfer: #{bufer} 6 true"
+    Print "crc: #{crc} #{hechos[0].crc == hechos[3].crc}"
+    Print "comodines: #{regex} true"
+    Print "ficheros: #{ficheros} true"
+    Print "conversiones: #{errores}"
+    Print "fin"
+end

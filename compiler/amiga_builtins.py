@@ -5335,10 +5335,11 @@ TASK_FUNCTIONS = {
     "task_start": BuiltinFunc(
         name="task_start", params=["func", "arg"], return_type="LONG",
         c_template="_dash_task_start((APTR)${func}, ${arg})",
-        description="Run a function f(arg: Int) -> Int in another process: a Dash one that only uses Int, Bool, "
-                    "Float and builtins that give no texts or lists (the compiler checks it), or one of C (@extern, "
-                    "@native: malloc/free yes, Dash strings and lists no); 128 KB of stack, the program's priority: "
-                    "the task, or 0"),
+        description="Run f(value) in another task with its own memory: a Dash function (the value and the result "
+                    "travel as copies: numbers, strings, lists, dictionaries, structs; no globals, windows or builtins "
+                    "not checked for tasks, the compiler checks it) or a C one (@extern, @native: f(arg: Int) -> Int; "
+                    "malloc/free yes, Dash strings and lists no); 128 KB of stack, the program's priority: the task "
+                    "(a Task[R], R what f returns), or 0"),
     "task_start_with": BuiltinFunc(
         name="task_start_with", params=["func", "arg", "stack", "priority"], return_type="LONG",
         c_template="_dash_task_start_with((APTR)${func}, ${arg}, ${stack}, ${priority})",
@@ -5358,6 +5359,10 @@ TASK_FUNCTIONS = {
         name="vblank_server", params=["func", "data"], return_type="LONG",
         c_template="_dash_irq_add(5, (APTR)${func}, (LONG)(${data}))",
         description="int_server_add on the VBlank (50 times a second in PAL): f(data) in each frame"),
+    "cpu_cores": BuiltinFunc(
+        name="cpu_cores", params=[], return_type="LONG",
+        c_template="1",
+        description="How many tasks can run at the same time: the cores of the computer (1 on the Amiga, one CPU)"),
     "task_done": BuiltinFunc(
         name="task_done", params=["task"], return_type="BOOL",
         c_template="_dash_task_done(${task})",
@@ -6103,7 +6108,8 @@ TASK_FUNCTIONS = {
     "task_result": BuiltinFunc(
         name="task_result", params=["task"], return_type="LONG",
         c_template="_dash_task_result(${task})",
-        description="What the function returned (waits for it if it has not finished)"),
+        description="A copy of what the function returned, in the memory of whoever asks (waits for it if it has "
+                    "not finished); of a Task[R], an R"),
     "task_free": BuiltinFunc(
         name="task_free", params=["task"], return_type="void",
         c_template="_dash_task_free(${task})",
@@ -6788,6 +6794,7 @@ DASHOS_FUNCTIONS = {
 
 # On DashOS some builtins have another C (A7): their own runtime there is AmigaOS's (SYSINFO_RUNTIME...)
 DASHOS_TEMPLATES = {
+    "cpu_cores": "dash_plat_cpu_cores()",
     "program_exit": "_dash_exit((int)(${rc}))",
     # The file requesters: DashOS's file selector (docs/DASHOS_VENTANAS_LOOP.md, phase 2; DASHOS_ASL_RUNTIME)
     "file_open_dialog": "_dash_dos_choose(${title}, ${pattern}, FALSE, NULL, NULL)",
@@ -7091,6 +7098,27 @@ ALL_BUILTINS = {
     **GL_FUNCTIONS,            # MiniGL
     **DASHOS_FUNCTIONS,        # A7
 }
+
+
+# The builtins a task of values can use (docs/TAREAS_DISEÑO.md, T4): they keep nothing in globals of the runtime (each
+# task has its own heap and its own buffers for str(n)), checked in the C of each one and in what it calls. The others
+# give an error inside a task of values, until they are checked; tasks of only numbers keep the rules from before
+TASK_SAFE = frozenset(
+    [n for g in (TEXT_FUNCTIONS, BUFFER_FUNCTIONS, BUFSEARCH_FUNCTIONS, MATH_FUNCTIONS, DOUBLE_FUNCTIONS,
+                 UTF8_FUNCTIONS) for n in g]
+    # zlib, CRC and signatures (sha1_* and sha256_*, no: their states are numbers of one table for the program)
+    + [n for n in ZLIB_FUNCTIONS if not n.startswith(("sha1", "sha256"))]
+    # of the regular expressions, only wildcard_match (the others keep the last one in _dash_re, for regex_group...)
+    + ["wildcard_match"]
+    # files, but not the directory being read (dir_read, dir_entry_*: one for the program), dir_change, the console or
+    # file_copy_begin and the like (their copies in progress, a table of the program)
+    + [n for n in DOS_FUNCTIONS if n not in ("dir_change", "dir_read")
+       and not n.startswith(("dir_entry_", "console_", "file_copy_"))]
+    # decoding an image, and its pixels (image_decode_start and the images of windows, no)
+    + ["image_decode", "image_decoded_width", "image_decoded_height", "image_decoded_alpha", "image_decoded_pixels",
+       "image_decoded_free"]
+    + ["time_delay", "time_delay_ms", "cpu_cores", "mem_total", "mem_chip_free", "mem_fast_free", "mem_chip_total",
+       "mem_fast_total", "arena_new", "arena_alloc", "arena_reset", "arena_free", "arena_used", "arena_available"])
 
 
 # the @extern functions of the program being compiled that have a builtin's name (abs, adler32...): a call goes to
