@@ -3249,6 +3249,28 @@ static int gen_builtin(Node *n)
         return to;
     }
     if (!builtins[b].name) return gen_dash_builtin(n);
+    if (!strcmp(builtins[b].name, "Wait") && n->args.n == 1) {
+        int t = expr_type(n->args.v[0]);
+        if (t == TY_FLOAT || t == TY_DOUBLE || t == TY_FIXED) {
+            /* Wait 0.1: los segundos con decimales pasan a tics, Int(x * 50) (como por C: (x) * 50 y Delay) */
+            Node *fifty = node_alloc(), *mul = node_alloc(), *ticks = node_alloc();
+            fifty->kind = E_INT;
+            fifty->val = 50;
+            mul->kind = E_BIN;
+            mul->op = P_STAR;
+            mul->a = n->args.v[0];
+            mul->b = fifty;
+            ticks->kind = E_CALL;
+            ticks->name = "Int";
+            NL_PUSH(ticks->args, mul);
+            fifty->line = mul->line = ticks->line = n->line;
+            fifty->file = mul->file = ticks->file = n->file;
+            push_value(ticks);
+            call_sym("__dash_wait_ticks", 1);
+            pop_args(1);
+            return TY_VOID;
+        }
+    }
     if (n->args.n != (int)strlen(builtins[b].args))
         fatal_node(n, "%s pide %d argumentos y se le dan %d", n->name, (int)strlen(builtins[b].args), n->args.n);
     for (i = n->args.n - 1; i >= 0; i--) {

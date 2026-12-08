@@ -24,6 +24,8 @@ void _dash_start(void (*main_fn)(void), const char *const *files, _DashP stack)
 
 /* Wait segundos (como Delay(s * 50) en el Amiga) */
 void _dash_wait(_DashP s) { if ((LONG)s > 0) dash_plat_sleep((unsigned long)(LONG)s * 1000000UL); }
+/* Wait con decimales: tics de 1/50 s */
+void _dash_wait_ticks(_DashP t) { if ((LONG)t > 0) dash_plat_sleep((unsigned long)(LONG)t * 20000UL); }
 /* un Double de @extern (Dash 3.0): sus bits, que van en un registro de coma flotante, y al revés */
 _DashP dl_dbits(STRPTR d) { double x = dl_dget(d); _DashP b; memcpy(&b, &x, 8); return b; }
 STRPTR dl_dfrombits(_DashP b) { double x; memcpy(&x, &b, 8); return dl_dbox(x); }

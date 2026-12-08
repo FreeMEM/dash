@@ -33033,6 +33033,8 @@ class CodeGenerator(ASTVisitor):
 
     def _assemble_program(self) -> str:
         """Assemble all parts into the final program."""
+        if self.uses_double:
+            self.uses_strings = True   # (DOUBLE_RUNTIME makes texts: str_from_double; a program with Double and no texts)
         parts = [CTemplates.PROGRAM_HEADER, CTemplates.STACK_REQUEST]
         if self.workbench_output is not None:
             # started from the Workbench, libnix opens this for input and output (its own default
@@ -36143,7 +36145,7 @@ static _DashP _dash_mui_picture(STRPTR file, BOOL button) {
     }
     if (button) {
         char name[64];
-        STRPTR p = _DASH_UI_S(file), b = p;
+        STRPTR p = (STRPTR)_DASH_UI_S(file), b = p;
         LONG k = 0;
         for (; *p; p++) if (*p == '/' || *p == ':' || *p == '\\\\') b = p + 1;
         while (b[k] && b[k] != '.' && k < (LONG)sizeof name - 1) { name[k] = b[k]; k++; }

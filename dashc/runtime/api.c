@@ -307,6 +307,12 @@ void _dash_wait(LONG s)
     Delay(s * 50);
 }
 
+/* Wait con decimales (Wait 0.1): ya en tics */
+void _dash_wait_ticks(LONG t)
+{
+    Delay(t);
+}
+
 void _dash_print_int(LONG v)
 {
     VPrintf((CONST_STRPTR)"%ld\n", (APTR)&v);
