@@ -33,7 +33,7 @@ compilador que usa (ajuste `dash.updates.check`; la consulta va a `api.github.co
 
 ## Notas de cada versión
 
-### 3.0.0 (por publicar)
+### 3.0.0 (2026-12-08)
 
 El mismo programa de Dash compila ahora también para **Linux** (x86-64 y ARM64), **Windows** (x86-64) y
 **DashOS**, por los dos caminos (directo y `--gcc`). La idea fue de SantiDarkG, que quería llevar su 3D del Amiga
@@ -52,9 +52,15 @@ haya que tocar los programas.
   propias, con callbacks y structs por valor.
 - **Nuevo:** los ejecutables de Linux llevan SDL3 y OpenSSL dentro y arrancan con glibc 2.34 o más nueva (Ubuntu
   22.04, Debian 12, Raspberry Pi OS).
+- **Nuevo:** tareas de Dash con su propia memoria y canales, en el Amiga y en el escritorio, por los dos caminos.
+  `task_start(f, valor)` da un `Task[R]` y `task_result` una copia del resultado; viajan textos, listas,
+  diccionarios y structs. Canales entre tareas: `Channel[T]`, `channel(T, n)`, `send`, `receive`, `try_receive`,
+  `for m in c` y `On Message` en el `EventLoop`, y `cpu_cores()`. El compilador comprueba lo que una tarea no puede
+  hacer (globales, ventanas, builtins sin revisar para tareas). Manual, "Tareas de Dash con su propia memoria y
+  canales", y `docs/TAREAS_DISEÑO.md`.
 - **Nuevo en el Amiga:** pantallas con scroll de hardware (`scroll_screen_open`, `scroll_map`, `scroll_camera`...,
   también de 256 colores en AGA), BOBs y líneas con el blitter programado por Dash, `console_read_line()` (lo pidió
-  Ferrán García), `mouse_dx`, `mouse_dy` y `mouse_hide`, tareas con memoria propia (T1-T2), y en el motor 3D de
+  Ferrán García), `mouse_dx`, `mouse_dy` y `mouse_hide`, y en el motor 3D de
   `lib/` luz suave, sombras, agua y transparencia con MiniGL.
 - **Más rápido en el Amiga:** asignador con clases medianas hasta 2 KB y `mem_trim` más rápido; `regex_find`,
   `color_pen` y las listas, más rápidos. TLS en un 68020/030 con curvas propias (X25519, P-256, P-384) y sesiones

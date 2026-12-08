@@ -32,7 +32,7 @@ compiler it uses (setting `dash.updates.check`; the request goes to `api.github.
 
 ## Notes of each version
 
-### 3.0.0 (to be published)
+### 3.0.0 (2026-12-08)
 
 The same Dash program now also compiles for **Linux** (x86-64 and ARM64), **Windows** (x86-64) and **DashOS**,
 both ways (direct and `--gcc`). The idea came from SantiDarkG, who wanted to take his Amiga 3D to the PC. What
@@ -51,9 +51,15 @@ programs need touching.
   with callbacks and structs by value.
 - **New:** Linux executables carry SDL3 and OpenSSL inside and start with glibc 2.34 or newer (Ubuntu 22.04, Debian
   12, Raspberry Pi OS).
+- **New:** Dash tasks with their own memory and channels, on the Amiga and on the desktop, both ways.
+  `task_start(f, value)` gives a `Task[R]` and `task_result` a copy of the result; texts, lists, dictionaries and
+  structs travel. Channels between tasks: `Channel[T]`, `channel(T, n)`, `send`, `receive`, `try_receive`,
+  `for m in c` and `On Message` in the `EventLoop`, and `cpu_cores()`. The compiler checks what a task cannot do
+  (globals, windows, builtins not reviewed for tasks). Manual, "Dash tasks with their own memory, and channels", and
+  `docs/TAREAS_DISEÑO.md`.
 - **New on the Amiga:** screens with hardware scrolling (`scroll_screen_open`, `scroll_map`, `scroll_camera`..., also
   256 colours on AGA), BOBs and lines with the blitter programmed by Dash, `console_read_line()` (asked by Ferrán
-  García), `mouse_dx`, `mouse_dy` and `mouse_hide`, tasks with their own memory (T1-T2), and in the 3D engine in
+  García), `mouse_dx`, `mouse_dy` and `mouse_hide`, and in the 3D engine in
   `lib/` smooth light, shadows, water and transparency with MiniGL.
 - **Faster on the Amiga:** allocator with medium classes up to 2 KB and a faster `mem_trim`; `regex_find`,
   `color_pen` and lists, faster. TLS on a 68020/030 with own curves (X25519, P-256, P-384) and sessions shared
