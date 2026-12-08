@@ -96,7 +96,7 @@ En el Amiga, como siempre.
 ### Lista de comprobación por sistema
 
 Amiga
-- [ ] versión 3.0.0 en `compiler/__init__.py` y `dashc/src/main.c`
+- [x] versión 3.0.0 en `compiler/__init__.py` y `dashc/src/main.c`
 - [x] `tools/paquete_amiga.py`: lha, readme y tar (con Forja e Inferencia al día)
 - [ ] `make -C dashc test` (A1200 y A500) y `tests/run_tests.py --emu --emu-a500 --emu-32`
 - [x] instalar desde cero en FS-UAE (A1200 3.1 limpio): `Instalar`, `dash DASH:examples/hola.dash -o RAM:hola`, ejecutarlo
@@ -111,13 +111,13 @@ Linux x86-64
       ventana, GadTools, MUI (kit), TLS, gl_*; `--gcc` y directo; los ejecutables corren en otra distro
 - [x] desde ese Linux: un .exe que corre en Windows 11, un ELF ARM64 que corre en qemu-aarch64, un programa de DashOS
       (compilado; ejecutarlo en DashOS va con el apartado de DashOS)
-- [ ] rehacer el tar.gz con la versión 3.0.0 y repetir `tools/probar_paquete_pc.py` en las seis
+- [x] rehacer el tar.gz con la versión 3.0.0 y repetir `tools/probar_paquete_pc.py` en las seis
 
 Linux ARM64
 - [x] dashc para ARM64 (con clang --target) y el paquete
 - [x] instalar desde cero en un Debian 13 arm64 en qemu-system-aarch64; consola, ventana (sin pantalla: DASH_SHOT),
       MUI y TLS por los dos caminos; un programa del Amiga que sale idéntico al del PC
-- [ ] rehacer el tar.gz con la versión 3.0.0 y repetir la prueba en `vm:debian13-arm64`
+- [x] rehacer el tar.gz con la versión 3.0.0 y repetir la prueba en `vm:debian13-arm64`
 
 Windows x86-64
 - [x] dashc-x64.exe en Windows: arreglar lo de `long` de 32 bits (LLP64) en el generador x86-64 y COFF
@@ -126,11 +126,11 @@ Windows x86-64
 - [x] el zip y `instalar.cmd`
 - [x] instalar desde cero en el Windows 11 de QEMU: Amiga (sale idéntico al del PC), consola, ventana, GadTools
       nativo, MUI (kit), TLS por los dos caminos (ventana y kit, compilados; por ssh no hay pantalla para abrirlos)
-- [ ] rehacer el zip con la versión 3.0.0 y repetir `tools/probar_paquete_win.py`
+- [x] rehacer el zip con la versión 3.0.0 y repetir `tools/probar_paquete_win.py`
 
 DashOS
 - [x] runtime y kit-c de DashOS (ARM64 y x86-64) dentro de los paquetes de Linux (Windows no compila para DashOS en 3.0)
-- [ ] un programa de consola, uno con ventana MUI y uno con gfx_ hechos con el paquete instalado, ejecutados dentro
+- [x] un programa de consola, uno con ventana MUI y uno con gfx_ hechos con el paquete instalado, ejecutados dentro
       de DashOS en QEMU (ARM y x86), con captura (con quien lleve DashOS: usar su prueba de arranque). x86: la ventana
       MUI va; la consola cae en la imagen del 2 de diciembre (también el `hola` de DashOS; lo lleva dashos-27). ARM:
       sin imagen de usar; si no llega a tiempo, probado solo con qemu-aarch64 y dicho en las notas
@@ -224,3 +224,13 @@ Documentación
   en vez de 10 minutos). Quita el `DASH:` que trae Coffin, ejecuta `paquete/Instalar` con el Installer como usuario
   nuevo y pulsa "Seguir" con `input_click` (4 clics); comprueba el `Assign DASH:` a `SYS:Dash` y lo de
   `S:User-Startup` (Assign, Path, Forja, Inferencia), y compila y ejecuta con lo instalado: 12 de 12, idéntico al PC.
+- 2026-12-08, 3.0.0 (e191611b, release3 rebasada sobre dash3 68ad196 con T3-T5): los cuatro paquetes rehechos a la
+  vez y probados a la vez (lo permitió el usuario). Linux x64: 26 de 26 en Debian 12, Debian 13, Ubuntu 22.04,
+  Ubuntu 24.04, Fedora 43 y Arch (Ubuntu repetido: su réplica daba 404 en el glibc recién publicado). Linux ARM64:
+  22 de 22 en la VM de Debian 13 arm64. Windows: 27 de 27 en Windows 11. Amiga: 12 de 12 en Coffin con JIT.
+  DashOS (imágenes de `~/.cache/dashos-imagenes`, main 909ab657): test_list_methods, test_dashos_gfx,
+  test_dashos_menus y mui_hola hechos con el paquete de Linux x64, en x86 y en ARM; los hilos salen con código 0, la
+  serie trae las 13 líneas esperadas y la ventana "Hola MUI" sale en pantalla en los dos. El Shell sigue diciendo 20
+  (en las notas). `make -C dashc test`: todo bien. `tests/run_tests.py`: 910 de 915; los 5 fallos eran `/tmp` lleno
+  (14 GB de restos de `portables.py` de procesos matados el 7-12; borrados) y `test_dash2_cli`, que esperaba "Dash 2.x"
+  (c208d079); repetidos, pasan.
