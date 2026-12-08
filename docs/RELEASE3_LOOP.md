@@ -97,13 +97,13 @@ En el Amiga, como siempre.
 
 Amiga
 - [ ] versión 3.0.0 en `compiler/__init__.py` y `dashc/src/main.c`
-- [ ] `tools/paquete_amiga.py`: lha, readme y tar (con Forja e Inferencia al día)
+- [x] `tools/paquete_amiga.py`: lha, readme y tar (con Forja e Inferencia al día)
 - [ ] `make -C dashc test` (A1200 y A500) y `tests/run_tests.py --emu --emu-a500 --emu-32`
 - [x] instalar desde cero en FS-UAE (A1200 3.1 limpio): `Instalar`, `dash DASH:examples/hola.dash -o RAM:hola`, ejecutarlo
       (`tools/probar_paquete_amiga.py`: 9 de 9; sin el Installer, que pide clics)
 
 Linux x86-64
-- [ ] `tools/paquete_pc.py linux-x64`: el tar.gz con todo hecho (runtimes de todas las variantes: normal, gui, tls,
+- [x] `tools/paquete_pc.py linux-x64`: el tar.gz con todo hecho (runtimes de todas las variantes: normal, gui, tls,
       memcheck; kit-c; libs de compiler/clibs.py)
 - [x] `tools/anfitrion.py` en modo paquete: usa lo hecho y no busca cargo, el clon de DashOS ni `~/.local/opt`
 - [x] `instalar.sh` y `dash --preparar windows|linux-arm64`
