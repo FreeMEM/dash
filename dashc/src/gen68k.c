@@ -905,6 +905,7 @@ static int expr_type(Node *n)
         if (amiga_const(n, (long[]){0})) return TY_INT;
         if (!strncmp(n->name, "__dash_asm", 10)) return n->name[10] ? TY_INT : TY_VOID;   /* asm (asm68k.c) */
         if (find_func(n->name, &idx)) return func_ret(idx);
+        if (!strcmp(n->name, "@task_result")) return (int)n->val;   /* (task_types) */
         if (!strcmp(n->name, "Float")) return TY_FLOAT;
         if (!strcmp(n->name, "Double")) return TY_DOUBLE;
         if (!strcmp(n->name, "Fixed") || !strcmp(n->name, "fx_sqrt") || !strcmp(n->name, "fx_sin") ||
@@ -3039,6 +3040,81 @@ static const char *task_impure(Node *n, int lit_ok, int *visited, Node **at)
     return NULL;
 }
 
+static int task_bridged(Func *f);
+static int task_values_ok(void);
+
+/* Lo que no puede hacer una tarea de valores (docs/TAREAS_DISEÑO.md, "Qué no puede hacer una tarea"), en su función
+   y en lo que llama: usar una variable global (son de la tarea principal; una constante, sí) o la interfaz (ventanas,
+   su EventLoop). Da por qué no (y dónde), o NULL. Los builtins que no son para tareas, en T4 */
+static const char *task_forbidden_func(int idx, int *visited, Node **at);
+
+static int task_is_local(Func *f, const char *name)
+{
+    int i;
+    for (i = 0; i < f->params.n; i++)
+        if (!strcmp(f->params.v[i].name, name)) return 1;
+    return 0;
+}
+
+static int task_declares(NodeList *l, const char *name)
+{
+    int i;
+    for (i = 0; i < l->n; i++)
+        if ((l->v[i]->kind == S_VAR && !strcmp(l->v[i]->name, name)) || task_declares(&l->v[i]->x->body, name) ||
+            task_declares(&l->v[i]->x->els, name))
+            return 1;
+    return 0;
+}
+
+static const char *task_forbidden(Func *f, Node *n, int *visited, Node **at)
+{
+    static char why[200];
+    const char *r;
+    int i, idx;
+    if (!n) return NULL;
+    *at = n;
+    switch (n->kind) {
+    case S_WINDOW: case S_EVLOOP: case S_ON: case S_STOP:
+        return "usar ventanas ni su EventLoop (solo la tarea principal)";
+    case E_VAR: case S_ASSIGN:
+        if (first_global(n->name, 0) >= 0 && !task_is_local(f, n->name) && !task_declares(&f->body, n->name)) {
+            snprintf(why, sizeof why, "usar la variable global %s (es de la tarea principal: que le llegue por su "
+                     "argumento)", n->name);
+            return why;
+        }
+        break;
+    case E_CALL: case E_FUNCREF:
+        if (find_func(n->name, &idx) && !task_is_local(f, n->name) && (r = task_forbidden_func(idx, visited, at)))
+            return r;
+        *at = n;
+        break;
+    default:
+        break;
+    }
+    if ((r = task_forbidden(f, n->a, visited, at)) || (r = task_forbidden(f, n->b, visited, at)) ||
+        (r = task_forbidden(f, n->x->c, visited, at)))
+        return r;
+    for (i = 0; i < n->args.n; i++)
+        if ((r = task_forbidden(f, n->args.v[i], visited, at))) return r;
+    for (i = 0; i < n->x->body.n; i++)
+        if ((r = task_forbidden(f, n->x->body.v[i], visited, at))) return r;
+    for (i = 0; i < n->x->els.n; i++)
+        if ((r = task_forbidden(f, n->x->els.v[i], visited, at))) return r;
+    return NULL;
+}
+
+static const char *task_forbidden_func(int idx, int *visited, Node **at)
+{
+    Func *f = &prog->funcs.v[idx];
+    const char *r;
+    int i;
+    if (visited[idx] || f->native) return NULL;
+    visited[idx] = 1;
+    for (i = 0; i < f->body.n; i++)
+        if ((r = task_forbidden(f, f->body.v[i], visited, at))) return r;
+    return NULL;
+}
+
 static int gen_builtin(Node *n)
 {
     int i, b;
@@ -3060,10 +3136,55 @@ static int gen_builtin(Node *n)
         store_d0(&v);
         return TY_VOID;
     }
+    if (!strcmp(n->name, "@task_result")) {
+        /* task_result de una tarea de valores (task_types): una copia en el montón de quien lo pide */
+        args_to_stack(n->args.v, 1, NULL);
+        rt_call("_dl_task_result_v", 1, 1);
+        return (int)n->val;
+    }
     if ((!strcmp(n->name, "task_start") || !strcmp(n->name, "task_start_with")) && n->args.n >= 1 &&
         n->args.v[0]->kind == E_FUNCREF) {
         int idx;
         Func *f = find_func(n->args.v[0]->name, &idx);
+        if (f && task_bridged(f)) {
+            /* una tarea de valores (T2): el valor viaja copiado a f, que corre con su propio montón, y su resultado
+               vuelve igual (_dash_task_start_g del MSG_RUNTIME de ./dash) */
+            int pt = f->params.n == 1 ? f->params.v[0].type : TY_INT, rt = f->ret, i;
+            if (!task_values_ok())
+                fatal_node(n, "task_start: %s lleva textos, listas o structs, y en DashOS las tareas todavía comparten "
+                           "la memoria: solo números (docs/TAREAS_DISEÑO.md)", f->name);
+            if (f->params.n != 1) fatal_node(n, "task_start: %s tiene que recibir un valor (uno solo)", f->name);
+            {
+                int *visited = xmalloc(sizeof(int) * (prog->funcs.n + 1));
+                Node *at = n->args.v[0];
+                const char *why;
+                memset(visited, 0, sizeof(int) * (prog->funcs.n + 1));
+                if ((why = task_forbidden_func(idx, visited, &at)))
+                    fatal_node(at, "task_start: %s corre en una tarea con su propia memoria y no puede %s", f->name, why);
+                xfree(visited);
+            }
+            if (pt == TY_DOUBLE || rt == TY_DOUBLE)
+                fatal_node(n, "task_start: un Double todavía no viaja solo a una tarea ni vuelve de ella; dentro de un "
+                           "struct, sí (%s)", f->name);
+            reserve_args(6);
+            value(n->args.v[0]);
+            store_d0_arg(0);
+            if (n->args.n < 2) zero_d0();
+            else if (pt == TY_FLOAT) float_value(n->args.v[1]);
+            else value(n->args.v[1]);
+            store_d0_arg(1);
+            load_imm(0, IS_STRLIKE(pt) ? 2 : IS_OBJ(pt) ? 1 : 0);       /* _DASH_MSG_STR, _OBJ, _VAL */
+            store_d0_arg(2);
+            load_imm(0, IS_STRLIKE(rt) ? 2 : IS_OBJ(rt) ? 1 : 0);
+            store_d0_arg(3);
+            for (i = 2; i < 4; i++) {                                    /* task_start_with: pila y prioridad */
+                if (n->args.n > i) value(n->args.v[i]);
+                else zero_d0();
+                store_d0_arg(i + 2);
+            }
+            rt_call("_dl_task_start_g", 6, 0);
+            return TY_INT;
+        }
         if (f && !f->native) {
             int *visited = xmalloc(sizeof(int) * (prog->funcs.n + 1));
             Node *at = n->args.v[0];
@@ -7108,6 +7229,7 @@ static int resolve_type(int t, int line, int col)
         t -= TY_ARR;
         d++;
     }
+    if (t >= TY_NAMED && !strncmp(type_names.v[t - TY_NAMED], "Task#", 5)) return TY_INT + d * TY_ARR;
     if (t >= TY_NAMED && !strncmp(type_names.v[t - TY_NAMED], "Ptr ", 4))
         return aptr_of(type_names.v[t - TY_NAMED] + 4, line, col) + d * TY_ARR;
     if (t >= TY_NAMED) {
@@ -7117,6 +7239,126 @@ static int resolve_type(int t, int line, int col)
         t = TY_STRUCT + si;
     }
     return t + d * TY_ARR;
+}
+
+/* ---- tareas de valores (docs/TAREAS_DISEÑO.md, T2): textos, listas, diccionarios y structs a una tarea ---- */
+
+/* el R de un Task[R] sin resolver ("Task#R"), resuelto; -1 si t no es un Task[R] */
+static int task_ret_of(int t, int line, int col)
+{
+    if (t < TY_NAMED || t >= TY_ARR || strncmp(type_names.v[t - TY_NAMED], "Task#", 5)) return -1;
+    return resolve_type(atoi(type_names.v[t - TY_NAMED] + 5), line, col);
+}
+
+/* un tipo resuelto que va tal cual (un número): Int, Bool, Float, Fixed, un enum, un Pointer, Void */
+static int task_plain(int t)
+{
+    return !IS_STRLIKE(t) && !IS_OBJ(t);
+}
+
+/* f va con puente: recibe o da un texto, una lista, un diccionario o un struct (tipos aún sin resolver) */
+static int task_bridged(Func *f)
+{
+    int i;
+    if (f->native) return 0;
+    for (i = 0; i < f->params.n; i++)
+        if (!task_plain(resolve_type(f->params.v[i].type, f->line, f->col))) return 1;
+    return f->declared && !task_plain(resolve_type(f->ret, f->line, f->col));
+}
+
+/* el R de x = task_start(f, ...) con f con puente; -1 si no */
+static int task_start_ret(Node *e)
+{
+    Func *f;
+    if (!e || e->kind != E_CALL || (strcmp(e->name, "task_start") && strcmp(e->name, "task_start_with")) ||
+        e->args.n < 1 || (e->args.v[0]->kind != E_VAR && e->args.v[0]->kind != E_FUNCREF))
+        return -1;
+    if (!(f = find_func(e->args.v[0]->name, NULL)) || !task_bridged(f)) return -1;
+    return resolve_type(f->ret, f->line, f->col);
+}
+
+/* hay tareas de valores: no en DashOS (sus tareas aún comparten la memoria: su runtime no lleva el MSG_RUNTIME) */
+static int task_values_ok(void)
+{
+#if defined(DASH_X64)
+    return !x64_dashos;
+#elif defined(DASH_A64)
+    return a64_escritorio;
+#else
+    return 1;
+#endif
+}
+
+typedef struct { const char *name; int ret; } TaskVar;
+static struct { TaskVar *v; int n, cap; } task_vars;
+
+static void task_var(const char *name, int ret)
+{
+    TaskVar tv;
+    if (ret < 0 || (task_plain(ret) && !task_values_ok())) return;
+    tv.name = name;
+    tv.ret = ret;
+    VEC_PUSH(task_vars, tv);
+}
+
+static void task_collect(NodeList *l)
+{
+    int i;
+    for (i = 0; i < l->n; i++) {
+        Node *n = l->v[i];
+        if (n->kind == S_VAR) {
+            int r = task_ret_of(n->x->type, n->line, n->col);
+            task_var(n->name, r >= 0 ? r : task_start_ret(n->a));
+        } else if (n->kind == S_ASSIGN) {
+            task_var(n->name, task_start_ret(n->a));
+        }
+        task_collect(&n->x->body);
+        task_collect(&n->x->els);
+    }
+}
+
+/* task_result(t) de una tarea de valores o de un Task[R]: "@task_result", con val su tipo (el R de t; el de una
+   tarea de números sin puente, _dash_task_result_v lo da tal cual) */
+static void task_mark(Node *n)
+{
+    int i;
+    if (!n) return;
+    if (n->kind == E_CALL && !strcmp(n->name, "task_result") && n->args.n == 1 && n->args.v[0]->kind == E_VAR)
+        for (i = task_vars.n - 1; i >= 0; i--)
+            if (!strcmp(task_vars.v[i].name, n->args.v[0]->name)) {
+                n->name = "@task_result";
+                n->val = task_vars.v[i].ret;
+                break;
+            }
+    task_mark(n->a);
+    task_mark(n->b);
+    task_mark(n->x->c);
+    for (i = 0; i < n->args.n; i++) task_mark(n->args.v[i]);
+    for (i = 0; i < n->x->body.n; i++) task_mark(n->x->body.v[i]);
+    for (i = 0; i < n->x->els.n; i++) task_mark(n->x->els.v[i]);
+}
+
+/* antes de resolver los tipos (después, un Task[R] ya es un Int): las variables globales, los parámetros y las
+   locales de cada cuerpo que guardan una tarea de valores, por su nombre, y sus task_result */
+static void task_types(Program *p)
+{
+    int i, j, globals;
+    task_vars.n = 0;
+    for (i = 0; i < p->globals.n; i++) {
+        int r = task_ret_of(p->globals.v[i].type, p->globals.v[i].line, p->globals.v[i].col);
+        task_var(p->globals.v[i].name, r >= 0 ? r : task_start_ret(p->globals.v[i].init));
+    }
+    globals = task_vars.n;
+    for (i = 0; i <= p->funcs.n; i++) {
+        NodeList *body = i < p->funcs.n ? &p->funcs.v[i].body : &p->main;
+        task_vars.n = globals;
+        if (i < p->funcs.n)
+            for (j = 0; j < p->funcs.v[i].params.n; j++)
+                task_var(p->funcs.v[i].params.v[j].name,
+                         task_ret_of(p->funcs.v[i].params.v[j].type, p->funcs.v[i].line, p->funcs.v[i].col));
+        task_collect(body);
+        for (j = 0; j < body->n; j++) task_mark(body->v[j]);
+    }
 }
 
 /* el cuerpo que se resuelve (Main o una función, con sus parámetros): sus variables tapan a las funciones */
@@ -7178,14 +7420,14 @@ static void resolve_list(NodeList *l)
     }
 }
 
-/* De cada struct, su _DashType { destroy, tamaño, métodos } y su destroy: libera los textos y
+/* De cada struct, su _DashType { destroy, tamaño, métodos, campos } y su destroy: libera los textos y
    suelta los objetos de sus campos (_dash_release_child, como el de ./dash). Van en el código. */
 static void gen_struct_types(void)
 {
     int si, i;
     for (si = 0; si < prog->structs.n; si++) {
         Struct *st = &prog->structs.v[si];
-        int destroy = -1;
+        int destroy = -1, tab;
         for (i = 0; i < st->fields.n; i++)
             if ((IS_STRLIKE(st->fields.v[i].type) || IS_OBJ(st->fields.v[i].type)) && !st->fields.v[i].weak)
                 destroy = new_label();
@@ -7201,12 +7443,31 @@ static void gen_struct_types(void)
         }
         code_align();
         def_label(desc_label[si]);
-        code_ptr(destroy);                             /* _DashType: destroy, size, methods */
+        tab = st->ifaces.n ? new_label() : -1;
+        code_ptr(destroy);                             /* _DashType: destroy, size, methods, fields */
         code_long((uint32_t)struct_bytes(st->fields.n));
-        if (st->ifaces.n) {
-            /* la tabla de métodos de sus interfaces: justo detrás */
-            int tab = new_label(), j, k;
+        {
+            /* fields: sus campos de texto (2), objeto (1) y débiles (3), (offset << 2) | tipo y un 0, para copiar
+               el struct a otra tarea (el MSG_RUNTIME de compiler/codegen.py, T2); NULL si no tiene */
+            int fm = -1;
+            for (i = 0; i < st->fields.n; i++)
+                if (fm < 0 && (IS_STRLIKE(st->fields.v[i].type) || IS_OBJ(st->fields.v[i].type))) fm = new_label();
             code_ptr(tab);
+            code_ptr(fm);
+            if (fm >= 0) {
+                def_label(fm);
+                for (i = 0; i < st->fields.n; i++) {
+                    int ft = st->fields.v[i].type;
+                    if (IS_STRLIKE(ft) || IS_OBJ(ft))
+                        code_long((uint32_t)field_off(i) << 2 | (IS_STRLIKE(ft) ? 2 : st->fields.v[i].weak ? 3 : 1));
+                }
+                code_long(0);
+            }
+        }
+        if (st->ifaces.n) {
+            /* la tabla de métodos de sus interfaces: detrás */
+            int j, k;
+            code_align();
             def_label(tab);
             for (k = 0; k < prog->nslots; k++) {
                 /* el método de este slot: de una de sus interfaces, con su "Struct.metodo" */
@@ -7231,8 +7492,6 @@ static void gen_struct_types(void)
                 }
                 code_ptr(mname ? func_label[fi] : -1);
             }
-        } else {
-            code_ptr(-1);
         }
     }
 }
@@ -7419,6 +7678,7 @@ void gen_program(Program *p, Obj *o)
             st->fields.v[j].type = resolve_type(st->fields.v[j].type, st->fields.v[j].line, st->fields.v[j].col);
         desc_label[i] = new_label();
     }
+    task_types(p);
     for (i = 0; i < p->globals.n; i++) {
         p->globals.v[i].type = resolve_type(p->globals.v[i].type, p->globals.v[i].line, p->globals.v[i].col);
         subst_consts(&p->globals.v[i].init);

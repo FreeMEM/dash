@@ -77,6 +77,11 @@ func antes(a: Int, b: Int) -> Bool
     return a < b
 end
 
+# una tarea de valores (T2): el MSG_RUNTIME de ./dash (_dash_task_start_g, _dash_task_result_v, dl_task_*)
+func tarea(s: String) -> String
+    return s
+end
+
 func doble(d: Double) -> Double
     e = d * Double(2) + Double(0.5)
     Print e
@@ -115,4 +120,7 @@ Main
     if n in (a[1]..a[2] step a[0]) or n in a or t in c or t[0] in s
         Print "in"
     end
+    ta = task_start(tarea, s)
+    Print task_result(ta)
+    task_free(ta)
 end
