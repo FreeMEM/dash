@@ -142,8 +142,10 @@ def mingw():
     if cc:
         return cc
     # (el del paquete: dash --preparar windows lo baja a terceros/llvm-mingw)
-    if (TERCEROS / "llvm-mingw" / "bin" / "x86_64-w64-mingw32-clang").exists():
-        return str(TERCEROS / "llvm-mingw" / "bin" / "x86_64-w64-mingw32-clang")
+    # (en Windows, el que trae el paquete de Windows, también en terceros/llvm-mingw)
+    for n in ("x86_64-w64-mingw32-clang", "x86_64-w64-mingw32-clang.exe"):
+        if (TERCEROS / "llvm-mingw" / "bin" / n).exists():
+            return str(TERCEROS / "llvm-mingw" / "bin" / n)
     found = sorted(Path.home().glob(".local/opt/toolchains/llvm-mingw-*/bin/x86_64-w64-mingw32-clang"))
     return str(found[-1]) if found else None
 
@@ -638,7 +640,7 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
     mensajes)"""
     sys.path.insert(0, str(REPO / "dashc" / "runtime" / "dashos"))
     import build as rt_build
-    dashc = REPO / "dashc" / ("dashc-a64" if cpu == "arm64" else f"dashc-{cpu}")
+    dashc = REPO / "dashc" / (("dashc-a64" if cpu == "arm64" else f"dashc-{cpu}") + (".exe" if os.name == "nt" else ""))
     if not dashc.exists():
         return False, f"falta {dashc.name}: make -C dashc {dashc.name}\n"
     try:

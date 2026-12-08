@@ -4,6 +4,11 @@ quien lo baje compile sin construir nada.
 
     python3 tools/paquete_pc.py linux-x64     →  build/paquete_pc/dash-<versión>-linux-x64.tar.gz
     python3 tools/paquete_pc.py linux-arm64   →  build/paquete_pc/dash-<versión>-linux-arm64.tar.gz
+    python3 tools/paquete_pc.py windows-x64   →  build/paquete_pc/dash-<versión>-windows-x64.zip  (antes, linux-x64)
+
+El de Windows lleva además Python (el embebido de python.org) y llvm-mingw para Windows, así que no pide nada al
+sistema; compila para el Amiga y para Windows. Su runtime es el de Windows del paquete de linux-x64 (el mismo
+llvm-mingw), que tiene que estar hecho antes.
 
 Lleva: la orden dash, los tres compiladores directos (dashc: Amiga; dashc-x64; dashc-a64) estáticos, el Dash de
 Python con Lark dentro, lib/, los ejemplos, la documentación, y hecho de antemano el runtime de cada destino (con y sin
@@ -39,7 +44,13 @@ DESTINOS = {
     "linux-x64": {"linux-x64": ["--linux", "--x64"], "linux-arm64": ["--linux", "--arm64"],
                   "windows-x64": ["--windows"], "dashos-arm64": ["--dashos"], "dashos-x64": ["--dashos", "--x64"]},
     "linux-arm64": {"linux-arm64": ["--linux", "--arm64"], "dashos-arm64": ["--dashos"]},
+    "windows-x64": {"windows-x64": ["--windows"]},
 }
+# lo que se baja para el paquete de Windows (en ~/.cache/dash-paquete/dl), con su SHA-256
+PYTHON_WIN = ("https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+              "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3")
+LLVM_MINGW_WIN = ("https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/llvm-mingw-20261202-ucrt-x86_64.zip",
+                  "89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158")
 # programas que se compilan al empaquetar para dejar hechos los runtimes (uno por cada variante: consola, ventanas,
 # MUI, TLS, 3D) y que luego prueban el paquete instalado
 PRUEBAS_PC = ["tests/test_list_methods.dash", "tests/dashos/test_anfitrion_ventana.dash",
@@ -82,7 +93,12 @@ def compiladores(dest, plat):
     d = REPO / "dashc"
     cpu = plat.split("-")[1]
     cc = ["clang", "-static", "-O2", "-std=c99"]
-    if cpu == "arm64":
+    exe = ""
+    if plat.startswith("windows"):
+        import anfitrion
+        cc = [anfitrion.mingw(), "-static", "-O2", "-std=c99"]
+        exe = ".exe"
+    elif cpu == "arm64":
         import anfitrion
         cc += anfitrion.cross("linux", "arm64")
     fecha = subprocess.run(["date", "+%-d.%-m.%Y"], capture_output=True, text=True).stdout.strip()
@@ -91,7 +107,9 @@ def compiladores(dest, plat):
              f"-I{REPO / 'runtime/zlib'}", *[str(REPO / "runtime/zlib" / z) for z in ZLIB]]
     for nombre, extra in (("dashc", []), ("dashc-a64", ["-DDASH_A64", str(d / "src/elf.c")]),
                           ("dashc-x64", ["-DDASH_A64", "-DDASH_X64", str(d / "src/elf.c"), str(d / "src/coff.c")])):
-        sh([*comun, *extra, "-o", str(dest / "dashc" / nombre)], stderr=subprocess.DEVNULL)
+        if exe and nombre == "dashc-a64":
+            continue            # (desde Windows: el Amiga y Windows)
+        sh([*comun, *extra, "-o", str(dest / "dashc" / (nombre + exe))], stderr=subprocess.DEVNULL)
     # (los blobs del runtime del 68000, por si alguien rehace dashc con make: así no hace falta el gcc de bebbo)
     (dest / "dashc" / "build").mkdir(exist_ok=True)
     for b in DASHC_BLOBS:
@@ -170,7 +188,41 @@ def podar(dest):
         shutil.rmtree(p)
 
 
+def bajar(url_sha):
+    sys.path.insert(0, str(REPO / "tools"))
+    import preparar
+    url, sha = url_sha
+    f = Path.home() / ".cache" / "dash-paquete" / "dl" / url.rsplit("/", 1)[1]
+    preparar.bajar(url, f, sha)
+    return f
+
+
+def windows(dest, base, ver):
+    """Lo propio del paquete de Windows: Python embebido, llvm-mingw para Windows y el runtime de Windows ya hecho (el
+    del paquete de linux-x64)"""
+    import zipfile
+    linux = base / f"dash-{ver}-linux-x64"
+    if not (linux / "build" / "anfitrion" / "windows-x64" / "dashc_rt.a").exists():
+        sys.exit("paquete_pc: antes, python3 tools/paquete_pc.py linux-x64 (de ahí sale el runtime de Windows)")
+    shutil.copytree(linux / "build" / "anfitrion" / "windows-x64", dest / "build" / "anfitrion" / "windows-x64")
+    with zipfile.ZipFile(bajar(PYTHON_WIN)) as z:
+        z.extractall(dest / "python")
+    pth = next((dest / "python").glob("python3*._pth"))
+    # (el embebido solo mira lo de su ._pth: también la carpeta de Dash, donde están compiler/ y lark/)
+    pth.write_text(pth.read_text().replace(".\n", ".\n..\n", 1))
+    with zipfile.ZipFile(bajar(LLVM_MINGW_WIN)) as z, tempfile.TemporaryDirectory(dir=dest) as tmp:
+        z.extractall(tmp)
+        next(Path(tmp).iterdir()).rename(dest / "terceros" / "llvm-mingw")
+    for f in ("dash.cmd", "instalar.cmd"):
+        texto = (REPO / "paquete" / "pc" / f).read_text().replace("@VERSION@", ver)
+        (dest / f).write_bytes(texto.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8"))
+
+
 def instalador(dest, ver, plat):
+    if plat.startswith("windows"):
+        leeme = (REPO / "paquete" / "pc" / "LEEME-windows.txt").read_text().replace("@VERSION@", ver)
+        (dest / "LEEME.txt").write_bytes(leeme.replace("\n", "\r\n").encode("utf-8"))
+        return
     plantilla = (REPO / "paquete" / "pc" / "instalar.sh").read_text()
     (dest / "instalar.sh").write_text(plantilla.replace("@VERSION@", ver).replace("@PLAT@", plat))
     (dest / "instalar.sh").chmod(0o755)
@@ -195,6 +247,17 @@ def main():
     lark(dest)
     if "windows-x64" in DESTINOS[plat]:
         terceros_windows(dest)
+    if plat.startswith("windows"):
+        # (en Windows no se puede calentar aquí: el runtime es el del paquete de linux-x64)
+        windows(dest, base, ver)
+        podar(dest)
+        (dest / "PAQUETE").write_text(f"Dash {ver} para {plat}: el runtime y el kit van hechos (tools/paquete_pc.py)\n")
+        instalador(dest, ver, plat)
+        zipf = base / f"{nombre}.zip"
+        zipf.unlink(missing_ok=True)
+        sh(["zip", "-qr9", str(zipf), nombre], cwd=base)
+        print(f"{zipf} ({zipf.stat().st_size // (1024 * 1024)} MB)")
+        return
     if plat != "linux-x64":
         # (calentar ejecuta dashc aquí: los del PC, mientras; luego, los del paquete)
         propios = {n: (dest / "dashc" / n).read_bytes() for n in ("dashc", "dashc-x64", "dashc-a64")}
