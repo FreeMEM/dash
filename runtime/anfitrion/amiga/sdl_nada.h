@@ -139,6 +139,9 @@ enum {
     SDL_EVENT_WINDOW_FOCUS_LOST,
     SDL_EVENT_WINDOW_MOVED,
     SDL_EVENT_WINDOW_RESIZED,
+    SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED,
+    SDL_EVENT_WINDOW_ENTER_FULLSCREEN,
+    SDL_EVENT_WINDOW_LEAVE_FULLSCREEN,
 };
 #define SDL_KMOD_LSHIFT 0x0001u
 #define SDL_KMOD_RSHIFT 0x0002u
@@ -160,6 +163,9 @@ enum {
 #define SDL_WINDOW_RESIZABLE 0x20u
 #define SDL_WINDOW_HIDDEN 0x8u
 #define SDL_WINDOW_BORDERLESS 0x10u
+#define SDL_WINDOW_FULLSCREEN 0x1u
+#define SDL_WINDOW_INPUT_FOCUS 0x200u
+#define SDL_HINT_VIDEO_DRIVER "SDL_VIDEO_DRIVER"
 #define SDL_TEXTUREACCESS_STREAMING 1
 #define SDL_PIXELFORMAT_XRGB8888 0x16161804u
 #define SDL_SCALEMODE_NEAREST 0
@@ -213,6 +219,22 @@ static inline SDL_Texture *SDL_CreateTexture(SDL_Renderer *r, uint32_t f, int a,
 static inline void SDL_DestroyTexture(SDL_Texture *t) { (void)t; }
 static inline bool SDL_UpdateTexture(SDL_Texture *t, const void *r, const void *p, int n) { (void)t; (void)r; (void)p; (void)n; return false; }
 static inline bool SDL_SetTextureScaleMode(SDL_Texture *t, int m) { (void)t; (void)m; return false; }
+/* (las pantallas propias del escritorio, E12e: pantalla completa, ratón atrapado, la textura bloqueada) */
+static inline bool SDL_SetHint(const char *n, const char *v) { (void)n; (void)v; return false; }
+static inline SDL_WindowFlags SDL_GetWindowFlags(SDL_Window *w) { (void)w; return 0; }
+static inline bool SDL_SetWindowFullscreen(SDL_Window *w, bool f) { (void)w; (void)f; return false; }
+static inline bool SDL_SetWindowRelativeMouseMode(SDL_Window *w, bool f) { (void)w; (void)f; return false; }
+static inline bool SDL_GetRenderOutputSize(SDL_Renderer *r, int *w, int *h) { (void)r; if (w) *w = 0; if (h) *h = 0; return false; }
+static inline bool SDL_SetRenderDrawColor(SDL_Renderer *r, uint8_t a, uint8_t b, uint8_t c, uint8_t d) { (void)r; (void)a; (void)b; (void)c; (void)d; return false; }
+static inline bool SDL_ConvertEventToRenderCoordinates(SDL_Renderer *r, SDL_Event *e) { (void)r; (void)e; return false; }
+static inline bool SDL_LockTexture(SDL_Texture *t, const void *r, void **p, int *n) { (void)t; (void)r; (void)p; (void)n; return false; }
+static inline void SDL_UnlockTexture(SDL_Texture *t) { (void)t; }
+typedef struct SDL_Rect { int x, y, w, h; } SDL_Rect;
+#define SDL_LOGICAL_PRESENTATION_LETTERBOX 2
+#define SDL_LOGICAL_PRESENTATION_INTEGER_SCALE 4
+static inline bool SDL_SetRenderLogicalPresentation(SDL_Renderer *r, int w, int h, int m) { (void)r; (void)w; (void)h; (void)m; return false; }
+static inline bool SDL_GetDisplayUsableBounds(SDL_DisplayID d, SDL_Rect *r) { (void)d; (void)r; return false; }
+static inline bool SDL_SyncWindow(SDL_Window *w) { (void)w; return false; }
 
 /* Lo de la biblioteca de C que usa amiga_gui.c y la de DashOS no tiene (runtime/dashos: lo justo del runtime de Dash):
    sin entorno ni ficheros (DASH_EVENTS y DASH_SHOT no van), el reloj desde el arranque. */

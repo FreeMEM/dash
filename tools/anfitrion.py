@@ -872,7 +872,8 @@ def _run_windows_desktop(ssh, d, where, name, sets, quoted, timeout, raton=None)
     import time
     opts, host = ssh[:-1], ssh[-1]
     task = f"dash-{d}"
-    bat = (f'@echo off\r\nchcp 65001 >nul\r\ncd /d %USERPROFILE%\\{where}\r\n{sets.replace(" & ", "\r\n")}'
+    lineas = sets.replace(" & ", "\r\n")       # (sin \ dentro de la f-string: Python 3.10)
+    bat = (f'@echo off\r\nchcp 65001 >nul\r\ncd /d %USERPROFILE%\\{where}\r\n{lineas}'
            + (f'start "" %USERPROFILE%\\{d}\\raton.exe {raton}\r\n' if raton else '') +
            f'%USERPROFILE%\\{d}\\{name} {quoted} > %USERPROFILE%\\{d}\\out.txt 2> %USERPROFILE%\\{d}\\err.txt\r\n'
            f'echo !errorlevel! > %USERPROFILE%\\{d}\\rc.tmp\r\nmove /y %USERPROFILE%\\{d}\\rc.tmp %USERPROFILE%\\{d}\\rc.txt >nul\r\n')

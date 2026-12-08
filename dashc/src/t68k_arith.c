@@ -29,7 +29,7 @@ static void mul_emu68(void)
 }
 
 /* d0 = d0 * k; src: un registro que ya tiene el valor de d0 (-1: ninguno) */
-static void mul_const(long k, int src)
+static void mul_const(nlong k, int src)
 {
     uint32_t m = k < 0 ? 0u - (uint32_t)k : (uint32_t)k;
     int neg = k < 0, s = 0;
@@ -83,7 +83,7 @@ static void mul_const(long k, int src)
 }
 
 /* d0 = d0 / k o d0 % k, con k = ±2^s, redondeando hacia cero como en C */
-static void divmod_pow2(int op, long k, int s)
+static void divmod_pow2(int op, nlong k, int s)
 {
     uint32_t mask = (1u << s) - 1;
     if (op == P_SLASH) {
@@ -113,7 +113,7 @@ static void divmod_pow2(int op, long k, int s)
    cociente cabe en 16 bits (como el camino rápido del runtime, sin la llamada).
    El camino rápido es el del salto: un salto tomado cuesta menos que uno no tomado
    y un bra. */
-static void divmod_const(int op, long k)
+static void divmod_const(int op, nlong k)
 {
     int load = k <= 127 ? 2 : 6;                       /* moveq o move.l #k,d1 */
     w(0xB0BC); l(((uint32_t)k << 16) - 1);             /* cmp.l #(k << 16) - 1,d0 */
@@ -195,7 +195,7 @@ static void square_d0(void)
 /* d0 = d0 op v */
 static void bin_ea(int op, Var *v)
 {
-    long k = v->val;
+    nlong k = v->val;
     int s;
     if (v->kind == V_CONST) {
         switch (op) {

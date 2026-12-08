@@ -10,9 +10,9 @@
 /* ---- los datos: las globales (una palabra larga cada una, desde el principio), las ventanas, las tablas ---- */
 static int global_off(int i) { return 4 * i; }
 
-static long data_word(long v)                          /* una palabra de los datos; devuelve dónde está */
+static nlong data_word(nlong v)                          /* una palabra de los datos; devuelve dónde está */
 {
-    long off = (long)obj->data.n;
+    nlong off = (nlong)obj->data.n;
     buf_long(&obj->data, (uint32_t)v);
     return off;
 }
@@ -23,7 +23,7 @@ static uint32_t data_align(void)                       /* alineado para una tabl
     return (uint32_t)obj->data.n;
 }
 
-static void data_elem(long v) { buf_long(&obj->data, (uint32_t)v); }   /* un elemento de una lista de los datos */
+static void data_elem(nlong v) { buf_long(&obj->data, (uint32_t)v); }   /* un elemento de una lista de los datos */
 
 /* el hueco n de las variables del marco, desde a5 */
 static int frame_off(int n) { return -4 * n; }
@@ -33,7 +33,7 @@ enum { CC_T = 0, CC_F, CC_HI, CC_LS, CC_CC, CC_CS, CC_NE, CC_EQ, CC_VC, CC_VS,
        CC_PL, CC_MI, CC_GE, CC_LT, CC_GT, CC_LE };
 
 /* ---- etiquetas y saltos ---- */
-static struct { long *v; int n, cap; } labels;  /* posición en el código, -1 sin poner */
+static struct { nlong *v; int n, cap; } labels;  /* posición en el código, -1 sin poner */
 /* at: dónde va el desplazamiento (o la dirección, si abs); size: 2 = Bcc.w, 1 = Bcc.s
    (at ya es la instrucción siguiente), 0 = quitado */
 typedef struct { uint32_t at; int label : 29; unsigned abs : 1, size : 2; } Fixup;   /* (8 bytes: hay decenas de miles) */
@@ -43,19 +43,19 @@ static struct { Fixup *v; int n, cap; } fixups;
    etiqueta todas las del programa, y todos los saltos (en un programa grande, millones de vueltas en un A1200).
    Cada posición puesta lleva su lista de etiquetas (lab_next/lab_prev); todo cambio de labels.v pasa por label_put
    mientras se genera (cut_code e insert_code, al final, las cambian aparte: lpos_ok = 0 y se rehace si hace falta). */
-static struct { long *key; int *head; int cap, used; } lpos;
+static struct { nlong *key; int *head; int cap, used; } lpos;
 static struct { int *next, *prev, *refs; int cap; } lab_x;
 static int lpos_ok = 1;
 
-static int lpos_slot(long pos, int add)            /* el hueco de pos en la tabla (-1 si no está y no se añade) */
+static int lpos_slot(nlong pos, int add)            /* el hueco de pos en la tabla (-1 si no está y no se añade) */
 {
     unsigned h;
     if (add && (lpos.used + 1) * 4 > lpos.cap * 3) {   /* (hasta 3/4 llena: decenas de miles de posiciones) */
         /* más grande: se rehace con las posiciones que tienen alguna etiqueta */
-        long *ok = lpos.key;
+        nlong *ok = lpos.key;
         int *oh = lpos.head, oc = lpos.cap, i;
         lpos.cap = lpos.cap ? lpos.cap * 2 : 1024;
-        lpos.key = xmalloc(sizeof(long) * lpos.cap);
+        lpos.key = xmalloc(sizeof(nlong) * lpos.cap);
         lpos.head = xmalloc(sizeof(int) * lpos.cap);
         for (i = 0; i < lpos.cap; i++) lpos.key[i] = -1;
         lpos.used = 0;
@@ -111,7 +111,7 @@ static void lpos_rebuild(void)
     lpos_ok = 1;
 }
 
-static void label_put(int l, long v)               /* labels.v[l] = v */
+static void label_put(int l, nlong v)               /* labels.v[l] = v */
 {
     if (!lpos_ok) {
         labels.v[l] = v;
@@ -122,7 +122,7 @@ static void label_put(int l, long v)               /* labels.v[l] = v */
     lpos_link(l);
 }
 
-static int lpos_first(long pos)                    /* la primera etiqueta en pos, o -1 */
+static int lpos_first(nlong pos)                    /* la primera etiqueta en pos, o -1 */
 {
     int k;
     if (!lpos_ok) lpos_rebuild();
@@ -134,12 +134,12 @@ static int lpos_first(long pos)                    /* la primera etiqueta en pos
    miran def_label_at y take_move_to_d0: n - 4, n + 4...). La tabla se rehace solo con las que están cerca del final
    (desde from): con un programa grande tenía decenas de miles de posiciones. Al acabar, cut_code e insert_code la
    rehacen entera (lpos_ok = 0). */
-static void lpos_trim(long from)
+static void lpos_trim(nlong from)
 {
     int keep[256], nk = 0, i, l;
-    long pos;
+    nlong pos;
     if (!lpos_ok || lpos.used < 2048) return;
-    for (pos = from < 0 ? 0 : from; pos <= (long)obj->code.n + 8; pos++)
+    for (pos = from < 0 ? 0 : from; pos <= (nlong)obj->code.n + 8; pos++)
         for (l = lpos_first(pos); l >= 0 && nk < 256; l = lab_x.next[l]) keep[nk++] = l;
     if (nk == 256) return;                             /* (no pasa: muchas a la vez; mejor no tocar nada) */
     xfree(lpos.key);
@@ -148,7 +148,7 @@ static void lpos_trim(long from)
     for (i = nk - 1; i >= 0; i--) lpos_link(keep[i]);   /* (al revés: lpos_link pone delante; así, en su orden) */
 }
 
-static void lpos_move(long from, long to)          /* las etiquetas de from, a to */
+static void lpos_move(nlong from, nlong to)          /* las etiquetas de from, a to */
 {
     int l;
     while ((l = lpos_first(from)) >= 0) label_put(l, to);
@@ -205,7 +205,7 @@ static void def_label_at(int l, int keep)
         obj->code.n -= 4;
         lab_x.refs[fixups.v[fixups.n - 1].label]--;
         fixups.n--;
-        lpos_move((long)obj->code.n + 4, (long)obj->code.n);
+        lpos_move((nlong)obj->code.n + 4, (nlong)obj->code.n);
         last_branch = (uint32_t)-1;
     }
     /* bcc l; bra m; l: es b(no cc) m */
@@ -214,7 +214,7 @@ static void def_label_at(int l, int keep)
         uint32_t n = (uint32_t)obj->code.n;
         if (!a->abs && !b->abs && a->label == l && a->at + 6 == n && b->at + 2 == n) {
             uint8_t *pa = obj->code.p + a->at - 2, *pb = obj->code.p + b->at - 2;
-            int opa = pa[0] << 8 | pa[1], opb = pb[0] << 8 | pb[1], at_bra = lpos_first((long)n - 4) >= 0;
+            int opa = pa[0] << 8 | pa[1], opb = pb[0] << 8 | pb[1], at_bra = lpos_first((nlong)n - 4) >= 0;
             if (opb == 0x6000 && (opa & 0xF0FF) == 0x6000 && (opa & 0x0F00) >= 0x0200 && !at_bra) {
                 put_word(pa, opa ^ 0x0100);
                 lab_x.refs[a->label]--;
@@ -225,7 +225,7 @@ static void def_label_at(int l, int keep)
             }
         }
     }
-    label_put(l, (long)obj->code.n);
+    label_put(l, (nlong)obj->code.n);
     dead_at = (uint32_t)-1;
     if (keep && lab_x.refs[l]) keep = 0;
     if (!keep) {
@@ -359,7 +359,7 @@ static void cut_code(uint32_t pos, int n)
     memmove(obj->code.p + pos, obj->code.p + pos + n, obj->code.n - pos - n);
     obj->code.n -= n;
     for (i = 0; i < labels.n; i++)
-        if (labels.v[i] > (long)pos) labels.v[i] -= n;
+        if (labels.v[i] > (nlong)pos) labels.v[i] -= n;
     for (i = 0; i < fixups.n; i++)
         if (fixups.v[i].at > pos) fixups.v[i].at -= n;
     for (i = 0; i < obj->relocs.n; i++)
@@ -380,15 +380,15 @@ static int relax_one(void)
     for (i = 0; i < fixups.n; i++) {
         Fixup *f = &fixups.v[i];
         uint8_t *p;
-        long target, d;
+        nlong target, d;
         if (f->abs || !f->size) continue;
         p = obj->code.p + f->at - 2;
         if ((p[0] & 0xF0) != 0x60 || p[0] == 0x61) continue;   /* Bcc y bra; no dbra */
         target = labels.v[f->label];
         if (target < 0) continue;
-        d = target - (long)f->at;
+        d = target - (nlong)f->at;
         if (f->size == 2) {
-            if (target > (long)f->at) d -= 2;      /* sin la extensión, el destino se acerca */
+            if (target > (nlong)f->at) d -= 2;      /* sin la extensión, el destino se acerca */
             if (d < -128 || d > 127) continue;
             if (d == 0) {
                 f->size = 0;
@@ -409,14 +409,14 @@ static int relax_one(void)
 }
 
 /* los trozos quitados en esta vuelta (en posiciones de antes de la vuelta, en orden) y lo quitado hasta cada uno */
-static struct { uint32_t *pos; long *sum; int n, cap; } cuts;
+static struct { uint32_t *pos; nlong *sum; int n, cap; } cuts;
 
-static long cut_before(long x)                         /* lo quitado antes de x (trozos en pos < x) */
+static nlong cut_before(nlong x)                         /* lo quitado antes de x (trozos en pos < x) */
 {
     int lo = 0, hi = cuts.n;
     while (lo < hi) {
         int mid = (lo + hi) / 2;
-        if ((long)cuts.pos[mid] < x) lo = mid + 1;
+        if ((nlong)cuts.pos[mid] < x) lo = mid + 1;
         else hi = mid;
     }
     return lo ? cuts.sum[lo - 1] : 0;
@@ -427,7 +427,7 @@ static void cut_note(uint32_t pos, int n)
     if (cuts.n == cuts.cap) {
         cuts.cap = cuts.cap ? cuts.cap * 2 : 256;
         cuts.pos = xrealloc(cuts.pos, sizeof(uint32_t) * cuts.cap);
-        cuts.sum = xrealloc(cuts.sum, sizeof(long) * cuts.cap);
+        cuts.sum = xrealloc(cuts.sum, sizeof(nlong) * cuts.cap);
     }
     cuts.pos[cuts.n] = pos;
     cuts.sum[cuts.n] = (cuts.n ? cuts.sum[cuts.n - 1] : 0) + n;
@@ -463,20 +463,20 @@ static void relax_branches(void)
         return;
     }
     while (changed) {
-        long total;
+        nlong total;
         changed = 0;
         cuts.n = 0;
         for (i = 0; i < fixups.n; i++) {
             Fixup *f = &fixups.v[i];
             uint8_t *p;
-            long target, d, at;
+            nlong target, d, at;
             if (f->abs || !f->size) continue;
             p = obj->code.p + f->at - 2;               /* (el código aún sin mover en esta vuelta) */
             if ((p[0] & 0xF0) != 0x60 || p[0] == 0x61) continue;   /* Bcc y bra; no dbra */
             target = labels.v[f->label];
             if (target < 0) continue;
             target -= cut_before(target);
-            at = (long)f->at - (cuts.n ? cuts.sum[cuts.n - 1] : 0);   /* (todo lo quitado está antes) */
+            at = (nlong)f->at - (cuts.n ? cuts.sum[cuts.n - 1] : 0);   /* (todo lo quitado está antes) */
             d = target - at;
             if (f->size == 2) {
                 if (target > at) d -= 2;               /* sin la extensión, el destino se acerca */
@@ -527,7 +527,7 @@ static void insert_code(uint32_t pos, int n)
     memmove(obj->code.p + pos + n, obj->code.p + pos, obj->code.n - pos - n);
     memset(obj->code.p + pos, 0, n);
     for (i = 0; i < labels.n; i++)
-        if (labels.v[i] >= (long)pos) labels.v[i] += n;
+        if (labels.v[i] >= (nlong)pos) labels.v[i] += n;
     for (i = 0; i < fixups.n; i++)
         if (fixups.v[i].at >= pos) fixups.v[i].at += n;
     for (i = 0; i < obj->relocs.n; i++)
@@ -546,12 +546,12 @@ static void grow_branches(void)
         for (i = 0; i < fixups.n; i++) {
             Fixup *f = &fixups.v[i];
             uint8_t *p;
-            long target, d;
+            nlong target, d;
             uint32_t at = f->at;
             if (f->abs || !f->size) continue;
             target = labels.v[f->label];
             if (target < 0) continue;
-            d = target - (long)at;
+            d = target - (nlong)at;
             p = obj->code.p + at - 2;
             if (f->size == 1) {
                 if (d >= -128 && d <= 127) continue;
@@ -600,16 +600,16 @@ static void resolve_fixups(void)
     asm_align_code();
     for (i = 0; i < fixups.n; i++) {
         Fixup *f = &fixups.v[i];
-        long target = labels.v[f->label];
+        nlong target = labels.v[f->label];
         if (!f->size) continue;
         if (target < 0) fatal("etiqueta sin poner (fallo de dashc)");
         if (f->abs) {
             put_long(obj->code.p + f->at, (uint32_t)target);
         } else if (f->size == 1) {
-            if (target == (long)f->at) fatal("salto .s a la instrucción siguiente (fallo de dashc: asm_align_code)");
-            obj->code.p[f->at - 1] = (uint8_t)((target - (long)f->at) & 0xFF);
+            if (target == (nlong)f->at) fatal("salto .s a la instrucción siguiente (fallo de dashc: asm_align_code)");
+            obj->code.p[f->at - 1] = (uint8_t)((target - (nlong)f->at) & 0xFF);
         } else {
-            long d = target - (long)f->at;
+            nlong d = target - (nlong)f->at;
             if (d < -32768 || d > 32767) fatal("salto de más de 32 KB (fallo de dashc: grow_branches)");
             put_word(obj->code.p + f->at, (int)d);
         }

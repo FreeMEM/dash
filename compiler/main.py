@@ -1038,7 +1038,8 @@ def run_deep(fn):
         except BaseException as e:   # (lo de main que no sea un error de compilación)
             box["error"] = e
 
-    old = threading.stack_size(256 * 1024 * 1024)
+    # (en Windows, Python solo acepta menos de 256 MB)
+    old = threading.stack_size((256 if os.name != "nt" else 255) * 1024 * 1024)
     sys.setrecursionlimit(200000)
     try:
         t = threading.Thread(target=body)

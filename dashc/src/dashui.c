@@ -19,7 +19,7 @@ enum { J_NULL, J_BOOL, J_INT, J_STR, J_ARR, J_OBJ };
 typedef struct JVal JVal;
 struct JVal {
     int kind;
-    long num;                                  /* J_BOOL, J_INT */
+    nlong num;                                  /* J_BOOL, J_INT */
     char *str;                                 /* J_STR (UTF-8) */
     struct { JVal **v; int n, cap; } items;    /* J_ARR; J_OBJ: los valores */
     struct { char **v; int n, cap; } keys;     /* J_OBJ */
@@ -138,7 +138,7 @@ static JVal *jvalue(void)
         char *end;
         double d = strtod(jp, &end);
         v->kind = J_INT;
-        v->num = (long)d;
+        v->num = (nlong)d;
         if (d != (double)v->num) v->kind = J_NULL;   /* (un número con decimales: no es un entero) */
         jp = end;
         return v;
@@ -196,7 +196,7 @@ static void out(Buf *b, const char *fmt, ...)
     buf_bytes(b, tmp, (size_t)(n < (int)sizeof tmp ? n : (int)sizeof tmp - 1));
 }
 
-static long jint(JVal *v, const char *what)
+static nlong jint(JVal *v, const char *what)
 {
     if (!v || v->kind != J_INT) uifail("%s tiene que ser un número entero", what);
     return v->num;
@@ -211,7 +211,7 @@ static const char *jrgb(JVal *v, const char *what)
     for (i = 0; i < 3; i++)
         if (v->items.v[i]->kind != J_INT || v->items.v[i]->num < 0 || v->items.v[i]->num > 255)
             uifail("%s es [r, g, b], cada uno de 0 a 255", what);
-    snprintf(buf, sizeof buf, "%ld, %ld, %ld", v->items.v[0]->num, v->items.v[1]->num, v->items.v[2]->num);
+    snprintf(buf, sizeof buf, "%ld, %ld, %ld", (long)v->items.v[0]->num, (long)v->items.v[1]->num, (long)v->items.v[2]->num);
     return buf;
 }
 
@@ -274,7 +274,7 @@ static const char *main_text(const char *kind)
 }
 
 /* el número de catálogo del campo field, o -1 */
-static long tr_id(JVal *node, const char *kind, const char *field)
+static nlong tr_id(JVal *node, const char *kind, const char *field)
 {
     JVal *tr = jget(node, "tr"), *f;
     if (!tr) return -1;
@@ -292,7 +292,7 @@ static long tr_id(JVal *node, const char *kind, const char *field)
 static void text(Buf *b, JVal *node, const char *kind, const char *field, JVal *def)
 {
     JVal *v = jget(node, field);
-    long id = tr_id(node, kind, field);
+    nlong id = tr_id(node, kind, field);
     if (!v) v = def;
     if (id >= 0 && v->kind == J_STR) {
         out(b, "tr(%ld, ", id);
@@ -486,16 +486,16 @@ static void menu_item(Win *w, JVal *item, int depth, int top)
     {
         Buf key = {0};
         JVal *k = jget(item, "key"), *ev = jget(item, "event");
-        long event = ev ? jint(ev, "el evento de un menú") : 0;
+        nlong event = ev ? jint(ev, "el evento de un menú") : 0;
         dash_string(&key, k && k->kind == J_STR ? k->str : "");
         buf_byte(&key, 0);
         if (jtrue(jget(item, "check"))) {
             JVal *c = jget(item, "checked");
             if (c && c->kind != J_BOOL) uifail("opción %s: \"checked\" tiene que ser true o false", label);
-            snprintf(call, sizeof call, "mui_menu_check(%s, %s, %ld, %s)", label, (char *)key.p, event,
+            snprintf(call, sizeof call, "mui_menu_check(%s, %s, %ld, %s)", label, (char *)key.p, (long)event,
                      c && c->num ? "true" : "false");
         } else {
-            snprintf(call, sizeof call, "mui_menu_item(%s, %s, %ld)", label, (char *)key.p, event);
+            snprintf(call, sizeof call, "mui_menu_item(%s, %s, %ld)", label, (char *)key.p, (long)event);
         }
         named(w, item, depth, call);
     }
