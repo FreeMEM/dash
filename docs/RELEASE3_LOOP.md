@@ -113,9 +113,10 @@ Linux x86-64
 - [ ] rehacer el tar.gz con la versión 3.0.0 y repetir `tools/probar_paquete_pc.py` en las seis
 
 Linux ARM64
-- [ ] dashc para ARM64 (con clang --target) y el paquete
-- [ ] instalar desde cero en un Debian 13 arm64 en qemu-system-aarch64; consola, ventana (sin pantalla: DASH_SHOT),
+- [x] dashc para ARM64 (con clang --target) y el paquete
+- [x] instalar desde cero en un Debian 13 arm64 en qemu-system-aarch64; consola, ventana (sin pantalla: DASH_SHOT),
       MUI y TLS por los dos caminos; un programa del Amiga que sale idéntico al del PC
+- [ ] rehacer el tar.gz con la versión 3.0.0 y repetir la prueba en `vm:debian13-arm64`
 
 Windows x86-64
 - [x] dashc-x64.exe en Windows: arreglar lo de `long` de 32 bits (LLP64) en el generador x86-64 y COFF
@@ -190,3 +191,10 @@ Documentación
   de SDL3 y OpenSSL de `terceros/` en el paquete (Debian 12 y Ubuntu 22.04 no traen SDL3), un `STRPTR` que el
   clang 14 daba por error, `tarfile` sin `filter` (Python 3.10 y 3.11.2) y un aviso claro si faltan los certificados
   raíz (`ca-certificates`).
+- 2026-12-08, Linux ARM64 (36ba435): el paquete (`tools/paquete_pc.py linux-arm64`, 35 MB; destinos Amiga, Linux
+  ARM64 y DashOS ARM64; 32 de 32 al hacerlo) lleva dashc, dashc-a64 y dashc-x64 de ARM64 estáticos, enlazados con
+  lld (el ld del sistema es solo de x86). `tools/vm_arm64.py`: un Debian 13 arm64 (imagen genericcloud de Debian,
+  SHA512 comprobado) en qemu-system-aarch64, con un disco nuevo en cada arranque y cloud-init con su clave de ssh.
+  `tools/probar_paquete_pc.py ... vm:debian13-arm64`: 22 de 22 (instala con apt python3 clang lld llvm e
+  `instalar.sh`; consola, ventana, MUI, TLS y gl para Linux por los dos caminos, los de consola, ventana y TLS
+  ejecutados allí; Amiga; DashOS ARM64). Los 5 hunks del Amiga, iguales a los del paquete de x86-64.
