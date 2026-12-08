@@ -67,6 +67,14 @@ Inferencia, dashgit. En el PC, `make -C dashc` y Python 3.
 
 ## 2. Propuesta: qué entra en 3.0 y qué queda para 3.1
 
+**Aprobada por el usuario el 2026-12-08** (en la sesión release3): PowerPC pasa a 3.1; el compilador corre en Windows
+ya en 3.0 (zip que compila para Amiga y Windows); adelante con el plan.
+
+Requisito de los tar.gz de Linux (lo vio rapido-tachyon, 08/12): hoy lo hecho con `--linux` pide libssl.so.4 y
+libcrypto.so.4 (OpenSSL 4 de Arch) y libSDL3.so.0, y no arranca en Ubuntu 22.04/24.04, Debian 12 ni Raspberry Pi OS.
+rapido-tachyon lo arregla en Dash (OpenSSL y SDL3 estáticos, contra la glibc vieja). Los paquetes llevan esas
+bibliotecas estáticas y la prueba de instalar desde cero incluye ejecutar en esas distribuciones.
+
 Idea guía: un paquete por sistema donde corre el compilador; cada paquete dice para qué destinos compila. Nada se
 compila al instalar (ni Rust, ni el runtime, ni el kit): todo va hecho. Lo que el sistema ya da (clang, Python,
 SDL3, OpenSSL en Linux) se pide, con la orden de instalarlo.
@@ -76,7 +84,7 @@ SDL3, OpenSSL en Linux) se pide, con la orden de instalarlo.
 | Paquete | Corre en | Compila para | Lleva | Pide al sistema |
 |---|---|---|---|---|
 | `dash-3.0.0-amiga.lha` (+ `.readme`, `.tar`) | Amiga 68k, OS 2.0+ | Amiga | lo de siempre (orden `dash`, runtimes, `lib/`, ejemplos, Forja, Inferencia, dashgit) | nada |
-| `dash-3.0.0-linux-x64.tar.gz` | Linux x86-64 (glibc 2.34+) | Amiga, Linux x86-64, Linux ARM64, Windows x86-64, DashOS ARM64 y x86-64 | `dash`, los tres `dashc`, el Dash de Python con Lark dentro, `lib/`, ejemplos, runtimes y kit-c hechos para cada destino, SDL3 y OpenSSL de Windows, `instalar.sh` | python3, clang, lld, llvm, SDL3 y OpenSSL (con su orden para apt, dnf y pacman); para Windows, llvm-mingw (`dash --preparar windows` lo baja); para Linux ARM64, `dash --preparar linux-arm64` (el sysroot) |
+| `dash-3.0.0-linux-x64.tar.gz` | Linux x86-64 (glibc 2.34+) | Amiga, Linux x86-64, Linux ARM64, Windows x86-64, DashOS ARM64 y x86-64 | `dash`, los tres `dashc`, el Dash de Python con Lark dentro, `lib/`, ejemplos, runtimes y kit-c hechos para cada destino, SDL3 y OpenSSL de Windows, `instalar.sh` | python3, clang, lld y llvm (con su orden para apt, dnf y pacman; SDL3 y OpenSSL van dentro, estáticos); para Windows, llvm-mingw (`dash --preparar windows` lo baja); para Linux ARM64, `dash --preparar linux-arm64` (el sysroot) |
 | `dash-3.0.0-linux-arm64.tar.gz` | Linux ARM64 (Raspberry Pi OS 64 bits, Debian 12+) | Amiga, Linux ARM64, DashOS ARM64 | lo mismo, hecho para ARM64 | lo mismo |
 | `dash-3.0.0-windows-x64.zip` | Windows 10/11 x86-64 | Amiga, Windows x86-64 | `dash.exe` (el driver), `dashc.exe` y `dashc-x64.exe`, Python embebido con Lark, runtimes y kit-c de Windows, SDL3.dll, OpenSSL, `lib/`, ejemplos; llvm-mingw dentro o bajado por el instalador | nada |
 | DashOS | — | (destino de los paquetes de Linux y Windows) | runtime y kit-c de DashOS dentro de esos paquetes | clang con destino aarch64/x86_64 (el de Linux ya lo trae) |
