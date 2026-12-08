@@ -208,13 +208,18 @@ pequeños. Los píxeles, en búferes, que viajan como número.
   DashOS, así que el programa lleva `_DASH_HOST` para distinguirlos. Hilos de pthreads, y en Windows
   `CreateThread`, como hoy. Canales con un cerrojo y una variable de condición. En el directo de escritorio, el
   código ya no mira en línea si hubo temporales: lo mira `dl_tmp_release` (una llamada por vuelta).
-- **En DashOS:** de momento sus tareas comparten el montón, como hasta ahora (solo C y números). Para darle uno a
-  cada una hace falta saber cómo da DashOS la memoria de cada hilo: se habla con la sesión de DashOS.
+- **En DashOS:** de momento sus tareas comparten el montón, como hasta ahora (solo C y números). Al acabar una tarea
+  no se vacía nada. Darle uno a cada una queda como pregunta abierta (abajo).
 - **El precio para un programa sin tareas:** medido el 2026-12-06 en A500 y A1200 (`tools/bench.py` y
   `dashc/bench/bench_run.py`, que gana `bench_memoria.dash`), por C y por el directo: todo entre -2 % y +2 %, el ruido
   de estas medidas. La única subida que se repite, +4 % en `struct_new` por C en el A1200, sale con el mismo código
   de gcc que antes, solo en otra dirección: es la caché de instrucciones del 68020. Una primera versión con un puntero
   al montón costaba hasta un 9 % en el A500; por eso se cambió a esta.
+- **En el PC** (Linux x86-64, 2026-12-08, sobre dash3 dee1ac3, lo mejor de 5 vueltas de 20 millones): por C, todo
+  entre -3 % y +1 %. Por el directo, textos entre -0,2 % y +1,1 %, y `struct_new` +6,5 %, `list_literal` +4 % y
+  `list_push` +4,2 %: es la llamada a `dl_tmp_release` en cada vuelta (unos 0,3 ns). `dict_set` cambia de un 11 % a
+  un 19 % según cómo quedó la memoria antes; medido solo, va un 15 % más rápido que antes. Si hiciera falta, el
+  directo podría volver a mirarlo en línea leyendo el contador por el registro del hilo (`%fs` en x86-64).
 
 ## Fases
 
@@ -236,4 +241,13 @@ pequeños. Los píxeles, en búferes, que viajan como número.
 3. **Canal sin tope por defecto**, como los puertos del Amiga. Con `channel(T, n)` tiene tope.
 4. **La interfaz, solo en la tarea principal.** Es lo que pide MUI, y lo más simple en todos los sistemas.
 5. **El camino de 68k cambia.** Hasta ahora, Dash 3.0 dejaba el código del Amiga idéntico byte a byte. Esto lo
-   cambia a propósito: el runtime pasa a usar el puntero al montón.
+   cambia a propósito: el runtime guarda su memoria en un struct, que exec cambia en cada cambio de tarea.
+
+El usuario aprobó las cinco el 2026-12-06.
+
+## Preguntas abiertas
+
+- **La memoria de cada hilo en DashOS.** En DashOS las tareas comparten el montón, y por eso allí solo pueden llevar
+  C y números. Para darle uno a cada tarea hay que saber cómo guarda DashOS lo propio de cada hilo (`__thread`, un
+  registro reservado o un puntero en el hilo) y cuánto cuesta leerlo. Hay que hablarlo con la sesión de DashOS cuando
+  haya una abierta; hasta entonces, T2 y T3 no se prueban en DashOS.
