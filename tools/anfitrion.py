@@ -155,6 +155,22 @@ def link_flags(sistema="linux", cpu="x64"):
     return [] if sistema == "windows" else LINK + cross(sistema, cpu)
 
 
+def estaticas(sistema="linux", cpu="x64", ssl=False, sdl=False):
+    """Linux: OpenSSL y SDL3 dentro del programa (tools/estaticas_linux.py, compiladas la primera vez), para que
+    arranque sin los del sistema (Ubuntu 22.04 y Debian 12 no traen SDL3 y su OpenSSL es el 3; lo pidió jefe-dash,
+    2026-12-08). Sus cajones van antes en -L: -lssl, -lcrypto y el SDL3 de #pragma comment (.deplibs) cogen las .a
+    de ahí. DASH_LINUX_SISTEMA=1: las del sistema, como antes. Devuelve las opciones del enlace"""
+    if sistema != "linux" or not (ssl or sdl) or os.environ.get("DASH_LINUX_SISTEMA"):
+        return []
+    sys.path.insert(0, str(REPO / "tools"))
+    import estaticas_linux
+    hechas = estaticas_linux.asegurar(cpu, [n for n, si in (("openssl", ssl), ("sdl3", sdl)) if si])
+    # (libSDL3.a también con su ruta, al principio: lo de .deplibs entra al final, tras la libc, y sus __isoc23_*
+    # se quedarían con las de la glibc 2.38 en vez de las de libglibc_viejo.a)
+    return [f"-L{d / 'lib'}" for d in hechas.values()] + \
+        ([str(hechas["sdl3"] / "lib" / "libSDL3.a"), "-pthread"] if sdl else [])
+
+
 def win_resource(cpu="x64"):
     """El manifiesto de Windows compilado (runtime/anfitrion/win32.rc: los textos de Win32 en UTF-8), una vez"""
     with _lib_lock:
@@ -518,7 +534,8 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             objs.append(str(o))
         from compiler.clibs import LIBRARIES, uses_library
         try:
-            objs += [str(library(n, sistema, cpu)) for n in LIBRARIES if uses_library(n, text)]
+            # (tlsec es la aritmética de curvas del 68020 para TLS: en el escritorio, _host_tls la quita)
+            objs += [str(library(n, sistema, cpu)) for n in LIBRARIES if uses_library(n, text) and n != "tlsec"]
         except subprocess.CalledProcessError as e:      # (una librería de C que aún pide cabeceras del Amiga)
             return False, e.stderr or f"{e}\n"
         ok, linked = link_inputs(link_files, tmp, sistema, cpu)
@@ -561,7 +578,11 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             libs = [x for x in libs if not (x[2:] in pedidas and linked and not system_lib(x[2:], sistema, cpu))]
         else:
             libs += own_libs(pedidas, linked, tmp, sistema, cpu)
-        r = subprocess.run([compiler, *link_flags(sistema, cpu), *os.environ.get("DASH_CFLAGS", "").split(), *objs, *libs, *viejo_libs(sistema, cpu), "-lm", "-o", str(exe)], capture_output=True,
+        try:
+            est = estaticas(sistema, cpu, ssl="SSL_CTX_new(" in text, sdl=gui or gl or kit or audio)
+        except FileNotFoundError as e:
+            return False, f"{e}\n"
+        r = subprocess.run([compiler, *link_flags(sistema, cpu), *est, *os.environ.get("DASH_CFLAGS", "").split(), *objs, *libs, *viejo_libs(sistema, cpu), "-lm", "-o", str(exe)], capture_output=True,
                            text=True)
         if r.returncode:
             return False, r.stderr
@@ -655,7 +676,11 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
         # (en Windows también: @extern("js") de Tachyon pide libjs.a, que no existe; su C va en lo de @link)
         extra += own_libs(deplibs(o, sistema), linked, tmp, sistema, cpu)
         # (--gc-sections: sin lo del runtime que el programa no usa: dashc/runtime/dashos/build.py)
-        r = subprocess.run([compiler, *link_flags(sistema, cpu), "-Wl,--gc-sections", str(o), *primero, *linked, str(rt), *plats, *libs, str(rt),
+        try:
+            est = estaticas(sistema, cpu, ssl=_direct_tls(o), sdl=gui or kit)
+        except FileNotFoundError as e:
+            return False, f"{e}\n"
+        r = subprocess.run([compiler, *link_flags(sistema, cpu), *est, "-Wl,--gc-sections", str(o), *primero, *linked, str(rt), *plats, *libs, str(rt),
                             *extra, *viejo_libs(sistema, cpu), "-lm",
                             "-o", str(exe)], capture_output=True, text=True)
         if r.returncode:

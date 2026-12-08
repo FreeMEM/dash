@@ -19,7 +19,16 @@ from pathlib import Path
 
 ESPEJO = "http://mirror.archlinuxarm.org/aarch64"      # (sin https: su certificado no casa; vale la firma)
 # (gcc solo por crtbegin.o y libgcc.a: sus ficheros de usr/lib/gcc/, sin los programas, cc1...)
-PAQUETES = {"core": ["glibc", "linux-api-headers", "gcc", "libgcc", "openssl", "zlib", "brotli", "zstd"], "extra": ["sdl3"]}
+PAQUETES = {"core": ["glibc", "linux-api-headers", "gcc", "libgcc", "openssl", "zlib", "brotli", "zstd", "dbus",
+                     "systemd-libs", "libffi", "expat"],
+            "extra": ["sdl3",
+                      # (solo por sus cabeceras y su .pc: SDL3 estático, tools/estaticas_linux.py, compila sus partes
+                      # de X11, Wayland, ALSA, PulseAudio, PipeWire, OpenGL y KMSDRM, que cargan esas librerías con
+                      # dlopen en la máquina donde se ejecuta)
+                      "libx11", "xorgproto", "libxext", "libxcursor", "libxi", "libxfixes", "libxrandr", "libxrender",
+                      "libxss", "libxtst", "libxcb", "libxau", "libxdmcp", "libxkbcommon", "wayland",
+                      "wayland-protocols", "libdecor", "alsa-lib", "libpulse", "pipewire", "libpipewire", "libglvnd", "mesa",
+                      "libdrm"]}
 SOLO = {"gcc": ("usr/lib/gcc/",)}
 ANILLO = [os.environ.get("DASH_ARCHARM_KEYRING", ""),
           str(Path.home() / ".cache/dashos-caja-linux/arch/claves/usr/share/pacman/keyrings/archlinuxarm.gpg")]
