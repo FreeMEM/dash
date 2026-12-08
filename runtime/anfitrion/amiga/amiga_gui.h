@@ -354,6 +354,12 @@ struct BitScaleArgs {
 #define GFXF_HR_DENISE 2
 #define GFXF_AA_ALICE 4
 #define GFXF_AA_LISA 8
+/* SetChipRev: fuera del Amiga no hay chips que elegir (la pantalla de scroll de 8 planos la pide en AGA) */
+#define SETCHIPREV_BEST 0xFFFFFFFFUL
+static inline ULONG SetChipRev(ULONG want) { (void)want; return 0; }
+/* las bases de color de los sprites pares e impares (VideoControl), para el multiplexor de sprites */
+#define VTAG_SPEVEN_BASE_SET 0x8000002CUL
+#define VTAG_SPODD_BASE_SET 0x8000002DUL
 #define SPRITE_ATTACHED 0x80
 #define SPRITEA_Width 0x81000000UL
 #define SPRITEA_XReplication 0x81000002UL
