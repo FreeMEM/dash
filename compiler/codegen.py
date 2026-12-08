@@ -34659,8 +34659,8 @@ static void _dash_nbg_unlock(void) {
 /* (Windows: OpenSSL's e_ostime.h wants winsock2.h only for struct timeval, which the ucrt's time.h gives too, and
    its windows.h clashes with the Amiga's types: ULONG, BOOL...) */
 #define _WINSOCKAPI_
-#include <time.h>
 #endif
+#include <time.h>
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
 #include <openssl/rand.h>
@@ -34762,6 +34762,21 @@ static void _dash_tls_unlock(void) {
 #endif
     c = X509_STORE_CTX_get0_cert(x);""", 1)
         rt = rt.replace("IoctlSocket(sock, FIONBIO, (char *)&on);", "dash_red_sin_espera(sock, on);")
+        rt = rt.replace("IoctlSocket(sock, FIONBIO, (char *)&off);", "dash_red_sin_espera(sock, off);")
+        # (lo del 68020 y el 68030, de main: la aritmética de curvas propia (runtime/tlsec) y pedir RSA primero con
+        # una segunda conexión; en el escritorio, OpenSSL tal cual)
+        rt = cut(rt, "/* X25519 and ECDSA verification of P-256 and P-384 by Dash on a 68020 or 68030",
+                 "        OSSL_PROVIDER_unload(mine);\n    }\n}\n", "static void _dash_ec_load(void) { }\n")
+        rt = cut(rt, "static BOOL _dash_tls_slow(void) {", "\n}\n", "static BOOL _dash_tls_slow(void) { return FALSE; }\n")
+        rt = cut(rt, "static BOOL _dash_tls_reconnect(LONG t, LONG sock) {", "\n}\n",
+                 "static BOOL _dash_tls_reconnect(LONG t, LONG sock) { return FALSE; }\n")
+        rt = rt.replace("static struct sockaddr_in _dash_tls_addr[_DASH_TLS_MAX];  /* the server's address, to connect again */\n", "", 1)
+        rt = rt.replace("    socklen_t len = sizeof(struct sockaddr_in);\n    if (!ssl) return NULL;", "    int len = 0;\n    if (!ssl) return NULL;", 1)
+        # (los días desde 1978, como DateStamp: del reloj del sistema)
+        rt = cut(rt, "static LONG _dash_tls_today(void) {", "\n}\n",
+                 "static LONG _dash_tls_today(void) { return (LONG)(time(NULL) / 86400) - 2922; }\n")
+        rt = rt.replace("    else if (_dash_tls_slow() && getpeername(sock, (struct sockaddr *)&_dash_tls_addr[t], &len) == 0) {",
+                        "    else if (_dash_tls_slow() && len) {", 1)
         rt = rt.replace("IoctlSocket(SSL_get_fd(ssl), FIONBIO, (char *)&off);", "dash_red_sin_espera(SSL_get_fd(ssl), off);")
         rt = rt.replace("Forbid();", "_dash_tls_lock();").replace("Permit();", "_dash_tls_unlock();")
         # (OpenSSL 4's names and entries are const)
