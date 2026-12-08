@@ -20,7 +20,7 @@ DISTROS = {
     "ubuntu:22.04": "apt-get update -qq && apt-get install -y -qq python3 clang lld llvm ca-certificates >/dev/null",
     "ubuntu:24.04": "apt-get update -qq && apt-get install -y -qq python3 clang lld llvm ca-certificates >/dev/null",
     "registry.fedoraproject.org/fedora:43": "dnf install -y -q python3 clang lld llvm >/dev/null",
-    "archlinux:latest": "pacman -Sy --noconfirm --needed python clang lld llvm >/dev/null",
+    "archlinux:latest": "pacman -Syu --noconfirm --needed python clang lld llvm >/dev/null",
 }
 
 # (programa, sale por la consola lo esperado: la última línea de su # expect-out)

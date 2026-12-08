@@ -106,9 +106,11 @@ Linux x86-64
       memcheck; kit-c; libs de compiler/clibs.py)
 - [x] `tools/anfitrion.py` en modo paquete: usa lo hecho y no busca cargo, el clon de DashOS ni `~/.local/opt`
 - [x] `instalar.sh` y `dash --preparar windows|linux-arm64`
-- [ ] instalar desde cero en un Linux limpio (contenedor de Debian 13 y de Ubuntu 24.04 con podman; Arch): consola,
+- [x] instalar desde cero en un Linux limpio (contenedor de Debian 13 y de Ubuntu 24.04 con podman; Arch): consola,
       ventana, GadTools, MUI (kit), TLS, gl_*; `--gcc` y directo; los ejecutables corren en otra distro
-- [ ] desde ese Linux: un .exe que corre en Windows 11, un ELF ARM64 que corre en qemu-aarch64, un programa de DashOS
+- [x] desde ese Linux: un .exe que corre en Windows 11, un ELF ARM64 que corre en qemu-aarch64, un programa de DashOS
+      (compilado; ejecutarlo en DashOS va con el apartado de DashOS)
+- [ ] rehacer el tar.gz con la versión 3.0.0 y repetir `tools/probar_paquete_pc.py` en las seis
 
 Linux ARM64
 - [ ] dashc para ARM64 (con clang --target) y el paquete
@@ -179,3 +181,12 @@ Documentación
   carpeta del fuente: el nombre del fichero va dentro del ejecutable). Un fallo: `--gcc` caía en Windows porque
   Python allí no acepta una pila de hilo de 256 MB (`threading.stack_size`); ahora 255 MB en Windows
   (`compiler/main.py`).
+- 2026-12-08, Linux x86-64 instalado desde cero en podman (`tools/probar_paquete_pc.py`): Debian 12 y 13, Ubuntu
+  22.04 y 24.04, Fedora 43 y Arch, 26 de 26 en cada una. Instala con `instalar.sh`; compila para Linux por los dos
+  caminos programas de consola, de ventana, de MUI (kit), de TLS y de gl, y los de consola, ventana y TLS se
+  ejecutan allí. Compila también para el Amiga (el mismo hunk en las seis), para Windows tras `dash --preparar
+  windows` y para DashOS ARM64 y x86-64. Lo hecho en Ubuntu 22.04 corre en este Arch, el `.exe` en el Windows 11 de
+  QEMU, y un ARM64 del paquete en qemu-aarch64 por los dos caminos. Arreglado por el camino (5559f4f): las cabeceras
+  de SDL3 y OpenSSL de `terceros/` en el paquete (Debian 12 y Ubuntu 22.04 no traen SDL3), un `STRPTR` que el
+  clang 14 daba por error, `tarfile` sin `filter` (Python 3.10 y 3.11.2) y un aviso claro si faltan los certificados
+  raíz (`ca-certificates`).
