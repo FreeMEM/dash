@@ -6802,6 +6802,7 @@ DASHOS_TEMPLATES = {
     "file_read_line": "FGets(${handle}, (STRPTR)(_DashP)(${buffer}), ${maxlen})",
     "file_read": "Read(${handle}, (APTR)(_DashP)(${buffer}), ${length})",
     "file_write": "Write(${handle}, (APTR)(_DashP)(${buffer}), ${length})",
+    "console_read": "Read(Input(), (APTR)(_DashP)(${buffer}), ${maxlen})",
 }
 # Those of DASHOS_TEMPLATES that on the Amiga need asl.library and GadTools: not on DashOS
 DASHOS_DIALOGS = {"file_open_dialog", "file_save_dialog", "file_get_path", "file_get_name", "file_fullpath",
