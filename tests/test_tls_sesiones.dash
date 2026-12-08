@@ -1,0 +1,58 @@
+# Test: sesiones TLS compartidas por los programas (TLS en un 68020). Cada sesión que se guarda va también a
+# ENV:Dash/tls_sesiones, y un programa la lee antes de su primera conexión: tras net_release (como otro programa,
+# sin sesiones en memoria) la conexión al mismo servidor se reanuda. La sesión lleva cómo se comprobó su cadena:
+# la de un certificado autofirmado aceptado con tls_trust no vale en un programa que no lo acepta. Un fichero roto
+# no estorba.
+# emu-net-tls: 40871
+# emu-net-tls-cert: 40881 tests/certs/autofirmado_a.pem
+# emu-needs: amisslmaster.library
+# memcheck
+# expect-out: primera: nueva, eco: uno
+# expect-out: fichero: true
+# expect-out: otro programa: reanudada, eco: dos
+# expect-out: autofirmado aceptado: nueva, eco: tres
+# expect-out: otro programa sin aceptarlo: fallo self-signed certificate
+# expect-out: fichero roto: nueva, eco: cuatro
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+
+const FICHERO = "ENV:Dash/tls_sesiones"
+
+func probar(nombre: String, puerto: Int, texto: String)
+    s = net_connect("127.0.0.1", puerto, 5000)
+    t = tls_connect(s, "127.0.0.1")
+    if t < 0
+        Print nombre + ": fallo " + net_error()
+    else
+        estado = "nueva"
+        if tls_resumed(t)
+            estado = "reanudada"
+        end
+        tls_send(t, texto + "\n")
+        r = tls_recv(t, 100, 5000)
+        Print nombre + ": " + estado + ", " + str_trim(r)
+        tls_close(t)
+    end
+    net_close(s)
+end
+
+Main
+    file_delete(FICHERO)
+    probar("primera", 40871, "uno")
+    if file_exists(FICHERO)
+        Print "fichero: true"
+    else
+        Print "fichero: false"
+    end
+    net_release()   # (lo que haría otro programa: sin sesiones en memoria)
+    probar("otro programa", 40871, "dos")
+
+    tls_trust("92:86:4C:8E:ED:2C:AC:97:A7:7B:D4:F5:3C:9E:52:3E:36:3B:8F:D1:26:E2:DA:13:71:05:40:69:CF:C4:BB:77")
+    probar("autofirmado aceptado", 40881, "tres")
+    net_release()
+    tls_trust_clear()
+    probar("otro programa sin aceptarlo", 40881, "x")
+
+    file_write_text(FICHERO, "DTS1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")
+    net_release()
+    probar("fichero roto", 40871, "cuatro")
+end

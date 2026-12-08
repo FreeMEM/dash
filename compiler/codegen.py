@@ -11715,7 +11715,7 @@ static BOOL _dash_shot_split(struct Screen *sc, struct BitMap *bm, LONG x0, LONG
         }
         if (at < 0) {
             if (r == 0x108) smod = (WORD)v;
-            if (r == 0x102) sdelay = v & 15;
+            if (r == 0x102) sdelay = (v & 15) | (((v >> 10) & 3) << 4);   /* (AGA: 2 more bits) */
             if (r == 0x0E0 && c[i * 2 + 2] == 0x0E2) {
                 ULONG a = ((ULONG)v << 16) | c[i * 2 + 3];
                 if (!spt && a >= lo && a < hi) spt = a;
@@ -11727,7 +11727,7 @@ static BOOL _dash_shot_split(struct Screen *sc, struct BitMap *bm, LONG x0, LONG
             pt[(r - 0x0E0) >> 2] = ((ULONG)v << 16) | c[i * 2 + 3];
             got |= 1 << ((r - 0x0E0) >> 2);
         }
-        if (r == 0x102) delay = v & 15;
+        if (r == 0x102) delay = (v & 15) | (((v >> 10) & 3) << 4);
         if (r == 0x108) m1 = (WORD)v;
         if (r == 0x10A) m2 = (WORD)v;
     }
@@ -15834,6 +15834,7 @@ static LONG _dash_net_udp_from_port(void) { return _dash_net_from_port; }
 #include <libraries/amisslmaster.h>
 #include <libraries/amissl.h>
 #include <amissl/amissl.h>
+#include <openssl/core_names.h>   /* (only names: the provider of _dash_ec_load) */
 static BOOL _dash_tls_v4 = FALSE;    /* AmiSSL 6 opened (its API, OpenSSL 4), not AmiSSL 5 */
 #include <dash_amissl.h>
 #include <utility/tagitem.h>
@@ -15852,6 +15853,7 @@ static LONG _dash_tls_state[_DASH_TLS_MAX];
 static LONG _dash_tls_polled[_DASH_TLS_MAX];     /* when tls_connect_poll looked last */
 static BOOL _dash_tls_shaking[_DASH_TLS_MAX];
 static BYTE _dash_tls_saved[_DASH_TLS_MAX];      /* its session is in the cache (or cannot be) */
+static long _dash_tls_vr[_DASH_TLS_MAX];         /* how its chain verified (after the handshake) */
 
 /* Sessions to resume, one per server (host and port): a connection to a server already met skips
    the key exchange (dashweb D55). TLS 1.3 sends them after the handshake, so a session is kept when
@@ -15860,6 +15862,9 @@ static BYTE _dash_tls_saved[_DASH_TLS_MAX];      /* its session is in the cache 
 static SSL_SESSION *_dash_tls_sess[_DASH_TLS_SESS_MAX];
 static char _dash_tls_sess_host[_DASH_TLS_SESS_MAX][64];
 static UWORD _dash_tls_sess_port[_DASH_TLS_SESS_MAX];
+static long _dash_tls_sess_vr[_DASH_TLS_SESS_MAX];   /* how the chain of its connection verified */
+static UBYTE *_dash_tls_sess_der[_DASH_TLS_SESS_MAX];  /* one read from the file, not decoded yet */
+static LONG _dash_tls_sess_derlen[_DASH_TLS_SESS_MAX];
 static LONG _dash_tls_sess_next = 0;
 static STRPTR _dash_tls_host[_DASH_TLS_MAX];     /* copies of the hosts of the connections */
 
@@ -15873,8 +15878,84 @@ static UWORD _dash_tls_peer_port(SSL *ssl) {
 static LONG _dash_tls_sess_find(STRPTR host, UWORD port) {
     LONG i;
     for (i = 0; i < _DASH_TLS_SESS_MAX; i++)
-        if (_dash_tls_sess[i] && _dash_tls_sess_port[i] == port && !strcmp(_dash_tls_sess_host[i], (char *)host)) return i;
+        if ((_dash_tls_sess[i] || _dash_tls_sess_der[i]) && _dash_tls_sess_port[i] == port && !strcmp(_dash_tls_sess_host[i], (char *)host)) return i;
     return -1;
+}
+
+/* Slot i empty */
+static void _dash_tls_sess_free(LONG i) {
+    if (_dash_tls_sess[i]) { SSL_SESSION_free(_dash_tls_sess[i]); _dash_tls_sess[i] = NULL; }
+    if (_dash_tls_sess_der[i]) { FreeVec(_dash_tls_sess_der[i]); _dash_tls_sess_der[i] = NULL; }
+}
+
+/* The sessions are shared by the programs: they go to ENV:Dash/tls_sesiones each time one is kept or dropped,
+   and a program reads them before its first connection. A program that connects again to a server another one
+   met does not need its certificate (on a 68020: 4 s less for its signature). Only in ENV:, in memory: a session
+   is a secret (whoever has it can pass for that server on a resumed connection), and it must not stay on a disk.
+   OpenSSL does not offer one that is too old. They are decoded when they are used (a session holds the server's
+   certificate: decoding the eight of the file took 1.5 s on a 68020). A file of records: the host (its length, a byte), the port, how its
+   chain verified, the length of the session and the session (i2d_SSL_SESSION) */
+#define _DASH_TLS_SESS_FILE "ENV:Dash/tls_sesiones"
+#define _DASH_TLS_SESS_DER_MAX 16384
+static BOOL _dash_tls_sess_read = FALSE;
+
+static void _dash_tls_sess_save(void) {
+    BPTR fh, lock;
+    LONG i, n;
+    UBYTE *der, *p, len;
+    if (!(lock = Lock((CONST_STRPTR)"ENV:Dash", ACCESS_READ)) && !(lock = CreateDir((CONST_STRPTR)"ENV:Dash"))) return;
+    UnLock(lock);
+    if (!(fh = Open((CONST_STRPTR)_DASH_TLS_SESS_FILE, MODE_NEWFILE))) return;
+    Write(fh, "DTS1", 4);
+    for (i = 0; i < _DASH_TLS_SESS_MAX; i++) {
+        if (_dash_tls_sess_der[i]) der = _dash_tls_sess_der[i], n = _dash_tls_sess_derlen[i];
+        else {
+            if (!_dash_tls_sess[i] || (n = i2d_SSL_SESSION(_dash_tls_sess[i], NULL)) <= 0 || n > _DASH_TLS_SESS_DER_MAX) continue;
+            if (!(der = (UBYTE *)AllocVec(n, MEMF_ANY))) continue;
+            p = der;
+            if (i2d_SSL_SESSION(_dash_tls_sess[i], &p) != n) n = 0;
+        }
+        if (n > 0) {
+            len = (UBYTE)strlen(_dash_tls_sess_host[i]);
+            Write(fh, &len, 1);
+            Write(fh, _dash_tls_sess_host[i], len);
+            Write(fh, &_dash_tls_sess_port[i], 2);
+            Write(fh, &_dash_tls_sess_vr[i], 4);
+            Write(fh, &n, 4);
+            Write(fh, der, n);
+        }
+        if (der != _dash_tls_sess_der[i]) FreeVec(der);
+    }
+    Close(fh);
+}
+
+static void _dash_tls_sess_load(void) {
+    BPTR fh;
+    char magic[4], host[64];
+    UBYTE len, *der;
+    UWORD port;
+    long vr;
+    LONG n, i;
+    if (_dash_tls_sess_read) return;
+    _dash_tls_sess_read = TRUE;
+    if (!(fh = Open((CONST_STRPTR)_DASH_TLS_SESS_FILE, MODE_OLDFILE))) return;
+    if (Read(fh, magic, 4) == 4 && !memcmp(magic, "DTS1", 4))
+        while (Read(fh, &len, 1) == 1 && len < 64 && Read(fh, host, len) == len && Read(fh, &port, 2) == 2 &&
+               Read(fh, &vr, 4) == 4 && Read(fh, &n, 4) == 4 && n > 0 && n <= _DASH_TLS_SESS_DER_MAX) {
+            host[len] = 0;
+            if (!(der = (UBYTE *)AllocVec(n, MEMF_ANY))) break;
+            if (Read(fh, der, n) != n) { FreeVec(der); break; }
+            if (_dash_tls_sess_find((STRPTR)host, port) >= 0) { FreeVec(der); continue; }
+            i = _dash_tls_sess_next;
+            _dash_tls_sess_next = (_dash_tls_sess_next + 1) % _DASH_TLS_SESS_MAX;
+            _dash_tls_sess_free(i);
+            _dash_tls_sess_der[i] = der;
+            _dash_tls_sess_derlen[i] = n;
+            strcpy(_dash_tls_sess_host[i], host);
+            _dash_tls_sess_port[i] = port;
+            _dash_tls_sess_vr[i] = vr;
+        }
+    Close(fh);
 }
 
 /* Keep the session of connection t for its server, once it can be resumed */
@@ -15891,10 +15972,12 @@ static void _dash_tls_sess_keep(LONG t) {
     port = _dash_tls_peer_port(ssl);
     i = _dash_tls_sess_find(_dash_tls_host[t], port);
     if (i < 0) { i = _dash_tls_sess_next; _dash_tls_sess_next = (_dash_tls_sess_next + 1) % _DASH_TLS_SESS_MAX; }
-    if (_dash_tls_sess[i]) SSL_SESSION_free(_dash_tls_sess[i]);
+    _dash_tls_sess_free(i);
     _dash_tls_sess[i] = sess;
+    _dash_tls_sess_vr[i] = _dash_tls_vr[t];
     strcpy(_dash_tls_sess_host[i], (char *)_dash_tls_host[t]);
     _dash_tls_sess_port[i] = port;
+    _dash_tls_sess_save();
 }
 
 /* A new connection t to host: the host kept, and the server's session to resume if there is one */
@@ -15903,8 +15986,21 @@ static void _dash_tls_sess_use(LONG t, SSL *ssl, STRPTR host) {
     _dash_tls_saved[t] = 0;
     _dash_tls_host[t] = (STRPTR)AllocVec(n + 1, MEMF_ANY);
     if (_dash_tls_host[t]) CopyMem(host, _dash_tls_host[t], n + 1);
+    _dash_tls_vr[t] = X509_V_OK;
+    _dash_tls_sess_load();
     i = _dash_tls_sess_find(host, _dash_tls_peer_port(ssl));
-    if (i >= 0) SSL_set_session(ssl, _dash_tls_sess[i]);
+    if (i >= 0 && !_dash_tls_sess[i]) {   /* (read from the file: decoded now) */
+        const unsigned char *p = _dash_tls_sess_der[i];
+        SSL_SESSION *sess = d2i_SSL_SESSION(NULL, &p, _dash_tls_sess_derlen[i]);
+        FreeVec(_dash_tls_sess_der[i]);
+        _dash_tls_sess_der[i] = NULL;
+        if (sess && !SSL_SESSION_is_resumable(sess)) { SSL_SESSION_free(sess); sess = NULL; }
+        if (!(_dash_tls_sess[i] = sess)) i = -1;
+    }
+    if (i >= 0) {
+        SSL_set_session(ssl, _dash_tls_sess[i]);
+        _dash_tls_vr[t] = _dash_tls_sess_vr[i];   /* (if the server resumes it) */
+    }
 }
 
 /* Connection t is over: its session kept if it can be resumed, its host freed */
@@ -15914,8 +16010,8 @@ static void _dash_tls_sess_drop(LONG t, SSL *ssl) {
     if (!_dash_tls_host[t]) return;
     _dash_tls_saved[t] = 1;   /* (and this connection's is not kept) */
     if ((i = _dash_tls_sess_find(_dash_tls_host[t], _dash_tls_peer_port(ssl))) >= 0) {
-        SSL_SESSION_free(_dash_tls_sess[i]);
-        _dash_tls_sess[i] = NULL;
+        _dash_tls_sess_free(i);
+        _dash_tls_sess_save();
     }
 }
 
@@ -16165,6 +16261,263 @@ static int _dash_tls_verify(int ok, X509_STORE_CTX *x) {
 
 static void _dash_tls_sess_drop(LONG t, SSL *ssl);
 
+/* Certificates already verified (TLS on a 68020). On a 68020 checking a server's chain takes long: ECDSA signatures, 4 s
+   with P-256 and 9 s with P-384 (api.github.com, 13 s in FS-UAE at full speed), and servers do not wait: GitHub
+   hangs up if the client's Finished takes more than 10 s after its answer, Google 7 s. So the chain is checked after the handshake (the handshake itself checks only the server's
+   signature, which proves it holds the certificate's key), and what verified is remembered, in ENV:Dash and
+   ENVARC:Dash (tls_verificados), for 30 days: the server's own certificate for its name (that one does not need
+   its chain again) and the intermediate CAs (another server of the same CA checks only its own signature). The
+   dates of the certificates still count. A text file, a line each: "day SHA-256 host", "*" for a CA. */
+#define _DASH_TLS_OK_MAX 48
+#define _DASH_TLS_OK_DAYS 30
+typedef struct { UBYTE md[32]; LONG day; char host[64]; BYTE no_rsa; } _DashTlsOk;   /* no_rsa: see _dash_tls_rsa_first */
+static _DashTlsOk _dash_tls_ok[_DASH_TLS_OK_MAX];
+static LONG _dash_tls_nok = 0;
+static BOOL _dash_tls_ok_read = FALSE;
+
+static LONG _dash_tls_today(void) {
+    struct DateStamp ds;
+    DateStamp(&ds);
+    return ds.ds_Days;
+}
+
+/* host "" for a CA; md NULL and no_rsa for a server without an RSA certificate */
+static LONG _dash_tls_ok_find(const UBYTE *md, const char *host, BYTE no_rsa) {
+    LONG i, today = _dash_tls_today();
+    for (i = 0; i < _dash_tls_nok; i++)
+        if (_dash_tls_ok[i].no_rsa == no_rsa && (no_rsa || !memcmp(_dash_tls_ok[i].md, md, 32)) &&
+            !strcmp(_dash_tls_ok[i].host, host) &&
+            today >= _dash_tls_ok[i].day && today - _dash_tls_ok[i].day <= _DASH_TLS_OK_DAYS) return i;
+    return -1;
+}
+
+static BOOL _dash_tls_ok_put(const UBYTE *md, const char *host, LONG day, BYTE no_rsa) {
+    LONG i, old = 0;
+    if (strlen(host) > 63) return FALSE;
+    for (i = 0; i < _dash_tls_nok; i++) {
+        if (_dash_tls_ok[i].no_rsa == no_rsa && (no_rsa || !memcmp(_dash_tls_ok[i].md, md, 32)) &&
+            !strcmp(_dash_tls_ok[i].host, host)) break;
+        if (_dash_tls_ok[i].day < _dash_tls_ok[old].day) old = i;
+    }
+    if (i < _dash_tls_nok) {
+        if (_dash_tls_ok[i].day == day) return FALSE;
+    } else if (_dash_tls_nok < _DASH_TLS_OK_MAX) i = _dash_tls_nok++;
+    else i = old;   /* (full: the oldest goes) */
+    if (no_rsa) memset(_dash_tls_ok[i].md, 0, 32);
+    else CopyMem((APTR)md, _dash_tls_ok[i].md, 32);
+    strcpy(_dash_tls_ok[i].host, host);
+    _dash_tls_ok[i].day = day;
+    _dash_tls_ok[i].no_rsa = no_rsa;
+    return TRUE;
+}
+
+static void _dash_tls_ok_load(void) {
+    static const char *files[] = { "ENV:Dash/tls_verificados", "ENVARC:Dash/tls_verificados" };
+    char *buf, *line, *next;
+    LONG f, i, n = 0, day;
+    BPTR fh = 0;
+    UBYTE md[32];
+    if (_dash_tls_ok_read) return;
+    _dash_tls_ok_read = TRUE;
+    for (f = 0; f < 2 && !fh; f++) fh = Open((CONST_STRPTR)files[f], MODE_OLDFILE);
+    if (!fh) return;
+    buf = (char *)AllocVec(_DASH_TLS_OK_MAX * 110 + 1, MEMF_ANY);
+    if (buf) n = Read(fh, buf, _DASH_TLS_OK_MAX * 110);
+    Close(fh);
+    if (!buf) return;
+    if (n < 0) n = 0;
+    buf[n] = 0;
+    for (line = buf; *line; line = next) {
+        char *hex, *host;
+        for (next = line; *next && *next != '\\n'; next++) ;
+        if (*next) *next++ = 0;
+        day = 0;
+        for (hex = line; *hex >= '0' && *hex <= '9'; hex++) day = day * 10 + (*hex - '0');
+        if (*hex++ != ' ') continue;
+        for (host = hex; *host && *host != ' '; host++) ;
+        if (*host != ' ') continue;
+        *host++ = 0;
+        for (i = 0; host[i] > ' '; i++) ;
+        host[i] = 0;
+        if (!strcmp(hex, "ecdsa")) _dash_tls_ok_put(NULL, host, day, 1);
+        else if (_dash_tls_fp_parse((STRPTR)hex, md)) _dash_tls_ok_put(md, strcmp(host, "*") ? host : "", day, 0);
+    }
+    FreeVec(buf);
+}
+
+static void _dash_tls_ok_save(void) {
+    static const char *dirs[] = { "ENV:Dash", "ENVARC:Dash" };
+    char *buf, *o;
+    LONG d, i, j;
+    BPTR fh;
+    buf = (char *)AllocVec(_DASH_TLS_OK_MAX * 110 + 1, MEMF_ANY);
+    if (!buf) return;
+    for (o = buf, i = 0; i < _dash_tls_nok; i++) {
+        sprintf(o, "%ld ", (long)_dash_tls_ok[i].day);
+        o += strlen(o);
+        if (_dash_tls_ok[i].no_rsa) { strcpy(o, "ecdsa"); o += 5; }
+        else for (j = 0; j < 32; j++) { sprintf(o, "%02x", (unsigned)_dash_tls_ok[i].md[j]); o += 2; }
+        sprintf(o, " %s\\n", _dash_tls_ok[i].host[0] ? _dash_tls_ok[i].host : "*");
+        o += strlen(o);
+    }
+    for (d = 0; d < 2; d++) {
+        char name[48];
+        BPTR lock = Lock((CONST_STRPTR)dirs[d], ACCESS_READ);
+        if (!lock) lock = CreateDir((CONST_STRPTR)dirs[d]);
+        if (!lock) continue;
+        UnLock(lock);
+        sprintf(name, "%s/tls_verificados", dirs[d]);
+        if ((fh = Open((CONST_STRPTR)name, MODE_NEWFILE))) {
+            Write(fh, buf, o - buf);
+            Close(fh);
+        }
+    }
+    FreeVec(buf);
+}
+
+/* > 0 if time t is still to come, < 0 if it has passed (0: now, or it could not tell) */
+static LONG _dash_tls_from_now(const ASN1_TIME *t) {
+    int days = 0, secs = 0;
+    if (!t || !ASN1_TIME_diff(&days, &secs, NULL, t)) return 0;
+    return days ? days : secs;
+}
+
+/* RSA before ECDSA on a slow CPU. The server proves it holds its certificate's key with a signature that the
+   client checks before its Finished, and its chain has more: on a 68020 an RSA signature verifies in 0.8 s (2048
+   bits) or 2 s (4096) and an ECDSA one in 4 s (P-256) or 9 s (P-384). GitHub and Google have both certificates
+   but give the RSA one only to a client that does not take ECDSA (api.github.com: 7.8 s instead of 11, and it
+   hangs up at 10). So a 68000-68030 asks for RSA only; a server without an RSA certificate (Let's Encrypt's ECDSA
+   ones: hangar.freemem.space) fails, and the handshake starts again with every signature on a new connection to
+   the same address, put in the same socket number (Dup2Socket), and that server is remembered with the verified
+   certificates. A 68040 or 68060 checks ECDSA fast enough.
+   And the ciphers of TLS 1.3: a 68000-68030 offers only ChaCha20 and AES-128 (SHA-256). Servers that choose by
+   their own order take AES-256 with SHA-384 if it is offered, and there the handshake takes 1 s more and the data
+   go 26 % slower (15 KB: 3.4 s with AES-256, 3.2 s with AES-128, 2.5 s with ChaCha20, hangar.freemem.space).
+   Every TLS 1.3 server must take AES-128; one that does not, gets the same second try with OpenSSL's defaults. */
+#define _DASH_TLS_RSA_SIGALGS "rsa_pss_rsae_sha256:rsa_pss_rsae_sha384:rsa_pss_rsae_sha512:RSA+SHA256:RSA+SHA384:RSA+SHA512"
+#define _DASH_TLS_SLOW_SUITES "TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256"
+#define _DASH_TLS_ALL_SUITES "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256"
+static BYTE _dash_tls_rsa[_DASH_TLS_MAX];   /* 1 first try on a slow CPU (RSA, ChaCha20), 2 again with the defaults */
+static struct sockaddr_in _dash_tls_addr[_DASH_TLS_MAX];  /* the server's address, to connect again */
+
+static BOOL _dash_tls_slow(void) {
+    return !(SysBase->AttnFlags & AFF_68040);
+}
+
+static BOOL _dash_tls_rsa_first(STRPTR host) {
+    _dash_tls_ok_load();
+    return _dash_tls_ok_find(NULL, (const char *)host, 1) < 0;
+}
+
+/* The server of connection t, connected again in the same socket (the server hung up after its refusal) */
+static BOOL _dash_tls_reconnect(LONG t, LONG sock) {
+    LONG s2;
+    BOOL ok;
+    if ((s2 = socket(AF_INET, SOCK_STREAM, 0)) < 0) return FALSE;
+    _dash_net_watch(s2);
+    ok = connect(s2, (struct sockaddr *)&_dash_tls_addr[t], sizeof(struct sockaddr_in)) == 0 && Dup2Socket(s2, sock) >= 0;
+    CloseSocket(s2);
+    return ok;
+}
+
+/* A new TLS connection over sock for slot t: host, the session to resume and the signatures it takes. NULL if
+   there is no memory */
+static void _dash_tls_name(SSL *ssl, STRPTR host);
+static SSL *_dash_tls_new(LONG t, LONG sock, STRPTR host, BOOL again) {
+    SSL *ssl = SSL_new(_dash_tls_ctx);
+    socklen_t len = sizeof(struct sockaddr_in);
+    if (!ssl) return NULL;
+    SSL_set_fd(ssl, sock);
+    _dash_tls_name(ssl, host);
+    _dash_tls_sess_use(t, ssl, host);
+    _dash_tls_rsa[t] = again ? 2 : 0;
+    if (again) SSL_set_ciphersuites(ssl, _DASH_TLS_ALL_SUITES);
+    else if (_dash_tls_slow() && getpeername(sock, (struct sockaddr *)&_dash_tls_addr[t], &len) == 0) {
+        _dash_tls_rsa[t] = 1;
+        if (_dash_tls_rsa_first(host)) SSL_set1_sigalgs_list(ssl, _DASH_TLS_RSA_SIGALGS);
+    }
+    _dash_tls_let[t] = 0;
+    return ssl;
+}
+
+/* The handshake of slot t went through: a server that needed ECDSA is remembered */
+static void _dash_tls_no_rsa(LONG t) {
+    if (_dash_tls_rsa[t] == 2 && _dash_tls_host[t] && _dash_tls_ok_put(NULL, (const char *)_dash_tls_host[t], _dash_tls_today(), 1))
+        _dash_tls_ok_save();
+    _dash_tls_rsa[t] = 0;
+}
+
+/* During the handshake OpenSSL checks no chain: _dash_tls_chain does after it */
+static int _dash_tls_later(X509_STORE_CTX *x, void *arg) {
+    return 1;
+}
+
+/* The chain of connection t, once its handshake is done: how it verified (X509_V_OK...). A certificate already
+   verified for this host goes on without its chain; with a CA the server sends already verified, the chain stops
+   there (and if that fails, the whole chain is checked) */
+static long _dash_tls_chain(LONG t, SSL *ssl) {
+    X509 *leaf = SSL_get0_peer_certificate(ssl);
+    STACK_OF(X509) *sent = SSL_get_peer_cert_chain(ssl), *known = NULL, *got;
+    X509_STORE_CTX *x;
+    const char *host = _dash_tls_host[t] ? (const char *)_dash_tls_host[t] : "";
+    UBYTE md[32], leaf_md[32];
+    BOOL have_md, changed = FALSE;
+    LONG i, n, pass, today = _dash_tls_today();
+    long v = X509_V_ERR_UNSPECIFIED;
+    int ok;
+    if (!leaf) return v;
+    _dash_tls_ok_load();
+    have_md = _dash_tls_digest(leaf, leaf_md);
+    if (have_md && *host && _dash_tls_ok_find(leaf_md, host, 0) >= 0 &&
+        _dash_tls_from_now(X509_get0_notBefore(leaf)) < 0 && _dash_tls_from_now(X509_get0_notAfter(leaf)) > 0)
+        return X509_V_OK;
+    n = sent ? sk_X509_num(sent) : 0;
+    for (i = 0; i < n; i++) {
+        X509 *c = sk_X509_value(sent, i);
+        if (c != leaf && _dash_tls_digest(c, md) && _dash_tls_ok_find(md, "", 0) >= 0 && (known || (known = sk_X509_new_null())))
+            sk_X509_push(known, c);
+    }
+    if (!(x = X509_STORE_CTX_new())) { if (known) sk_X509_free(known); return v; }
+    for (pass = known ? 0 : 1; pass < 2; pass++) {
+        if (!X509_STORE_CTX_init(x, SSL_CTX_get_cert_store(_dash_tls_ctx), leaf, sent)) break;
+        X509_STORE_CTX_set_default(x, "ssl_server");
+        X509_VERIFY_PARAM_set1(X509_STORE_CTX_get0_param(x), SSL_get0_param(ssl));
+        if (pass == 0) {   /* (quiet: a failure goes on to the whole chain) */
+            X509_STORE_CTX_set0_trusted_stack(x, known);
+            X509_STORE_CTX_set_flags(x, X509_V_FLAG_PARTIAL_CHAIN);
+        } else X509_STORE_CTX_set_verify_cb(x, _dash_tls_verify);
+        ok = X509_verify_cert(x);
+        v = X509_STORE_CTX_get_error(x);
+        if (ok > 0 && v == X509_V_OK) {
+            if (pass == 1 && (got = X509_STORE_CTX_get0_chain(x)))   /* its CAs (not the root, which is in the store) */
+                for (i = 1; i < sk_X509_num(got) - 1; i++)
+                    if (_dash_tls_digest(sk_X509_value(got, i), md) && _dash_tls_ok_put(md, "", today, 0)) changed = TRUE;
+            if (have_md && *host && _dash_tls_ok_put(leaf_md, host, today, 0)) changed = TRUE;
+            X509_STORE_CTX_cleanup(x);
+            break;
+        }
+        X509_STORE_CTX_cleanup(x);
+        if (pass == 0) v = X509_V_ERR_UNSPECIFIED;
+    }
+    X509_STORE_CTX_free(x);
+    if (known) sk_X509_free(known);
+    if (changed) _dash_tls_ok_save();
+    return v;
+}
+
+/* SSL_connect said 1: the chain checked and then _dash_tls_accepted. A resumed session brings how its chain
+   verified when it was made */
+static BOOL _dash_tls_accepted(LONG t, SSL *ssl);
+static BOOL _dash_tls_done(LONG t, SSL *ssl) {
+    if (!SSL_session_reused(ssl)) {
+        _dash_tls_cur = t;
+        _dash_tls_vr[t] = _dash_tls_chain(t, ssl);
+        _dash_tls_cur = -1;
+    }
+    SSL_set_verify_result(ssl, _dash_tls_vr[t]);
+    return _dash_tls_accepted(t, ssl);
+}
+
 /* Once the handshake is done: a certificate that did not verify goes on only if it is trusted now. A resumed
    session does not go through the callback (it brings the certificate of the session it resumes, and its
    verification): it is checked here, so a tls_untrust counts for it too. FALSE: net_error says why */
@@ -16187,6 +16540,424 @@ static BOOL _dash_tls_accepted(LONG t, SSL *ssl) {
 static const char *_dash_tls_failed(LONG t, SSL *ssl) {
     long v = SSL_get_verify_result(ssl);
     return v != X509_V_OK && !_dash_tls_let[t] ? _dash_tls_reason(v) : "fallo al negociar TLS";
+}
+
+/* X25519 and ECDSA verification of P-256 and P-384 by Dash on a 68020 or 68030 (runtime/tlsec, mulu.l): AmiSSL's
+   generic arithmetic takes 2.2 s for each X25519 and 4.2 s for a P-256 signature there. An OpenSSL provider of
+   the program's own ("zdash"), preferred with the property dash.rapido. Its EC keys are only public ones of
+   P-256 and P-384, to verify (any other one, the default provider's ECDSA); making EC keys and ECDH stay with the
+   default provider. ENV:Dash/tls_rapido "0" turns it off. */
+extern int dash_tlsec_x25519(unsigned char *out, const unsigned char *scalar, const unsigned char *point);
+extern int dash_tlsec_ecdsa(int bits, const unsigned char *pub, int publen, const unsigned char *hash, int hlen,
+                            const unsigned char *sig, int siglen);
+
+typedef struct { BYTE ec, has_pub, has_priv; UWORD bits; UBYTE publen; UBYTE pub[97]; UBYTE priv[32]; } _DashEcKey;
+typedef struct { _DashEcKey *mine, *peer; } _DashEcKex;
+typedef struct { _DashEcKey *k; EVP_MD_CTX *md; } _DashEcSig;
+#define _DASH_EC_FN(f) ((void (*)(void))(f))
+
+/* the parameters, without calling AmiSSL */
+static OSSL_PARAM *_dash_ec_par(const OSSL_PARAM *p, const char *key) {
+    for (; p && p->key; p++) if (!strcmp(p->key, key)) return (OSSL_PARAM *)p;
+    return NULL;
+}
+
+static BOOL _dash_ec_oct(const OSSL_PARAM *p, const UBYTE **v, ULONG *n) {
+    if (!p || p->data_type != OSSL_PARAM_OCTET_STRING || !p->data) return FALSE;
+    *v = p->data; *n = p->data_size;
+    return TRUE;
+}
+
+static BOOL _dash_ec_set_oct(OSSL_PARAM *p, const void *v, ULONG n) {
+    if (p->data_type != OSSL_PARAM_OCTET_STRING) return FALSE;
+    p->return_size = n;
+    if (!p->data) return TRUE;
+    if (p->data_size < n) return FALSE;
+    memcpy(p->data, v, n);
+    return TRUE;
+}
+
+static BOOL _dash_ec_set_int(OSSL_PARAM *p, LONG v) {
+    if (p->data_type != OSSL_PARAM_INTEGER && p->data_type != OSSL_PARAM_UNSIGNED_INTEGER) return FALSE;
+    if (p->data_size == 4) *(LONG *)p->data = v;
+    else if (p->data_size == 8) { ((LONG *)p->data)[0] = v < 0 ? -1 : 0; ((LONG *)p->data)[1] = v; }
+    else return FALSE;
+    p->return_size = p->data_size;
+    return TRUE;
+}
+
+static const char *_dash_ec_utf8(const OSSL_PARAM *p) {
+    if (!p || !p->data) return NULL;
+    if (p->data_type == OSSL_PARAM_UTF8_STRING) return p->data;
+    if (p->data_type == OSSL_PARAM_UTF8_PTR) return *(const char **)p->data;
+    return NULL;
+}
+
+static BOOL _dash_ec_set_utf8(OSSL_PARAM *p, const char *s) {
+    ULONG n = strlen(s);
+    if (p->data_type != OSSL_PARAM_UTF8_STRING) return FALSE;
+    p->return_size = n;
+    if (!p->data) return TRUE;
+    if (p->data_size < n) return FALSE;
+    memcpy(p->data, s, n);
+    if (p->data_size > n) ((char *)p->data)[n] = 0;
+    return TRUE;
+}
+
+/* keys */
+static void *_dash_ec_new_x(void *pc) { return AllocVec(sizeof(_DashEcKey), MEMF_ANY | MEMF_CLEAR); }
+
+static void *_dash_ec_new_ec(void *pc) {
+    _DashEcKey *k = AllocVec(sizeof(_DashEcKey), MEMF_ANY | MEMF_CLEAR);
+    if (k) k->ec = 1;
+    return k;
+}
+
+static void _dash_ec_free(void *kd) {
+    if (kd) { memset(kd, 0, sizeof(_DashEcKey)); FreeVec(kd); }
+}
+
+static int _dash_ec_has(const void *kd, int sel) {
+    const _DashEcKey *k = kd;
+    if (!k) return 0;
+    if ((sel & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) && !k->has_pub) return 0;
+    if ((sel & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) && !k->has_priv) return 0;
+    return 1;
+}
+
+static int _dash_ec_match(const void *a, const void *b, int sel) {
+    const _DashEcKey *x = a, *y = b;
+    if (x->ec != y->ec || x->bits != y->bits) return 0;
+    if (sel & OSSL_KEYMGMT_SELECT_KEYPAIR) {
+        if (x->has_pub && y->has_pub) return x->publen == y->publen && !memcmp(x->pub, y->pub, x->publen);
+        if (x->has_priv && y->has_priv) return !memcmp(x->priv, y->priv, 32);
+        return 0;
+    }
+    return 1;
+}
+
+static int _dash_ec_validate(const void *kd, int sel, int checktype) { return _dash_ec_has(kd, sel); }
+
+static void *_dash_ec_dup(const void *kd, int sel) {
+    _DashEcKey *n = AllocVec(sizeof(_DashEcKey), MEMF_ANY);
+    if (n) {
+        memcpy(n, kd, sizeof(_DashEcKey));
+        if (!(sel & OSSL_KEYMGMT_SELECT_PUBLIC_KEY)) n->has_pub = 0;
+        if (!(sel & OSSL_KEYMGMT_SELECT_PRIVATE_KEY)) { n->has_priv = 0; memset(n->priv, 0, 32); }
+    }
+    return n;
+}
+
+/* X25519 */
+static int _dash_ec_x_import(void *kd, int sel, const OSSL_PARAM *params) {
+    _DashEcKey *k = kd;
+    const UBYTE *v;
+    ULONG n;
+    if ((sel & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) && _dash_ec_oct(_dash_ec_par(params, OSSL_PKEY_PARAM_PUB_KEY), &v, &n)) {
+        if (n != 32) return 0;
+        memcpy(k->pub, v, 32); k->publen = 32; k->has_pub = 1;
+    }
+    if ((sel & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) && _dash_ec_oct(_dash_ec_par(params, OSSL_PKEY_PARAM_PRIV_KEY), &v, &n)) {
+        if (n != 32) return 0;
+        memcpy(k->priv, v, 32); k->has_priv = 1;
+    }
+    return 1;
+}
+
+static int _dash_ec_x_export(void *kd, int sel, OSSL_CALLBACK *cb, void *arg) {
+    _DashEcKey *k = kd;
+    OSSL_PARAM p[3];
+    LONG i = 0;
+    memset(p, 0, sizeof(p));
+    if ((sel & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) && k->has_pub) {
+        p[i].key = OSSL_PKEY_PARAM_PUB_KEY; p[i].data_type = OSSL_PARAM_OCTET_STRING; p[i].data = k->pub;
+        p[i].data_size = 32; p[i++].return_size = OSSL_PARAM_UNMODIFIED;
+    }
+    if ((sel & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) && k->has_priv) {
+        p[i].key = OSSL_PKEY_PARAM_PRIV_KEY; p[i].data_type = OSSL_PARAM_OCTET_STRING; p[i].data = k->priv;
+        p[i].data_size = 32; p[i++].return_size = OSSL_PARAM_UNMODIFIED;
+    }
+    return cb(p, arg);
+}
+
+static const OSSL_PARAM _dash_ec_x_types[] = {
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PUB_KEY, NULL, 0),
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PRIV_KEY, NULL, 0), OSSL_PARAM_END };
+static const OSSL_PARAM *_dash_ec_x_types_f(int sel) { return _dash_ec_x_types; }
+
+static int _dash_ec_x_get(void *kd, OSSL_PARAM *params) {
+    _DashEcKey *k = kd;
+    OSSL_PARAM *p;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_BITS)) && !_dash_ec_set_int(p, 253)) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_SECURITY_BITS)) && !_dash_ec_set_int(p, 128)) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_MAX_SIZE)) && !_dash_ec_set_int(p, 32)) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY)) && (!k->has_pub || !_dash_ec_set_oct(p, k->pub, 32))) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_PUB_KEY)) && (!k->has_pub || !_dash_ec_set_oct(p, k->pub, 32))) return 0;
+    return 1;
+}
+
+static const OSSL_PARAM _dash_ec_x_gettable[] = {
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_BITS, NULL), OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_BITS, NULL),
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_MAX_SIZE, NULL), OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, NULL, 0),
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PUB_KEY, NULL, 0), OSSL_PARAM_END };
+static const OSSL_PARAM *_dash_ec_x_gettable_f(void *pc) { return _dash_ec_x_gettable; }
+
+static int _dash_ec_x_set(void *kd, const OSSL_PARAM *params) {
+    _DashEcKey *k = kd;
+    const UBYTE *v;
+    ULONG n;
+    if (_dash_ec_oct(_dash_ec_par(params, OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY), &v, &n)) {
+        if (n != 32) return 0;
+        memcpy(k->pub, v, 32); k->publen = 32; k->has_pub = 1; k->has_priv = 0;
+    }
+    return 1;
+}
+
+static const OSSL_PARAM _dash_ec_x_settable[] = {
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, NULL, 0), OSSL_PARAM_END };
+static const OSSL_PARAM *_dash_ec_x_settable_f(void *pc) { return _dash_ec_x_settable; }
+
+static void *_dash_ec_x_gen_init(void *pc, int sel, const OSSL_PARAM *params) {
+    return (sel & OSSL_KEYMGMT_SELECT_KEYPAIR) ? pc : NULL;
+}
+static int _dash_ec_x_gen_set(void *g, const OSSL_PARAM *params) { return 1; }
+static const OSSL_PARAM _dash_ec_x_gen_settable[] = { OSSL_PARAM_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, NULL, 0), OSSL_PARAM_END };
+static const OSSL_PARAM *_dash_ec_x_gen_settable_f(void *g, void *pc) { return _dash_ec_x_gen_settable; }
+
+/* A key is made by the default provider when it can: it multiplies the base point with tables, faster than our
+   ladder (0.3 s less on a 68020). Ours if not. */
+static void *_dash_ec_x_gen(void *g, OSSL_CALLBACK *cb, void *arg) {
+    static const UBYTE base[32] = { 9 };
+    _DashEcKey *k = _dash_ec_new_x(NULL);
+    EVP_PKEY_CTX *c;
+    EVP_PKEY *p = NULL;
+    size_t n1 = 32, n2 = 32;
+    if (!k) return NULL;
+    if ((c = EVP_PKEY_CTX_new_from_name(NULL, "X25519", "provider=default"))) {
+        if (EVP_PKEY_keygen_init(c) > 0 && EVP_PKEY_generate(c, &p) > 0 && EVP_PKEY_get_raw_private_key(p, k->priv, &n1) > 0 &&
+            EVP_PKEY_get_raw_public_key(p, k->pub, &n2) > 0 && n1 == 32 && n2 == 32)
+            k->has_pub = k->has_priv = 1;
+        if (p) EVP_PKEY_free(p);
+        EVP_PKEY_CTX_free(c);
+    }
+    if (!k->has_priv) {
+        if (RAND_priv_bytes(k->priv, 32) <= 0 || !dash_tlsec_x25519(k->pub, k->priv, base)) { _dash_ec_free(k); return NULL; }
+        k->has_pub = k->has_priv = 1;
+    }
+    k->publen = 32;
+    return k;
+}
+static void _dash_ec_x_gen_cleanup(void *g) {}
+static const char *_dash_ec_x_opname(int op) { return op == OSSL_OP_KEYEXCH ? "X25519" : NULL; }
+
+static const OSSL_DISPATCH _dash_ec_x_kmgmt[] = {
+    { OSSL_FUNC_KEYMGMT_NEW, _DASH_EC_FN(_dash_ec_new_x) }, { OSSL_FUNC_KEYMGMT_FREE, _DASH_EC_FN(_dash_ec_free) },
+    { OSSL_FUNC_KEYMGMT_HAS, _DASH_EC_FN(_dash_ec_has) }, { OSSL_FUNC_KEYMGMT_MATCH, _DASH_EC_FN(_dash_ec_match) },
+    { OSSL_FUNC_KEYMGMT_VALIDATE, _DASH_EC_FN(_dash_ec_validate) }, { OSSL_FUNC_KEYMGMT_DUP, _DASH_EC_FN(_dash_ec_dup) },
+    { OSSL_FUNC_KEYMGMT_IMPORT, _DASH_EC_FN(_dash_ec_x_import) },
+    { OSSL_FUNC_KEYMGMT_IMPORT_TYPES, _DASH_EC_FN(_dash_ec_x_types_f) },
+    { OSSL_FUNC_KEYMGMT_EXPORT, _DASH_EC_FN(_dash_ec_x_export) },
+    { OSSL_FUNC_KEYMGMT_EXPORT_TYPES, _DASH_EC_FN(_dash_ec_x_types_f) },
+    { OSSL_FUNC_KEYMGMT_GET_PARAMS, _DASH_EC_FN(_dash_ec_x_get) },
+    { OSSL_FUNC_KEYMGMT_GETTABLE_PARAMS, _DASH_EC_FN(_dash_ec_x_gettable_f) },
+    { OSSL_FUNC_KEYMGMT_SET_PARAMS, _DASH_EC_FN(_dash_ec_x_set) },
+    { OSSL_FUNC_KEYMGMT_SETTABLE_PARAMS, _DASH_EC_FN(_dash_ec_x_settable_f) },
+    { OSSL_FUNC_KEYMGMT_GEN_INIT, _DASH_EC_FN(_dash_ec_x_gen_init) },
+    { OSSL_FUNC_KEYMGMT_GEN_SET_PARAMS, _DASH_EC_FN(_dash_ec_x_gen_set) },
+    { OSSL_FUNC_KEYMGMT_GEN_SETTABLE_PARAMS, _DASH_EC_FN(_dash_ec_x_gen_settable_f) },
+    { OSSL_FUNC_KEYMGMT_GEN, _DASH_EC_FN(_dash_ec_x_gen) },
+    { OSSL_FUNC_KEYMGMT_GEN_CLEANUP, _DASH_EC_FN(_dash_ec_x_gen_cleanup) },
+    { OSSL_FUNC_KEYMGMT_QUERY_OPERATION_NAME, _DASH_EC_FN(_dash_ec_x_opname) }, { 0, NULL } };
+
+static void *_dash_ec_kex_new(void *pc) { return AllocVec(sizeof(_DashEcKex), MEMF_ANY | MEMF_CLEAR); }
+static void _dash_ec_kex_free(void *c) { FreeVec(c); }
+static void *_dash_ec_kex_dup(void *c) {
+    void *n = AllocVec(sizeof(_DashEcKex), MEMF_ANY);
+    if (n) memcpy(n, c, sizeof(_DashEcKex));
+    return n;
+}
+static int _dash_ec_kex_init(void *c, void *kd, const OSSL_PARAM *params) {
+    if (!kd || !((_DashEcKey *)kd)->has_priv) return 0;
+    ((_DashEcKex *)c)->mine = kd;
+    return 1;
+}
+static int _dash_ec_kex_peer(void *c, void *kd) {
+    if (!kd || !((_DashEcKey *)kd)->has_pub) return 0;
+    ((_DashEcKex *)c)->peer = kd;
+    return 1;
+}
+static int _dash_ec_kex_derive(void *c, unsigned char *out, size_t *outl, size_t outsz) {
+    _DashEcKex *x = c;
+    if (!out) { *outl = 32; return 1; }
+    if (outsz < 32 || !x->mine || !x->peer) return 0;
+    if (!dash_tlsec_x25519(out, x->mine->priv, x->peer->pub)) return 0;   /* (all zeros: a point of small order) */
+    *outl = 32;
+    return 1;
+}
+static const OSSL_DISPATCH _dash_ec_x_kex[] = {
+    { OSSL_FUNC_KEYEXCH_NEWCTX, _DASH_EC_FN(_dash_ec_kex_new) }, { OSSL_FUNC_KEYEXCH_FREECTX, _DASH_EC_FN(_dash_ec_kex_free) },
+    { OSSL_FUNC_KEYEXCH_DUPCTX, _DASH_EC_FN(_dash_ec_kex_dup) }, { OSSL_FUNC_KEYEXCH_INIT, _DASH_EC_FN(_dash_ec_kex_init) },
+    { OSSL_FUNC_KEYEXCH_SET_PEER, _DASH_EC_FN(_dash_ec_kex_peer) },
+    { OSSL_FUNC_KEYEXCH_DERIVE, _DASH_EC_FN(_dash_ec_kex_derive) }, { 0, NULL } };
+
+/* EC: public keys of P-256 and P-384 */
+static int _dash_ec_ec_import(void *kd, int sel, const OSSL_PARAM *params) {
+    _DashEcKey *k = kd;
+    const char *g;
+    const UBYTE *v;
+    ULONG n, want;
+    if (!(sel & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) || _dash_ec_par(params, OSSL_PKEY_PARAM_PRIV_KEY)) return 0;
+    g = _dash_ec_utf8(_dash_ec_par(params, OSSL_PKEY_PARAM_GROUP_NAME));
+    if (!g) return 0;
+    if (!strcmp(g, "prime256v1") || !strcmp(g, "P-256") || !strcmp(g, "secp256r1")) { k->bits = 256; want = 65; }
+    else if (!strcmp(g, "secp384r1") || !strcmp(g, "P-384")) { k->bits = 384; want = 97; }
+    else return 0;
+    if (!_dash_ec_oct(_dash_ec_par(params, OSSL_PKEY_PARAM_PUB_KEY), &v, &n) || n != want || v[0] != 4) return 0;
+    memcpy(k->pub, v, n); k->publen = n; k->has_pub = 1;
+    return 1;
+}
+
+static const char *_dash_ec_gname(_DashEcKey *k) { return k->bits == 256 ? "prime256v1" : "secp384r1"; }
+
+static int _dash_ec_ec_export(void *kd, int sel, OSSL_CALLBACK *cb, void *arg) {
+    _DashEcKey *k = kd;
+    OSSL_PARAM p[3];
+    memset(p, 0, sizeof(p));
+    if (!k->has_pub) return 0;
+    p[0].key = OSSL_PKEY_PARAM_GROUP_NAME; p[0].data_type = OSSL_PARAM_UTF8_STRING;
+    p[0].data = (void *)_dash_ec_gname(k); p[0].data_size = strlen(p[0].data); p[0].return_size = OSSL_PARAM_UNMODIFIED;
+    if (sel & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) {
+        p[1].key = OSSL_PKEY_PARAM_PUB_KEY; p[1].data_type = OSSL_PARAM_OCTET_STRING; p[1].data = k->pub;
+        p[1].data_size = k->publen; p[1].return_size = OSSL_PARAM_UNMODIFIED;
+    }
+    return cb(p, arg);
+}
+
+static const OSSL_PARAM _dash_ec_ec_types[] = {
+    OSSL_PARAM_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, NULL, 0),
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PUB_KEY, NULL, 0), OSSL_PARAM_END };
+static const OSSL_PARAM *_dash_ec_ec_types_f(int sel) { return _dash_ec_ec_types; }
+
+static int _dash_ec_ec_get(void *kd, OSSL_PARAM *params) {
+    _DashEcKey *k = kd;
+    OSSL_PARAM *p;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_BITS)) && !_dash_ec_set_int(p, k->bits)) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_SECURITY_BITS)) && !_dash_ec_set_int(p, k->bits / 2)) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_MAX_SIZE)) && !_dash_ec_set_int(p, k->bits == 256 ? 72 : 104)) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_GROUP_NAME)) && !_dash_ec_set_utf8(p, _dash_ec_gname(k))) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY)) && !_dash_ec_set_oct(p, k->pub, k->publen)) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_PUB_KEY)) && !_dash_ec_set_oct(p, k->pub, k->publen)) return 0;
+    return 1;
+}
+
+static const OSSL_PARAM _dash_ec_ec_gettable[] = {
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_BITS, NULL), OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_BITS, NULL),
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_MAX_SIZE, NULL), OSSL_PARAM_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, NULL, 0),
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, NULL, 0),
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PUB_KEY, NULL, 0), OSSL_PARAM_END };
+static const OSSL_PARAM *_dash_ec_ec_gettable_f(void *pc) { return _dash_ec_ec_gettable; }
+static const char *_dash_ec_ec_opname(int op) { return op == OSSL_OP_SIGNATURE ? "ECDSA" : NULL; }
+
+static const OSSL_DISPATCH _dash_ec_ec_kmgmt[] = {
+    { OSSL_FUNC_KEYMGMT_NEW, _DASH_EC_FN(_dash_ec_new_ec) }, { OSSL_FUNC_KEYMGMT_FREE, _DASH_EC_FN(_dash_ec_free) },
+    { OSSL_FUNC_KEYMGMT_HAS, _DASH_EC_FN(_dash_ec_has) }, { OSSL_FUNC_KEYMGMT_MATCH, _DASH_EC_FN(_dash_ec_match) },
+    { OSSL_FUNC_KEYMGMT_VALIDATE, _DASH_EC_FN(_dash_ec_validate) }, { OSSL_FUNC_KEYMGMT_DUP, _DASH_EC_FN(_dash_ec_dup) },
+    { OSSL_FUNC_KEYMGMT_IMPORT, _DASH_EC_FN(_dash_ec_ec_import) },
+    { OSSL_FUNC_KEYMGMT_IMPORT_TYPES, _DASH_EC_FN(_dash_ec_ec_types_f) },
+    { OSSL_FUNC_KEYMGMT_EXPORT, _DASH_EC_FN(_dash_ec_ec_export) },
+    { OSSL_FUNC_KEYMGMT_EXPORT_TYPES, _DASH_EC_FN(_dash_ec_ec_types_f) },
+    { OSSL_FUNC_KEYMGMT_GET_PARAMS, _DASH_EC_FN(_dash_ec_ec_get) },
+    { OSSL_FUNC_KEYMGMT_GETTABLE_PARAMS, _DASH_EC_FN(_dash_ec_ec_gettable_f) },
+    { OSSL_FUNC_KEYMGMT_QUERY_OPERATION_NAME, _DASH_EC_FN(_dash_ec_ec_opname) }, { 0, NULL } };
+
+/* ECDSA: only verifying */
+static void *_dash_ec_sig_new(void *pc, const char *propq) { return AllocVec(sizeof(_DashEcSig), MEMF_ANY | MEMF_CLEAR); }
+static void _dash_ec_sig_free(void *c) {
+    _DashEcSig *s = c;
+    if (s) { if (s->md) EVP_MD_CTX_free(s->md); FreeVec(s); }
+}
+static int _dash_ec_sig_vinit(void *c, void *kd, const OSSL_PARAM *params) {
+    if (!kd || !((_DashEcKey *)kd)->has_pub) return 0;
+    ((_DashEcSig *)c)->k = kd;
+    return 1;
+}
+static int _dash_ec_sig_verify(void *c, const unsigned char *sig, size_t siglen, const unsigned char *tbs, size_t tbslen) {
+    _DashEcKey *k = ((_DashEcSig *)c)->k;
+    return dash_tlsec_ecdsa(k->bits, k->pub, k->publen, tbs, (int)tbslen, sig, (int)siglen) ? 1 : 0;
+}
+static int _dash_ec_sig_dvinit(void *c, const char *mdname, void *kd, const OSSL_PARAM *params) {
+    _DashEcSig *s = c;
+    EVP_MD *md;
+    int ok;
+    if (!_dash_ec_sig_vinit(c, kd, params)) return 0;
+    md = EVP_MD_fetch(NULL, mdname ? mdname : "SHA256", "provider=default");
+    if (!md) return 0;
+    if (!s->md) s->md = EVP_MD_CTX_new();
+    ok = s->md && EVP_DigestInit_ex(s->md, md, NULL);
+    EVP_MD_free(md);
+    return ok;
+}
+static int _dash_ec_sig_dvupdate(void *c, const unsigned char *d, size_t n) {
+    return EVP_DigestUpdate(((_DashEcSig *)c)->md, d, n);
+}
+static int _dash_ec_sig_dvfinal(void *c, const unsigned char *sig, size_t siglen) {
+    unsigned char h[64];
+    unsigned int hl = 0;
+    if (!EVP_DigestFinal_ex(((_DashEcSig *)c)->md, h, &hl)) return 0;
+    return _dash_ec_sig_verify(c, sig, siglen, h, hl);
+}
+static const OSSL_DISPATCH _dash_ec_ecdsa[] = {
+    { OSSL_FUNC_SIGNATURE_NEWCTX, _DASH_EC_FN(_dash_ec_sig_new) }, { OSSL_FUNC_SIGNATURE_FREECTX, _DASH_EC_FN(_dash_ec_sig_free) },
+    { OSSL_FUNC_SIGNATURE_VERIFY_INIT, _DASH_EC_FN(_dash_ec_sig_vinit) },
+    { OSSL_FUNC_SIGNATURE_VERIFY, _DASH_EC_FN(_dash_ec_sig_verify) },
+    { OSSL_FUNC_SIGNATURE_DIGEST_VERIFY_INIT, _DASH_EC_FN(_dash_ec_sig_dvinit) },
+    { OSSL_FUNC_SIGNATURE_DIGEST_VERIFY_UPDATE, _DASH_EC_FN(_dash_ec_sig_dvupdate) },
+    { OSSL_FUNC_SIGNATURE_DIGEST_VERIFY_FINAL, _DASH_EC_FN(_dash_ec_sig_dvfinal) }, { 0, NULL } };
+
+static const OSSL_ALGORITHM _dash_ec_a_kmgmt[] = {
+    { "X25519:1.3.101.110", "provider=zdash,dash.rapido=1", _dash_ec_x_kmgmt, "X25519 de Dash" },
+    { "EC:id-ecPublicKey:1.2.840.10045.2.1", "provider=zdash", _dash_ec_ec_kmgmt, "EC de Dash (verificar)" },
+    { NULL, NULL, NULL, NULL } };
+static const OSSL_ALGORITHM _dash_ec_a_kex[] = {
+    { "X25519:1.3.101.110", "provider=zdash,dash.rapido=1", _dash_ec_x_kex, "X25519 de Dash" }, { NULL, NULL, NULL, NULL } };
+static const OSSL_ALGORITHM _dash_ec_a_sig[] = {
+    { "ECDSA", "provider=zdash,dash.rapido=1", _dash_ec_ecdsa, "ECDSA de Dash (verificar)" }, { NULL, NULL, NULL, NULL } };
+
+static const OSSL_ALGORITHM *_dash_ec_query(void *pc, int id, int *no_cache) {
+    *no_cache = 0;
+    return id == OSSL_OP_KEYMGMT ? _dash_ec_a_kmgmt : id == OSSL_OP_KEYEXCH ? _dash_ec_a_kex
+         : id == OSSL_OP_SIGNATURE ? _dash_ec_a_sig : NULL;
+}
+static void _dash_ec_teardown(void *pc) {}
+static const OSSL_DISPATCH _dash_ec_prov[] = {
+    { OSSL_FUNC_PROVIDER_QUERY_OPERATION, _DASH_EC_FN(_dash_ec_query) },
+    { OSSL_FUNC_PROVIDER_TEARDOWN, _DASH_EC_FN(_dash_ec_teardown) }, { 0, NULL } };
+static int _dash_ec_init(const OSSL_CORE_HANDLE *h, const OSSL_DISPATCH *in, const OSSL_DISPATCH **out, void **pc) {
+    *out = _dash_ec_prov;
+    *pc = (void *)h;
+    return 1;
+}
+
+/* On a 68020 or 68030 (with AmiSSL's own arithmetic), unless ENV:Dash/tls_rapido says "0". Of two implementations
+   equally good for a query, OpenSSL takes the one of the provider whose name comes first: "zdash" goes after
+   "default", so that the EC keys to make (ECDH with P-256) stay with the default provider. Checked: if not, out. */
+static void _dash_ec_load(void) {
+    OSSL_PROVIDER *mine;
+    EVP_KEYMGMT *km;
+    BOOL ok;
+    char v[4];
+    if (!(SysBase->AttnFlags & AFF_68020) || (SysBase->AttnFlags & AFF_68040)) return;
+    if (GetVar((CONST_STRPTR)"Dash/tls_rapido", (STRPTR)v, sizeof(v), 0) > 0 && v[0] == '0') return;
+    if (!OSSL_PROVIDER_add_builtin(NULL, "zdash", _dash_ec_init)) return;
+    if (!OSSL_PROVIDER_load(NULL, "default") || !(mine = OSSL_PROVIDER_load(NULL, "zdash"))) return;
+    EVP_set_default_properties(NULL, "?dash.rapido=1");
+    km = EVP_KEYMGMT_fetch(NULL, "EC", NULL);
+    ok = km && EVP_KEYMGMT_get0_provider(km) != mine;
+    if (km) EVP_KEYMGMT_free(km);
+    if (!ok) {
+        EVP_set_default_properties(NULL, "");
+        OSSL_PROVIDER_unload(mine);
+    }
 }
 
 static BOOL _dash_tls_init(void) {
@@ -16215,16 +16986,19 @@ static BOOL _dash_tls_init(void) {
         }
     }
     OPENSSL_init_ssl(OPENSSL_INIT_SSL_DEFAULT, NULL);
+    _dash_ec_load();
     _dash_tls_seed();
     _dash_tls_ctx = SSL_CTX_new(TLS_client_method());
     if (!_dash_tls_ctx) { _dash_net_err = "error de TLS"; return FALSE; }
     SSL_CTX_set_default_verify_paths(_dash_tls_ctx);
     SSL_CTX_set_verify(_dash_tls_ctx, SSL_VERIFY_PEER, _dash_tls_verify);
+    SSL_CTX_set_cert_verify_callback(_dash_tls_ctx, _dash_tls_later, NULL);   /* (the chain, after it: _dash_tls_chain) */
     /* Only the classic key exchanges (dashweb D87). AmiSSL 5.27 (OpenSSL 3.5) offers X25519MLKEM768 first,
        with a 1.2 KB key share, and the servers that speak it (Cloudflare: example.com, dash.freemem.space)
        take it: on a 68020 making and opening that key takes tens of seconds and the server hangs up while
        it waits (about 5 s). X25519 first and the NIST curves for the rest */
     SSL_CTX_set1_groups_list(_dash_tls_ctx, "X25519:P-256:P-384");
+    if (_dash_tls_slow()) SSL_CTX_set_ciphersuites(_dash_tls_ctx, _DASH_TLS_SLOW_SUITES);
     return TRUE;
 }
 
@@ -16248,8 +17022,11 @@ static void _dash_tls_cleanup(void) {
         if (_dash_tls_ssl[i]) { SSL_free(_dash_tls_ssl[i]); _dash_tls_ssl[i] = NULL; }
         _dash_tls_forget(i, FALSE);
     }
-    for (i = 0; i < _DASH_TLS_SESS_MAX; i++) if (_dash_tls_sess[i]) { SSL_SESSION_free(_dash_tls_sess[i]); _dash_tls_sess[i] = NULL; }
+    for (i = 0; i < _DASH_TLS_SESS_MAX; i++) _dash_tls_sess_free(i);
+    _dash_tls_sess_read = FALSE;   /* (the next one reads the shared sessions again) */
     if (_dash_tls_ctx) { SSL_CTX_free(_dash_tls_ctx); _dash_tls_ctx = NULL; }
+    _dash_tls_ok_read = FALSE;   /* (the next one reads the verified certificates again) */
+    _dash_tls_nok = 0;
     if (_dash_tls_open) { CloseAmiSSL(); _dash_tls_open = FALSE; }
     if (AmiSSLMasterBase) { CloseLibrary(AmiSSLMasterBase); AmiSSLMasterBase = NULL; }
 }
@@ -16281,16 +17058,20 @@ static LONG _dash_tls_connect(LONG sock, STRPTR host) {
     if (sock < 0 || !host || !_dash_tls_init()) return -1;
     for (slot = 0; slot < _DASH_TLS_MAX && _dash_tls_ssl[slot]; slot++) ;
     if (slot == _DASH_TLS_MAX) { _dash_net_err = "demasiadas conexiones TLS"; return -1; }
-    ssl = SSL_new(_dash_tls_ctx);
+    ssl = _dash_tls_new(slot, sock, host, FALSE);
     if (!ssl) { _dash_net_err = "error de TLS"; return -1; }
-    SSL_set_fd(ssl, sock);
-    _dash_tls_name(ssl, host);
-    _dash_tls_sess_use(slot, ssl, host);
-    _dash_tls_let[slot] = 0;
     _dash_tls_cur = slot;
     r = SSL_connect(ssl);
+    if (r != 1 && _dash_tls_rsa[slot] == 1) {   /* (no RSA certificate, or no ChaCha20 nor AES-128: again) */
+        _dash_tls_forget(slot, FALSE);
+        SSL_free(ssl);
+        if (!_dash_tls_reconnect(slot, sock)) { _dash_tls_cur = -1; _dash_net_err = "fallo al negociar TLS"; return -1; }
+        if (!(ssl = _dash_tls_new(slot, sock, host, TRUE))) { _dash_tls_cur = -1; _dash_net_err = "error de TLS"; return -1; }
+        r = SSL_connect(ssl);
+    }
     _dash_tls_cur = -1;
-    if (r != 1 || !_dash_tls_accepted(slot, ssl)) {
+    if (r == 1) _dash_tls_no_rsa(slot);
+    if (r != 1 || !_dash_tls_done(slot, ssl)) {
         if (r != 1) _dash_net_err = _dash_tls_failed(slot, ssl);
         _dash_tls_forget(slot, FALSE);
         SSL_free(ssl);
@@ -16314,16 +17095,12 @@ static LONG _dash_tls_connect_start(LONG sock, STRPTR host, LONG timeout_ms) {
     if (sock < 0 || !host || !_dash_tls_init()) return -1;
     for (slot = 0; slot < _DASH_TLS_MAX && _dash_tls_ssl[slot]; slot++) ;
     if (slot == _DASH_TLS_MAX) { _dash_net_err = "demasiadas conexiones TLS"; return -1; }
-    ssl = SSL_new(_dash_tls_ctx);
+    ssl = _dash_tls_new(slot, sock, host, FALSE);
     if (!ssl) { _dash_net_err = "error de TLS"; return -1; }
     IoctlSocket(sock, FIONBIO, (char *)&on);
-    SSL_set_fd(ssl, sock);
-    _dash_tls_name(ssl, host);
-    _dash_tls_sess_use(slot, ssl, host);
     SSL_set_connect_state(ssl);
     _dash_tls_ssl[slot] = ssl;
     _dash_tls_shaking[slot] = TRUE;
-    _dash_tls_let[slot] = 0;
     _dash_tls_timeout[slot] = timeout_ms;
     _dash_tls_deadline[slot] = _dash_net_now() + timeout_ms;
     _dash_tls_state[slot] = -1;
@@ -16348,13 +17125,38 @@ static LONG _dash_tls_connect_poll(LONG t) {
     _dash_tls_cur = t;
     r = SSL_connect(ssl);
     _dash_tls_cur = -1;
-    if (r == 1 && _dash_tls_accepted(t, ssl)) {
+    if (r != 1 && _dash_tls_rsa[t] == 1 && (e = SSL_get_error(ssl, r)) != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE) {
+        /* no RSA certificate (or no ChaCha20 nor AES-128): again with the defaults, on a new connection (that waits:
+           it is quick) */
+        LONG sock = SSL_get_fd(ssl), on = 1;
+        STRPTR host = _dash_tls_host[t];
+        _dash_tls_host[t] = NULL;   /* (kept for the new one) */
+        _dash_tls_forget(t, FALSE);
+        SSL_free(ssl);
+        _dash_tls_ssl[t] = NULL;
+        IoctlSocket(sock, FIONBIO, (char *)&off);
+        if (!host || !_dash_tls_reconnect(t, sock) || !(ssl = _dash_tls_new(t, sock, host, TRUE))) {
+            if (host) FreeVec(host);
+            _dash_tls_shaking[t] = FALSE;
+            _dash_net_err = "fallo al negociar TLS";
+            return -1;
+        }
+        FreeVec(host);
+        IoctlSocket(sock, FIONBIO, (char *)&on);
+        SSL_set_connect_state(ssl);
+        _dash_tls_ssl[t] = ssl;
+        _dash_tls_state[t] = -1;
+        _dash_tls_deadline[t] = _dash_net_now() + _dash_tls_timeout[t];
+        return 0;
+    }
+    if (r == 1) _dash_tls_no_rsa(t);
+    if (r == 1 && _dash_tls_done(t, ssl)) {
         IoctlSocket(SSL_get_fd(ssl), FIONBIO, (char *)&off);
         _dash_tls_shaking[t] = FALSE;
         _dash_tls_sess_keep(t);
         return 1;
     }
-    if (r == 1) ;   /* (a certificate no longer trusted: _dash_tls_accepted said why) */
+    if (r == 1) ;   /* (a certificate that did not verify or is no longer trusted: _dash_tls_accepted said why) */
     else if ((e = SSL_get_error(ssl, r)) == SSL_ERROR_WANT_READ || e == SSL_ERROR_WANT_WRITE) {
         LONG state = (LONG)SSL_get_state(ssl);
         if (state != _dash_tls_state[t]) {
@@ -19249,6 +20051,9 @@ static void _dash_smap_column(struct BitMap *bm, LONG c) {
     _DashBob *o = &_dash_bobs[_dash_smap_bob];
     _DashBitmap *b = &_dash_bitmaps[_dash_smap_bob];
     LONG ts = o->fw, P = _DASH_MULUW(_dash_smap_cols, ts), r, by, d = bm->Depth;
+    LONG lim = (LONG)_DASH_MULUW(m->h, ts) < _dash_scr_th ? (LONG)_DASH_MULUW(m->h, ts) : _dash_scr_th;
+                                                      /* (the map's rows: below them the bitmap is the program's, a band
+                                                         for scroll_strip_at) */
     LONG bx = _DASH_MULUW(c % _dash_smap_cols, ts);
     UWORD *cell = (c >= 0 && c < m->w) ? m->cells[_dash_smap_layer] + c : NULL, *cp;
     BOOL fast = !(ts & 15) && b->h >= ts && b->depth == d && _DASH_MULUW(ts, d) <= 1024 && _dash_bm_interleaved(bm) &&
@@ -19269,7 +20074,7 @@ static void _dash_smap_column(struct BitMap *bm, LONG c) {
         cu->bltalwm = 0xFFFF;
         cu->bltamod = 0;
         cu->bltdmod = (WORD)(_dash_chip_rb - (W << 1));
-        for (r = 0, by = 0, cp = cell; by + ts <= _dash_scr_th; r++, by += ts, dst += row) {
+        for (r = 0, by = 0, cp = cell; by + ts <= lim; r++, by += ts, dst += row) {
             UWORD n = (cp && r < m->h) ? *cp : 0, k;
             UBYTE *src = n ? img + _DASH_MULUW(n - 1, o->fbytes) : NULL;
             for (k = 0; k < (copy ? 2 : 1); k++) {
@@ -19286,13 +20091,13 @@ static void _dash_smap_column(struct BitMap *bm, LONG c) {
             if (cp) cp += m->w;
         }
         DisownBlitter();
-        if (by >= _dash_scr_th) return;
+        if (by >= lim) return;
         cell = cp;                                             /* (a last part row: below, tile by tile) */
     } else {
         r = 0;
         by = 0;
     }
-    for (; by < _dash_scr_th; r++, by += ts) {
+    for (; by < lim; r++, by += ts) {
         UWORD v = (cell && r < m->h) ? *cell : 0;
         _dash_smap_tile(bm, bx, by, v, _dash_scr_tw, _dash_scr_th);
         if (bx + P < _dash_scr_tw) _dash_smap_tile(bm, bx + P, by, v, _dash_scr_tw, _dash_scr_th);
@@ -22340,14 +23145,19 @@ static struct _DashMuxSet _dash_mux_set[2];
 static LONG _dash_mux_shown = 0;                    /* the set Dash's list shows; sprite_put fills the other */
 static UWORD *_dash_mux_fmt[64];                    /* the shapes as the sprites read them (chip memory) */
 static LONG _dash_mux_v0 = 0, _dash_mux_h0 = 0, _dash_mux_ww = 1;   /* (where a sprite at 0, 0 goes; its words) */
+static LONG _dash_mux_cbase = 16;                   /* the sprites' first colour (BPLCON4) */
+#include <graphics/videocontrol.h>
 static BOOL _dash_mux_cop = FALSE;                  /* Dash's copper list points the sprites at their chains */
 static BOOL _dash_cfx_pal_ok = FALSE;               /* the copy of the palette (gfx_rgb, gfx_rgb8 change it) */
 static void (*_dash_screen_mux_off)(void) = NULL;
 
 /* ScrollVPort takes 5 ms on an A500 (1.3 on an A1200): too late for the frame that starts, and a frame lost every
-   time. Once it has built the copper list with a fetch one word early (the scroll's, when x is not a multiple of
-   16), the window is moved by writing in that list the plane pointers and BPLCON1: a few microseconds. Checked first
-   (_dash_scop_find): graphics did it as on OCS (1x fetch); if not, ScrollVPort every time */
+   time. Once it has built the copper list with a fetch started early (the scroll's, when x is not a multiple of the
+   fetch unit), the window is moved by writing in that list the plane pointers and BPLCON1: a few microseconds.
+   _dash_scop_find reads from that list how many pixels the fetch starts before the window (E: 16 with OCS's 1x
+   fetch; 64 with AGA's 4x, FMODE 3, that 256 colours in low resolution need) and the fetch unit (16, 32 or 64
+   pixels: the pointers go by whole units, BPLCON1 shows the rest, up to 63 with AGA's high bits); if it does not
+   understand the list, ScrollVPort every time */
 #include <graphics/copper.h>
 #ifndef _DASH_MULUW
 #define _DASH_MULUW(a, b) ((ULONG)(UWORD)(a) * (ULONG)(UWORD)(b))
@@ -22355,10 +23165,34 @@ static void (*_dash_screen_mux_off)(void) = NULL;
 static struct {
     LONG mode;                   /* -1 not looked at yet, 0 ScrollVPort, 1 written here */
     UWORD *start;                /* the list (LOFCprList) where the instructions were found */
-    LONG pth[8], ptl[8], con1, ddf, mod1;
+    LONG pth[8], ptl[8], con1, ddf, mod1, fmode;
+    LONG e, u;                   /* the fetch starts e pixels before the window, in units of u */
     UWORD ddfval;
     LONG wait;                   /* the line the copper waits for before loading them (-1: none) */
 } _dash_scop = { -1 };
+
+/* BPLCON1's delays in low resolution pixels: 4 bits (H2-H5) and, on AGA, 2 more (H6-H7: bits 10-11 the front
+   playfield's, 14-15 the back one's). H0-H1 (bits 8-9, 12-13: a quarter of a pixel) are left as graphics put them */
+#define _DASH_CON1_KEEP 0x3300
+static __inline__ LONG _dash_con1_delay(UWORD v) {
+    return (v & 15) | (((v >> 10) & 3) << 4);
+}
+static __inline__ UWORD _dash_con1_bits(LONG d1, LONG d2) {
+    return (UWORD)((d1 & 15) | ((d2 & 15) << 4) | (((d1 >> 4) & 3) << 10) | (((d2 >> 4) & 3) << 14));
+}
+/* The fetch unit (pixels of low resolution) of FMODE's bitplane bits */
+static __inline__ LONG _dash_fetch_unit(UWORD fmode) {
+    return (fmode & 3) == 3 ? 64 : (fmode & 3) ? 32 : 16;
+}
+/* A window at x when the fetch starts e pixels before it in units of u pixels: the bytes from the row's start to the
+   pointer (whole units, also before the row) and the delay (BPLCON1) */
+static LONG _dash_fetch_at(LONG x, LONG e, LONG u, LONG *delay) {
+    LONG s = x - e, sh = u == 64 ? 6 : u == 32 ? 5 : 4, w;
+    w = s >= 0 ? (s + u - 1) >> sh : -((-s) >> sh);
+    *delay = (w << sh) - s;
+    return w << (sh - 3);
+}
+
 
 /* What screen_flip leaves for the vertical blank interrupt to write in the list (_dash_scop_server): at the top of
    the frame, before the copper gets to the screen's pointers. From the task, after a WaitTOF, it was late one frame
@@ -22386,8 +23220,8 @@ static LONG _dash_scop_server(void) {
                 c[_dash_scop.pth[p] * 2 + 1] = (UWORD)(_dash_scop_next.pt[p] >> 16);
                 c[_dash_scop.ptl[p] * 2 + 1] = (UWORD)_dash_scop_next.pt[p];
             }
-            c[_dash_scop.con1 * 2 + 1] = (UWORD)((c[_dash_scop.con1 * 2 + 1] & (_dash_scr_dpf ? 0xFFF0 : 0xFF00)) |
-                                                 (_dash_scop_next.con1 & (_dash_scr_dpf ? 0x0F : 0xFF)));
+            c[_dash_scop.con1 * 2 + 1] = (UWORD)((c[_dash_scop.con1 * 2 + 1] & (_dash_scr_dpf ? 0xF3F0 : _DASH_CON1_KEEP)) |
+                                                 (_dash_scop_next.con1 & (_dash_scr_dpf ? 0x0C0F : 0xCCFF)));
         } else {
             _dash_scop_next.bad = 1;
         }
@@ -22422,30 +23256,32 @@ static BOOL _dash_scop_int_start(void) {
     return TRUE;
 }
 
-/* The pointer to plane 0 and the value of BPLCON1 of a window at x, y: a fetch one word early that shows from
-   16 - delay pixels after the pointer */
+/* The pointer to plane 0 and BPLCON1's bits of a window at x, y in the list _dash_scop_find read */
 static ULONG _dash_scop_off(struct BitMap *bm, LONG x, LONG y) {
-    return _DASH_MULUW(y, bm->BytesPerRow) + (((x + 15) >> 4) << 1) - 2;
+    LONG d;
+    return _DASH_MULUW(y, bm->BytesPerRow) + _dash_fetch_at(x, _dash_scop.e, _dash_scop.u, &d);
 }
 static UWORD _dash_scop_con1(LONG x) {
-    UWORD d = (UWORD)((16 - (x & 15)) & 15);
-    return (UWORD)(d | (d << 4));
+    LONG d;
+    _dash_fetch_at(x, _dash_scop.e, _dash_scop.u, &d);
+    return _dash_con1_bits(d, d);
 }
 
 /* After a ScrollVPort with x not a multiple of 16: the moves of the list that load bm's plane pointers, BPLCON1,
-   DDFSTRT and BPL1MOD (the nearest to them), and whether their values are what _dash_scop_off and _dash_scop_con1
-   say. What comes after a wait past the pointers is not the screen's own (scroll_bar's, a user copper list) */
+   DDFSTRT, BPL1MOD and FMODE (the nearest to them); from them E and the fetch unit, and whether that list shows any
+   window: all the planes at the same place of theirs, and a line fetches the window and E. What comes after a wait
+   past the pointers is not the screen's own (scroll_bar's, a user copper list) */
 static BOOL _dash_scop_find(struct BitMap *bm, LONG x, LONG y) {
     struct View *v = GfxBase->ActiView;
     struct cprlist *cl = v ? v->LOFCprList : NULL;
     UWORD *c;
-    ULONG lo = (ULONG)bm->Planes[0] - 2, hi = (ULONG)bm->Planes[0] + (ULONG)bm->BytesPerRow * bm->Rows, ph[8];
-    LONG i, n, p, d = bm->Depth, found = 0, k, nc = 0, nd = 0, nm = 0, cs[16], ds[16], ms[16], hk[8];
+    ULONG lo = (ULONG)bm->Planes[0] - 64, hi = (ULONG)bm->Planes[0] + (ULONG)bm->BytesPerRow * bm->Rows, ph[8];
+    LONG i, n, p, d = bm->Depth, found = 0, k, nc = 0, nd = 0, nm = 0, cs[16], ds[16], ms[16], hk[8], off, fetch;
     if (!cl || v->SHFCprList || d > 8) return FALSE;      /* (interlaced: two lists; not here) */
     c = cl->start;
     n = cl->MaxCount;
     for (p = 0; p < 8; p++) _dash_scop.pth[p] = _dash_scop.ptl[p] = hk[p] = -1;
-    _dash_scop.con1 = _dash_scop.ddf = _dash_scop.mod1 = -1;
+    _dash_scop.con1 = _dash_scop.ddf = _dash_scop.mod1 = _dash_scop.fmode = -1;
     _dash_scop.wait = -1;
     for (i = 0; i < n; i++) {
         UWORD r = c[i * 2], val = c[i * 2 + 1];
@@ -22474,6 +23310,8 @@ static BOOL _dash_scop_find(struct BitMap *bm, LONG x, LONG y) {
             ds[nd++] = i;
         } else if (r == 0x108 && nm < 16) {
             ms[nm++] = i;
+        } else if (r == 0x1FC) {
+            _dash_scop.fmode = i;
         }
     }
     if (found != (1 << d) - 1) return FALSE;
@@ -22492,12 +23330,19 @@ static BOOL _dash_scop_find(struct BitMap *bm, LONG x, LONG y) {
                                    (_dash_scop.mod1 > _dash_scop.pth[0] ? _dash_scop.mod1 - _dash_scop.pth[0]
                                                                         : _dash_scop.pth[0] - _dash_scop.mod1))
             _dash_scop.mod1 = ms[k];
-    if (_dash_scop.con1 < 0 || _dash_scop.ddf < 0) return FALSE;
-    for (p = 0; p < d; p++) {
+    if (_dash_scop.con1 < 0 || _dash_scop.ddf < 0 || _dash_scop.mod1 < 0) return FALSE;
+    off = (LONG)((((ULONG)c[_dash_scop.pth[0] * 2 + 1] << 16) | c[_dash_scop.ptl[0] * 2 + 1]) - (ULONG)bm->Planes[0]);
+    for (p = 1; p < d; p++) {
         ULONG a = ((ULONG)c[_dash_scop.pth[p] * 2 + 1] << 16) | c[_dash_scop.ptl[p] * 2 + 1];
-        if (a != (ULONG)bm->Planes[p] + _dash_scop_off(bm, x, y)) return FALSE;
+        if (a != (ULONG)bm->Planes[p] + off) return FALSE;
     }
-    if ((c[_dash_scop.con1 * 2 + 1] & (_dash_scr_dpf ? 0x0F : 0xFF)) != (_dash_scop_con1(x) & (_dash_scr_dpf ? 0x0F : 0xFF)))
+    if (_dash_scr_dpf && (c[_dash_scop.con1 * 2 + 1] & 0x0C0F) != ((c[_dash_scop.con1 * 2 + 1] >> 4) & 0x0C0F))
+        return FALSE;                               /* (the two playfields at the same place) */
+    _dash_scop.u = _dash_scop.fmode >= 0 ? _dash_fetch_unit(c[_dash_scop.fmode * 2 + 1]) : 16;
+    _dash_scop.e = x + _dash_con1_delay(c[_dash_scop.con1 * 2 + 1]) - 8 * (off - (LONG)_DASH_MULUW(y, bm->BytesPerRow));
+    fetch = (LONG)bm->BytesPerRow - (WORD)c[_dash_scop.mod1 * 2 + 1];
+    if (_dash_scop.e < _dash_scop.u || _dash_scop.e > 128 || (_dash_scop.e & 15) ||
+        8 * fetch < _dash_scop.e + _dash_scr_w)
         return FALSE;
     _dash_scop.start = c;
     _dash_scop.ddfval = c[_dash_scop.ddf * 2 + 1];
@@ -22540,8 +23385,8 @@ static void _dash_scroll_show(struct BitMap *bm) {
             c[_dash_scop.pth[p] * 2 + 1] = (UWORD)(a >> 16);
             c[_dash_scop.ptl[p] * 2 + 1] = (UWORD)a;
         }
-        c[_dash_scop.con1 * 2 + 1] = (UWORD)((c[_dash_scop.con1 * 2 + 1] & (_dash_scr_dpf ? 0xFFF0 : 0xFF00)) |
-                                             (_dash_scop_con1(x) & (_dash_scr_dpf ? 0x0F : 0xFF)));
+        c[_dash_scop.con1 * 2 + 1] = (UWORD)((c[_dash_scop.con1 * 2 + 1] & (_dash_scr_dpf ? 0xF3F0 : _DASH_CON1_KEEP)) |
+                                             (_dash_scop_con1(x) & (_dash_scr_dpf ? 0x0C0F : 0xCCFF)));
     } else {
         ScrollVPort(vp);
         sv = TRUE;
@@ -22818,6 +23663,16 @@ static BOOL _dash_scroll_screen_open(LONG width, LONG height, LONG tw, LONG th, 
     ULONG modeID;
     struct BitMap *bm;
     if (width < 16 || height < 8 || depth < 1 || depth > 8) return FALSE;
+    /* 6 to 8 planes in low resolution (64 to 256 colours): AGA, that the system may not have turned on (an A1200
+       started without SetPatch); on OCS and ECS, no */
+    if (depth >= 6 && !(GfxBase->ChipRevBits0 & GFXF_AA_ALICE)) {
+        SetChipRev(SETCHIPREV_BEST);
+        if (!(GfxBase->ChipRevBits0 & GFXF_AA_ALICE)) {
+            if (Output()) FPuts(Output(), (STRPTR)"scroll_screen_open: de 6 a 8 planos hace falta un Amiga con AGA "
+                                                 "(A1200, A4000, CD32); con OCS o ECS, 5 como mucho\\n");
+            return FALSE;
+        }
+    }
     if (tw < width) tw = width;
     if (th < height) th = height;
     tw = (tw + 15) & ~15L;
@@ -22899,7 +23754,7 @@ static BOOL _dash_bar_fix_list(void) {
     struct BitMap *bm = _dash_screen->ViewPort.RasInfo->BitMap, *bar = _dash_bar_bm;
     ULONG lo, hi, pt, b0;
     UWORD *c;
-    LONG i, n, p, sp = -1, con1 = -1, mod = -1, stop = -1, at = -1, e, q, db, fetch;
+    LONG i, n, p, sp = -1, con1 = -1, mod = -1, stop = -1, fm = -1, at = -1, e, q, db, fetch, u;
     if (!cl || !bm || !bar || v->SHFCprList) return FALSE;
     c = cl->start;
     n = cl->MaxCount;
@@ -22912,6 +23767,7 @@ static BOOL _dash_bar_fix_list(void) {
         if (r == 0x102) con1 = i;
         if (r == 0x108) mod = i;
         if (r == 0x094) stop = i;
+        if (r == 0x1FC) fm = i;
         if (r == 0x0E0 && c[i * 2 + 2] == 0x0E2) {
             ULONG a = ((ULONG)val << 16) | c[i * 2 + 3];
             if (sp < 0 && a >= lo && a < hi) sp = i;
@@ -22919,14 +23775,16 @@ static BOOL _dash_bar_fix_list(void) {
         }
     }
     if (sp < 0 || at < 0 || con1 < 0 || mod < 0 || con1 > at || mod > at) return FALSE;
-    /* E: where the window starts from the first pixel fetched (x and y: the screen's) */
+    /* E: where the window starts from the first pixel fetched (x and y: the screen's); the panel's pointers go by
+       whole fetch units (64 pixels with AGA's 4x fetch: its rows must start at multiples of 8 bytes) */
+    u = fm >= 0 ? _dash_fetch_unit(c[fm * 2 + 1]) : 16;
     pt = ((ULONG)c[sp * 2 + 1] << 16) | c[sp * 2 + 3];
-    e = _dash_scr_x + (c[con1 * 2 + 1] & 15) -
+    e = _dash_scr_x + _dash_con1_delay(c[con1 * 2 + 1]) -
         8 * (LONG)(pt - ((ULONG)bm->Planes[0] + _DASH_MULUW(_dash_scr_y, bm->BytesPerRow)));
     fetch = (LONG)bm->BytesPerRow - (WORD)c[mod * 2 + 1];
     if (e < 0 || e > 255 || fetch < 4) return FALSE;
-    q = (e >> 4) << 1;
-    db = e & 15;
+    if ((bar->BytesPerRow & ((u >> 3) - 1)) || ((ULONG)b0 & ((u >> 3) - 1))) return FALSE;
+    q = -_dash_fetch_at(0, e, u, &db);
     /* the wait: at the end of the line before, once its last fetch is done (DDFSTOP and 8 more), so that the moves are
        all there before the panel's first fetch (on Kickstart 3.2 the fetch starts at 0x18: a wait at the line's
        start was late for the last planes) */
@@ -22942,7 +23800,7 @@ static BOOL _dash_bar_fix_list(void) {
             ULONG a = (ULONG)bar->Planes[(r - 0x0E0) >> 2] - q;
             c[i * 2 + 1] = (UWORD)((r & 2) ? a : a >> 16);
         } else if (r == 0x102) {
-            c[i * 2 + 1] = (UWORD)((c[i * 2 + 1] & 0xFF00) | db | (db << 4));
+            c[i * 2 + 1] = (UWORD)((c[i * 2 + 1] & _DASH_CON1_KEEP) | _dash_con1_bits(db, db));
         } else if (r == 0x108 || r == 0x10A) {
             c[i * 2 + 1] = (UWORD)(bar->BytesPerRow - fetch);
         }
@@ -23046,6 +23904,7 @@ static void _dash_bar_remove(void) {
 
 /* The last lines of the scroll screen show bar (a planar bitmap in chip memory, as deep as the screen at least and
    as wide); lines 0: none. FALSE if it cannot (then there is none) */
+static BOOL _dash_cfx_begin(void);
 static BOOL _dash_scroll_bar_set(struct BitMap *bar, LONG lines) {
     struct ViewPort *vp;
     LONG d;
@@ -23067,6 +23926,11 @@ static BOOL _dash_scroll_bar_set(struct BitMap *bar, LONG lines) {
     }
     _dash_bar_bm = bar;
     _dash_bar_lines = lines;
+    /* 6 to 8 planes, or AGA's wider fetch: the panel in Dash's list, that has a line to change the pointers */
+    if ((d > 5 || (_dash_scop.mode == 1 && _dash_scop.u > 16)) && !_dash_cfx_on && !_dash_cfx_begin()) {
+        _dash_bar_remove();
+        return FALSE;
+    }
     if (!_dash_scr_ucl_make() || !_dash_bar_ok) {
         _dash_bar_remove();
         return FALSE;
@@ -23091,6 +23955,7 @@ static LONG _dash_back_w = 0, _dash_back_h = 0, _dash_back_x = 0, _dash_back_y =
 static struct RasInfo _dash_back_ri;
 static WORD _dash_strip_line[_DASH_CFX_STRIPS];
 static LONG _dash_strip_x[_DASH_CFX_STRIPS];
+static LONG _dash_strip_y[_DASH_CFX_STRIPS];       /* the bitmap's row at the strip's first line; -1: the window's */
 static LONG _dash_nstrips = 0;
 static WORD _dash_rast_line[_DASH_CFX_RASTER];
 static ULONG _dash_rast_cw[_DASH_CFX_RASTER][4];   /* the moves of each colour change (_dash_cfx_rgb) */
@@ -23106,8 +23971,8 @@ static volatile LONG _dash_cfx_tail[2] = {-1, -1};   /* where each list jumps ba
 static UWORD *volatile _dash_cfx_start = NULL;
 static volatile LONG _dash_cfx_jh = -1;          /* the MOVE to COP2LCH of the jump (then COP2LCL and COPJMP2) */
 static volatile ULONG _dash_cfx_finds = 0;       /* (how many times it was looked for: for the tests) */
-static LONG _dash_cfx_e = 16, _dash_cfx_hw = 0xDA, _dash_cfx_fetch = 0;
-static UWORD _dash_cfx_con1hi = 0, _dash_cfx_con3 = 0;
+static LONG _dash_cfx_e = 16, _dash_cfx_u = 16, _dash_cfx_hw = 0xDA, _dash_cfx_fetch = 0;
+static UWORD _dash_cfx_con1hi = 0, _dash_cfx_con3 = 0, _dash_cfx_con0 = 0x0200;
 static BOOL _dash_cfx_con3_ok = FALSE, _dash_cfx_aga = FALSE;
 static UBYTE *_dash_cfx_zero = NULL;             /* zeros: what shows above or below a shaken picture */
 static ULONG _dash_cfx_zero_size = 0;
@@ -23202,7 +24067,7 @@ static BOOL _dash_cfx_geometry(void) {
     struct BitMap *bm = _dash_screen->ViewPort.RasInfo->BitMap;
     ULONG lo, hi, pt;
     UWORD *c;
-    LONG i, n, sp = -1, con1 = -1, mod = -1, stop = -1, con3 = -1, e, fetch, end;
+    LONG i, n, sp = -1, con1 = -1, mod = -1, stop = -1, con3 = -1, fm = -1, con0 = -1, e, fetch, end;
     if (!cl || !bm || v->SHFCprList) return FALSE;
     c = cl->start;
     n = cl->MaxCount;
@@ -23216,6 +24081,8 @@ static BOOL _dash_cfx_geometry(void) {
         else if (r == 0x108) mod = i;
         else if (r == 0x094) stop = i;
         else if (r == 0x106) con3 = i;
+        else if (r == 0x1FC) fm = i;
+        else if (r == 0x100) con0 = i;
         else if (r == 0x0E0 && c[i * 2 + 2] == 0x0E2 && sp < 0) {
             ULONG a = ((ULONG)val << 16) | c[i * 2 + 3];
             if (a >= lo && a < hi) sp = i;
@@ -23224,13 +24091,15 @@ static BOOL _dash_cfx_geometry(void) {
     _dash_cfx_aga = (GfxBase->ChipRevBits0 & GFXF_AA_ALICE) != 0;
     if (sp < 0 || con1 < 0 || mod < 0) return FALSE;
     pt = ((ULONG)c[sp * 2 + 1] << 16) | c[sp * 2 + 3];
-    e = _dash_scr_x + (c[con1 * 2 + 1] & 15) -
+    e = _dash_scr_x + _dash_con1_delay(c[con1 * 2 + 1]) -
         8 * (LONG)(pt - ((ULONG)bm->Planes[0] + _DASH_MULUW(_dash_scr_y, bm->BytesPerRow)));
     fetch = (LONG)bm->BytesPerRow - (WORD)c[mod * 2 + 1];
     if (e < 0 || e > 255 || fetch < 4) return FALSE;
     _dash_cfx_e = e;
+    _dash_cfx_u = fm >= 0 ? _dash_fetch_unit(c[fm * 2 + 1]) : 16;
     _dash_cfx_fetch = fetch;
-    _dash_cfx_con1hi = (UWORD)(c[con1 * 2 + 1] & 0xFF00);
+    _dash_cfx_con1hi = (UWORD)(c[con1 * 2 + 1] & _DASH_CON1_KEEP);
+    if (con0 >= 0) _dash_cfx_con0 = c[con0 * 2 + 1];
     _dash_cfx_hw = stop >= 0 ? (c[stop * 2 + 1] & 0xFE) + 10 : 0xDA;
     if (_dash_cfx_hw > 0xE2) _dash_cfx_hw = 0xE2;
     _dash_cfx_con3_ok = con3 >= 0;
@@ -23242,9 +24111,9 @@ static BOOL _dash_cfx_geometry(void) {
 /* A plane pointer that shows x from row of plane (bpr bytes a row) with the fetch E pixels before the window, and
    the delay it needs (BPLCON1) */
 static __inline__ ULONG _dash_cfx_ptr(PLANEPTR plane, LONG bpr, LONG row, LONG x, UWORD *delay) {
-    LONG s = x - _dash_cfx_e, w = s >= 0 ? (s + 15) >> 4 : -((-s) >> 4);
-    *delay = (UWORD)((w << 4) - s);
-    return (ULONG)plane + _DASH_MULUW(row, bpr) + (w << 1);
+    LONG d, off = _dash_fetch_at(x, _dash_cfx_e, _dash_cfx_u, &d);
+    *delay = (UWORD)d;
+    return (ULONG)plane + _DASH_MULUW(row, bpr) + off;
 }
 
 static UWORD *_dash_cfx_wait(UWORD *w, LONG line, LONG hpos, BOOL *wrap) {
@@ -23452,7 +24321,8 @@ static void _dash_cfx_build(LONG k, struct BitMap *bm, LONG x, LONG y) {
     struct _DashCfxRun r;
     LONG h = _dash_scr_h, hb = bar ? h - _dash_bar_lines : h, d = bm->Depth, dbk = back ? back->Depth : 0;
     LONG dx = _dash_shake_x, dy = _dash_shake_y, fx = x + dx, P = _dash_scr_period, j, p, L, prev = -1, top;
-    LONG is = 0, ns = back ? _dash_nstrips : 0, sx = _dash_back_x, ncol = 32;
+    LONG is = 0, ns = _dash_nstrips, sx = _dash_back_x, sy = -1, sl = 0, ncol = 32;
+    LONG ffx = -1, fy = -1, fl = 0;                    /* (no back playfield: the front's strip, its x, row and line) */
     LONG s1 = dy > 0 && dy < hb ? dy : -1, s2 = dy < 0 && h + dy < hb ? h + dy : -1;
     UWORD reg0 = (UWORD)(back ? 8 : 4);
     static ULONG pal[32];
@@ -23495,7 +24365,7 @@ static void _dash_cfx_build(LONG k, struct BitMap *bm, LONG x, LONG y) {
     r.nxm = 0x7FFF;
     if (_dash_mux_cop && _dash_mux_nch) _dash_cfx_nextm(&r);
     for (;;) {
-        BOOL fr, bk, blank;
+        BOOL fr, bk, blank, sw, slow;
         LONG cl;
         if (prev < 0) {
             L = 0;
@@ -23510,38 +24380,71 @@ static void _dash_cfx_build(LONG k, struct BitMap *bm, LONG x, LONG y) {
             _dash_cfx_run(&r, L, 0);                  /* (the sprites and colours before it) */
         }
         if (L >= h || r.w >= r.lim) break;
-        if (L > 0) _dash_cfx_run(&r, L, 1);           /* (the sprites of that line) */
-        w = r.w;
-        wrap = r.wrap;
         cl = L - dy;                                  /* the picture's line shown at L */
         blank = (dy > 0 && L < dy) || (dy < 0 && L >= h + dy);
         fr = (L == 0 || L == s1 || L == s2) && L < hb;
         bk = fr;
         while (is < ns && _dash_strip_line[is] <= cl) {  /* the strip of that line of the picture */
-            sx = _dash_strip_x[is++];
-            bk = L < hb;
+            if (back) {
+                sx = _dash_strip_x[is];
+                sy = _dash_strip_y[is];
+                sl = _dash_strip_line[is];
+                bk = L < hb;
+            } else {                                  /* (the front playfield's own strip) */
+                ffx = _dash_strip_x[is];
+                fy = _dash_strip_y[is];
+                fl = _dash_strip_line[is];
+                fr = L < hb;
+            }
+            is++;
         }
-        if (L > 0 && (fr || (back && bk) || (L == hb && bar))) _DASH_CFX_W(top + L, _dash_cfx_hw);
-        if (fr)
+        /* The moves at the edge of two lines: with 6 to 8 planes (or AGA's wider fetch) there are too many for the
+           copper between the end of one line's fetch and the start of the next one's, and a line came out mixed.
+           Then the line before is left with no planes (colour 0): the moves go while it shows, BPLCON0 again at its
+           end */
+        sw = L > 0 && (fr || (back && bk) || (L == hb && bar));
+        slow = sw && L > 1 && (d + dbk > 5 || _dash_cfx_u > 16);
+        w = r.w;
+        wrap = r.wrap;
+        if (slow) {
+            _DASH_CFX_W(top + L - 1, _dash_cfx_hw);
+            _DASH_CFX_M(0x100, _dash_cfx_con0 & ~0x7010);
+        } else {
+            if (L > 0) _dash_cfx_run(&r, L, 1);       /* (the sprites of that line) */
+            w = r.w;
+            wrap = r.wrap;
+            if (sw) _DASH_CFX_W(top + L, _dash_cfx_hw);
+        }
+        if (fr) {
+            LONG sxx = fx, row = y + cl;
+            if (ffx >= 0) {                           /* (a strip: its column, shaken, inside the bitmap) */
+                sxx = ffx + dx;
+                if (sxx > _dash_scr_tw - _dash_scr_w) sxx = _dash_scr_tw - _dash_scr_w;
+                if (sxx < 0) sxx = 0;
+                if (fy >= 0) row = fy + cl - fl;
+            }
             for (p = 0; p < d; p++) {
                 UWORD dd, rg = (UWORD)(0x0E0 + reg0 * p);
-                ULONG a = blank ? (ULONG)zero : _dash_cfx_ptr(bm->Planes[p], bm->BytesPerRow, y + cl, fx, &dd);
+                ULONG a = _dash_cfx_ptr(bm->Planes[p], bm->BytesPerRow, row, sxx, &dd);
+                if (blank) a = (ULONG)zero;
+                if (!p) d1 = dd;
                 _DASH_CFX_M(rg, a >> 16);
                 _DASH_CFX_M(rg + 2, a);
             }
+        }
         if (back && bk) {
-            LONG bx = sx + dx;
+            LONG bx = sx + dx, brow = sy >= 0 ? sy + cl - sl : _dash_back_y + cl;
             if (bx > _dash_back_w - _dash_scr_w) bx = _dash_back_w - _dash_scr_w;
             if (bx < 0) bx = 0;
             for (p = 0; p < dbk; p++) {
                 UWORD rg = (UWORD)(0x0E4 + 8 * p);
-                ULONG a = _dash_cfx_ptr(back->Planes[p], back->BytesPerRow, _dash_back_y + cl, bx, &d2);
+                ULONG a = _dash_cfx_ptr(back->Planes[p], back->BytesPerRow, brow, bx, &d2);
                 if (blank) a = (ULONG)zero;
                 _DASH_CFX_M(rg, a >> 16);
                 _DASH_CFX_M(rg + 2, a);
             }
         }
-        if (fr || (back && bk)) _DASH_CFX_M(0x102, _dash_cfx_con1hi | d1 | ((back ? d2 : d1) << 4));
+        if (fr || (back && bk)) _DASH_CFX_M(0x102, _dash_cfx_con1hi | _dash_con1_bits(d1, back ? d2 : d1));
         r.w = w;
         r.wrap = wrap;
         if (L == 0) {                                 /* the sprites from the top */
@@ -23565,7 +24468,7 @@ static void _dash_cfx_build(LONG k, struct BitMap *bm, LONG x, LONG y) {
             }
             _dash_cfx_ptr(bar->Planes[0], bar->BytesPerRow, 0, 0, &db);
             hi = (UWORD)(bar->BytesPerRow - _dash_cfx_fetch);
-            _DASH_CFX_M(0x102, _dash_cfx_con1hi | db | (db << 4));
+            _DASH_CFX_M(0x102, _dash_cfx_con1hi | _dash_con1_bits(db, db));
             _DASH_CFX_M(0x108, hi);
             _DASH_CFX_M(0x10A, back ? -_dash_cfx_fetch : hi);
             if (flash) r.chg = 0xFFFFFFFFUL;
@@ -23574,6 +24477,15 @@ static void _dash_cfx_build(LONG k, struct BitMap *bm, LONG x, LONG y) {
             for (j = 0; j < _dash_nrast && w < r.lim; j++)   /* (AGA: the colours past 31, one by one) */
                 if (_dash_rast_idx[j] >= 32)
                     w = _dash_cfx_rgb(w, _dash_rast_idx[j], _dash_cfx_pal(_dash_rast_idx[j]), TRUE);
+        }
+        if (slow) {                                   /* (the sprites of the line, then the planes again) */
+            r.w = w;
+            r.wrap = wrap;
+            _dash_cfx_run(&r, L, 1);
+            w = r.w;
+            wrap = r.wrap;
+            _DASH_CFX_W(top + L, _dash_cfx_hw);
+            _DASH_CFX_M(0x100, _dash_cfx_con0);
         }
         if (L == 0 && flash)
             for (j = 0; j < ncol; j++)
@@ -23770,35 +24682,47 @@ static void _dash_scroll_back_pos(LONG x, LONG y) {
     _dash_cfx_changed();
 }
 
-/* scroll_strip: from the screen's line down, the back playfield shows from its column x (x < 0: the strip goes).
+/* scroll_strip: from the screen's line down, the back playfield (or, with no back playfield, the screen's own) shows
+   from its column x (x < 0: the strip goes) and, with y >= 0, from its row y at that line (else the window's rows).
    Kept in order of their lines */
-static void _dash_scroll_strip(LONG line, LONG x) {
-    LONG i, j;
+static void _dash_scroll_strip_at(LONG line, LONG x, LONG y) {
+    LONG i, j, mx = (_dash_back_bm ? _dash_back_w : _dash_scr_tw) - _dash_scr_w;
+    LONG my = (_dash_back_bm ? _dash_back_h : _dash_scr_th) - 1;   /* (down to the next strip, the program's) */
     if (line < 0 || line >= _dash_scr_h || !_dash_cfx_begin()) return;
-    if (x > _dash_back_w - _dash_scr_w) x = _dash_back_w - _dash_scr_w;
+    if (x > mx) x = mx;
+    if (y > my) y = my;
+    if (y < 0) y = -1;
     for (i = 0; i < _dash_nstrips && _dash_strip_line[i] < line; i++) ;
     if (i < _dash_nstrips && _dash_strip_line[i] == line) {
         if (x < 0) {
             for (j = i + 1; j < _dash_nstrips; j++) {
                 _dash_strip_line[j - 1] = _dash_strip_line[j];
                 _dash_strip_x[j - 1] = _dash_strip_x[j];
+                _dash_strip_y[j - 1] = _dash_strip_y[j];
             }
             _dash_nstrips--;
         } else {
-            if (_dash_strip_x[i] == x) return;
+            if (_dash_strip_x[i] == x && _dash_strip_y[i] == y) return;
             _dash_strip_x[i] = x;
+            _dash_strip_y[i] = y;
         }
     } else {
         if (x < 0 || _dash_nstrips >= _DASH_CFX_STRIPS) return;
         for (j = _dash_nstrips; j > i; j--) {
             _dash_strip_line[j] = _dash_strip_line[j - 1];
             _dash_strip_x[j] = _dash_strip_x[j - 1];
+            _dash_strip_y[j] = _dash_strip_y[j - 1];
         }
         _dash_strip_line[i] = (WORD)line;
         _dash_strip_x[i] = x;
+        _dash_strip_y[i] = y;
         _dash_nstrips++;
     }
     _dash_cfx_changed();
+}
+
+static void _dash_scroll_strip(LONG line, LONG x) {
+    _dash_scroll_strip_at(line, x, -1);
 }
 
 /* scroll_raster: from the line down, colour index is rgb (0xRRGGBB; rgb < 0: as in the palette again). Kept in
@@ -24051,6 +24975,7 @@ static LONG _dash_sprite_mux(LONG width) {
     _dash_mux_free();
     if (width <= 0 || !_dash_screen) return 0;
     if (width != 16 && width != 32 && width != 64) return 0;
+    if (width > 16 && !(GfxBase->ChipRevBits0 & GFXF_AA_ALICE)) SetChipRev(SETCHIPREV_BEST);   /* (AGA, if it is) */
     if (width > 16 && !(GfxBase->ChipRevBits0 & GFXF_AA_ALICE)) return 0;
     vp = &_dash_screen->ViewPort;
     rows = _dash_screen->Height + 2;
@@ -24105,14 +25030,30 @@ static LONG _dash_sprite_mux(LONG width) {
         ChangeExtSprite(vp, _dash_mux_es[c][0], _dash_mux_es[c][1], TAG_DONE);
     }
     _dash_mux_cur = 1;
-    /* the colours 17-19 for every pair of sprites (21-23, 25-27, 29-31): a part may get any sprite */
-    if (vp->ColorMap && vp->ColorMap->Count >= 32) {
+    /* the sprites' colours: from 16 (17-19), or, on an AGA screen of 6 planes or more, past the playfield's (BPLCON4:
+       from 64 with 6 planes, 128 with 7, 240 with 8: 241-243). Those of the first pair go to every pair (21-23,
+       25-27, 29-31 from 16): a part may get any sprite */
+    _dash_mux_cbase = 16;
+    if (_dash_screen->RastPort.BitMap && _dash_screen->RastPort.BitMap->Depth >= 6 &&
+        (GfxBase->ChipRevBits0 & GFXF_AA_ALICE) && vp->ColorMap) {
+        LONG dp = _dash_screen->RastPort.BitMap->Depth;
+        struct TagItem vt[3];
+        _dash_mux_cbase = dp >= 8 ? 240 : 1L << dp;
+        vt[0].ti_Tag = VTAG_SPEVEN_BASE_SET; vt[0].ti_Data = _dash_mux_cbase;
+        vt[1].ti_Tag = VTAG_SPODD_BASE_SET;  vt[1].ti_Data = _dash_mux_cbase;
+        vt[2].ti_Tag = TAG_DONE;
+        VideoControl(vp->ColorMap, vt);
+        if (_dash_scr_bm[0]) _dash_bar_rethink();       /* (graphics' list again, with BPLCON4) */
+        else { MakeScreen(_dash_screen); RethinkDisplay(); }
+    }
+    if (vp->ColorMap && vp->ColorMap->Count >= _dash_mux_cbase + 16) {
         ULONG t[9];
-        GetRGB32(vp->ColorMap, 17, 3, t);
+        LONG b0 = _dash_mux_cbase;
+        GetRGB32(vp->ColorMap, b0 + 1, 3, t);
         for (c = 1; c < 4; c++) {
-            SetRGB32(vp, 17 + 4 * c, t[0], t[1], t[2]);
-            SetRGB32(vp, 18 + 4 * c, t[3], t[4], t[5]);
-            SetRGB32(vp, 19 + 4 * c, t[6], t[7], t[8]);
+            SetRGB32(vp, b0 + 1 + 4 * c, t[0], t[1], t[2]);
+            SetRGB32(vp, b0 + 2 + 4 * c, t[3], t[4], t[5]);
+            SetRGB32(vp, b0 + 3 + 4 * c, t[6], t[7], t[8]);
         }
     }
     _dash_mux_hook = _dash_mux_commit;

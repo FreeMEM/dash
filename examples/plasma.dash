@@ -1,0 +1,183 @@
+# Plasma Requiem, la primera fase de prueba: el matamarcianos de Fragua con su arte de verdad en una pantalla AGA de
+# 8 planos (256 colores) con scroll de hardware. Hace falta un A1200 o A4000 (AGA); en un A500, avisa y sale.
+# Juega sola; el botón izquierdo del ratón o Esc, salir. Con ENV:PLASMA_IMAGENES, cuántas imágenes dura.
+# El arte (examples/plasma/, de Fragua: examples/recreativa/arte) va junto al programa.
+#
+# Cómo va:
+# - scroll_screen_open(320, 256, 768, 320, 8): 256 colores; graphics lee los planos de 64 en 64 bits (AGA) y Dash
+#   mueve la ventana escribiendo los punteros y el desplazamiento fino en la lista del copper.
+# - La cueva (tiles_cueva, cueva.fmap) pasa con scroll_map y scroll_camera: el techo arriba y el suelo abajo.
+# - En la franja de en medio (líneas 80-159) se ve el fondo lejano (tiles_lejano, lejano.fmap), dibujado una vez en
+#   las filas 240-319 del bitmap (debajo de la cueva) y movido a un cuarto de la velocidad con el copper
+#   (scroll_strip_at); desde la línea 160, el suelo otra vez a la velocidad de la cámara (scroll_strip).
+# - La nave y el rayo cargado son BOBs dibujados en la franja del fondo lejano (donde se ven).
+# - Las balas son sprites de hardware (sprite_mux, sprite_put), con sus colores en el banco 240.
+# - El color 0 hace un degradado con el copper (scroll_raster) y el marcador de abajo no se mueve (scroll_bar).
+
+const ANCHO = 320
+const ALTO = 256
+const TOTAL = 768          # lo que se ve + 28 tiles de cueva; y tres copias del fondo lejano, de 256
+const FILAS_BM = 320       # la cueva (240) y la franja del fondo lejano (80)
+const TILE = 16
+const COLUMNAS = 640       # el nivel: la cueva de cueva.fmap repetida (cada 16 columnas casa)
+const FRANJA = 80          # la línea donde empieza el fondo lejano
+const FRANJA_FIN = 160     # la línea donde vuelve el suelo
+const FILA_LEJANO = 240    # la fila del bitmap donde está el fondo lejano
+const MARCADOR = 16        # las líneas de abajo con el marcador
+const ARTE = "plasma/"
+
+# los BOBs (y bitmaps)
+const TILES = 1
+const NAVE = 2
+const BOCA = 3
+const CUERPO = 4           # 4, 5 y 6: tres trozos del cuerpo del rayo, de 64
+const PUNTA = 7
+const LEJOS = 8
+const BALAS = 9
+const BARRA = 10
+
+func carga() -> Bool
+    ok = bob_load(TILES, ARTE + "tiles_cueva.iff") and bob_load(NAVE, ARTE + "nave.iff")
+    ok = ok and bob_load(BOCA, ARTE + "rayo_boca.iff") and bob_load(PUNTA, ARTE + "rayo_punta.iff")
+    for i in (0..2)
+        ok = ok and bob_load(CUERPO + i, ARTE + "rayo_cuerpo.iff")
+    end
+    ok = ok and bob_load(LEJOS, ARTE + "tiles_lejano.iff") and bob_load(BALAS, ARTE + "balas.iff")
+    ok = ok and bitmap_load(BARRA, ARTE + "marcador.iff")
+    ok = ok and tilemap_load(1, ARTE + "cueva.fmap") and tilemap_load(2, ARTE + "lejano.fmap")
+    bob_load_colors(ARTE + "tiles_cueva.iff", 0)
+    return ok
+end
+
+# el nivel: la cueva de cueva.fmap (64 columnas) repetida
+func nivel()
+    tilemap_create(0, COLUMNAS, 15, TILE, 1)
+    for c in (0..COLUMNAS - 1)
+        for r in (0..14)
+            tilemap_set(0, 0, c, r, tilemap_get(1, 0, c % 64, r))
+        end
+    end
+end
+
+# el fondo lejano, una vez, en las filas de debajo de la cueva: sus filas 1 a 5, tres veces seguidas
+func fondo_lejano()
+    for k in (0..2)
+        tilemap_draw(2, 0, LEJOS, 0, 1, 16, 5, k * 256, FILA_LEJANO)
+    end
+end
+
+# el color 0, cada 4 líneas de arriba (paleta.txt del arte)
+func degradado()
+    d = [0x05030D, 0x06030E, 0x06040F, 0x070411, 0x080512, 0x090513, 0x0A0615, 0x0B0616, 0x0D0617, 0x0E0619,
+         0x0F071A, 0x10071B, 0x12071D, 0x13081E, 0x140820, 0x150821, 0x170822, 0x180924, 0x190925, 0x1A0927,
+         0x1B0A28, 0x1D0A29, 0x1E0A2B, 0x200B2C, 0x230B2D]
+    for i in (0..d.length - 1)
+        scroll_raster(i * 4, 0, d[i])
+    end
+end
+
+# la altura de la nave: sube y baja despacio
+func altura(t) -> Int
+    k = t % 128
+    if k > 63
+        k = 127 - k
+    end
+    return 92 + k / 2
+end
+
+func jugar(total)
+    carga_ok = carga()
+    if not carga_ok
+        Print "No encuentro el arte en " + ARTE
+        return
+    end
+    nivel()
+    fondo_lejano()
+    screen_double_buffer()
+    scroll_map(0, 0, TILES)
+    Print "marcador: #{scroll_bar(BARRA, MARCADOR)}"
+    Print "sprites: #{sprite_mux(16)}"
+    for f in (0..3)
+        sprite_shape(f, BALAS, f)
+    end
+    degradado()
+    balas_x = []
+    balas_y = []
+    for i in (0..15)
+        balas_x.push(320 + i * 23)
+        balas_y.push(84 + (i * 37) % 70)
+    end
+    cam = 0
+    imagenes = 0
+    trabajo = 0
+    v0 = vblank_count()
+    while imagenes < total and not check_lmb() and not key_down(0x45)
+        t = time_ms()
+        cam = cam + 2
+        if cam > (COLUMNAS - 22) * TILE
+            cam = 0
+        end
+        # lo que se dibujó en la franja la imagen pasada (en este búfer), fuera
+        bob_erase(PUNTA)
+        for i in (0..2)
+            bob_erase(CUERPO + 2 - i)
+        end
+        bob_erase(BOCA)
+        bob_erase(NAVE)
+        scroll_camera(cam, 0)
+        lejos = (cam / 4) % 256
+        scroll_strip_at(FRANJA, lejos, FILA_LEJANO)
+        scroll_strip(FRANJA_FIN, scroll_x())
+        # la nave y el rayo, en la franja del fondo lejano: x de la pantalla + la de la franja
+        ny = altura(imagenes)
+        fy = FILA_LEJANO + ny - FRANJA
+        bob_frame(NAVE, 6 + (imagenes / 4) % 3)
+        bob_pos(NAVE, lejos + 40, fy)
+        bob_draw(NAVE)
+        if imagenes % 120 < 70
+            fr = imagenes % 4
+            bob_frame(BOCA, fr)
+            bob_pos(BOCA, lejos + 94, fy - 11)
+            bob_draw(BOCA)
+            for i in (0..2)
+                bob_frame(CUERPO + i, fr)
+                bob_pos(CUERPO + i, lejos + 126 + i * 64, fy - 7)
+                bob_draw(CUERPO + i)
+            end
+            bob_frame(PUNTA, fr)
+            bob_pos(PUNTA, lejos + 318, fy - 11)
+            bob_draw(PUNTA)
+        end
+        # las balas: sprites, de derecha a izquierda
+        for i in (0..15)
+            x = balas_x[i] - 3
+            if x < -16
+                x = 330
+            end
+            balas_x[i] = x
+            sprite_put(i % 4, x, balas_y[i])
+        end
+        trabajo = trabajo + time_ms() - t
+        imagenes = imagenes + 1
+        screen_flip()
+    end
+    perdidas = vblank_count() - v0 - imagenes
+    if imagenes > 0
+        Print "#{imagenes} imágenes; trabajo por imagen: #{trabajo * 10 / imagenes / 10}.#{trabajo * 10 / imagenes % 10} ms; perdidas: #{perdidas}"
+    end
+    sprite_mux(0)
+end
+
+Main
+    total = 3000
+    n = env_get("PLASMA_IMAGENES")
+    if n != ""
+        total = Int(n)
+    end
+    if scroll_screen_open(ANCHO, ALTO, TOTAL, FILAS_BM, 8)
+        jugar(total)
+        screen_close()
+    else
+        Print "Hace falta un Amiga con AGA (A1200, A4000) y su chipset (no una tarjeta gráfica)"
+    end
+end

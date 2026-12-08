@@ -12,6 +12,8 @@ of each marker found. A library pulls only the objects a program calls.
     fontweb: font_from_ttf, TrueType, WOFF and WOFF2 fonts with stb_truetype and Brotli (runtime/fontweb/LEEME).
     imgdec: image_decode, JPEG with TJpgDec, WebP with libwebp, SVG with nanosvg, PNG, GIF, BMP with stb_image
             (runtime/imgdec/LEEME).
+    tlsec: X25519 and ECDSA P-256/P-384 verification for TLS on a 68020 or 68030 (runtime/tlsec/LEEME). Always
+           68020 code (mulu.l of 64 bits), whatever the program's CPU: the runtime calls it only on those CPUs.
 """
 
 import hashlib
@@ -51,6 +53,11 @@ LIBRARIES = {
         # NO_GZIP: inflate without the gzip header code; Z_TESTW=0: crc32 a byte at a time with one table of
         # 1 KB (the "braided" one adds 20 KB of tables, for 64-bit machines)
         "defines": ["-DZ_PREFIX", "-DNO_GZIP", "-DZ_TESTW=0"],
+    },
+    "tlsec": {
+        "marker": "/* Dash TLS Runtime */",
+        "sources": ["dash_tlsec.c"],
+        "defines": ["-m68020"],
     },
     "ryu": {
         "marker": "/* Dash Double Runtime */",

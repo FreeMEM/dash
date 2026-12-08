@@ -137,8 +137,11 @@ DESC_ES = {
                    "ventana (scroll_back_set) y franjas (scroll_strip); -1 lo quita. El bitmap en memoria de chip, al "
                    "menos como la pantalla, con sus planos o uno menos (3 como mucho); false si no se puede",
     "scroll_back_set": "Dónde está la ventana del campo de detrás en su bitmap (se ve con el siguiente screen_flip)",
-    "scroll_strip": "Desde esa línea de la pantalla hasta la siguiente franja, el campo de detrás enseña desde su columna "
-                    "x (parallax: cada franja a su velocidad); x < 0 quita la franja. Hasta 16",
+    "scroll_strip": "Desde esa línea de la pantalla hasta la siguiente franja, el campo de detrás (sin campo de detrás, "
+                    "el de la pantalla) enseña desde su columna x (parallax: cada franja a su velocidad); x < 0 quita "
+                    "la franja. Hasta 16",
+    "scroll_strip_at": "Como scroll_strip, y la franja enseña el bitmap desde su fila y en esa línea (una banda dibujada "
+                       "aparte, debajo del nivel: un fondo lejano con un solo campo); y < 0: las filas de la ventana",
     "scroll_raster": "Desde esa línea de la pantalla de scroll, el color index es rgb (0xRRGGBB, exacto en AGA), con el "
                      "copper; rgb < 0 quita el cambio. Hasta 64",
     "scroll_raster_clear": "Quita todos los cambios de color de scroll_raster",

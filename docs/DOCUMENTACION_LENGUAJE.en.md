@@ -36,7 +36,7 @@ but without pointers, without `includes` and without freeing memory by hand.
 
 - **Clean syntax**, in the style of Ruby and Python: blocks that end in `end`, types that are inferred.
 - **The Amiga API at your fingertips:** windows, graphics, sprites, copper, blitter, sound, files, networking, and three
-  ways to build user interfaces (GadTools, ReAction and MUI). There are 1147 ready-made functions (builtins), listed in
+  ways to build user interfaces (GadTools, ReAction and MUI). There are 1150 ready-made functions (builtins), listed in
   [BUILTINS.md](BUILTINS.en.md).
 - **Automatic, lightweight memory management:** no garbage collector and no pauses (section 4.10).
 - **For a real Amiga:** it runs on an A500 with a 68000 and Kickstart 3.0; anything that needs more
@@ -91,7 +91,7 @@ up the environment (GCC for Amiga, emulator, MUI SDK) is covered in [INSTALACION
 
 A minimal program:
 
-```ruby
+```dash
 Main
     Print "Hola, Amiga"
 end
@@ -105,7 +105,7 @@ end
 
 ### 4.1 Structure of a program
 
-```ruby
+```dash
 import "lib/utilidades.dash"   # modules
 
 const MAX = 100                # constants
@@ -157,7 +157,7 @@ Conversions: `Int(x)`, `Float(n)`, `Fixed(n)`, `Int("42")`.
 
 ### 4.3 Operators
 
-```ruby
+```dash
 a + b   a - b   a * b   a / b   a % b      # arithmetic (integer / and % with Int)
 a == b  a != b  a < b   a > b   a <= b  a >= b
 1 <= a <= 10                                # chained, as in Python
@@ -171,7 +171,7 @@ a & b   a | b   a ^ b   ~a   a << n   a >> n  # integer bitwise ops (Python prec
 
 ### 4.4 Control flow
 
-```ruby
+```dash
 if n > 10
     Print "grande"
 elif n > 5
@@ -201,7 +201,7 @@ exist inside it; those from outside can be read and changed.
 
 ### 4.5 Functions
 
-```ruby
+```dash
 func suma(a, b)              # no types: inferred from how it is used
     return a + b
 end
@@ -228,7 +228,7 @@ with `_` are private.
 
 ### 4.6 Strings
 
-```ruby
+```dash
 s = "Hola, " + nombre
 m = "Tienes #{puntos * 2} puntos"   # interpolation: any expression (quotes inside: \")
 n = s.length
@@ -244,7 +244,7 @@ More: `str_replace`, `str_starts`, `str_ends`, `str_lower`, `str_code`, `str_cha
 
 ### 4.7 Lists and dictionaries
 
-```ruby
+```dash
 numeros = [3, 1, 4]
 numeros[0] = 9
 total = numeros.length
@@ -274,9 +274,29 @@ objects, the default can only be `nil`). `l.clear()` and `d.clear()` empty them,
 Lists check their indices: outside the list, reading gives `0` (or `nil`) and writing does nothing (with
 `--debug`, the debugger stops there). A list of structs, strings or lists owns its elements.
 
+**Tables with several dimensions.** A table is a list of lists: `[[Int]]` for two dimensions, `[[[Int]]]` for
+three, and so on. Create it empty and fill it row by row with `push`; then `t[r][c]` reads or changes a cell.
+
+```dash
+var table: [[Int]] = []             # 5 rows of 5 columns
+for r in (0..4)
+    var row: [Int] = []
+    for c in (0..4)
+        row.push(0)
+    end
+    table.push(row)
+end
+table[2][3] = 7
+Print table[2][3]
+Print "#{table.length} rows of #{table[0].length}"
+```
+
+Each row is a separate list, so rows can have different lengths. You can also write it out whole:
+`t = [[1, 2], [3, 4]]`.
+
 ### 4.8 Structs and enums
 
-```ruby
+```dash
 struct Enemigo
     x: Int = 0
     vida: Int = 100
@@ -308,7 +328,7 @@ st = Estado.ANDANDO
 
 ### 4.9 Modules
 
-```ruby
+```dash
 import "lib/geometria.dash"         # the module's public functions, structs, constants and enums
 import "ventanas.dashui"            # MUI windows made with the visual editor (section 6)
 ```
@@ -340,7 +360,7 @@ still alive on exit. For special cases: `retain`, `release`, `refcount` and aren
 
 ### 5.1 Windows and events
 
-```ruby
+```dash
 Window Principal
     title "Dash"
     width 320
@@ -420,7 +440,7 @@ Through `bsdsocket.library` (Roadshow, MiamiDx, AmiTCP...):
 There is no HTTP builtin: each program writes its own on top of TCP or TLS. Nor are there raw sockets or raw SANA-II
 frames.
 
-```ruby
+```dash
 s = net_connect("aminet.net", 80, 10000)
 if s >= 0
     net_send(s, "HEAD / HTTP/1.0\r\nHost: aminet.net\r\n\r\n")
@@ -475,7 +495,7 @@ end
 painted by a Dash function (`mui_canvas`; it knows where the pointer is with `mui_canvas_on_move` and repaints
 just one region with `mui_canvas_update_area`):
 
-```ruby
+```dash
 const ID_HOLA = 1
 
 Main
@@ -506,7 +526,7 @@ end
 `editor/vscode/`). They are saved in a `.dashui` file that the program imports; each window provides a function that
 builds it and returns its objects:
 
-```ruby
+```dash
 import "navegador.dashui"
 
 Main
@@ -527,7 +547,7 @@ API design: [MUI_DISEÑO.md](MUI_DISEÑO.en.md); format and editor: [MUI_EDITOR.
 
 For anything without a builtin:
 
-```ruby
+```dash
 @extern("milib.library")            # a function from a system library
 func MiFuncion(x: Int) -> Int
 
@@ -551,7 +571,7 @@ All of this is C inside the program, and only Dash 1.x (`./dash1`) compiles it.
 With Dash 2.0 (`./dash`) the C goes apart: it is compiled with the Amiga GCC into an object (`.o`) or a library
 (`.a`) and the program links it. It works the same with `./dash1`.
 
-```ruby
+```dash
 @link "c/saludo.o"                               # path relative to this file
 
 @extern("saludo") func suma(a: Int, b: Int) -> Int   # a function of the linked C

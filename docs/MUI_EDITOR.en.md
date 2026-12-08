@@ -32,7 +32,7 @@ drawer; see AmiCachy's `ARCHITECTURE.md`, section 5).
 3. **What it generates:** for each window, a `struct` with one field per named object (plus `window`) and a function
    `<Ventana>_create()` that builds it (the bare struct name would be its constructor):
 
-   ```ruby
+   ```dash
    # ventana.dashui with a window "Principal" and objects "url", "ir", "pagina"
    import "ventana.dashui"
 

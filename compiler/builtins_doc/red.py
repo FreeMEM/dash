@@ -49,6 +49,27 @@ conexión, como debe. Para aceptarlo después de avisar al usuario, como hacen l
 da sus datos para enseñarlos, y si el usuario lo acepta, `tls_trust(tls_last_fingerprint(host))`. Desde ahí se acepta
 ese certificado, y solo ese, también por `net_bg_open_tls`. Dura lo que dure el programa: para recordarlo, el programa
 guarda la huella en sus ajustes y llama a `tls_trust` al arrancar.
+
+**En un Amiga lento.** En un 68020 comprobar la cadena de certificados de un servidor puede llevar 15 s (las firmas
+ECDSA), y servidores como api.github.com cuelgan si la negociación tarda más de 10 s. Por eso la cadena se comprueba
+al acabar la negociación, y lo que se comprobó se apunta en `ENV:Dash/tls_verificados` (y en `ENVARC:`) durante 30
+días: el certificado de cada servidor para su nombre y las CA intermedias. La siguiente conexión, de este programa o de
+otro, no repite esa cuenta. Un 68000-68030 pide además certificados RSA, que se comprueban hasta 5 veces más deprisa;
+con un servidor que solo tiene ECDSA, negocia otra vez y lo apunta. Borrar el fichero obliga a comprobarlo todo de
+nuevo; quien puede escribir en él puede hacer pasar un certificado por bueno, como quien puede escribir en
+`AmiSSL:Certs`.
+
+Las sesiones TLS también se comparten: cada una que se guarda va a `ENV:Dash/tls_sesiones`, y un programa la retoma
+en su primera conexión al mismo servidor, sin repetir la comprobación de su certificado (en un 68020, de 4 a 5 s menos
+por conexión). Solo en `ENV:`, en memoria, hasta que se apaga el Amiga: una sesión es un secreto. No todos los
+servidores reanudan (GitHub no).
+
+En un 68020 o 68030 Dash hace sus propias cuentas de curvas elípticas, más rápidas que las de AmiSSL en esos
+procesadores: el intercambio de claves X25519 (1 s en vez de 2,3 s) y la comprobación de firmas ECDSA de P-256 (1,8 s
+en vez de 6,7 s) y P-384 (4,2 s en vez de 9,6 s). Ofrece además ChaCha20 y AES-128 en vez de AES-256, que en un 68k
+cuesta más: los datos llegan un 26 % antes. Con hangar.freemem.space, una conexión pasa de 17,5 s a 13,4 s con su
+certificado ECDSA y de 12,7 s a 11,2 s con el RSA. Si un servidor no acepta ChaCha20 ni AES-128, se negocia otra vez
+con todo. Para volver a las cuentas de AmiSSL: `ENV:Dash/tls_rapido` con "0".
 """,
         "en": """\
 Encrypted connections (TLS, what HTTPS uses) with AmiSSL, which must be installed. Connect the socket with
@@ -60,6 +81,26 @@ as it should. To accept it after warning the user, as browsers do: `tls_last_cer
 and if the user accepts it, `tls_trust(tls_last_fingerprint(host))`. From then on that certificate, and only that one,
 is accepted, also through `net_bg_open_tls`. It lasts while the program runs: to remember it, the program keeps the
 fingerprint in its settings and calls `tls_trust` at start.
+
+**On a slow Amiga.** On a 68020 checking a server's certificate chain can take 15 s (ECDSA signatures), and servers
+such as api.github.com hang up if the handshake takes more than 10 s. So the chain is checked once the handshake is
+done, and what verified is written down in `ENV:Dash/tls_verificados` (and in `ENVARC:`) for 30 days: each server's
+certificate for its name and the intermediate CAs. The next connection, from this program or another one, does not
+repeat that work. A 68000-68030 also asks for RSA certificates, which verify up to 5 times faster; with a server that
+only has ECDSA, it negotiates again and writes that down. Deleting the file makes everything be checked again; whoever
+can write to it can make a certificate pass as good, like whoever can write to `AmiSSL:Certs`.
+
+TLS sessions are shared too: each one kept goes to `ENV:Dash/tls_sesiones`, and a program resumes it on its first
+connection to the same server, without checking its certificate again (on a 68020, 4 to 5 s less per connection).
+Only in `ENV:`, in memory, until the Amiga is switched off: a session is a secret. Not every server resumes (GitHub
+does not).
+
+On a 68020 or 68030 Dash does its own elliptic curve arithmetic, faster than AmiSSL's on those CPUs: the X25519 key
+exchange (1 s instead of 2.3 s) and checking ECDSA signatures of P-256 (1.8 s instead of 6.7 s) and P-384 (4.2 s
+instead of 9.6 s). It also offers ChaCha20 and AES-128 instead of AES-256, which costs more on a 68k: data arrive 26 %
+sooner. With hangar.freemem.space, a connection goes from 17.5 s to 13.4 s with its ECDSA certificate and from 12.7 s
+to 11.2 s with the RSA one. If a server takes neither ChaCha20 nor AES-128, the handshake starts again with
+everything. To go back to AmiSSL's arithmetic: `ENV:Dash/tls_rapido` set to "0".
 """,
     },
     "NETBG_FUNCTIONS": {
