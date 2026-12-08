@@ -5335,10 +5335,11 @@ TASK_FUNCTIONS = {
     "task_start": BuiltinFunc(
         name="task_start", params=["func", "arg"], return_type="LONG",
         c_template="_dash_task_start((APTR)${func}, ${arg})",
-        description="Run a function f(arg: Int) -> Int in another process: a Dash one that only uses Int, Bool, "
-                    "Float and builtins that give no texts or lists (the compiler checks it), or one of C (@extern, "
-                    "@native: malloc/free yes, Dash strings and lists no); 128 KB of stack, the program's priority: "
-                    "the task, or 0"),
+        description="Run f(value) in another task with its own memory: a Dash function (the value and the result "
+                    "travel as copies: numbers, strings, lists, dictionaries, structs; no globals, windows or builtins "
+                    "not checked for tasks, the compiler checks it) or a C one (@extern, @native: f(arg: Int) -> Int; "
+                    "malloc/free yes, Dash strings and lists no); 128 KB of stack, the program's priority: the task "
+                    "(a Task[R], R what f returns), or 0"),
     "task_start_with": BuiltinFunc(
         name="task_start_with", params=["func", "arg", "stack", "priority"], return_type="LONG",
         c_template="_dash_task_start_with((APTR)${func}, ${arg}, ${stack}, ${priority})",
@@ -6107,7 +6108,8 @@ TASK_FUNCTIONS = {
     "task_result": BuiltinFunc(
         name="task_result", params=["task"], return_type="LONG",
         c_template="_dash_task_result(${task})",
-        description="What the function returned (waits for it if it has not finished)"),
+        description="A copy of what the function returned, in the memory of whoever asks (waits for it if it has "
+                    "not finished); of a Task[R], an R"),
     "task_free": BuiltinFunc(
         name="task_free", params=["task"], return_type="void",
         c_template="_dash_task_free(${task})",

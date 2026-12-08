@@ -16,6 +16,7 @@ An up-to-date summary of the language for writing Dash code. Full reference: `do
 - [Structs with methods, and enums](#structs-with-methods-and-enums)
 - [FFI](#ffi)
 - [Inline assembler (68000, Motorola syntax; docs/ASM_DISEÑO.md)](#inline-assembler-68000-motorola-syntax-docsasm_diseñomd)
+- [Tasks and channels](#tasks-and-channels)
 - [Windows and events](#windows-and-events)
 - [Lexical scope](#lexical-scope)
 - [What C it makes](#what-c-it-makes)
@@ -187,6 +188,40 @@ asm func add(a: Int, b: Int) -> Int     # a function in asm: parameters in d0, d
 end
 s = vblank_server(my_vblank, data)       # my_vblank(data) on each VBlank; int_server_remove(s) or at exit
 ```
+
+[Back to the index](#index)
+
+<a id="tasks-and-channels"></a>
+
+## Tasks and channels
+```dash
+func cuenta(texto: String) -> Int             # runs in another task, with its own memory
+    return str_split(texto, " ").length
+end
+
+t = task_start(cuenta, "uno dos tres")        # the value travels as a copy; t is a Task[Int]
+n = task_result(t)                            # waits and gives a copy of the result
+task_free(t)
+
+c = channel(String)                           # Channel[String]; channel(String, 8): bounded
+c.send("hola")                                # copies; false if it is closed
+s = c.receive()                               # waits; closed and empty: ""
+s = c.try_receive()                           # without waiting
+Print "#{c.pending()} #{c.closed()}"
+c.close()
+for m in c                                    # until it is closed and empty
+    Print m
+end
+
+EventLoop
+    On Message c                              # a window receives without stopping
+        Print c.receive()
+    end
+end
+```
+A task does not use globals (`const` ones, yes), windows or builtins not checked for tasks: the compiler says so.
+`Task[R]` and `Channel[T]` work as types (`var t: Task[Punto]`). `cpu_cores()`: the cores (1 on the Amiga). More in
+`docs/MANUAL_REFERENCIA.en.md` and `docs/TAREAS_DISEÑO.md`.
 
 [Back to the index](#index)
 

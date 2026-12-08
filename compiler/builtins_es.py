@@ -836,9 +836,11 @@ DESC_ES = {
     "music_free": "Libera los datos de la música",
     "tone_play": "Toca un tono senoidal: frecuencia en Hz, volumen 0-64, duración en milisegundos (vuelve en seguida)",
     # Tareas, reloj, traducciones y escritorio
-    "task_start": "Ejecuta una función f(arg: Int) -> Int en otro proceso: una de Dash que solo use Int, Bool, Float y "
-                  "builtins que no den textos ni listas (el compilador lo comprueba), o una de C (@extern, @native: "
-                  "malloc/free sí, textos y listas de Dash no); 128 KB de pila, la prioridad del programa: la tarea, o 0",
+    "task_start": "Ejecuta f(valor) en otra tarea con su propia memoria: una función de Dash (el valor y el resultado "
+                  "viajan copiados: números, textos, listas, diccionarios, structs; sin globales, ventanas ni builtins "
+                  "sin revisar para tareas, el compilador lo comprueba) o una de C (@extern, @native: "
+                  "f(arg: Int) -> Int; malloc/free sí, textos y listas de Dash no); 128 KB de pila, la prioridad del "
+                  "programa: la tarea (un Task[R], R lo que devuelve f), o 0",
     "task_start_with": "task_start con su pila en bytes (0: 128 KB) y su prioridad respecto a la del programa (-1: solo "
                        "corre cuando el programa espera)",
     "cpu_cores": "Cuántas tareas pueden correr a la vez: los núcleos del ordenador (1 en el Amiga, una CPU)",
@@ -1062,7 +1064,8 @@ DESC_ES = {
     "cpu_stop": "Quita los ganchos de las tareas (al acabar el programa también)",
     "task_signal": "La máscara de señal que cada tarea envía al programa cuando acaba su función (para "
                    "mui_wait_event_signals); 0 si no queda ninguna libre",
-    "task_result": "Lo que devolvió la función (la espera si no ha acabado)",
+    "task_result": "Una copia de lo que devolvió la función, en la memoria de quien la pide (la espera si no ha "
+                   "acabado); de un Task[R], un R",
     "task_free": "Olvida la tarea (la espera si sigue en marcha); al acabar, el programa espera a las que queden",
     # Intuition
     "window_create": "Abre una ventana; da su número 1..16 (0: no se pudo); flags: 1 se puede cambiar de tamaño, 2 sin "
