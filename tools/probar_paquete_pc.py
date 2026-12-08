@@ -25,7 +25,7 @@ DISTROS = {
 
 # (programa, sale por la consola lo esperado: la última línea de su # expect-out)
 PRUEBAS = ["tests/test_list_methods.dash", "tests/dashos/test_anfitrion_ventana.dash",
-           "tests/dashos/test_anfitrion_kit.dash", "tests/test_tls_async.dash", "tests/dashos/test_anfitrion_gl.dash"]
+           "tests/dashos/test_anfitrion_kit.dash", "paquete/pc/pruebas/tls.dash", "tests/dashos/test_anfitrion_gl.dash"]
 
 GUION = r"""
 set -u
@@ -50,6 +50,8 @@ prueba dash --dashos --x64 /fuentes/tests/test_list_methods.dash -o /salida/list
 ejecuta /salida/test_list_methods-linux
 ejecuta /salida/test_list_methods-linux--gcc
 ejecuta /salida/test_anfitrion_ventana-linux
+ejecuta /salida/tls-linux
+ejecuta /salida/tls-linux--gcc
 echo "RESUMEN bien=$bien mal=$mal"
 """
 
@@ -58,7 +60,7 @@ def main():
     tar = Path(sys.argv[1]).resolve()
     distros = sys.argv[2:] or list(DISTROS)
     nombre = tar.name[:-len(".tar.gz")]
-    pruebas = " ".join(p for p in PRUEBAS if not p.startswith("tests/test_tls"))
+    pruebas = " ".join(PRUEBAS)
     resumen = []
     for d in distros:
         salida = REPO / "build" / "paquete_pc" / "pruebas" / d.split("/")[-1].replace(":", "-")

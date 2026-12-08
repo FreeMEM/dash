@@ -43,7 +43,7 @@ DESTINOS = {
 # programas que se compilan al empaquetar para dejar hechos los runtimes (uno por cada variante: consola, ventanas,
 # MUI, TLS, 3D) y que luego prueban el paquete instalado
 PRUEBAS_PC = ["tests/test_list_methods.dash", "tests/dashos/test_anfitrion_ventana.dash",
-              "tests/dashos/test_anfitrion_kit.dash", "tests/test_tls_async.dash",
+              "tests/dashos/test_anfitrion_kit.dash", "paquete/pc/pruebas/tls.dash",
               "tests/dashos/test_anfitrion_gl.dash"]
 PRUEBAS_DASHOS = ["tests/test_list_methods.dash", "tests/dashos/test_dashos_gfx.dash",
                   "tests/dashos/test_dashos_menus.dash"]
