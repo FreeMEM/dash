@@ -124,6 +124,15 @@ def sdl3(cpu, obra):
     return dest
 
 
+def _licencia(nombre, d):
+    """LICENSE.txt de las fuentes junto a include y lib (los paquetes de Dash la copian con ellas)"""
+    if (d / "LICENSE.txt").exists():
+        return
+    tgz, carpeta = fuente(nombre)
+    with tarfile.open(tgz) as t:
+        (d / "LICENSE.txt").write_bytes(t.extractfile(f"{carpeta}/LICENSE.txt").read())
+
+
 def asegurar(cpu, que=("openssl", "sdl3")):
     """Las de que para Linux cpu, compiladas si faltan (con cerrojo: dos ./dash a la vez no las hacen dos veces);
     devuelve {nombre: carpeta}"""
@@ -146,6 +155,7 @@ def asegurar(cpu, que=("openssl", "sdl3")):
                     raise FileNotFoundError(f"no se pudo compilar {FUENTES[n][0]} para Linux {cpu}: {obra / (n + '.log')}")
                 hecho.write_text(sello + "\n")
                 shutil.rmtree(obra / FUENTES[n][0], ignore_errors=True)
+            _licencia(n, d / n)
             out[n] = d / n
     return out
 

@@ -54,6 +54,31 @@ class Estaticas(unittest.TestCase):
     def test_por_c(self):
         self.comprobar(["--gcc", "--x64"])
 
+    def test_consola_sin_sdl3(self):
+        """Un programa de consola no pide SDL3 al enlazar: font_from_ttf (fontweb.a, siempre en el enlace del directo)
+        no lleva SDL3 en .deplibs, que en un Linux sin SDL3 paraba el enlace (lo vio dash3-release en Debian 12)"""
+        lib = anfitrion.library("fontweb", "linux", "x64")
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["llvm-ar", "x", str(lib)], cwd=tmp, check=True)
+            for o in os.listdir(tmp):
+                r = subprocess.run(["llvm-readelf", "-p", ".deplibs", o], cwd=tmp, capture_output=True, text=True)
+                self.assertNotIn("SDL3", r.stdout, o)
+
+    def test_terceros_del_paquete(self):
+        """En un Dash de paquete (PAQUETE en la raíz), las estáticas salen de terceros/linux-<cpu>"""
+        with tempfile.TemporaryDirectory() as tmp:
+            raiz = anfitrion.REPO
+            try:
+                anfitrion.REPO = anfitrion.Path(tmp)
+                open(os.path.join(tmp, "PAQUETE"), "w").close()
+                t = os.path.join(tmp, "terceros", "linux-x64")
+                for n in ("openssl", "sdl3"):
+                    os.makedirs(os.path.join(t, n, "lib"))
+                self.assertEqual(str(anfitrion.estaticas_dir("x64")), t)
+                self.assertIn(f"-L{t}/openssl/lib", anfitrion.estaticas("linux", "x64", ssl=True))
+            finally:
+                anfitrion.REPO = raiz
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -22,7 +22,9 @@
 #include "dash_dashos.h"
 
 /* (en DashOS mismo, sin biblioteca de C completa ni SDL: amiga_gui.c va sin pantalla, con DASH_SIN_SDL; E12a C3) */
-#if __STDC_HOSTED__
+/* (fontweb solo toma de aquí TextFont y Node: sin pedir SDL3, que un programa de consola por el directo no enlazaba
+   donde no hay SDL3: tools/anfitrion.py HOST_DEFINES; lo vio dash3-release en un Debian 12 limpio) */
+#if __STDC_HOSTED__ && !defined(DASH_SIN_LIB_SDL)
 #pragma comment(lib, "SDL3")
 #endif
 

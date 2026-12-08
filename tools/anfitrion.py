@@ -162,13 +162,42 @@ def estaticas(sistema="linux", cpu="x64", ssl=False, sdl=False):
     de ahí. DASH_LINUX_SISTEMA=1: las del sistema, como antes. Devuelve las opciones del enlace"""
     if sistema != "linux" or not (ssl or sdl) or os.environ.get("DASH_LINUX_SISTEMA"):
         return []
-    sys.path.insert(0, str(REPO / "tools"))
-    import estaticas_linux
-    hechas = estaticas_linux.asegurar(cpu, [n for n, si in (("openssl", ssl), ("sdl3", sdl)) if si])
+    quiere = [n for n, si in (("openssl", ssl), ("sdl3", sdl)) if si]
+    t = _terceros(cpu)
+    if t:
+        hechas = {n: t / n for n in quiere}
+        falta = [str(d) for d in hechas.values() if not (d / "lib").is_dir()]
+        if falta:
+            raise FileNotFoundError(f"al paquete de Dash le falta {', '.join(falta)}")
+    else:
+        sys.path.insert(0, str(REPO / "tools"))
+        import estaticas_linux
+        hechas = estaticas_linux.asegurar(cpu, quiere)
     # (libSDL3.a también con su ruta, al principio: lo de .deplibs entra al final, tras la libc, y sus __isoc23_*
     # se quedarían con las de la glibc 2.38 en vez de las de libglibc_viejo.a)
     return [f"-L{d / 'lib'}" for d in hechas.values()] + \
         ([str(hechas["sdl3"] / "lib" / "libSDL3.a"), "-pthread"] if sdl else [])
+
+
+def _terceros(cpu):
+    """En un Dash de paquete (fichero PAQUETE en la raíz), terceros/linux-<cpu> si lo trae; si no, None"""
+    t = REPO / "terceros" / f"linux-{cpu}"
+    return t if (REPO / "PAQUETE").exists() and t.is_dir() else None
+
+
+def estaticas_dir(cpu="x64", hacer=False):
+    """La carpeta fija de OpenSSL y SDL3 estáticos para Linux cpu: dentro, openssl/ y sdl3/, cada una con include/,
+    lib/ y LICENSE.txt. En un Dash de paquete, terceros/linux-<cpu>/ si lo trae; si no, la de
+    tools/estaticas_linux.py (~/.cache/dash-anfitrion/linux-<cpu>/estaticas o $DASH_ESTATICAS/linux-<cpu>).
+    hacer: compilarlas antes si faltan (tools/paquete_pc.py, para copiarlas al paquete en terceros/linux-<cpu>/)"""
+    t = _terceros(cpu)
+    if t:
+        return t
+    sys.path.insert(0, str(REPO / "tools"))
+    import estaticas_linux
+    if hacer:
+        estaticas_linux.asegurar(cpu)
+    return estaticas_linux.destino(cpu)
 
 
 def win_resource(cpu="x64"):
@@ -232,7 +261,7 @@ HOST_DEFINES = {"imgdec": ["-DHAVE_CONFIG_H", "-I" + str(REPO / "runtime" / "anf
                                                          "f2s_buffered_n", "s2f", "s2f_n")],
                 # font_from_ttf: un TextFont de la graphics imitada (E4), con exec/nodes.h y graphics/text.h de ahí
                 "fontweb": ["-I" + str(REPO / "runtime" / "anfitrion" / "fontweb"),
-                            "-I" + str(REPO / "runtime" / "anfitrion")]}
+                            "-I" + str(REPO / "runtime" / "anfitrion"), "-DDASH_SIN_LIB_SDL"]}
 
 
 def library(name, sistema="linux", cpu="x64"):
