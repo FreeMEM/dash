@@ -75,7 +75,7 @@ def runtime_c(memcheck, host=None, gui=False, tls=False):
     bs = gen_lib.builtins(dashos=True)
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "cocina.dash"
-        src.write_text(cocina(gui) + "\nfunc _cocina_builtins()\n" +
+        src.write_text(cocina(gui) + (TAREA if host else "") + "\nfunc _cocina_builtins()\n" +
                        "".join(f"    {n}({', '.join('0' for _ in bs[n].params)})\n" for n in portables(host, gui, tls)) +
                        "end\n",
                        encoding="utf-8")
@@ -151,6 +151,21 @@ def api_wrappers(gui=False):
         text = text.replace("return (LONG)d->title;", "return (_DashP)d->title;")   # (un texto: puntero entero)
         text = text.replace("return (LONG)w->Title;", "return (_DashP)w->Title;")
     return text
+
+
+# una tarea de valores (T2): el MSG_RUNTIME de ./dash, solo en el escritorio (en DashOS las tareas aún comparten la
+# memoria)
+TAREA = """
+func _cocina_tarea(s: String) -> String
+    return s
+end
+
+func _cocina_tareas()
+    ta = task_start(_cocina_tarea, "x")
+    Print task_result(ta)
+    task_free(ta)
+end
+"""
 
 
 def cocina(gui=False):

@@ -39,6 +39,39 @@ def bridged(func: Optional[FunctionDef], enums=()) -> bool:
     return any(not is_plain(t, enums) for t in params) or not is_plain(func.return_type, enums)
 
 
+def forbidden(func: FunctionDef, program: Program) -> Optional[tuple]:
+    """What a task of values cannot do (docs/TAREAS_DISEÑO.md, "Qué no puede hacer una tarea"), in func or in what it
+    calls: use a global variable (they are the main task's; a const, yes) or the interface (windows, their EventLoop).
+    (why, where) or None. The builtins that are not for tasks are T4's."""
+    from compiler.ast_nodes import (EventLoop, OnCloseHandler, WindowClose, WindowOpen)
+    globals_ = {g.name for g in program.global_vars}
+    funcs = {f.name: f for f in program.functions}
+    seen = set()
+    todo = [func]
+    while todo:
+        f = todo.pop()
+        if f.name in seen:
+            continue
+        seen.add(f.name)
+        local = {p.name for p in f.params if isinstance(p, FunctionParam)}
+        for stmt in f.body:
+            for node in _walk(stmt):
+                if isinstance(node, VarDecl):
+                    local.add(node.name)
+        for stmt in f.body:
+            for node in _walk(stmt):
+                where = getattr(node, "location", None)
+                if isinstance(node, (VarRef, VarAssign)) and node.name in globals_ and node.name not in local:
+                    return f"usar la variable global {node.name} (es de la tarea principal: que le llegue por su argumento)", where
+                if isinstance(node, (EventLoop, WindowOpen, WindowClose, OnCloseHandler)):
+                    return "usar ventanas ni su EventLoop (solo la tarea principal)", where
+                if isinstance(node, FunctionCall) and node.name in funcs:
+                    todo.append(funcs[node.name])
+                if isinstance(node, VarRef) and node.name in funcs and node.name not in local:
+                    todo.append(funcs[node.name])     # (a function as a value: it may be called)
+    return None
+
+
 def _children(node):
     """(container, key, child) of every ASTNode under node (lists too)."""
     for key, value in vars(node).items():

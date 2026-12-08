@@ -790,6 +790,16 @@ void *dl_hold_r(void *p) { _dash_hold(p); return p; }
 void *dl_obj_assign(void *var, void *v) { _dash_obj_set(&var, v); return var; }
 void *dl_obj_assign_new(void *var, void *v) { _dash_obj_set_new(&var, v); return var; }
 
+/* ---- tareas de valores (docs/TAREAS_DISE—O.md, T2): f recibe una copia de v y da un valor de tipo rkind
+   (_DASH_MSG_VAL, _OBJ o _STR), que task_result copia a quien lo pide ---- */
+#ifdef _DASH_MSG_RUNTIME
+LONG dl_task_start_g(APTR f, _DashP v, LONG kind, LONG rkind, LONG stack, LONG pri)
+{
+    return _dash_task_start_g(f, v, kind, rkind, stack, pri);
+}
+_DashP dl_task_result_v(LONG h) { return _dash_task_result_v(h); }
+#endif
+
 /* ---- diccionarios: clave texto (dl_dict_*) o n√∫mero (dl_dict_*i) ---- */
 DashDict *dl_dict_new(LONG kind) { return DashDict_new(kind); }
 DashDict *dl_dict_from(LONG kind, LONG n, STRPTR *k, _DashP *v) { return DashDict_from(kind, n, k, v); }

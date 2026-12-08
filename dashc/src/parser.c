@@ -120,6 +120,18 @@ static int parse_type(void)
         VEC_PUSH(type_names, name);
         return TY_NAMED + type_names.n - 1;
     }
+    if (!strcmp(t->text, "Task") && peek()->kind == P_LB) {
+        /* Task[R]: una tarea que da un R (docs/TAREAS_DISEÑO.md, T2). Un número para todo lo demás; gen68k.c
+           (task_types) mira el R de "Task#R" para el tipo de su task_result */
+        char *name = xmalloc(24);
+        next();
+        sprintf(name, "Task#%d", parse_type());
+        expect(P_RB);
+        for (i = 0; i < type_names.n; i++)
+            if (!strcmp(type_names.v[i], name)) return TY_NAMED + i;
+        VEC_PUSH(type_names, name);
+        return TY_NAMED + type_names.n - 1;
+    }
     if (!strcmp(t->text, "Int")) return TY_INT;
     if (!strcmp(t->text, "Bool")) return TY_BOOL;
     if (!strcmp(t->text, "String")) return TY_STR;

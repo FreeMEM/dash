@@ -3109,7 +3109,10 @@ static void _dash_task_proc(void) {
     }
     SetTaskPri(t->self, t->pri);
 #ifdef _DASH_MSG_RUNTIME
-    if (t->bridged) t->msg_out = (APTR)_dash_task_call(t->func, (LONG)t->msg_in, &t->sp);
+    if (t->bridged == 2)
+        t->msg_out = _dash_msg_pack((_DashP)_dash_task_call(t->func, (LONG)_dash_msg_unpack(t->msg_in), &t->sp),
+                                    t->arg - 1);
+    else if (t->bridged) t->msg_out = (APTR)_dash_task_call(t->func, (LONG)t->msg_in, &t->sp);
     else
 #endif
     t->result = _dash_task_call(t->func, t->arg, &t->sp);
@@ -3160,7 +3163,7 @@ static LONG _dash_task_start_in(APTR func, LONG arg, LONG stack, LONG pri, APTR 
     if (!(t = (struct _DashTask *)AllocVec(sizeof(struct _DashTask), MEMF_PUBLIC | MEMF_CLEAR))) return 0;
 #ifdef _DASH_MSG_RUNTIME
     t->msg_in = msg;
-    t->bridged = msg != NULL;
+    t->bridged = msg ? (arg ? 2 : 1) : 0;   /* 2: func is a Dash function, arg - 1 the kind of its result */
 #else
     (void)msg;
 #endif
@@ -3253,6 +3256,16 @@ static LONG _dash_task_start_v(APTR bridge, _DashP v, LONG kind, LONG stack, LON
     LONG h;
     if (!m) return 0;
     if (!(h = _dash_task_start_in(bridge, 0, stack, pri, m))) _dash_msg_free(m);
+    return h;
+}
+
+/* The same without a bridge of its own (dashc): f, a Dash function, takes the copy of v and gives a value of kind
+   rkind */
+static LONG _dash_task_start_g(APTR f, _DashP v, LONG kind, LONG rkind, LONG stack, LONG pri) {
+    APTR m = _dash_msg_pack(v, kind);
+    LONG h;
+    if (!m) return 0;
+    if (!(h = _dash_task_start_in(f, rkind + 1, stack, pri, m))) _dash_msg_free(m);
     return h;
 }
 
@@ -34302,7 +34315,9 @@ static BYTE _dash_task_sigbit = -1;
 static void *_dash_task_proc(void *p) {
     struct _DashTask *t = (struct _DashTask *)p;
 #ifdef _DASH_MSG_RUNTIME
-    if (t->bridged) t->msg_out = ((APTR (*)(APTR))(void *)t->func)(t->msg_in);
+    if (t->bridged == 2)
+        t->msg_out = _dash_msg_pack(((_DashP (*)(_DashP))(void *)t->func)(_dash_msg_unpack(t->msg_in)), t->arg - 1);
+    else if (t->bridged) t->msg_out = ((APTR (*)(APTR))(void *)t->func)(t->msg_in);
     else
 #endif
     t->result = t->func(t->arg);
@@ -34342,7 +34357,7 @@ static LONG _dash_task_start_in(APTR func, LONG arg, LONG stack, LONG pri, APTR 
 #ifdef _DASH_MSG_RUNTIME
     t->msg_in = msg;
     t->msg_out = NULL;
-    t->bridged = msg != NULL;
+    t->bridged = msg ? (arg ? 2 : 1) : 0;   /* 2: func is a Dash function, arg - 1 the kind of its result */
 #else
     (void)msg;
 #endif
@@ -34410,6 +34425,16 @@ static LONG _dash_task_start_v(APTR bridge, _DashP v, LONG kind, LONG stack, LON
     LONG h;
     if (!m) return 0;
     if (!(h = _dash_task_start_in(bridge, 0, stack, pri, m))) _dash_msg_free(m);
+    return h;
+}
+
+/* The same without a bridge of its own (dashc): f, a Dash function, takes the copy of v and gives a value of kind
+   rkind */
+static LONG _dash_task_start_g(APTR f, _DashP v, LONG kind, LONG rkind, LONG stack, LONG pri) {
+    APTR m = _dash_msg_pack(v, kind);
+    LONG h;
+    if (!m) return 0;
+    if (!(h = _dash_task_start_in(f, rkind + 1, stack, pri, m))) _dash_msg_free(m);
     return h;
 }
 
@@ -38480,6 +38505,11 @@ static {ret_type} {method_name}({params_str}) {{
                              "comparten la memoria: solo números (docs/TAREAS_DISEÑO.md)")
         if len(func.params) != 1:
             raise ValueError(f"task_start: {func.name} tiene que recibir un valor (uno solo)")
+        from compiler.task_values import forbidden
+        bad = forbidden(func, prog)
+        if bad:
+            raise ValueError(f"{bad[1] or func.location}: task_start: {func.name} corre en una tarea con su propia "
+                             f"memoria y no puede {bad[0]}")
         ptype = func.params[0].param_type if isinstance(func.params[0], FunctionParam) else None
         if "Double" in (ptype, func.return_type):
             raise ValueError(f"task_start: un Double todavía no viaja solo a una tarea ni vuelve de ella; dentro de un "
