@@ -109,6 +109,8 @@ def kit_c(be=False):
     else:
         cands += [dashos / "build" / "libkit_c.a", dashos / "kit-c" / "target" / "aarch64-unknown-none" / "release" / "libkit_c.a"]
     src = next((c for c in cands if c.exists()), None)
+    if not src and (REPO / "PAQUETE").exists() and (out_dir() / "libkit_c.a").exists():
+        return out_dir() / "libkit_c.a", ""     # (el que trae el paquete: tools/paquete_pc.py)
     if not src:
         return None, (f"falta libkit_c.a de DashOS para las ventanas (mui_*): make -C kernel kit-c en DashOS, o "
                       f"DASHOS_DIR / DASH_KIT_C (buscado en {', '.join(map(str, cands))})\n")

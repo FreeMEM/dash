@@ -43,3 +43,4 @@ flake.lock
 
 # volcados de qemu (llevan el entorno: pueden tener secretos)
 *.core
+/terceros/
