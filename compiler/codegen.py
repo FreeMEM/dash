@@ -1360,6 +1360,7 @@ typedef struct _DashType {
     void (*destroy)(void *);
     LONG size;                     /* bytes after the header; 0: in a LONG before the header */
     const APTR *methods;           /* a struct's methods of its interfaces, by slot (Lorraine D43), or NULL */
+    const ULONG *fields;           /* a struct's text, object and weak fields (MSG_RUNTIME's map), or NULL */
 } _DashType;
 
 typedef struct _Dash_RefHeader {
@@ -1940,6 +1941,7 @@ static STRPTR DashString_join_h(LONG n, STRPTR *parts, const LONG *hints) {
     # the keys are its own copies.
     DICT_RUNTIME = """\
 /* Dash Dict Runtime */
+#define _DASH_DICT_RUNTIME 1
 typedef struct {
     STRPTR *keys;      /* NULL = free slot; {Int: T}: the keys themselves, used[] says which slots hold one */
     _DashP *vals;
@@ -2007,9 +2009,9 @@ static void DashDict_destroy(void *obj) {
 }
 
 /* A new empty dictionary: a temporary until a variable adopts it */
+static const _DashType _dash_dict_type = { DashDict_destroy, sizeof(DashDict) };
 static DashDict *DashDict_new(LONG kind) {
-    static const _DashType dict_type = { DashDict_destroy, sizeof(DashDict) };
-    DashDict *d = (DashDict *)_dash_rc_alloc_obj(sizeof(DashDict), &dict_type);
+    DashDict *d = (DashDict *)_dash_rc_alloc_obj(sizeof(DashDict), &_dash_dict_type);
     if (!d) return NULL;
     d->keys = NULL;
     d->vals = NULL;
@@ -2577,6 +2579,406 @@ static void _dash_irq_cleanup(void) {
 }
 """
 
+    # A value copied from one heap to another (docs/TAREAS_DISEÑO.md, T2): task_start and task_result with texts,
+    # lists, dictionaries and structs
+    MSG_RUNTIME = """\
+/* Dash Msg Runtime (docs/TAREAS_DISEÑO.md, T2): a value of Dash copied from one heap to another through a block of
+   the system that is no heap's (the message). _dash_msg_pack walks the value with a queue, not recursion (a linked
+   list of thousands of structs takes no stack): each object gets a number the first time it is seen, and what points
+   to it keeps that number, so shared objects and cycles come out the same. A text is copied at each place. A weak
+   field gets the number of its target if the target travels too, and nil if not. _dash_msg_unpack makes the objects
+   in the heap that runs (_dash_hh) in two passes: first all of them, then their pointers and counts. The value on
+   top comes out as a temporary, like any function's. */
+#define _DASH_MSG_RUNTIME 1
+#define _DASH_MSG_VAL 0                 /* a number (Int, Bool, Float, Fixed, a Pointer, a Func) */
+#define _DASH_MSG_OBJ 1                 /* a struct, a list or a dictionary */
+#define _DASH_MSG_STR 2                 /* a text */
+/* a struct's field map (_DashType.fields): (offset << 2) | kind, ended by 0 */
+#define _DASH_FM_OBJ 1
+#define _DASH_FM_STR 2
+#define _DASH_FM_WEAK 3
+/* the entries, one after another, each a tag and what follows (in _DashP words) */
+#define _DASH_MSG_T 1                   /* a text: its length, its bytes */
+#define _DASH_MSG_S 2                   /* a struct: its type, its fields (a pointer: the number of an entry) */
+#define _DASH_MSG_A 3                   /* a list: its kind, its length, its elements */
+#define _DASH_MSG_D 4                   /* a dictionary: its kind, Int keys or not, its count, its pairs */
+typedef struct {
+    ULONG bytes, used;                  /* (of the block, this header included) */
+    LONG n;                             /* entries */
+    LONG kind;                          /* of the value on top (_DASH_MSG_*) */
+    _DashP top;                         /* a number, or the number of its entry (+ 1; 0: nil) */
+} _DashMsg;
+#define _DASH_MSG_W sizeof(_DashP)
+#define _DASH_MSG_WORDS(n) (((n) + _DASH_MSG_W - 1) / _DASH_MSG_W)
+
+/* the packer's state: the block, the objects already numbered (address -> number), the queue of what is still to
+   be written, and the weak fields to resolve at the end */
+typedef struct {
+    _DashMsg *m;
+    void **seen;                        /* open table of addresses (NULL: free) */
+    LONG *seen_n;                       /* their numbers */
+    ULONG seen_mask;
+    LONG seen_count;
+    void **queue;                       /* by number: the object or text */
+    UBYTE *queue_kind;                  /* _DASH_MSG_OBJ or _DASH_MSG_STR */
+    LONG queue_cap;
+    ULONG *weak_at;                     /* offsets in the block of the weak fields... */
+    void **weak_to;                     /* ...and what they point to */
+    LONG weak_n, weak_cap;
+    BOOL failed;
+} _DashPack;
+
+static APTR _dash_msg_grow(APTR p, ULONG old, ULONG want) {
+    APTR q = AllocVec(want, MEMF_ANY);
+    if (q && p) memcpy(q, p, old);
+    if (p) FreeVec(p);
+    return q;
+}
+
+/* room for n more bytes at the end of the block, or NULL */
+static _DashP *_dash_msg_room(_DashPack *k, ULONG n) {
+    _DashMsg *m = k->m;
+    if (m->used + n > m->bytes) {
+        ULONG want = m->bytes * 2;
+        while (want < m->used + n) want *= 2;
+        if (!(m = (_DashMsg *)_dash_msg_grow(m, m->used, want))) { k->m = NULL; k->failed = TRUE; return NULL; }
+        m->bytes = want;
+        k->m = m;
+    }
+    m->used += n;
+    return (_DashP *)((UBYTE *)m + m->used - n);
+}
+
+static ULONG _dash_msg_hash(void *p) {
+    ULONG x = (ULONG)((_DashP)p >> 3);
+    return x * 2654435761UL;
+}
+
+/* the number of p in the message (+ 1), numbering it and queueing it if it is new; 0 for nil or without memory */
+static _DashP _dash_msg_num(_DashPack *k, void *p, LONG kind) {
+    ULONG i;
+    LONG n;
+    if (!p || k->failed) return 0;
+    if (kind == _DASH_MSG_OBJ) {
+        if ((ULONG)(k->seen_count + 1) * 2 > k->seen_mask + 1) {       /* the table doubles */
+            ULONG mask = k->seen_mask * 2 + 1, j;
+            void **seen = (void **)AllocVec((mask + 1) * sizeof(void *), MEMF_ANY | MEMF_CLEAR);
+            LONG *num = (LONG *)AllocVec((mask + 1) * sizeof(LONG), MEMF_ANY);
+            if (!seen || !num) { if (seen) FreeVec(seen); if (num) FreeVec(num); k->failed = TRUE; return 0; }
+            for (j = 0; j <= k->seen_mask; j++)
+                if (k->seen[j]) {
+                    ULONG h = _dash_msg_hash(k->seen[j]) & mask;
+                    while (seen[h]) h = (h + 1) & mask;
+                    seen[h] = k->seen[j];
+                    num[h] = k->seen_n[j];
+                }
+            FreeVec(k->seen);
+            FreeVec(k->seen_n);
+            k->seen = seen;
+            k->seen_n = num;
+            k->seen_mask = mask;
+        }
+        for (i = _dash_msg_hash(p) & k->seen_mask; k->seen[i]; i = (i + 1) & k->seen_mask)
+            if (k->seen[i] == p) return (_DashP)k->seen_n[i] + 1;
+        k->seen[i] = p;
+        k->seen_n[i] = k->m->n;
+        k->seen_count++;
+    }
+    n = k->m->n;
+    if (n == k->queue_cap) {
+        LONG cap = k->queue_cap * 2;
+        void **q = (void **)_dash_msg_grow(k->queue, k->queue_cap * sizeof(void *), cap * sizeof(void *));
+        UBYTE *qk = (UBYTE *)_dash_msg_grow(k->queue_kind, k->queue_cap, cap);
+        k->queue = q;
+        k->queue_kind = qk;
+        if (!q || !qk) { k->failed = TRUE; return 0; }
+        k->queue_cap = cap;
+    }
+    k->queue[n] = p;
+    k->queue_kind[n] = (UBYTE)kind;
+    k->m->n = n + 1;
+    return (_DashP)n + 1;
+}
+
+/* the number of what a weak field points to, once everything is in (0 if it does not travel) */
+static _DashP _dash_msg_find(_DashPack *k, void *p) {
+    ULONG i;
+    if (!p) return 0;
+    for (i = _dash_msg_hash(p) & k->seen_mask; k->seen[i]; i = (i + 1) & k->seen_mask)
+        if (k->seen[i] == p) return (_DashP)k->seen_n[i] + 1;
+    return 0;
+}
+
+static void _dash_msg_weak(_DashPack *k, _DashP *slot, void *to) {
+    if (k->weak_n == k->weak_cap) {
+        LONG cap = k->weak_cap ? k->weak_cap * 2 : 16;
+        ULONG *at = (ULONG *)_dash_msg_grow(k->weak_at, k->weak_cap * sizeof(ULONG), cap * sizeof(ULONG));
+        void **wt = (void **)_dash_msg_grow(k->weak_to, k->weak_cap * sizeof(void *), cap * sizeof(void *));
+        k->weak_at = at;
+        k->weak_to = wt;
+        if (!at || !wt) { k->failed = TRUE; return; }
+        k->weak_cap = cap;
+    }
+    k->weak_at[k->weak_n] = (ULONG)((UBYTE *)slot - (UBYTE *)k->m);
+    k->weak_to[k->weak_n++] = to;
+}
+
+/* one entry: the object or text number i */
+static void _dash_msg_write(_DashPack *k, LONG i) {
+    void *p = k->queue[i];
+    _DashP *w;
+    if (k->queue_kind[i] == _DASH_MSG_STR) {
+        ULONG len = (ULONG)_dash_str_len((STRPTR)p);
+        if (!(w = _dash_msg_room(k, (2 + _DASH_MSG_WORDS(len + 1)) * _DASH_MSG_W))) return;
+        w[0] = _DASH_MSG_T;
+        w[1] = (_DashP)len;
+        memcpy(w + 2, p, len);
+        ((UBYTE *)(w + 2))[len] = 0;
+        return;
+    }
+    {
+        const _DashType *t = _DASH_GET_HEADER(p)->type;
+#ifdef _DASH_ARR_OBJS
+        if (t == &_dash_array_type) {
+            DashArrayLong *a = (DashArrayLong *)p;
+            ULONG kind = _DASH_ARR_KIND(a), off;
+            LONG n = a->length, j;
+            ULONG bytes = kind == _DASH_ARR_DBLS ? (ULONG)n * 8 : (ULONG)n * _DASH_MSG_W;
+            if (!(w = _dash_msg_room(k, 3 * _DASH_MSG_W + _DASH_MSG_WORDS(bytes) * _DASH_MSG_W))) return;
+            w[0] = _DASH_MSG_A;
+            w[1] = (_DashP)kind;
+            w[2] = (_DashP)n;
+            if (kind == 0 || kind == _DASH_ARR_DBLS) {
+                if (bytes) memcpy(w + 3, a->data, bytes);
+                return;
+            }
+            off = (ULONG)((UBYTE *)(w + 3) - (UBYTE *)k->m);       /* (the block may move while numbering) */
+            for (j = 0; j < n; j++) {
+                _DashP c = _dash_msg_num(k, (void *)a->data[j], kind == _DASH_ARR_OBJS ? _DASH_MSG_OBJ : _DASH_MSG_STR);
+                if (k->failed) return;
+                ((_DashP *)((UBYTE *)k->m + off))[j] = c;
+            }
+            return;
+        }
+#endif
+#ifdef _DASH_DICT_RUNTIME
+        if (t == &_dash_dict_type) {
+            DashDict *d = (DashDict *)p;
+            LONG j, e = 0;
+            ULONG off;
+            if (!(w = _dash_msg_room(k, (4 + 2 * (ULONG)d->count) * _DASH_MSG_W))) return;
+            w[0] = _DASH_MSG_D;
+            w[1] = (_DashP)d->kind;
+            w[2] = (_DashP)d->ikeys;
+            w[3] = (_DashP)d->count;
+            off = (ULONG)((UBYTE *)(w + 4) - (UBYTE *)k->m);
+            for (j = 0; j < d->cap; j++) {
+                _DashP key, val;
+                if (!_DASH_DICT_USED(d, j)) continue;
+                key = d->ikeys ? (_DashP)d->keys[j] : _dash_msg_num(k, d->keys[j], _DASH_MSG_STR);
+                val = d->kind == _DASH_ARR_OBJS ? _dash_msg_num(k, (void *)d->vals[j], _DASH_MSG_OBJ)
+                    : d->kind == _DASH_ARR_STRS ? _dash_msg_num(k, (void *)d->vals[j], _DASH_MSG_STR) : d->vals[j];
+                if (k->failed) return;
+                ((_DashP *)((UBYTE *)k->m + off))[e++] = key;
+                ((_DashP *)((UBYTE *)k->m + off))[e++] = val;
+            }
+            return;
+        }
+#endif
+        {
+            /* a struct: its bytes, and in its pointer fields the numbers of what they point to */
+            ULONG size = (ULONG)t->size, off;
+            const ULONG *f;
+            if (!(w = _dash_msg_room(k, 3 * _DASH_MSG_W + _DASH_MSG_WORDS(size) * _DASH_MSG_W))) return;
+            w[0] = _DASH_MSG_S;
+            w[1] = (_DashP)t;
+            w[2] = (_DashP)size;
+            memcpy(w + 3, p, size);
+            off = (ULONG)((UBYTE *)(w + 3) - (UBYTE *)k->m);
+            for (f = t->fields; f && *f; f++) {
+                ULONG at = *f >> 2, kind = *f & 3;
+                void *to = *(void **)((UBYTE *)p + at);
+                _DashP c = 0;
+                if (kind == _DASH_FM_WEAK) _dash_msg_weak(k, (_DashP *)((UBYTE *)k->m + off + at), to);
+                else c = _dash_msg_num(k, to, kind == _DASH_FM_STR ? _DASH_MSG_STR : _DASH_MSG_OBJ);
+                if (k->failed) return;
+                *(_DashP *)((UBYTE *)k->m + off + at) = c;
+            }
+        }
+    }
+}
+
+static void _dash_msg_free(APTR m) {
+    if (m) FreeVec(m);
+}
+
+/* v (of kind _DASH_MSG_*) in a new message; NULL without memory */
+static APTR _dash_msg_pack(_DashP v, LONG kind) {
+    _DashPack k;
+    LONG i;
+    memset(&k, 0, sizeof k);
+    k.m = (_DashMsg *)AllocVec(256, MEMF_ANY);
+    if (!k.m) return NULL;
+    k.m->bytes = 256;
+    k.m->used = sizeof(_DashMsg);
+    k.m->n = 0;
+    k.m->kind = kind;
+    k.m->top = v;
+    if (kind == _DASH_MSG_VAL || !v) return k.m;
+    k.seen_mask = 63;
+    k.queue_cap = 64;
+    k.seen = (void **)AllocVec(64 * sizeof(void *), MEMF_ANY | MEMF_CLEAR);
+    k.seen_n = (LONG *)AllocVec(64 * sizeof(LONG), MEMF_ANY);
+    k.queue = (void **)AllocVec(64 * sizeof(void *), MEMF_ANY);
+    k.queue_kind = (UBYTE *)AllocVec(64, MEMF_ANY);
+    if (!k.seen || !k.seen_n || !k.queue || !k.queue_kind) k.failed = TRUE;
+    else {
+        k.m->top = _dash_msg_num(&k, (void *)v, kind);
+        for (i = 0; i < k.m->n && !k.failed; i++) _dash_msg_write(&k, i);
+        for (i = 0; i < k.weak_n && !k.failed; i++)
+            *(_DashP *)((UBYTE *)k.m + k.weak_at[i]) = _dash_msg_find(&k, k.weak_to[i]);
+    }
+    if (k.seen) FreeVec(k.seen);
+    if (k.seen_n) FreeVec(k.seen_n);
+    if (k.queue) FreeVec(k.queue);
+    if (k.queue_kind) FreeVec(k.queue_kind);
+    if (k.weak_at) FreeVec(k.weak_at);
+    if (k.weak_to) FreeVec(k.weak_to);
+    if (k.failed) { _dash_msg_free(k.m); return NULL; }
+    return k.m;
+}
+
+/* an object made here and not a temporary: count 0 until what points to it is set (pass 2) */
+static void *_dash_msg_obj(LONG size, const _DashType *t) {
+    void *o = _dash_rc_new_obj(size, t);
+    if (o) _DASH_GET_HEADER(o)->_refcount = 0;
+    return o;
+}
+
+/* the value of message m, made in this heap (a copy each time: m stays as it was) */
+static _DashP _dash_msg_unpack(APTR mp) {
+    _DashMsg *m = (_DashMsg *)mp;
+    void **made;
+    _DashP *w, top;
+    LONG i, pass;
+    if (!m) return 0;
+    if (m->kind == _DASH_MSG_VAL || !m->top) return m->kind == _DASH_MSG_VAL ? m->top : 0;
+    if (!(made = (void **)AllocVec(m->n * sizeof(void *), MEMF_ANY | MEMF_CLEAR))) return 0;
+    for (pass = 0; pass < 2; pass++) {
+        w = (_DashP *)(m + 1);
+        for (i = 0; i < m->n; i++) {
+            switch (w[0]) {
+            case _DASH_MSG_T: {
+                ULONG len = (ULONG)w[1];
+                if (!pass && (made[i] = _dash_str_alloc(len, FALSE)) != NULL && len) memcpy(made[i], w + 2, len);
+                w += 2 + _DASH_MSG_WORDS(len + 1);
+                break;
+            }
+            case _DASH_MSG_S: {
+                const _DashType *t = (const _DashType *)w[1];
+                ULONG size = (ULONG)w[2];
+                if (!pass) {
+                    if ((made[i] = _dash_msg_obj(size, t)) != NULL) memcpy(made[i], w + 3, size);
+                } else if (made[i]) {
+                    const ULONG *f;
+                    for (f = t->fields; f && *f; f++) {
+                        void **slot = (void **)((UBYTE *)made[i] + (*f >> 2));
+                        _DashP c = *(_DashP *)slot;
+                        void *to = c ? made[c - 1] : NULL;
+                        *slot = to;
+                        if ((*f & 3) == _DASH_FM_OBJ && to) _DASH_GET_HEADER(to)->_refcount++;
+                    }
+                }
+                w += 3 + _DASH_MSG_WORDS(size);
+                break;
+            }
+#ifdef _DASH_ARR_OBJS
+            case _DASH_MSG_A: {
+                ULONG kind = (ULONG)w[1];
+                LONG n = (LONG)w[2], j;
+                ULONG bytes = kind == _DASH_ARR_DBLS ? (ULONG)n * 8 : (ULONG)n * _DASH_MSG_W;
+                DashArrayLong *a = (DashArrayLong *)made[i];
+                if (!pass) {
+                    if ((a = (DashArrayLong *)_dash_msg_obj(sizeof(DashArrayLong), &_dash_array_type)) != NULL) {
+                        a->data = NULL;
+                        a->length = a->capacity = 0;
+                        if (n && !(a->data = (_DashP *)_dash_block_get(kind == _DASH_ARR_DBLS ? (ULONG)n * 8
+                                                                         : (ULONG)n * sizeof(_DashP)))) n = 0;
+                        else if (n) memcpy(a->data, w + 3, bytes);
+                        if (kind == _DASH_ARR_OBJS || kind == _DASH_ARR_STRS) {
+                            for (j = 0; j < n; j++) a->data[j] = 0;     /* (set in pass 2) */
+                        }
+                        a->length = n;
+                        a->capacity = n | (LONG)(kind << 24);
+                    }
+                    made[i] = a;
+                } else if (a && (kind == _DASH_ARR_OBJS || kind == _DASH_ARR_STRS)) {
+                    for (j = 0; j < a->length; j++) {
+                        _DashP c = w[3 + j];
+                        void *to = c ? made[c - 1] : NULL;
+                        a->data[j] = (_DashP)to;
+                        if (kind == _DASH_ARR_OBJS && to) _DASH_GET_HEADER(to)->_refcount++;
+                    }
+                }
+                w += 3 + _DASH_MSG_WORDS(bytes);
+                break;
+            }
+#endif
+#ifdef _DASH_DICT_RUNTIME
+            case _DASH_MSG_D: {
+                LONG kind = (LONG)w[1], count = (LONG)w[3], j;
+                BOOL ikeys = (BOOL)w[2];
+                DashDict *d = (DashDict *)made[i];
+                if (!pass) {
+                    if ((d = DashDict_new(kind)) != NULL) {     /* (a temporary: out of the list, count 0) */
+                        _Dash_RefHeader *h = _DASH_GET_HEADER(d);
+                        _dash_otmp_take(h);
+                        h->serial = 0;
+                    }
+                    made[i] = d;
+                } else if (d) {
+                    for (j = 0; j < count; j++) {
+                        _DashP key = w[4 + 2 * j], c = w[5 + 2 * j];
+                        void *val = (kind == _DASH_ARR_OBJS || kind == _DASH_ARR_STRS) ? (c ? made[c - 1] : NULL)
+                                                                                     : (void *)c;
+                        if (ikeys) {
+                            if (kind == _DASH_ARR_OBJS) DashDict_set_obji(d, (LONG)key, val);
+                            else if (kind == _DASH_ARR_STRS) DashDict_set_stri(d, (LONG)key, (STRPTR)val);
+                            else DashDict_seti(d, (LONG)key, (_DashP)val);
+                        } else {
+                            STRPTR ks = key ? (STRPTR)made[key - 1] : NULL;
+                            if (kind == _DASH_ARR_OBJS) DashDict_set_obj(d, ks, val);
+                            else if (kind == _DASH_ARR_STRS) DashDict_set_str(d, ks, (STRPTR)val);
+                            else DashDict_set(d, ks, (_DashP)val);
+                            _dash_str_free(ks);                 /* (the dictionary keeps a copy of its own) */
+                        }
+                        /* a text value was copied too; an object got its own reference */
+                        if (kind == _DASH_ARR_STRS) _dash_str_free((STRPTR)val);
+                    }
+                }
+                w += 4 + 2 * count;
+                break;
+            }
+#endif
+            default:
+                i = m->n;                       /* (cannot happen) */
+                break;
+            }
+        }
+    }
+    top = (_DashP)made[m->top - 1];
+    FreeVec(made);
+    if (!top) return 0;
+    if (m->kind == _DASH_MSG_STR) {             /* the text on top, a temporary of the caller */
+        STRPTR s = _dash_str_dup((STRPTR)top, TRUE);
+        _dash_str_free((STRPTR)top);
+        return (_DashP)s;
+    }
+    _dash_otmp_push(_DASH_GET_HEADER((void *)top));
+    return top;
+}
+"""
+
     TASK_RUNTIME = """\
 /* task_start (dashweb D47): a C function f(arg) -> result in another AmigaOS process, so the
    program goes on (its MUI loop, say) while f works. Only C runs there: an @native function,
@@ -2631,6 +3033,10 @@ struct _DashTask {
 #ifdef _DASH_TASK_HEAPS
     _DashHeap *heap;                 /* its memory while another runs, given back whole when its function ends */
     UWORD hooks[40];                 /* its tc_Switch and tc_Launch */
+#endif
+#ifdef _DASH_MSG_RUNTIME
+    APTR msg_in, msg_out;            /* a task of values (T2): func is its bridge, msg_in -> msg_out (MSG_RUNTIME) */
+    BOOL bridged;
 #endif
 };
 static struct _DashTask *_dash_tasks = NULL;
@@ -2702,6 +3108,10 @@ static void _dash_task_proc(void) {
         t->self->tc_TrapCode = (APTR)_dash_brk_sub;
     }
     SetTaskPri(t->self, t->pri);
+#ifdef _DASH_MSG_RUNTIME
+    if (t->bridged) t->msg_out = (APTR)_dash_task_call(t->func, (LONG)t->msg_in, &t->sp);
+    else
+#endif
     t->result = _dash_task_call(t->func, t->arg, &t->sp);
 #else
     SetTaskPri(t->self, t->pri);
@@ -2742,12 +3152,18 @@ static LONG _dash_task_signal(void) {
     return (LONG)_dash_task_sigmask;
 }
 
-static LONG _dash_task_start_with(APTR func, LONG arg, LONG stack, LONG pri) {
+static LONG _dash_task_start_in(APTR func, LONG arg, LONG stack, LONG pri, APTR msg) {
     struct Task *me = FindTask(NULL);
     struct _DashTask *t;
     if (!func) return 0;
     if (stack < 8192) stack = 131072;
     if (!(t = (struct _DashTask *)AllocVec(sizeof(struct _DashTask), MEMF_PUBLIC | MEMF_CLEAR))) return 0;
+#ifdef _DASH_MSG_RUNTIME
+    t->msg_in = msg;
+    t->bridged = msg != NULL;
+#else
+    (void)msg;
+#endif
 #ifdef _DASH_TASK_HEAPS
     if (!(t->heap = _dash_heap_new())) {
         FreeVec(t);
@@ -2788,6 +3204,10 @@ static LONG _dash_task_start_with(APTR func, LONG arg, LONG stack, LONG pri) {
     return (LONG)t;
 }
 
+static LONG _dash_task_start_with(APTR func, LONG arg, LONG stack, LONG pri) {
+    return _dash_task_start_in(func, arg, stack, pri, NULL);
+}
+
 static LONG _dash_task_start(APTR func, LONG arg) {
     return _dash_task_start_with(func, arg, 0, 0);
 }
@@ -2814,12 +3234,36 @@ static void _dash_task_free(LONG h) {
     _dash_task_wait(t);
     for (p = &_dash_tasks; *p; p = &(*p)->next)
         if (*p == t) { *p = t->next; break; }
+#ifdef _DASH_MSG_RUNTIME
+    _dash_msg_free(t->msg_in);
+    _dash_msg_free(t->msg_out);
+#endif
     FreeVec(t);
 }
 
 /* At exit: the processes run code of the program, which must stay loaded until they end (image_decode_start's
    have been told to stop before: _dash_imgdec_stop). What one leaves that the program never took (a decoded image),
    freed by its drop */
+
+#ifdef _DASH_MSG_RUNTIME
+/* A task of values (T2): v (of kind _DASH_MSG_*) travels in a message to bridge, which runs f in the task's heap and
+   gives the message of its result. 0 if it cannot start or there is no memory for the message */
+static LONG _dash_task_start_v(APTR bridge, _DashP v, LONG kind, LONG stack, LONG pri) {
+    APTR m = _dash_msg_pack(v, kind);
+    LONG h;
+    if (!m) return 0;
+    if (!(h = _dash_task_start_in(bridge, 0, stack, pri, m))) _dash_msg_free(m);
+    return h;
+}
+
+/* Its result, a copy made in the heap of whoever asks (waits for it if it has not finished) */
+static _DashP _dash_task_result_v(LONG h) {
+    struct _DashTask *t = (struct _DashTask *)(_DashP)h;
+    if (!t) return 0;
+    _dash_task_wait(t);
+    return t->bridged ? _dash_msg_unpack(t->msg_out) : (_DashP)t->result;
+}
+#endif
 static void _dash_task_cleanup(void) {
     while (_dash_tasks) {
         struct _DashTask *t = _dash_tasks;
@@ -31430,6 +31874,7 @@ class CodeGenerator(ASTVisitor):
         self.uses_fonts: bool = False    # font_*, color_pen (FONT_RUNTIME)
         self.uses_blend: bool = False    # gfx_blend_rect, gfx_gradient_rect, gfx_pixel_rgb (BLEND_RUNTIME)
         self.uses_tasks: bool = False    # task_start... (TASK_RUNTIME, dashweb D47)
+        self.uses_task_values: bool = False   # a task with texts, lists or structs (MSG_RUNTIME, T2)
         self.uses_irq: bool = False      # int_server_add... (IRQ_RUNTIME)
         self.uses_images: bool = False   # image_* (IMAGE_RUNTIME)
         self.uses_click: bool = False    # On Click, click_x/y (CLICK_RUNTIME)
@@ -31810,6 +32255,8 @@ class CodeGenerator(ASTVisitor):
             parts.append(CTemplates.FONT_RUNTIME)
         if self.uses_blend:
             parts.append(CTemplates.BLEND_RUNTIME)
+        if self.uses_task_values:
+            parts.append(CTemplates.MSG_RUNTIME)
         if self.uses_tasks:
             parts.append(CTemplates.TASK_RUNTIME)
         if self.uses_irq:
@@ -33843,6 +34290,10 @@ struct _DashTask {
     int joined;                      /* (its thread waited for: dash_plat_thread_join, once) */
     struct _DashTask *next;          /* all of them, for the exit */
     void (*drop)(LONG result, LONG arg);   /* at the exit, for one the program never took: frees its result */
+#ifdef _DASH_MSG_RUNTIME
+    APTR msg_in, msg_out;            /* a task of values (T2): func is its bridge, msg_in -> msg_out (MSG_RUNTIME) */
+    BOOL bridged;
+#endif
 };
 static struct _DashTask *_dash_tasks = NULL;
 static volatile ULONG _dash_task_sigmask = 0;
@@ -33850,6 +34301,10 @@ static BYTE _dash_task_sigbit = -1;
 
 static void *_dash_task_proc(void *p) {
     struct _DashTask *t = (struct _DashTask *)p;
+#ifdef _DASH_MSG_RUNTIME
+    if (t->bridged) t->msg_out = ((APTR (*)(APTR))(void *)t->func)(t->msg_in);
+    else
+#endif
     t->result = t->func(t->arg);
 #if defined(_DASH_MEMORY_RUNTIME) && !defined(_DASH_HEAP_GLOBAL)
     _dash_heap_empty();              /* all the memory of this thread's heap at once */
@@ -33879,11 +34334,18 @@ static LONG _dash_task_signal(void) {
     return (LONG)_dash_task_sigmask;
 }
 
-static LONG _dash_task_start_with(APTR func, LONG arg, LONG stack, LONG pri) {
+static LONG _dash_task_start_in(APTR func, LONG arg, LONG stack, LONG pri, APTR msg) {
     struct _DashTask *t;
     (void)pri;
     if (!func) return 0;
     if (!(t = (struct _DashTask *)dash_plat_buffer_alloc(sizeof(struct _DashTask)))) return 0;
+#ifdef _DASH_MSG_RUNTIME
+    t->msg_in = msg;
+    t->msg_out = NULL;
+    t->bridged = msg != NULL;
+#else
+    (void)msg;
+#endif
     t->func = (LONG (*)(LONG))func;
     t->arg = arg;
     t->next = _dash_tasks;
@@ -33895,6 +34357,10 @@ static LONG _dash_task_start_with(APTR func, LONG arg, LONG stack, LONG pri) {
         return 0;
     }
     return (LONG)(_DashP)t;
+}
+
+static LONG _dash_task_start_with(APTR func, LONG arg, LONG stack, LONG pri) {
+    return _dash_task_start_in(func, arg, stack, pri, NULL);
 }
 
 static LONG _dash_task_start(APTR func, LONG arg) {
@@ -33926,11 +34392,35 @@ static void _dash_task_free(LONG h) {
     _dash_task_wait(t);
     for (p = &_dash_tasks; *p; p = &(*p)->next)
         if (*p == t) { *p = t->next; break; }
+#ifdef _DASH_MSG_RUNTIME
+    _dash_msg_free(t->msg_in);
+    _dash_msg_free(t->msg_out);
+#endif
     dash_plat_buffer_free(t);
 }
 
 /* At exit: the threads run code of the program; each one is waited for (image_decode_start's have been told to stop
    before: _dash_imgdec_stop). What one leaves that the program never took (a decoded image), freed by its drop */
+
+#ifdef _DASH_MSG_RUNTIME
+/* A task of values (T2): v (of kind _DASH_MSG_*) travels in a message to bridge, which runs f in the task's heap and
+   gives the message of its result. 0 if it cannot start or there is no memory for the message */
+static LONG _dash_task_start_v(APTR bridge, _DashP v, LONG kind, LONG stack, LONG pri) {
+    APTR m = _dash_msg_pack(v, kind);
+    LONG h;
+    if (!m) return 0;
+    if (!(h = _dash_task_start_in(bridge, 0, stack, pri, m))) _dash_msg_free(m);
+    return h;
+}
+
+/* Its result, a copy made in the heap of whoever asks (waits for it if it has not finished) */
+static _DashP _dash_task_result_v(LONG h) {
+    struct _DashTask *t = (struct _DashTask *)(_DashP)h;
+    if (!t) return 0;
+    _dash_task_wait(t);
+    return t->bridged ? _dash_msg_unpack(t->msg_out) : (_DashP)t->result;
+}
+#endif
 static void _dash_task_cleanup(void) {
     while (_dash_tasks) {
         struct _DashTask *t = _dash_tasks;
@@ -35473,6 +35963,8 @@ static void _dash_mui_set_range(APTR obj, LONG total, LONG visible) {
             self.needs_gfx = True
         if "_dash_fx_" in native.c_code or "DashFixed" in native.c_code:
             self.uses_fixed = True        # C code may use the Fixed runtime
+        if "_dash_task_result_v" in native.c_code:
+            self.uses_task_values = self.uses_tasks = self.uses_strings = True   # task_result (task_values.py)
         # Map Dash types to C types
         type_map = self._c_type_map
 
@@ -35615,8 +36107,19 @@ static void _dash_struct_destroy_{struct.name}(void *obj) {{
             vtable_decl = f"static const APTR _dash_vt_{struct.name}[{len(slots)}];\n"
             vtable = f"\nstatic const APTR _dash_vt_{struct.name}[{len(slots)}] = {{ {', '.join(names)} }};\n"
             methods_ptr = f", _dash_vt_{struct.name}"
+        # its text, object and weak fields, for MSG_RUNTIME's copy (only in a program that has it)
+        fmap = []
+        for field in struct.fields:
+            c_type = type_map.get(field.field_type, "LONG")
+            kind = ("_DASH_FM_STR" if c_type == "STRPTR" else "_DASH_FM_WEAK" if self._is_obj_c_type(c_type) and field.weak
+                    else "_DASH_FM_OBJ" if self._is_obj_c_type(c_type) else None)
+            if kind:
+                fmap.append(f"(ULONG)__builtin_offsetof({c_name}, {field.name}) << 2 | {kind}")
+        fm_decl = (f"#ifdef _DASH_MSG_RUNTIME\nstatic const ULONG _dash_fm_{struct.name}[] = {{ {', '.join(fmap)}, 0 }};\n"
+                   f"#define _DASH_FM_{struct.name} , _dash_fm_{struct.name}\n#else\n#define _DASH_FM_{struct.name}\n#endif\n"
+                   if fmap else f"#define _DASH_FM_{struct.name}\n")
         constructor = f"""{destructor}
-{vtable_decl}static const _DashType _dash_type_{struct.name} = {{ {destroy}, sizeof({c_name}){methods_ptr} }};
+{vtable_decl}{fm_decl}static const _DashType _dash_type_{struct.name} = {{ {destroy}, sizeof({c_name}), {methods_ptr[2:] if methods_ptr else "NULL"} _DASH_FM_{struct.name} }};
 
 static {c_name}* _dash_struct_new_{struct.name}({params_str}) {{
     {c_name} *_dash_o = ({c_name} *)_dash_rc_new_obj(sizeof({c_name}), &_dash_type_{struct.name});
@@ -37954,8 +38457,68 @@ static {ret_type} {method_name}({params_str}) {{
         else:
             return f"/* unknown expr: {type(node).__name__} */"
 
+    def _msg_kind(self, type_name: Optional[str]) -> str:
+        """How a value of that type travels in a message (MSG_RUNTIME): as it is, a text, or an object."""
+        from compiler.task_values import is_plain
+        if is_plain(type_name, {e.name for e in self.analysis.program.enums}):
+            return "_DASH_MSG_VAL"
+        return "_DASH_MSG_STR" if type_name == "String" else "_DASH_MSG_OBJ"
+
+    def _task_values_start(self, builtin: BuiltinFunc, arguments: List[ASTNode]) -> Optional[str]:
+        """task_start(f, v) of a task of values (docs/TAREAS_DISEÑO.md, T2): f takes or gives a text, a list, a
+        dictionary or a struct. v travels in a message to a bridge, _dash_tb_f, which runs f in the task's heap and
+        gives the message of its result (task_result: compiler/task_values.py). None for any other task_start."""
+        from compiler.task_values import bridged
+        prog = self.analysis.program
+        if not arguments or not isinstance(arguments[0], VarRef):
+            return None
+        func = prog.get_function(arguments[0].name)
+        if not bridged(func, {e.name for e in prog.enums}):
+            return None
+        if self.target == "dashos" and not self.host:
+            raise ValueError(f"task_start: {func.name} lleva textos, listas o structs, y en DashOS las tareas todavía "
+                             "comparten la memoria: solo números (docs/TAREAS_DISEÑO.md)")
+        if len(func.params) != 1:
+            raise ValueError(f"task_start: {func.name} tiene que recibir un valor (uno solo)")
+        ptype = func.params[0].param_type if isinstance(func.params[0], FunctionParam) else None
+        if "Double" in (ptype, func.return_type):
+            raise ValueError(f"task_start: un Double todavía no viaja solo a una tarea ni vuelve de ella; dentro de un "
+                             f"struct, sí ({func.name})")
+        self.uses_task_values = self.uses_tasks = self.uses_strings = True
+        bridge = f"_dash_tb_{func.name}"
+        done = self.__dict__.setdefault("_task_bridges", set())
+        if func.name not in done:
+            done.add(func.name)
+            pc = self._dash_type_to_c(ptype) if ptype else "LONG"
+            rc = self._function_c_type(func)
+            arg = "_dash_msg_unpack(m)"
+            arg = (f"({{ union {{ float f; LONG l; }} u; u.l = (LONG){arg}; u.f; }})" if pc == "float"
+                   else f"({pc})({arg})")
+            call = f"{func.name}({arg})"
+            if rc == "void" or (not func.return_type and self._infer_function_return_type(func) == "void"):
+                body = f"{call}; return _dash_msg_pack(0, _DASH_MSG_VAL);"
+            elif rc == "float":
+                body = (f"union {{ float f; LONG l; }} u; u.f = {call}; "
+                        f"return _dash_msg_pack((_DashP)u.l, _DASH_MSG_VAL);")
+            else:
+                body = f"return _dash_msg_pack((_DashP)({call}), {self._msg_kind(func.return_type)});"
+            self.lambda_funcs.append(f"\n/* the bridge of a task of values: {func.name} in the task's heap (T2) */\n"
+                                     f"static APTR {bridge}(APTR m) {{ {body} }}\n")
+        value = self._generate_expression(arguments[1]) if len(arguments) > 1 else "0"
+        if ptype == "Float":
+            value = f"({{ union {{ float f; LONG l; }} u; u.f = {value}; u.l; }})"
+        stack, pri = ("0", "0")
+        if builtin.name == "task_start_with":
+            stack = self._generate_expression(arguments[2]) if len(arguments) > 2 else "0"
+            pri = self._generate_expression(arguments[3]) if len(arguments) > 3 else "0"
+        return (f"_dash_task_start_v((APTR){bridge}, (_DashP)({value}), {self._msg_kind(ptype)}, {stack}, {pri})")
+
     def _generate_builtin_call(self, builtin: BuiltinFunc, arguments: List[ASTNode]) -> str:
         """Generate C code for a builtin function call."""
+        if builtin.name in ("task_start", "task_start_with"):
+            code = self._task_values_start(builtin, arguments)
+            if code is not None:
+                return code
         if self.target == "dashos":
             from compiler.amiga_builtins import DASHOS_TEMPLATES, DASHOS_DIALOGS
             if builtin.name in DASHOS_TEMPLATES:   # (its own C on DashOS)

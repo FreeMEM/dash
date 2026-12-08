@@ -1763,7 +1763,9 @@ class SemanticAnalyzer(ASTVisitor):
                 return expr.name
             func = prog.get_function(expr.name)
             if not func:
-                return None
+                # a @native that gives a struct (task_result of a task of values: compiler/task_values.py)
+                native = next((f for f in prog.native_funcs if f.name == expr.name), None)
+                return self._struct_type_name(native.return_type) if native and native.return_type else None
             if func.return_type:
                 return self._struct_type_name(func.return_type)
             # untyped: the struct a "return Struct(...)" in its body builds
