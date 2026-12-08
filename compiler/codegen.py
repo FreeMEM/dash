@@ -36591,7 +36591,8 @@ static void _dash_mui_set_range(APTR obj, LONG total, LONG visible) {
                 pos = f.off + f.size
             if lt.size > pos:
                 fields.append(f"    UBYTE _dash_pad{npad}[{lt.size - pos}];\n")
-            out.append(f"typedef struct __attribute__((packed, aligned(2))) _DashA_{name} {{\n{''.join(fields) or '    UBYTE _dash_empty;\n'}}}"
+            cuerpo = "".join(fields) or "    UBYTE _dash_empty;\n"     # (sin \ dentro de la f-string: Python 3.10)
+            out.append(f"typedef struct __attribute__((packed, aligned(2))) _DashA_{name} {{\n{cuerpo}}}"
                        f" _DashA_{name};   /* {lt.size} bytes */\n")
         self.struct_bodies.insert(0, "".join(out) + "\n")
 
