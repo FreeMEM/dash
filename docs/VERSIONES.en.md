@@ -32,6 +32,40 @@ compiler it uses (setting `dash.updates.check`; the request goes to `api.github.
 
 ## Notes of each version
 
+### 3.0.0 (to be published)
+
+The same Dash program now also compiles for **Linux** (x86-64 and ARM64), **Windows** (x86-64) and **DashOS**,
+both ways (direct and `--gcc`). The idea came from SantiDarkG, who wanted to take his Amiga 3D to the PC. What
+already compiled for the Amiga stays the same: the number goes up to 3 because what Dash is changes, not because
+programs need touching.
+
+- **New:** `dash --linux`, `dash --linux --arm64`, `dash --windows` and `dash --dashos` (`--x64`). Windows,
+  graphics, own screens, GadTools, MUI (with the DashOS kit), Paula sound, MiniGL (`gl_*`) on OpenGL, network and
+  HTTPS (OpenSSL) work there without changing the program. What there is and what not: section 29 of the manual.
+- **New:** packages for each system the compiler runs on: `dash-3.0.0-linux-x64.tar.gz`,
+  `dash-3.0.0-linux-arm64.tar.gz`, `dash-3.0.0-windows-x64.zip` (with Python and llvm-mingw inside) and the usual
+  Amiga one. They install without building anything and without administrator rights (README, "Installation").
+- **New:** `dash --preparar windows` and `dash --preparar linux-arm64` download what those targets need the first
+  time, with their SHA-256 checked.
+- **New:** `@extern("lib")` and `@link "c/x.c"` on the desktop: C functions from the system's libraries or your own,
+  with callbacks and structs by value.
+- **New:** Linux executables carry SDL3 and OpenSSL inside and start with glibc 2.34 or newer (Ubuntu 22.04, Debian
+  12, Raspberry Pi OS).
+- **New on the Amiga:** screens with hardware scrolling (`scroll_screen_open`, `scroll_map`, `scroll_camera`..., also
+  256 colours on AGA), BOBs and lines with the blitter programmed by Dash, `console_read_line()` (asked by Ferrán
+  García), `mouse_dx`, `mouse_dy` and `mouse_hide`, tasks with their own memory (T1-T2), and in the 3D engine in
+  `lib/` smooth light, shadows, water and transparency with MiniGL.
+- **Faster on the Amiga:** allocator with medium classes up to 2 KB and a faster `mem_trim`; `regex_find`,
+  `color_pen` and lists, faster. TLS on a 68020/030 with own curves (X25519, P-256, P-384) and sessions shared
+  between programs.
+- **Fixed:** the direct x86-64 compiler on Windows lost the high part of addresses and constants (a Windows `long`
+  is 32 bits); a builtin with too few arguments gives an error by the direct path too; a method on a text or a number
+  gives an error when analysing; in the 68k direct path, `a = b` in the same register took another variable's codes
+  as good; a Float by a decimal literal inside a Double calculation gives the same both ways; `gfx_rgb` no longer
+  touches a colour the screen does not have.
+- **Left for 3.1:** PowerPC (MorphOS and AmigaOS 4), macOS, ReAction and native controls (GTK, Qt, Win32) on the
+  desktop, the compiler running inside DashOS.
+
 ### 2.21.0 (2026-11-25)
 
 - **New:** accept a TLS certificate that cannot be verified (self-signed, from an unknown issuer, expired...) after

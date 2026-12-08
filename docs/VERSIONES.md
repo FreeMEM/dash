@@ -33,6 +33,40 @@ compilador que usa (ajuste `dash.updates.check`; la consulta va a `api.github.co
 
 ## Notas de cada versión
 
+### 3.0.0 (por publicar)
+
+El mismo programa de Dash compila ahora también para **Linux** (x86-64 y ARM64), **Windows** (x86-64) y
+**DashOS**, por los dos caminos (directo y `--gcc`). La idea fue de SantiDarkG, que quería llevar su 3D del Amiga
+al PC. Lo que ya compilaba para el Amiga sigue igual: el número sube a 3 porque cambia lo que es Dash, no porque
+haya que tocar los programas.
+
+- **Nuevo:** `dash --linux`, `dash --linux --arm64`, `dash --windows` y `dash --dashos` (`--x64`). Ventanas,
+  gráficos, pantallas propias, GadTools, MUI (con el kit de DashOS), sonido de Paula, MiniGL (`gl_*`) sobre OpenGL,
+  red y HTTPS (OpenSSL) funcionan allí sin cambiar el programa. Qué hay y qué no: sección 29 del manual.
+- **Nuevo:** paquetes para cada sistema donde corre el compilador: `dash-3.0.0-linux-x64.tar.gz`,
+  `dash-3.0.0-linux-arm64.tar.gz`, `dash-3.0.0-windows-x64.zip` (con Python y llvm-mingw dentro) y el de siempre del
+  Amiga. Se instalan sin compilar nada y sin permisos de administrador (README, "Instalación").
+- **Nuevo:** `dash --preparar windows` y `dash --preparar linux-arm64` bajan lo que esos destinos piden la primera
+  vez, con su SHA-256 comprobado.
+- **Nuevo:** `@extern("lib")` y `@link "c/x.c"` en el escritorio: funciones de C de las librerías del sistema o
+  propias, con callbacks y structs por valor.
+- **Nuevo:** los ejecutables de Linux llevan SDL3 y OpenSSL dentro y arrancan con glibc 2.34 o más nueva (Ubuntu
+  22.04, Debian 12, Raspberry Pi OS).
+- **Nuevo en el Amiga:** pantallas con scroll de hardware (`scroll_screen_open`, `scroll_map`, `scroll_camera`...,
+  también de 256 colores en AGA), BOBs y líneas con el blitter programado por Dash, `console_read_line()` (lo pidió
+  Ferrán García), `mouse_dx`, `mouse_dy` y `mouse_hide`, tareas con memoria propia (T1-T2), y en el motor 3D de
+  `lib/` luz suave, sombras, agua y transparencia con MiniGL.
+- **Más rápido en el Amiga:** asignador con clases medianas hasta 2 KB y `mem_trim` más rápido; `regex_find`,
+  `color_pen` y las listas, más rápidos. TLS en un 68020/030 con curvas propias (X25519, P-256, P-384) y sesiones
+  compartidas entre programas.
+- **Arreglado:** el compilador directo de x86-64 en Windows perdía la parte alta de direcciones y constantes (un
+  `long` de Windows es de 32 bits); un builtin con argumentos de menos da error también por el directo; un método
+  sobre un texto o un número da error al analizar; en el directo de 68k, `a = b` en el mismo registro daba por
+  buenos los códigos de otra variable; un Float por un literal decimal dentro de una cuenta de Double da lo mismo por
+  los dos caminos; `gfx_rgb` ya no toca un color que la pantalla no tiene.
+- **Queda para 3.1:** PowerPC (MorphOS y AmigaOS 4), macOS, ReAction y los controles nativos (GTK, Qt, Win32) en el
+  escritorio, el compilador corriendo dentro de DashOS.
+
 ### 2.21.0 (2026-11-25)
 
 - **Nuevo:** aceptar un certificado TLS que no se puede comprobar (autofirmado, de un emisor desconocido,

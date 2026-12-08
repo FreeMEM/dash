@@ -51,8 +51,8 @@ def main():
         for p in PRUEBAS:
             subprocess.run(["cp", str(REPO / p), tmp], check=True)
         subprocess.run([*SCP, *[str(f) for f in Path(tmp).iterdir()], "win11:r3/fuentes/"], check=True)
-    rc, out = win(f'powershell -NoProfile -Command "Expand-Archive $env:USERPROFILE\\r3\\{z.name} '
-                  f'-DestinationPath $env:USERPROFILE\\r3"', timeout=1800)
+    # (el tar de Windows 10 y 11; Expand-Archive tarda 15 minutos con los 10.000 ficheros)
+    rc, out = win(f"cd %USERPROFILE%\\r3 && tar -xf {z.name}", timeout=1800)
     nota(rc == 0, "descomprimir", out)
     rc, out = win(f"cd %USERPROFILE%\\r3\\{nombre} && instalar.cmd", timeout=1800)
     nota(rc == 0 and "instalado" in out, "instalar.cmd", out)
