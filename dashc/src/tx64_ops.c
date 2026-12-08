@@ -409,14 +409,12 @@ static void fail_if_nil(int file, int line)
 }
 
 /* ¿Se hizo algún temporal desde la marca de off(sp)? Si no, salta a skip. Usa a0 y d1 */
+/* ¿Se hizo algún temporal desde la marca? Aquí no se mira en línea: el contador está en el montón de cada hilo
+   (_dash_h es __thread, docs/TAREAS_DISEÑO.md) y dl_tmp_release lo mira él; en un PC la llamada cuesta poco */
 static void tmp_newer(int off, int skip)
 {
-    addr_sym(XA0, "_dl_tmp_serial_p");
-    mem64(1, XA0, XA0, 0);
-    ldrw(1, XA0, 0);
-    mem64(1, XT, XSP, off);
-    cmp_regs(1, XT);
-    branch(CC_LS, skip);
+    (void)off;
+    (void)skip;
 }
 
 static void pea_window(int wi) { addr_data(XT, win_off[wi]); push_x(XT); }
