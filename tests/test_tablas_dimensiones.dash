@@ -1,0 +1,57 @@
+# Test: tablas de varias dimensiones con listas de listas ([[Int]] y [[[Int]]]), creadas con push en bucles,
+# leídas y cambiadas con t[f][c]; y leer una línea del Shell con console_read (solo se compila: el runner no
+# da entrada). Los ejemplos de DOCUMENTACION_LENGUAJE 4.7 y 5.3 (lo pidió Ferrán García)
+# memcheck
+# expect-out: 0 1 2 3 4
+# expect-out: 20 21 22 23 24
+# expect-out: 99
+# expect-out: 5 5
+# expect-out: 3 3 4
+# expect-out: 123
+# expect-out: 7
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+
+func leer_linea() -> String
+    buf = buffer_alloc(256)
+    n = console_read(buf, 255)
+    linea = str_trim(str_from_buffer(buf, 0, n))
+    buffer_free(buf)
+    return linea
+end
+
+Main
+    var tabla: [[Int]] = []
+    for f in (0..4)
+        var fila: [Int] = []
+        for c in (0..4)
+            fila.push(f * 10 + c)
+        end
+        tabla.push(fila)
+    end
+    Print "#{tabla[0][0]} #{tabla[0][1]} #{tabla[0][2]} #{tabla[0][3]} #{tabla[0][4]}"
+    Print "#{tabla[2][0]} #{tabla[2][1]} #{tabla[2][2]} #{tabla[2][3]} #{tabla[2][4]}"
+    tabla[3][1] = 99
+    Print tabla[3][1]
+    Print "#{tabla.length} #{tabla[4].length}"
+
+    var cubo: [[[Int]]] = []
+    for x in (0..2)
+        var plano: [[Int]] = []
+        for y in (0..2)
+            var fila: [Int] = []
+            for z in (0..3)
+                fila.push(x * 100 + y * 10 + z)
+            end
+            plano.push(fila)
+        end
+        cubo.push(plano)
+    end
+    Print "#{cubo.length} #{cubo[0].length} #{cubo[0][0].length}"
+    Print cubo[1][2][3]
+    cubo[2][1][3] = 7
+    Print cubo[2][1][3]
+
+    if arg_count() > 50
+        Print leer_linea()
+    end
+end

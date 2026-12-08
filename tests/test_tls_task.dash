@@ -48,6 +48,7 @@ end
 end
 
 Main
+    file_delete("ENV:Dash/tls_sesiones")   # (sin las sesiones que dejaron otros programas)
     h = task_start(tls_tarea, 0)
     while not task_done(h)
         time_delay(1)

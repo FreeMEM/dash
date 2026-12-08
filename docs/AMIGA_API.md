@@ -370,7 +370,7 @@ Catálogo de diseño de las funciones built-in para AmigaOS.
 > `MODE_READWRITE` (1004), con `import "lib/amiga/dos.dash"`; `MODE_APPEND` no existe. Lo demás se escribe
 > con su número (por ejemplo `file_open("f", 1005)`). En `On Key` las teclas van por nombre: `On Key "ESC"`.
 
-```ruby
+```dash
 # Modos de dibujo
 MODE_JAM1 = 0
 MODE_JAM2 = 1

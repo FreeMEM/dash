@@ -806,20 +806,29 @@ class _EchoServer:
 
     @staticmethod
     def _tls_context():
-        """A certificate for 127.0.0.1/localhost signed by the test CA (openssl on the PC)."""
+        """A certificate for 127.0.0.1/localhost signed by an intermediate CA of the test CA, as real servers have
+        (Dash remembers the intermediate CAs it verified), made each run (openssl on the PC). The server sends
+        both."""
         import ssl
         import subprocess
         import tempfile
         ca = Path(os.path.expanduser("~/.cache/dash-amissl/testca"))
         tmp = Path(tempfile.mkdtemp(prefix="dash_tls_"))
+        subprocess.run(["openssl", "req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=Dash pruebas intermedia",
+                        "-keyout", tmp / "int.key", "-out", tmp / "int.csr"], check=True, capture_output=True)
+        (tmp / "int.cnf").write_text("basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n")
+        subprocess.run(["openssl", "x509", "-req", "-in", tmp / "int.csr", "-CA", ca / "ca.pem", "-CAkey",
+                        ca / "ca.key", "-CAcreateserial", "-CAserial", tmp / "ca.srl", "-days", "2",
+                        "-extfile", tmp / "int.cnf", "-out", tmp / "int.pem"], check=True, capture_output=True)
         subprocess.run(["openssl", "req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost",
                         "-keyout", tmp / "srv.key", "-out", tmp / "srv.csr"], check=True, capture_output=True)
         (tmp / "ext.cnf").write_text("subjectAltName=DNS:localhost,IP:127.0.0.1\n")
-        subprocess.run(["openssl", "x509", "-req", "-in", tmp / "srv.csr", "-CA", ca / "ca.pem", "-CAkey",
-                        ca / "ca.key", "-CAcreateserial", "-CAserial", tmp / "ca.srl", "-days", "2",
+        subprocess.run(["openssl", "x509", "-req", "-in", tmp / "srv.csr", "-CA", tmp / "int.pem", "-CAkey",
+                        tmp / "int.key", "-CAcreateserial", "-CAserial", tmp / "int.srl", "-days", "2",
                         "-extfile", tmp / "ext.cnf", "-out", tmp / "srv.pem"], check=True, capture_output=True)
+        (tmp / "cadena.pem").write_text((tmp / "srv.pem").read_text() + (tmp / "int.pem").read_text())
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.load_cert_chain(tmp / "srv.pem", tmp / "srv.key")
+        context.load_cert_chain(tmp / "cadena.pem", tmp / "srv.key")
         return context
 
     def close(self):
@@ -834,6 +843,8 @@ def emu_needs_met(test_file: Path, system: Optional[str], prefix: str = "emu") -
     needs = emu_needs(test_file)
 
     def found(name):
+        if name == "AGA":                   # (the chipset, not a file: run_emu_tests gives them their boot)
+            return True
         if not system:
             return False
         if name.endswith(".library"):
@@ -882,6 +893,14 @@ def run_emu_tests(tests: List[Path], compiled: set, machine: dict = EMU_MACHINES
     shot_tests = [t for t in shot_tests if t not in rtg_tests]
     fpu_tests = [t for t in runnable if wants_fpu(t) and t not in shot_tests]
     runnable = [t for t in runnable if t not in shot_tests and t not in fpu_tests]
+    # '# emu-needs: AGA' (8 planes...): a boot of its own, where the program turns AGA on (SetChipRev) and it stays
+    # on for the next ones (the emulated A1200 starts without SetPatch: graphics as on ECS); not on the A500
+    aga = [t for t in runnable if "AGA" in emu_needs(t)]
+    runnable = [t for t in runnable if t not in aga]
+    if aga and "A500" in machine["config"]:
+        for t in aga:
+            print(f"  {prefix}/{t.stem}: SKIP (needs AGA)")
+        aga = []
     mui = [t for t in runnable if "muimaster.library" in emu_needs(t)]
     net = [t for t in runnable if emu_net_port(t) is not None and t not in mui]
     # the DOS handlers (# emu-handler) in a boot of their own: their devices and volumes stay mounted, and the tests
@@ -891,6 +910,8 @@ def run_emu_tests(tests: List[Path], compiled: set, machine: dict = EMU_MACHINES
                            rom, os.environ.get(machine["sys_env"]), memcheck)
     if handlers:
         results += run_emu_boot(handlers, machine, rom, os.environ.get(machine["sys_env"]), memcheck)
+    if aga:
+        results += run_emu_boot(aga, machine, rom, os.environ.get(machine["sys_env"]), memcheck)
     if net:
         # AmiSSL (tls_*): a system with it installed, $<sys_env>_SSL (tools/emu_sys_amissl.sh); 68020+
         ssl_tests = [t for t in net if "amisslmaster.library" in emu_needs(t)]

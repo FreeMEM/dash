@@ -143,7 +143,7 @@ Los números de evento son del programa (`const ID_ATRAS = 1`), mayores que 0.
 
 ### Zona de dibujo
 
-```ruby
+```dash
 func pinta(x: Int, y: Int, ancho: Int, alto: Int)
     gfx_pen(2)
     gfx_rect(x, y, x + ancho - 1, y + alto - 1)
@@ -187,7 +187,7 @@ rápido y más simple que meter la zona en un `Virtgroup`.
 
 ## Ejemplo: la ventana del navegador
 
-```ruby
+```dash
 const ID_ATRAS = 1
 const ID_ADELANTE = 2
 const ID_RECARGAR = 3

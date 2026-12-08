@@ -58,7 +58,7 @@ Dash is a high-level programming language designed for writing applications and 
 - Clear, modern syntax inspired by Ruby and Python
 - Native integration with AmigaOS (Intuition, Graphics, DOS, Exec, Commodities, Locale...)
 - Simplified window and graphics system
-- 1147 built-in functions (each one explained in [BUILTINS.en.md](BUILTINS.en.md)) for graphics, audio, files, networking (TCP, UDP,
+- 1150 built-in functions (each one explained in [BUILTINS.en.md](BUILTINS.en.md)) for graphics, audio, files, networking (TCP, UDP,
   TLS), GUI (GadTools, ReAction, MUI), commodities, catalogs, date and time, disks and WiFi, and more
 - Structs with methods (lightweight object-oriented programming)
 - Automatic memory management with Reference Counting
@@ -3681,7 +3681,7 @@ The window is described from top to bottom. Each object created goes into the op
 `mui_window_begin` opens a vertical group and `mui_hgroup_begin`/`mui_vgroup_begin` open others inside it.
 Objects are numbers (like buffers or file handles): they are stored in variables and passed to other functions.
 
-```ruby
+```dash
 const ID_SALUDA = 1
 
 Main
@@ -3815,7 +3815,7 @@ Objects are no longer valid after `mui_app_end()`.
 
 Example of a drawing area with its scroll bar:
 
-```ruby
+```dash
 func pinta(x: Int, y: Int, ancho: Int, alto: Int)
     gfx_pen(2)
     gfx_rect(x, y, x + ancho - 1, y + alto - 1)
@@ -3840,7 +3840,7 @@ On an A1200 (68020 at 14 MHz) repainting 320 x 200 takes about 20 ms for the bac
 A `.dashui` file (JSON, format in `docs/MUI_EDITOR.md`) describes MUI windows. It is imported like a module and
 each window provides a struct with its named objects and a `<Ventana>_create()` function that builds it:
 
-```ruby
+```dash
 import "ventana.dashui"
 
 Main
@@ -4017,7 +4017,7 @@ program includes them. External C can use libnix's stdio (`printf`). `./dash` an
 An `@native` function that takes a while (decoding an image, for example) can run in another AmigaOS
 process while the program carries on with its own work (its MUI loop):
 
-```ruby
+```dash
 @native func decodificar(datos: Int) -> Int
 """
     /* C: may use malloc/free (libnix's ones take a semaphore) */
@@ -4083,7 +4083,7 @@ arrives: close its window to stop it.
 
 ### A windowless program that can be stopped: break_check and single_instance
 
-```ruby
+```dash
 Main
     if not single_instance("Trasfondo")
         Print "Ya estaba en marcha: se para"    # the other copy receives Ctrl-C
@@ -4105,7 +4105,7 @@ windowless program again from the Workbench closes it.
 A windowless program can be a commodity: it appears in Exchange, which sends it commands (Show, Hide,
 Disable, Enable, Kill), and it can have a hotkey.
 
-```ruby
+```dash
 const CX_OCULTAR = 1
 const CX_MOSTRAR = 2
 const CX_DESACTIVAR = 3
@@ -4155,7 +4155,7 @@ Each reading is done afresh, so a volume that goes away, a network that drops or
 the next one. Only the driver queried by `wifi_read_device` and `net_driver_read` stays open between one
 reading and the next (see below). None waits longer than its timeout.
 
-```ruby
+```dash
 n = disks_read(500)                  # each mounted volume, waiting 500 ms at most
 for i in (0..n - 1)
     if disk_kb(i) >= 0
@@ -4233,7 +4233,7 @@ Each mouse with its own acceleration: the Amiga one and each USB mouse or trackp
 mouse reaches `input.device` from that mouse's `hid.class` task (`hid.class<emisor>`); the number of that
 task is its **emitter**. Emitter 0 is the Amiga mouse (and any movement that does not come from a USB mouse).
 
-```ruby
+```dash
 mouse_prefs_set(1, false)            # the system: speed 1, no acceleration (restored automatically on exit)
 mouse_curve(0, [100, 100, 150, 200]) # the Amiga mouse: unchanged up to 2, faster after that
 n = usb_hid_read()                   # -1: no Poseidon
@@ -4270,7 +4270,7 @@ buttons and absolute positions are not touched. When it is removed, if another p
 Instead of reading a file every so often in case it has changed (the settings in `ENV:` written by a
 preferences program), the system notifies you when it changes:
 
-```ruby
+```dash
 ajustes = file_notify("ENV:MiPrograma.prefs")      # also if it does not exist yet; 0 if it cannot
 while true
     orden = cx_wait(1000)                           # 7: a watched file changed
@@ -4356,7 +4356,7 @@ end
 
 ### Date and time: clock_* and date_text
 
-```ruby
+```dash
 clock_read()                                   # takes the date and time from the system clock
 Print "#{clock_day()}/#{clock_month()}/#{clock_year()} #{clock_hour()}:#{clock_minute()}"
 Print date_text("%A %d-%b-%Y %H:%M")           # "Saturday 24-Oct-2026 18:05", in the system language
@@ -4385,7 +4385,7 @@ Print date_text("%A %d-%b-%Y %H:%M")           # "Saturday 24-Oct-2026 18:05", i
 The strings the user sees can come from a `locale.library` catalog, in their language. The program carries
 its strings in its own language, each with a number:
 
-```ruby
+```dash
 @catalog "Tachyon.catalog" 1 "español"   # the catalog, its version (0: any) and the language of the strings
 
 const MSG_SALIR = 3
@@ -4426,7 +4426,7 @@ Latin-1, like the program's strings. The version in the `.ct` (`1.0`) must match
 
 ### No DOS requesters: dos_requesters
 
-```ruby
+```dash
 dos_requesters(false)            # no "Insert volume" requesters or disk errors
 h = file_open("NOEXISTE:x", 1005)    # returns 0 straight away, without waiting for a click
 dos_requesters(true)             # back as they were
@@ -4443,7 +4443,7 @@ written, or -1 if the text is not base64 (in which case it writes nothing) or th
 
 ### CPU per task: cpu_sample
 
-```ruby
+```dash
 if cpu_start()                         # false without EClock or before OS 2.04
     while true
         time_delay(50)                 # one second
@@ -4465,7 +4465,7 @@ touched or counted. A task's count includes the interrupts that arrive while it 
 
 ### Drawing on the Workbench background: desktop_canvas
 
-```ruby
+```dash
 func panel(x, y, w, h)
     gfx_pen(1)
     gfx_text_at(x + 4, y + 12, "CPU #{cpu_total() / 10} %")
@@ -4976,7 +4976,7 @@ long aplicar(long (*f)(long), long x) { return f(x) + triple(x); }
 
 The program:
 
-```ruby
+```dash
 @link "c/saludo.o"
 
 @extern("saludo") func suma(a: Int, b: Int) -> Int
@@ -5243,7 +5243,7 @@ and vasm). It is for demos and for whatever has to run as fast as possible. It w
 `./dash` assembles it itself and `./dash --gcc` hands it to GCC's assembler. Full design: `docs/ASM_DISEÑO.md`
 (in Spanish). Asked for by the user, for demos.
 
-```ruby
+```dash
 func sum_list(data: [Int]) -> Int
     asm in a0 = data, d0 = data.length - 1 out total = d1
         moveq   #0,d1
@@ -5298,7 +5298,7 @@ A block calls a Dash function with `jsr name`, the way Dash calls it: the argume
 compiler knows it) and leaves the rest as they were. From the runtime, the library bases: `SysBase`, `DOSBase`,
 `GfxBase`, `IntuitionBase`.
 
-```ruby
+```dash
 asm in d2 = 21 out r = d0
     move.l  d2,-(sp)
     jsr     double              ; a Dash function: double(21)
@@ -5312,7 +5312,7 @@ A whole function in assembler is an `asm func`. Without `in`, the parameters go 
 `out`, the result comes from d0 (`out d1`: from d1). It returns an Int, a Bool or a Pointer, or nothing. It is
 called like any other, also with `jsr` and as a value:
 
-```ruby
+```dash
 asm func add(a: Int, b: Int) -> Int
     add.l   d1,d0
 end
@@ -5352,7 +5352,7 @@ Classic over Warp3D or Wazp3D, PiStorm3D or RadeonGL. The library needs a FPU; w
 `gl_open` gives `false`. They work on both paths, with and without `--fpu` (with `--fpu`, the program's maths run
 faster). Asked for by the user.
 
-```ruby
+```dash
 import "lib/amiga/gl.dash"      # GL_TRIANGLES, GL_DEPTH_TEST...
 
 Main
@@ -5397,7 +5397,7 @@ packet from the DOS for each thing other programs ask for and answers it. Both w
 `./dash --gcc --handler`, or the `@handler` directive, which `lib/amiga/handler.dash` sets when imported. The
 user's idea. Plan and log: [HANDLER_LOOP.md](HANDLER_LOOP.md) (in Spanish).
 
-```ruby
+```dash
 import "lib/amiga/handler.dash"   # @handler, DosPacket, FileLock, FileInfoBlock, ACTION_*, ERROR_*...
 
 Main
@@ -5495,7 +5495,7 @@ What is there already:
 - `@extern("lib", byval)`: the structs of that function go and come back by value, as C's. Structs of 1 to 4 `Int`
   fields are allowed (a C `struct { int x, y; }`). What it returns is a new struct.
 
-```ruby
+```dash
 @link "c/geo.c"                       # int area(Rect r); Par doble(int x, int y);
 struct Rect
     x: Int

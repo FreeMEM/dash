@@ -1094,8 +1094,18 @@ GRAPHICS_ADVANCED = {
         return_type="void",
         c_template="_dash_scroll_strip(${line}, ${x})",
         needs_gfx=True,
-        description="From that line of the screen down to the next strip, the back playfield shows from its column x "
-                    "(parallax: each strip at its own speed); x < 0 takes the strip away. Up to 16"
+        description="From that line of the screen down to the next strip, the back playfield (with no back "
+                    "playfield, the screen's own) shows from its column x (parallax: each strip at its own speed); "
+                    "x < 0 takes the strip away. Up to 16"
+    ),
+    "scroll_strip_at": BuiltinFunc(
+        name="scroll_strip_at",
+        params=["line", "x", "y"],
+        return_type="void",
+        c_template="_dash_scroll_strip_at(${line}, ${x}, ${y})",
+        needs_gfx=True,
+        description="As scroll_strip, and the strip shows the bitmap from its row y at that line (a band drawn apart, "
+                    "under the level: a far background on a screen with one playfield); y < 0: the window's rows"
     ),
     "scroll_raster": BuiltinFunc(
         name="scroll_raster",
@@ -6792,6 +6802,7 @@ DASHOS_TEMPLATES = {
     "file_read_line": "FGets(${handle}, (STRPTR)(_DashP)(${buffer}), ${maxlen})",
     "file_read": "Read(${handle}, (APTR)(_DashP)(${buffer}), ${length})",
     "file_write": "Write(${handle}, (APTR)(_DashP)(${buffer}), ${length})",
+    "console_read": "Read(Input(), (APTR)(_DashP)(${buffer}), ${maxlen})",
 }
 # Those of DASHOS_TEMPLATES that on the Amiga need asl.library and GadTools: not on DashOS
 DASHOS_DIALOGS = {"file_open_dialog", "file_save_dialog", "file_get_path", "file_get_name", "file_fullpath",

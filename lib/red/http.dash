@@ -139,23 +139,28 @@ func _http_conectar_con(u: Url, espera_ms: Int, r: Respuesta, metodo: String, cu
         r.error = hueco(tr(409, "unsupported scheme: %1"), u.esquema)
         return c
     end
-    if u.esquema == "https"
-        c = red_abrir_tls(u.host, url_port(u), espera_ms)
-    else
-        c = red_abrir(u.host, url_port(u), espera_ms)
-    end
-    if c.error != ""
-        r.error = _http_error_red(c.error)
-        var nada: Conexion = nil
-        return nada
-    end
-    if not red_enviar(c, _http_peticion(u, metodo, cuerpo, tipo, "", false, comprimir, ""))
+    peticion = _http_peticion(u, metodo, cuerpo, tipo, "", false, comprimir, "")
+    # Dos vueltas: un servidor que cuelga mientras un Amiga lento comprueba su certificado (api.github.com en un
+    # 68020) ya no deja mandar la petición; la segunda conexión lo encuentra comprobado y va deprisa
+    for vuelta in (0..1)
+        if u.esquema == "https"
+            c = red_abrir_tls(u.host, url_port(u), espera_ms)
+        else
+            c = red_abrir(u.host, url_port(u), espera_ms)
+        end
+        if c.error != ""
+            r.error = _http_error_red(c.error)
+            var nada: Conexion = nil
+            return nada
+        end
+        if red_enviar(c, peticion)
+            return c
+        end
         r.error = _http_error_red(c.error)
         red_cerrar(c)
-        var nada: Conexion = nil
-        return nada
     end
-    return c
+    var nada: Conexion = nil
+    return nada
 end
 
 # agente: el User-Agent ("" el de dashweb; YouTube contesta según el cliente que dice ser). comprimir: pide gzip

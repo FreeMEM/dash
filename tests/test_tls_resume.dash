@@ -29,6 +29,7 @@ func probar(nombre: String, host: String, texto: String)
 end
 
 Main
+    file_delete("ENV:Dash/tls_sesiones")   # (sin las sesiones que dejaron otros programas)
     probar("primera", "127.0.0.1", "uno")
     probar("segunda", "127.0.0.1", "dos")
     probar("tercera", "127.0.0.1", "tres")
