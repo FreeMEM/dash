@@ -163,8 +163,10 @@ def cc(sistema="linux", cpu="x64"):
 
 
 def link_flags(sistema="linux", cpu="x64"):
-    """Las opciones del enlace (en Windows, el lld de llvm-mingw lee las librerías de #pragma comment)"""
-    return [] if sistema == "windows" else LINK + cross(sistema, cpu)
+    """Las opciones del enlace (en Windows, el lld de llvm-mingw lee las librerías de #pragma comment). En Windows,
+    8 MB de pila para el hilo principal, como en Linux: con el 1 MB de siempre, lo que en Linux va (una recursión
+    honda, el QuickJS de Tachyon) se quedaba sin pila en Windows (lo vio tachyon-wpt)"""
+    return ["-Wl,--stack,8388608"] if sistema == "windows" else LINK + cross(sistema, cpu)
 
 
 def estaticas(sistema="linux", cpu="x64", ssl=False, sdl=False):
