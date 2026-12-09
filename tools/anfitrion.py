@@ -741,8 +741,10 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
         except FileNotFoundError as e:
             return False, f"{e}\n"
         r = subprocess.run([compiler, *link_flags(sistema, cpu), *est, "-Wl,--gc-sections", str(o), *primero, *linked, str(rt), *plats, *libs, str(rt),
-                            *extra, *viejo_libs(sistema, cpu), "-lm",
+                            *extra, *viejo_libs(sistema, cpu), "-lm", *os.environ.get("DASH_LDFLAGS", "").split(),
                             "-o", str(exe)], capture_output=True, text=True)
+        if os.environ.get("DASH_GUARDAR_O"):
+            import shutil; shutil.copy(o, os.environ["DASH_GUARDAR_O"])
         if r.returncode:
             return False, r.stderr
     return True, ""
