@@ -5593,7 +5593,9 @@ its SHA-256 checked):
 
 Linux executables carry SDL3 and OpenSSL inside and need glibc 2.34 or newer (Ubuntu 22.04, Debian 12, Raspberry Pi
 OS 12 and later): they start without installing anything. Windows ones have `SDL3.dll` (and the OpenSSL DLLs if they
-use TLS) next to the `.exe`: they have to go with it. DashOS has no public image yet: what is compiled for it can
+use TLS) next to the `.exe`: they have to go with it. A Windows program with windows (MUI, GadTools, ReAction,
+graphics, OpenGL) is a windowed program: a double click does not also open a black console, and what it writes
+with `Print` is only seen when redirected (`program.exe > output.txt`). The rest are console programs. DashOS has no public image yet: what is compiled for it can
 only be tried by whoever builds DashOS.
 
 What there is:

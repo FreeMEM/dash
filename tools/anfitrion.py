@@ -162,6 +162,13 @@ def cc(sistema="linux", cpu="x64"):
     return "clang"
 
 
+def subsystem_flags(sistema, ventanas):
+    """En Windows, un programa con ventanas (MUI, GadTools, ReAction, gráficos, OpenGL) se enlaza como programa de
+    ventanas: con doble clic no abre también una consola negra (lo vio rapido-tachyon con Tachyon.exe). La salida sigue
+    llegando si se redirige (ssh, "> fichero"). Los demás, de consola, como siempre"""
+    return ["-Wl,--subsystem,windows"] if sistema == "windows" and ventanas else []
+
+
 def link_flags(sistema="linux", cpu="x64"):
     """Las opciones del enlace (en Windows, el lld de llvm-mingw lee las librerías de #pragma comment). En Windows,
     8 MB de pila para el hilo principal, como en Linux: con el 1 MB de siempre, lo que en Linux va (una recursión
@@ -582,6 +589,9 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             return False, f"{e}\n"
         extra += link_inc
         kit = "dash_ui_app_begin" in text                # (mui_*: las ventanas del kit de DashOS, E12a)
+        # (abre ventanas: el kit, OpenGL o el runtime de ventanas de codegen, que también llevan GadTools y ReAction; no
+        # vale amiga_gui.h, que también lo incluye un programa que solo suena)
+        ventanas = kit or gl or "/* Dash Window Runtime */" in text
         sources = [*((p, []) for p in plat_sources(sistema)),
                    *([(REPO / "runtime" / "anfitrion" / "kit_ventanas.c", [])] if kit else []),
                    *((f, []) for f in (gui_sources(sistema) if gui else [])),
@@ -644,7 +654,8 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             est = estaticas(sistema, cpu, ssl="SSL_CTX_new(" in text, sdl=gui or gl or kit or audio)
         except FileNotFoundError as e:
             return False, f"{e}\n"
-        r = subprocess.run([compiler, *link_flags(sistema, cpu), *est, *os.environ.get("DASH_CFLAGS", "").split(), *objs, *libs, *viejo_libs(sistema, cpu), "-lm", "-o", str(exe)], capture_output=True,
+        r = subprocess.run([compiler, *link_flags(sistema, cpu), *subsystem_flags(sistema, ventanas), *est,
+                            *os.environ.get("DASH_CFLAGS", "").split(), *objs, *libs, *viejo_libs(sistema, cpu), "-lm", "-o", str(exe)], capture_output=True,
                            text=True)
         if r.returncode:
             return False, r.stderr
@@ -742,7 +753,8 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             est = estaticas(sistema, cpu, ssl=_direct_tls(o), sdl=gui or kit)
         except FileNotFoundError as e:
             return False, f"{e}\n"
-        r = subprocess.run([compiler, *link_flags(sistema, cpu), *est, "-Wl,--gc-sections", str(o), *primero, *linked, str(rt), *plats, *libs, str(rt),
+        r = subprocess.run([compiler, *link_flags(sistema, cpu), *subsystem_flags(sistema, kit or _direct_ventanas(o, sistema, cpu)),
+                            *est, "-Wl,--gc-sections", str(o), *primero, *linked, str(rt), *plats, *libs, str(rt),
                             *extra, *viejo_libs(sistema, cpu), "-lm", *os.environ.get("DASH_LDFLAGS", "").split(),
                             "-o", str(exe)], capture_output=True, text=True)
         if os.environ.get("DASH_GUARDAR_O"):
@@ -760,6 +772,18 @@ def _direct_gui(obj, sistema, cpu):
         import build as rt_build
         rt_build.portables(f"{sistema}-{cpu}")
     names = {"db_" + n for n in gui_file.read_text().split()} | {"dl_window_open", "dl_event_next", "dl_win_member"}
+    r = subprocess.run(["llvm-nm", "-u", str(obj)], capture_output=True, text=True)
+    return any(ln.split()[-1] in names for ln in r.stdout.splitlines() if ln.strip())
+
+
+def _direct_ventanas(obj, sistema, cpu):
+    """¿Abre ventanas o dibuja? Como _direct_gui, sin el sonido (sound_*, tone_play): un programa que solo suena sigue
+    siendo de consola en Windows"""
+    if not _direct_gui(obj, sistema, cpu):
+        return False
+    gui_file = out_dir(sistema, cpu) / "portables_gui.txt"
+    names = {"db_" + n for n in gui_file.read_text().split() if not n.startswith(("sound_", "tone_"))} | \
+        {"dl_window_open", "dl_event_next", "dl_win_member"}
     r = subprocess.run(["llvm-nm", "-u", str(obj)], capture_output=True, text=True)
     return any(ln.split()[-1] in names for ln in r.stdout.splitlines() if ln.strip())
 
