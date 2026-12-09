@@ -142,7 +142,6 @@ static const char *p_volumen(const char *vol)
         if (!t || !*t) t = ".";
         if (i < 3) snprintf(sitios[i], DOS_CAMINO, "%s/dash/%s", t, nombres[i]);
         else if (i == 3) snprintf(sitios[i], DOS_CAMINO, "%s/dash/ENVARC", h && *h ? h : t);
-        for (q = sitios[i]; *q; q++) if (*q == '\\') *q = '/';
 #else
         const char *t = getenv("TMPDIR"), *h = getenv("HOME");
         if (!t || !*t) t = "/tmp";
@@ -155,6 +154,11 @@ static const char *p_volumen(const char *vol)
             exe[n > 1 ? n - 1 : n] = 0;
             snprintf(sitios[i], DOS_CAMINO, "%s%s", n ? exe : ".", i == 5 ? "/Locale" : "");
         }
+#ifdef _WIN32
+        /* (las \ de %TEMP% como /; aquí, no entre el if y su else: el else de PROGDIR: y LOCALE: se quedaba con el
+           if del for y en Windows eran el cajón actual, no el del programa: Tachyon sin iconos ni catálogos) */
+        for (q = sitios[i]; *q; q++) if (*q == '\\') *q = '/';
+#endif
         if (i < 4) p_crear(sitios[i]);
     }
     return sitios[i];
