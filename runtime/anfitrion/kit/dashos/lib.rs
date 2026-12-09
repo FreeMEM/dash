@@ -29,6 +29,7 @@ unsafe extern "C" {
 
 pub const E_PLAZO: i64 = -9;
 pub const E_CERRADO: i64 = -4;
+pub const E_LIMITE: i64 = -8;
 pub const LEER: u64 = 1;
 pub const ESCRIBIR: u64 = 2;
 pub const TRANSFERIR: u64 = 4;
@@ -235,6 +236,17 @@ pub fn ahora_us() -> u64 {
 
 pub fn dormir_us(us: u64) {
     unsafe { dash_kit_dormir_us(us) }
+}
+
+/// Las llamadas al núcleo que usa kit-c directamente. Solo la 1 (bytes al registro del sistema, como mucho 256): aquí,
+/// a los errores (stderr), como `println!`. Las demás no existen en el escritorio y dan error (-1).
+pub fn llamada(n: u64, a: [u64; 5]) -> (u64, u64) {
+    if n == 1 {
+        let largo = (a[1] as usize).min(256);
+        unsafe { dash_kit_linea(a[0] as *const u8, largo) }
+        return (largo as u64, 0);
+    }
+    (-1i64 as u64, 0)
 }
 
 /// La tabla de llaves del programa: aquí solo "ventanas".

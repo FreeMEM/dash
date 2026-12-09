@@ -469,7 +469,9 @@ def kit_c(sistema="linux", cpu="x64"):
                                f'[lib]\nname = "kit_c"\npath = "{dashos}/kit-c/src/lib.rs"\ncrate-type = ["staticlib"]\n\n'
                                f'[dependencies]\nkit = {{ package = "dashos-kit", path = "{dashos}/kit" }}\n'
                                f'wayland = {{ package = "dashos-wayland", path = "{dashos}/wayland" }}\n'
-                               f'dashos = {{ package = "dash-dashos-anfitrion", path = "../dashos" }}\n',
+                               f'dashos = {{ package = "dash-dashos-anfitrion", path = "../dashos" }}\n'
+                               + (f'shell = {{ package = "dashos-shell", path = "{dashos}/shell" }}\n'
+                                  if (dashos / "shell" / "Cargo.toml").exists() else ''),
         }
         for n, t in archivos.items():
             f = d / n
