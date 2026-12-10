@@ -878,7 +878,7 @@ end
 |---|---|---|---|
 | [`console_read(buffer, maxlen)`](#console_read) | Int | Read from console |  |
 | [`console_read_line()`](#console_read_line) | String | One line of the Shell's input as a String, without its line feed: "" for an empty line, nil at the end of the input (no length limit) |  |
-| [`console_write(str)`](#console_write) | — | Write to console |  |
+| [`console_write(str)`](#console_write) | — | Write to console (what Print left in its buffer goes out first, so both keep their order) |  |
 | [`dir_change(path)`](#dir_change) | Bool | Change current directory |  |
 | [`dir_create(path)`](#dir_create) | Bool | Create directory |  |
 | [`dir_current()`](#dir_current) | String | Full name of the current directory ("Ram Disk:" ...) |  |
