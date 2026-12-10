@@ -625,7 +625,8 @@ class DashASTBuilder(Transformer):
         return PrintStmt(message=message)
 
     def print_cmd(self, items) -> PrintStmt:
-        """Build a print command node (legacy grammar)."""
+        """Build a print command node (legacy grammar). Print x; : without the newline."""
+        newline = not (len(items) > 1 and isinstance(items[-1], Token) and items[-1].type == "PRINT_NO_NL")
         value = items[0]
         if isinstance(value, Token):
             if value.type == 'ESCAPED_STRING':
@@ -636,7 +637,7 @@ class DashASTBuilder(Transformer):
         else:
             # Already an AST node (VarRef, BinaryOp, etc.) - use as-is
             message = value
-        return PrintStmt(message=message)
+        return PrintStmt(message=message, newline=newline)
 
     def wait_stmt(self, items) -> WaitStmt:
         """Build a wait statement node."""

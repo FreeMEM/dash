@@ -37825,36 +37825,38 @@ static {ret_type} {method_name}({params_str}) {{
 
     def _print_line(self, node: PrintStmt):
         indent = self.context.indent
+        nl = "\\n" if node.newline else ""     # Print x; : no newline (same buffer, so the order holds)
         if isinstance(node.message, StringLiteral):
             # String literal is the format itself: escape % and append the newline
             text = node.message.value[1:-1].replace("%", "%%")
-            self.emit(f'{indent}Printf("{text}\\n");\n')
+            if text or nl:
+                self.emit(f'{indent}Printf("{text}{nl}");\n')
         elif self._is_string_expr(node.message) or self._is_string_constant(node.message):
             value = self._generate_expression(node.message)
-            self.emit(f'{indent}Printf("%s\\n", {value});\n')
+            self.emit(f'{indent}Printf("%s{nl}", {value});\n')
         elif self._is_fixed_expr(node.message):
             self.uses_fixed = True
             value = self._generate_expression(node.message)
-            self.emit(f'{indent}Printf("%s\\n", DashString_from_fixed({value}));\n')
+            self.emit(f'{indent}Printf("%s{nl}", DashString_from_fixed({value}));\n')
         elif self._is_double_expr(node.message):
             self.uses_double = True
             value = self._generate_expression(node.message)
-            self.emit(f'{indent}Printf("%s\\n", DashString_from_double({value}));\n')
+            self.emit(f'{indent}Printf("%s{nl}", DashString_from_double({value}));\n')
         elif self._is_float_expr(node.message):
             self.uses_float = True
             value = self._generate_expression(node.message)
-            self.emit(f'{indent}Printf("%s\\n", DashString_from_float({value}));\n')
+            self.emit(f'{indent}Printf("%s{nl}", DashString_from_float({value}));\n')
         elif self._is_bool_expr(node.message):
             value = self._generate_expression(node.message)
-            self.emit(f'{indent}Printf("%s\\n", ({value}) ? "true" : "false");\n')
+            self.emit(f'{indent}Printf("%s{nl}", ({value}) ? "true" : "false");\n')
         elif self._is_char_expr(node.message):
             # dos Printf (RawDoFmt) reads %c as a 16-bit WORD but C passes an int:
             # %lc with an explicit LONG prints the right character
             value = self._generate_expression(node.message)
-            self.emit(f'{indent}Printf("%lc\\n", (LONG)(UBYTE)({value}));\n')
+            self.emit(f'{indent}Printf("%lc{nl}", (LONG)(UBYTE)({value}));\n')
         else:
             value = self._generate_expression(node.message)
-            self.emit(f'{indent}Printf("%ld\\n", {value});\n')
+            self.emit(f'{indent}Printf("%ld{nl}", {value});\n')
 
     def visit_WaitStmt(self, node: WaitStmt):
         """Generate code for Wait statement."""

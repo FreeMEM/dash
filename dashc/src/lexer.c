@@ -15,7 +15,7 @@ static const char *kw_names[] = {
 
 static const char *punct_names[] = {
     "(", ")", ",", ":", "=", "==", "!=", "<", "<=", ">", ">=",
-    "+", "-", "*", "/", "%", "&", "|", "^", "~", "<<", ">>", "->", "..", "[", "]", ".", "{", "}",
+    "+", "-", "*", "/", "%", "&", "|", "^", "~", "<<", ">>", "->", "..", "[", "]", ".", "{", "}", ";",
     "un texto", "un número con decimales"
 };
 
@@ -436,11 +436,11 @@ Token *lex(const char *src)
                 {"==", P_EQ}, {"!=", P_NE}, {"<=", P_LE}, {">=", P_GE}, {"<<", P_SHL},
                 {">>", P_SHR}, {"->", P_ARROW}, {"..", P_DOTDOT}, {NULL, 0}
             };
-            static const char one[] = "(),:=<>+-*/%&|^~[].{}";
+            static const char one[] = "(),:=<>+-*/%&|^~[].{};";
             static const int one_k[] = {
                 P_LP, P_RP, P_COMMA, P_COLON, P_ASSIGN, P_LT, P_GT, P_PLUS, P_MINUS,
                 P_STAR, P_SLASH, P_PERCENT, P_AMP, P_BAR, P_CARET, P_TILDE, P_LB, P_RB, P_DOT,
-                P_LBRACE, P_RBRACE
+                P_LBRACE, P_RBRACE, P_SEMI
             };
             int i, k;
             /* (por el carácter: one_of[c] es su signo + 1; two_of[c], el primero de two que empieza por c, + 1) */
