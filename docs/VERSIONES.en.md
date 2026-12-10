@@ -32,6 +32,27 @@ compiler it uses (setting `dash.updates.check`; the request goes to `api.github.
 
 ## Notes of each version
 
+### 3.0.1 (2026-12-10)
+
+Fixes, mostly for Windows. No program needs changing.
+
+- **Fixed:** `console_write` and `Print` mixed together come out in order. Before, on the Amiga, the text of
+  `console_write` could come out before that of an earlier `Print` (reported by Ferrán García).
+- **Fixed on Windows:** the program has 8 MB of stack, as on Linux. With 1 MB, a deep recursion ran out of stack on
+  Windows and not on Linux.
+- **Fixed on Windows:** some large `.exe` files did not start (in Wine, or on Windows with random addresses). One
+  relocation of the `.exe` came out wrong because the direct compiler did not give them in order.
+- **Fixed on Windows:** `PROGDIR:` and `LOCALE:` are the program's folder. Before they were the current folder,
+  and a program started from a shortcut did not find its icons, catalogs or fonts.
+- **Fixed on Windows:** a program with windows (MUI, GadTools, graphics or OpenGL) no longer opens a black console
+  window as well. The others are still console programs.
+- **Fixed:** `--linux` and `--windows` compile programs with MUI again from the repository with the latest DashOS.
+  The 3.0.0 packages did not have this bug.
+- **New for whoever studies an `.exe` or a Linux executable:** `DASH_LDFLAGS` adds options when linking and
+  `DASH_GUARDAR_O` keeps a copy of the program's `.o`.
+- **Still pending on DashOS:** a console program started from the DashOS Shell still writes to the serial output
+  and not to the Shell window. The 3.0.0 notes said it was fixed here; it moves to a later version.
+
 ### 3.0.0 (2026-12-08)
 
 The same Dash program now also compiles for **Linux** (x86-64 and ARM64), **Windows** (x86-64) and **DashOS**,
