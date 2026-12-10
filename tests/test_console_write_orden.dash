@@ -1,0 +1,17 @@
+# console_write y Print mezclados salen en orden (lo contó Ferrán García): Print va con búfer y console_write
+# lo vacía antes de escribir
+# expect-out: 1 2 3 4
+# expect-out: 2 4 6 8
+# expect-out: fin
+Main
+    for y in (1..2)
+        for x in (1..4)
+            if x > 1
+                console_write(" ")
+            end
+            console_write("#{x * y}")
+        end
+        Print ""
+    end
+    Print "fin"
+end
