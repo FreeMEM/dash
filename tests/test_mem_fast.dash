@@ -1,0 +1,92 @@
+# La memoria del programa sale de la fast; de la chip, solo si después queda libre una reserva para la pantalla y el
+# sonido (la cuarta parte de la chip, 2 MB como mucho). Si la chip se agota el Amiga entero se congela: lo midió
+# rapido-tachyon con el cuelgue de Tachyon en YouTube (un búfer de 10,7 MB bajó la chip libre de 8 MB a 2,9 MB).
+# Las máquinas emuladas tienen fast. Llena la fast con búferes, luego pide más: la chip no baja de la reserva y lo
+# que no cabe da nil. También los textos grandes (del pool) y las listas, con la fast llena.
+# expect-out: grande de la fast: true
+# expect-out: la chip no baja: true
+# expect-out: fast llena: true
+# expect-out: texto grande: nil o con reserva: true
+# expect-out: lista grande: nil o con reserva: true
+# expect-out: chip con reserva: true
+# expect-out: lo que no cabe da nil: true
+# expect-out: devuelto: true
+# expect-out: otra vez de la fast: true
+# dashos-skip: sin memoria chip
+# anfitrion-skip: sin memoria chip
+
+const TROZO = 262144
+
+func reserva() -> Int
+    r = mem_chip_total() / 4
+    if r > 2097152
+        r = 2097152
+    end
+    return r
+end
+
+Main
+    chip0 = mem_chip_free()
+    # un búfer grande, la mitad de la fast libre: de la fast, la chip igual
+    grande = buffer_alloc(mem_fast_largest() / 2)
+    Print "grande de la fast: #{grande != nil}"
+    Print "la chip no baja: #{chip0 - mem_chip_free() < 65536}"
+    buffer_free(grande)
+
+    # la fast, llena: trozos del bloque más grande que quede (menos lo que AllocVec añade), hasta que no quede nada útil
+    var bufs: [Int] = []
+    n = mem_fast_largest()
+    while n >= 4096
+        if n > 16777216
+            n = 16777216
+        end
+        b = buffer_alloc(n - 64)
+        if b == nil
+            break
+        end
+        bufs.push(b)
+        n = mem_fast_largest()
+    end
+    Print "fast llena: #{mem_fast_largest() < 4096}"
+
+    # un texto grande (128 KB, del pool) y una lista grande, con la fast llena: de la chip, sin cruzar la reserva
+    t = "x"
+    while t.length < 131072
+        t = t + t
+    end
+    Print "texto grande: nil o con reserva: #{mem_chip_free() >= reserva()}"
+    var l: [Int] = []
+    for i in (1..30000)
+        l.push(i)
+    end
+    Print "lista grande: nil o con reserva: #{mem_chip_free() >= reserva()}"
+
+    # más trozos: de la chip mientras quede la reserva; ninguno la cruza
+    var chips: [Int] = []
+    nada = false
+    for i in (1..200)
+        b = buffer_alloc(TROZO)
+        if b == nil
+            nada = true
+            break
+        end
+        chips.push(b)
+    end
+    Print "chip con reserva: #{nada and mem_chip_free() >= reserva()}"
+    # lo que dejaría la chip por debajo de la reserva, nil
+    b = buffer_alloc(mem_chip_free() - reserva() + 65536)
+    Print "lo que no cabe da nil: #{b == nil and mem_chip_free() >= reserva()}"
+
+    t = ""
+    l = []
+    for p in chips
+        buffer_free(p)
+    end
+    for p in bufs
+        buffer_free(p)
+    end
+    Print "devuelto: #{chip0 - mem_chip_free() < 262144}"
+    g = buffer_alloc(65536)
+    Print "otra vez de la fast: #{g != nil and chip0 - mem_chip_free() < 262144}"
+    buffer_free(g)
+end

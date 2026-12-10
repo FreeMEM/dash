@@ -630,6 +630,7 @@ DESC_ES = {
     "time_unix": "El reloj del sistema en segundos desde el 1 de enero de 1970 (para fechas de HTTP y cookies)",
     "clock_days": "Los días desde el 1 de enero de 1978 según el reloj del sistema (el ds_Days de DateStamp)",
     "mem_largest": "El bloque de memoria libre más grande, chip o fast, en bytes",
+    "mem_fast_largest": "El bloque de memoria fast libre más grande, en bytes (0 sin fast); en el escritorio, como mem_largest",
     "json_scan": "Lee un texto JSON a una tabla de nodos en orden, cada uno seguido de lo que contiene (lib/json.dash hace "
                  "su árbol con ella): cuántos, -1 si no es JSON (json_scan_error dice por qué y dónde)",
     "json_scan_error": "Por qué el último json_scan dio -1, y en qué byte (\"unexpected end at byte 1\")",

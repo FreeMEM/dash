@@ -7,7 +7,7 @@
 Las marcadas **sin implementar** están declaradas pero no tienen código C:
 usarlas da el error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1151 funciones, 1151 implementadas, 0 sin implementar.
+Total: 1152 funciones, 1152 implementadas, 0 sin implementar.
 
 <a id="indice"></a>
 
@@ -57,7 +57,7 @@ Total: 1151 funciones, 1151 implementadas, 0 sin implementar.
   - [DashOS (solo con ./dash --dashos)](#dashos_functions) (32 funciones)
   - [Depurador (el programa depurado, con dash --debug)](#debugger_functions) (32 funciones)
   - [Sistema y memoria](#system_functions) (32 funciones)
-  - [Sistema y programa](#sysprog_functions) (50 funciones)
+  - [Sistema y programa](#sysprog_functions) (51 funciones)
   - [Tareas, reloj, traducciones y escritorio](#task_functions) (94 funciones)
 - **[Sonido](#tema_sonido)**
   - [Audio](#audio_functions) (27 funciones)
@@ -12319,6 +12319,7 @@ end
 | [`library_revision(name)`](#library_revision) | Int | La revisión de una librería (el 3 de 47.3), como library_version; -1 si no está |  |
 | [`library_version(name)`](#library_version) | Int | La versión de una librería ("muimaster.library"), cargándola si no está en memoria; -1 si no está |  |
 | [`locale_language()`](#locale_language) | String | El primer idioma preferido del usuario en las preferencias de Locale ("español"); "" si no hay |  |
+| [`mem_fast_largest()`](#mem_fast_largest) | Int | El bloque de memoria fast libre más grande, en bytes (0 sin fast); en el escritorio, como mem_largest |  |
 | [`mem_largest()`](#mem_largest) | Int | El bloque de memoria libre más grande, chip o fast, en bytes |  |
 | [`notify(title, text)`](#notify) | Bool | Un aviso para el escritorio, con el nombre del programa: a la barra de Trasfondo por ARexx (puerto TRASFONDO) o, sin ella, a su lista (ENV:Trasfondo.avisos), que enseña al arrancar. False si no llegó a ninguno de los dos |  |
 | [`os_name()`](#os_name) | String | El sistema en el que corre el programa: "AmigaOS", "DashOS", "Linux", "Windows" o "macOS" |  |
@@ -12496,6 +12497,19 @@ Ver también: [`library_revision`](#library_revision).
 #### [`locale_language()`](#sysprog_functions_table) → `String` · [índice](#indice)
 
 Devuelve el primer idioma de las preferencias de Locale del usuario (`"español"`), o `""` si no hay.
+
+<a id="mem_fast_largest"></a>
+
+#### [`mem_fast_largest()`](#sysprog_functions_table) → `Int` · [índice](#indice)
+
+Devuelve el bloque de memoria fast libre más grande: lo más grande que cabe en la fast de una vez. 0 en un Amiga sin
+fast. En el escritorio y en DashOS, lo mismo que `mem_largest`.
+
+La memoria del programa (textos, listas, `buffer_alloc`) sale de la fast cuando la hay. Si se acaba, sale de la chip
+solo mientras quede libre una reserva para la pantalla y el sonido: la cuarta parte de la chip, 2 MB como mucho. Si
+no cabe, da `nil`. Antes de pedir algo grande se puede mirar aquí si cabe.
+
+Ver también: [`mem_largest`](#mem_largest), [`mem_fast_free`](#mem_fast_free).
 
 <a id="mem_largest"></a>
 

@@ -1272,6 +1272,15 @@ Lorraine (suite ofimática en Dash, `~/Projects/lorraine`) encarga lo que le fal
       del Amiga lleva los `.md` de `docs/` en `DASH:Docs`. `tests/test_print_sin_salto.dash`,
       `dashc/tests/print_sin_salto.dash`; errores en `tests/errors/print_opcion_nombre.dash`,
       `print_opcion_valor.dash` y `print_punto_y_coma.dash`
+- [x] La memoria del programa sale de la fast (2026-12-10, lo midió rapido-tachyon con el cuelgue de Tachyon en
+      YouTube). El pool, los bloques, `buffer_alloc`, las arenas, las imágenes y el `malloc` del directo pedían
+      `MEMF_ANY`: acabada la fast, seguían en la chip hasta agotarla, y entonces la pantalla y el sonido se quedaban
+      sin memoria y el Amiga entero se congelaba. Ahora, con fast, de la fast; de la chip solo si después queda libre
+      una reserva de la cuarta parte de la chip, 2 MB como mucho; si no, `nil`. Sin fast, como antes. En un Coffin
+      emulado, 10,7 MB ya no tocan la chip, y llenando la memoria la chip libre se queda en 2,3 MB de 8. Builtin
+      `mem_fast_largest()`. Pendiente: las librerías de C aparte (imágenes, fuentes, el estado de zlib) y el `malloc`
+      de libnix en `--gcc` siguen con `MEMF_ANY`. `tests/test_mem_fast.dash`, `test_mem_fast_directo.dash`,
+      `test_mem_fast_largest.dash`
 
 ## Notas y Decisiones
 

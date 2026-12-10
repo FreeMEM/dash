@@ -58,7 +58,7 @@ Dash es un lenguaje de programacion de alto nivel disenado para crear aplicacion
 - Sintaxis clara y moderna inspirada en Ruby y Python
 - Integracion nativa con AmigaOS (Intuition, Graphics, DOS, Exec, Commodities, Locale...)
 - Sistema de ventanas y graficos simplificado
-- 1150 funciones built-in (cada una explicada en [BUILTINS.md](BUILTINS.md)) para graficos, audio, archivos, red (TCP, UDP,
+- 1152 funciones built-in (cada una explicada en [BUILTINS.md](BUILTINS.md)) para graficos, audio, archivos, red (TCP, UDP,
   TLS), GUI (GadTools, ReAction, MUI), commodities, catalogos, fecha y hora, discos y WiFi, y mas
 - Structs con metodos (programacion orientada a objetos ligera)
 - Gestion automatica de memoria con Reference Counting
@@ -2895,7 +2895,14 @@ chip = mem_chip_free()      # RAM Chip libre, en bytes
 fast = mem_fast_free()      # RAM Fast libre
 libre = mem_total()         # libre de las dos (no es el tamaño de la RAM)
 tam = mem_chip_total()      # tamaño de la RAM Chip (libre y en uso); mem_fast_total(), el de la Fast
+bloque = mem_fast_largest() # el trozo de Fast libre más grande: lo más grande que cabe de una vez
 ```
+
+La memoria del programa (textos, listas, structs, `buffer_alloc`, imágenes) sale de la Fast cuando el Amiga la tiene.
+Si se acaba, sale de la Chip solo mientras quede libre una reserva para la pantalla y el sonido: la cuarta parte de
+la Chip, 2 MB como mucho (512 KB en un A1200 con 2 MB). Lo que no cabe da `nil`, como cualquier falta de memoria. Si
+la Chip se agotara, el Amiga entero se quedaría congelado. Sin Fast (un A500 sin ampliar), todo sale de la Chip, como
+siempre. Lo que leen los chips (bitmaps, sprites, sonido, copper) se pide en Chip siempre.
 
 ### Leer y escribir memoria: peek y poke
 
