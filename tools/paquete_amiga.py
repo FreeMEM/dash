@@ -121,6 +121,20 @@ def main():
     for n, guia in enumerate(("Dash.guide", "Dash_en.guide")):
         (ayuda / f"{guia}.info").write_bytes(
             situar(info(documento(), WBPROJECT, herramienta="SYS:Utilities/MultiView"), 10 + 90 * n, 6))
+    # los documentos de docs/ en DASH:Docs, en Markdown tal cual (con su índice y sus enlaces de vuelta,
+    # tools/doc_indices.py): el datatype de Markdown del Amiga los lee (lo pidió Ferrán García). Sin las bitácoras de
+    # las sesiones largas (*_LOOP.md), que son del desarrollo. Los nombres, en ASCII (DISEÑO: DISENO): el Amiga
+    # los lee en Latin-1. Cada uno con su icono para MultiView, en tres columnas.
+    docs = caj / "Docs"
+    docs.mkdir()
+    mds = [f for f in sorted((raiz / "docs").glob("*.md")) if not f.stem.endswith("_LOOP")]
+    for n, f in enumerate(mds):
+        nombre = f.name.replace("Ñ", "N")
+        shutil.copy(f, docs / nombre)
+        (docs / f"{nombre}.info").write_bytes(
+            situar(info(documento(), WBPROJECT, herramienta="SYS:Utilities/MultiView"), 10 + 200 * (n % 3),
+                   6 + 40 * (n // 3)))
+    (caj / "Docs.info").write_bytes(situar(info(cajon(), WBDRAWER, ventana=(60, 30, 620, 200)), 250, 80))
     # (a 80 columnas, como texto llano: en el Amiga no hay que desplazarse de lado, tools/leeme.py)
     (caj / "LEEME").write_bytes(texto80((raiz / "README.es.md").read_text()).encode("latin-1", "replace"))
     (caj / "LEEME.info").write_bytes(situar(info(documento(), WBPROJECT, herramienta="SYS:Utilities/MultiView"), 90, 6))

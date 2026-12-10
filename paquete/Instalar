@@ -82,7 +82,8 @@
                "  RAM:hola\n\n"
                "Con --fpu (68020 y FPU), --memcheck y --stack. Más en DASH:LEEME.\n\n"
                "Forja, el entorno de programación, está en DASH:Forja.\n"
-               "La ayuda del lenguaje y de sus funciones, en DASH:Ayuda/Dash.guide (MultiView).")
+               "La ayuda del lenguaje y de sus funciones, en DASH:Ayuda/Dash.guide (MultiView).\n"
+               "Los documentos (el manual, los builtins...), en DASH:Docs.")
           (cat "Dash is in " #cajon ".\n\n"
                "From a new Shell (or after rebooting), to build an example:\n"
                "  dash DASH:examples/hola.dash -o RAM:hola\n"
@@ -90,4 +91,5 @@
                "  RAM:hola\n\n"
                "With --fpu (68020 and FPU), --memcheck and --stack. More in DASH:README.\n\n"
                "Forja, the programming environment, is in DASH:Forja.\n"
-               "The help of the language and its functions, in DASH:Ayuda/Dash_en.guide (MultiView).")))
+               "The help of the language and its functions, in DASH:Ayuda/Dash_en.guide (MultiView).\n"
+               "The documents (the manual, the builtins...), in DASH:Docs.")))

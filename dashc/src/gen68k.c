@@ -6438,7 +6438,22 @@ static void gen_stmt(Node *n)
     }
     switch (n->kind) {
     case S_PRINT:
-        if (n->a->kind == E_STR) {
+        if (n->val) {
+            /* Print x; : el texto sin salto de línea, por el mismo búfer de dos que Print (el orden se mantiene) */
+            if (n->a->kind == E_STR) {
+                if (!n->a->x->len) {
+                    if (print_flush) rt_call("_dl_print_flush", 0, 0);
+                    return;
+                }
+                pea_string(n->a->x->str, n->a->x->len);
+            } else {
+                ty = gen_expr(n->a);
+                need_value(n->a, ty);
+                if (ty != TY_STR && ty != TY_NIL) to_str(ty);
+                push_d0();
+            }
+            call_sym("__dash_print_raw", 1);
+        } else if (n->a->kind == E_STR) {
             pea_string(n->a->x->str, n->a->x->len);
             call_sym("__dash_print_str", 1);
         } else {

@@ -631,6 +631,8 @@ static Node *stmt(void)
     case K_PRINT:
         n = node(S_PRINT, t);
         n->a = expr();
+        /* Print x; : sin salto de línea, como el ";" de BASIC (lo pidió Ferrán García) */
+        if (accept(P_SEMI)) n->val = 1;
         return n;
     case K_VAR:
         n = node(S_VAR, t);

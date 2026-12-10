@@ -242,6 +242,47 @@ The parts can go in any order, except that a constant can only use those defined
 x = 10  # Comment at the end of a line
 ```
 
+### Print: writing to the output
+
+`Print x` writes the value of `x` to the program's output, followed by a newline. The output is the console of the
+Shell the program was started from, or the window that opens when it is started from the Workbench (see
+`@workbench_output`). Any simple value will do: a string, a number (`Int`, `Float`, `Double`, `Fixed`), a `Bool`
+(it writes `true` or `false`) or a character (`s[0]` writes the letter).
+
+```
+Print "Hola"            # Hola
+Print 6 * 7             # 42
+Print 1.5               # 1.5
+Print n > 3             # true or false
+```
+
+With a semicolon at the end, `Print x;` writes without the newline, like BASIC's `;`: what comes next goes on the
+same line. A `Print ""` ends the line. Without the `;`, `Print` works as always.
+
+```
+for y in (1..3)
+    for x in (1..3)
+        Print "#{x * y} ";
+    end
+    Print ""
+end
+# 1 2 3
+# 2 4 6
+# 3 6 9
+```
+
+To put strings and values together on one line there is [interpolation](#interpolation): `Print "Tienes
+#{puntos} puntos"`. Any expression can go inside `#{...}`.
+
+`Print` writes through the output buffer of dos.library (`Printf`): what is written is gathered and goes out in
+batches, which is much faster than writing character by character, and everything goes out when the program ends.
+`Print x;` uses the same buffer, so the order holds. `console_write(text)` writes at once, without a buffer (it
+first sends out what `Print` left in it, so that the two do not get mixed up). With `DASH_PRINT_FLUSH=1` at compile
+time, each `Print` (also `Print x;`) comes out immediately, even if the output goes to a file; the same with
+`--debug`.
+
+On Linux, Windows and DashOS, `Print` writes to the standard output, the same way.
+
 [Back to the index](#table-of-contents)
 
 ---
@@ -839,6 +880,7 @@ inside a loop, they are an error: to leave the `EventLoop` use `Stop`.
 
 | Command | Effect |
 |---------|--------|
+| `Print x` | Writes `x` and a newline; `Print x;`, without the newline (see [Print](#print-writing-to-the-output)) |
 | `Stop` | Leaves the EventLoop and ends the program |
 | `Wait n` | Waits `n` seconds (`Wait 2`; `n` can be an expression) |
 | `break` | Leaves the innermost `while`/`for` |

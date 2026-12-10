@@ -115,6 +115,7 @@ yes = arr.has(99)              # true if it is there: as 99 in arr
 s = "Hello, " + name           # concatenation
 c = name[0]                    # character
 m = "Hello #{name}!"           # interpolation
+Print m                        # writes and starts a new line; Print m; without it (like BASIC's ;)
 ```
 
 [Back to the index](#index)

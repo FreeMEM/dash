@@ -168,6 +168,7 @@ class PrintStmt(ASTNode):
     """Print command."""
     message: ASTNode  # Can be StringLiteral, VarRef, or any expression
     location: Optional[SourceLocation] = None
+    newline: bool = True   # Print x; : False, no newline after it
 
 
 @dataclass
