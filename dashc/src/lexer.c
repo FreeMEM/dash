@@ -15,7 +15,7 @@ static const char *kw_names[] = {
 
 static const char *punct_names[] = {
     "(", ")", ",", ":", "=", "==", "!=", "<", "<=", ">", ">=",
-    "+", "-", "*", "/", "%", "&", "|", "^", "~", "<<", ">>", "->", "..", "[", "]", ".", "{", "}", ";",
+    "+", "-", "*", "/", "%", "&", "|", "^", "~", "<<", ">>", "->", "..", "[", "]", ".", "{", "}",
     "un texto", "un número con decimales"
 };
 
@@ -436,11 +436,11 @@ Token *lex(const char *src)
                 {"==", P_EQ}, {"!=", P_NE}, {"<=", P_LE}, {">=", P_GE}, {"<<", P_SHL},
                 {">>", P_SHR}, {"->", P_ARROW}, {"..", P_DOTDOT}, {NULL, 0}
             };
-            static const char one[] = "(),:=<>+-*/%&|^~[].{};";
+            static const char one[] = "(),:=<>+-*/%&|^~[].{}";
             static const int one_k[] = {
                 P_LP, P_RP, P_COMMA, P_COLON, P_ASSIGN, P_LT, P_GT, P_PLUS, P_MINUS,
                 P_STAR, P_SLASH, P_PERCENT, P_AMP, P_BAR, P_CARET, P_TILDE, P_LB, P_RB, P_DOT,
-                P_LBRACE, P_RBRACE, P_SEMI
+                P_LBRACE, P_RBRACE
             };
             int i, k;
             /* (por el carácter: one_of[c] es su signo + 1; two_of[c], el primero de two que empieza por c, + 1) */
@@ -463,6 +463,14 @@ Token *lex(const char *src)
             if (k < 0 && *s && one_of[(unsigned char)*s]) {
                 k = one_k[one_of[(unsigned char)*s] - 1];
                 s++;
+            }
+            if (k < 0 && *s == ';') {
+                /* el ";" de BASIC tras un Print: lo que vale es Print x, newline = false */
+                const char *ls = s;
+                while (ls > src && ls[-1] != '\n') ls--;
+                while (*ls == ' ' || *ls == '\t') ls++;
+                if (!strncmp(ls, "Print", 5) && !isalnum((unsigned char)ls[5]) && ls[5] != '_')
+                    fatal_at(t->line, t->col, "carácter inesperado ';' (sin salto de línea: Print x, newline = false)");
             }
             if (k < 0) fatal_at(t->line, t->col, "carácter inesperado '%c'", *s);
             t->kind = (unsigned char)k;

@@ -6439,7 +6439,7 @@ static void gen_stmt(Node *n)
     switch (n->kind) {
     case S_PRINT:
         if (n->val) {
-            /* Print x; : el texto sin salto de línea, por el mismo búfer de dos que Print (el orden se mantiene) */
+            /* Print x, newline = false: el texto sin salto de línea, por el mismo búfer de dos que Print (el orden se mantiene) */
             if (n->a->kind == E_STR) {
                 if (!n->a->x->len) {
                     if (print_flush) rt_call("_dl_print_flush", 0, 0);

@@ -1,0 +1,6 @@
+# Test: el ";" de antes tras Print ya no vale: es Print x, newline = false
+# expect: carácter inesperado ';' (sin salto de línea: Print x, newline = false)
+# expect-dash: carácter inesperado ';' (sin salto de línea: Print x, newline = false)
+Main
+    Print "a";
+end

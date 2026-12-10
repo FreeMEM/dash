@@ -631,8 +631,19 @@ static Node *stmt(void)
     case K_PRINT:
         n = node(S_PRINT, t);
         n->a = expr();
-        /* Print x; : sin salto de línea, como el ";" de BASIC (lo pidió Ferrán García) */
-        if (accept(P_SEMI)) n->val = 1;
+        /* Print x, newline = false: sin salto de línea (lo pidió Ferrán García; forma elegida por el usuario).
+           Es su única opción con nombre; newline no es palabra reservada */
+        if (accept(P_COMMA)) {
+            Token *o = expect(T_ID);
+            if (strcmp(o->text, "newline"))
+                fatal_at(o->line, o->col, "Print: la única opción es newline = false (o true); \"%s\" no existe", o->text);
+            expect(P_ASSIGN);
+            o = peek();
+            if ((o->kind != K_TRUE && o->kind != K_FALSE) || (o[1].kind != T_EOF && o[1].line == o->line))
+                fatal_at(o->line, o->col, "Print: newline = false o newline = true, con true o false tal cual");
+            n->val = (o->kind == K_FALSE);
+            next();
+        }
         return n;
     case K_VAR:
         n = node(S_VAR, t);

@@ -1,0 +1,6 @@
+# Test: Print solo tiene la opción newline (lo pidió Ferrán García; forma elegida por el usuario)
+# expect: Print: la única opción es newline = false (o true); "salto" no existe
+# expect-dash: Print: la única opción es newline = false (o true); "salto" no existe
+Main
+    Print "a", salto = false
+end

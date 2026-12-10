@@ -116,7 +116,6 @@ enum {
     P_LP, P_RP, P_COMMA, P_COLON, P_ASSIGN, P_EQ, P_NE, P_LT, P_LE, P_GT, P_GE,
     P_PLUS, P_MINUS, P_STAR, P_SLASH, P_PERCENT, P_AMP, P_BAR, P_CARET, P_TILDE,
     P_SHL, P_SHR, P_ARROW, P_DOTDOT, P_LB, P_RB, P_DOT, P_LBRACE, P_RBRACE,
-    P_SEMI,   /* ";": solo tras un Print (Print x; sin salto de línea) */
     /* un texto con #{...}: trozos de texto y de código alternos */
     T_ISTR,
     T_FLOAT   /* val: los bits del float (IEEE de 32 bits) */
