@@ -92,6 +92,107 @@ class Windows(unittest.TestCase):
                 self.assertEqual((rc, out), (0, "Hola desde Linux: 55\n"), err)
 
 
+VENTANA = """Window W
+    title "Señales"
+    width 200
+    height 80
+end
+
+Main
+    W.open
+    Print "abierta"
+    EventLoop
+        On Close
+            Stop
+        end
+    end
+    Print "cerrada"
+end
+"""
+OCUPADO = """Window W
+    title "Ocupado"
+    width 200
+    height 80
+end
+
+Main
+    W.open
+    Print "abierta"
+    n = 0
+    while true
+        n = n + 1
+    end
+end
+"""
+MUI = """Main
+    mui_app_begin("Señales", "SENALES")
+    win = mui_window_begin("Señales", 1)
+        mui_vgroup_begin()
+            ok = mui_button("Vale")
+        mui_group_end()
+    mui_window_end()
+    mui_on_close(win, 3)
+    mui_window_open(win)
+    Print "abierta"
+    ev = mui_wait_event()
+    Print "evento #{ev}"
+    mui_app_end()
+end
+"""
+
+
+def leer(ruta):
+    with open(ruta, encoding="utf-8") as f:
+        return f.read()
+
+
+@unittest.skipUnless(platform.machine() == "x86_64", "solo en un PC x86-64")
+class Senales(unittest.TestCase):
+    """Un programa con ventanas acaba con kill (SIGTERM) o Ctrl+C (SIGINT) como al cerrar su ventana, con su limpieza
+    normal (runtime/anfitrion/senal_fin.h: los manejadores de SDL dejaban un SDL_EVENT_QUIT que nadie atendía y solo
+    acababa con kill -9); uno que no mira sus eventos acaba con la señal a los 2 s"""
+
+    def senal(self, texto, extra, sig):
+        import signal
+        import time
+        with tempfile.TemporaryDirectory() as tmp:
+            src, exe, out = (os.path.join(tmp, n) for n in ("p.dash", "p", "salida.txt"))
+            with open(src, "w") as f:
+                f.write(texto)
+            r = subprocess.run([*DASH, "--linux", *extra, src, "-o", exe], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(out, "wb") as fo:
+                # (SIGINT, la de siempre: lanzado en segundo plano desde un shell, se hereda ignorada, y entonces el
+                # programa la deja así)
+                p = subprocess.Popen([exe], stdout=fo, stderr=subprocess.DEVNULL, start_new_session=True,
+                                     env=dict(os.environ, SDL_VIDEO_DRIVER="offscreen"),
+                                     preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+            try:
+                limite = time.time() + 20
+                while time.time() < limite and b"abierta" not in leer(out).encode():
+                    time.sleep(0.05)
+                p.send_signal(getattr(signal, sig))
+                rc = p.wait(timeout=10)
+            finally:
+                if p.poll() is None:
+                    p.kill()
+                    p.wait()
+            return rc, leer(out)
+
+    def comprobar(self, extra):
+        for sig in ("SIGTERM", "SIGINT"):
+            self.assertEqual(self.senal(VENTANA, extra, sig), (0, "abierta\ncerrada\n"), sig)
+        self.assertEqual(self.senal(OCUPADO, extra, "SIGTERM"), (-15, "abierta\n"))
+
+    def test_por_c(self):
+        self.comprobar(["--gcc"])
+        self.assertEqual(self.senal(MUI, ["--gcc"], "SIGTERM"), (0, "abierta\nevento 3\n"))
+
+    @unittest.skipUnless(os.path.exists(os.path.join(ROOT, "dashc", "dashc-x64")), "falta make -C dashc dashc-x64")
+    def test_directo(self):
+        self.comprobar([])
+
+
 SONIDO = """Main
     tone_play(0, 440, 32, 10)
     Print "suena"
