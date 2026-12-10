@@ -118,7 +118,10 @@ class DashCompiler:
         token = getattr(e, "token", None)
         if isinstance(e, UnexpectedCharacters):
             char = source[e.pos_in_stream] if 0 <= e.pos_in_stream < len(source) else "?"
-            return f"{where}: Error: sintaxis: carácter inesperado {char!r}"
+            hint = ""
+            if char == ";" and re.match(r"\s*Print\b", source[:e.pos_in_stream].rsplit("\n", 1)[-1]):
+                hint = " (sin salto de línea: Print x, newline = false)"
+            return f"{where}: Error: sintaxis: carácter inesperado {char!r}{hint}"
         # the line before ended without finishing ("c = c + 1x": `x`, and the error came on the next line's
         # `end`): there, after its last token, which is where the mistake is
         history = getattr(e, "token_history", None) or []

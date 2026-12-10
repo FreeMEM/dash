@@ -37825,7 +37825,7 @@ static {ret_type} {method_name}({params_str}) {{
 
     def _print_line(self, node: PrintStmt):
         indent = self.context.indent
-        nl = "\\n" if node.newline else ""     # Print x; : no newline (same buffer, so the order holds)
+        nl = "\\n" if node.newline else ""     # Print x, newline = false: no newline (same buffer, so the order holds)
         if isinstance(node.message, StringLiteral):
             # String literal is the format itself: escape % and append the newline
             text = node.message.value[1:-1].replace("%", "%%")

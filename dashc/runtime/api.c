@@ -301,7 +301,7 @@ void _dash_print_str(STRPTR s)
     VPrintf((CONST_STRPTR)"%s\n", (APTR)&s);
 }
 
-/* Print x; : sin salto de línea, por el mismo búfer (lo pidió Ferrán García) */
+/* Print x, newline = false: sin salto de línea, por el mismo búfer (lo pidió Ferrán García) */
 void _dash_print_raw(STRPTR s)
 {
     VPrintf((CONST_STRPTR)"%s", (APTR)&s);

@@ -74,7 +74,7 @@ _DashP *dl_byval_from_mem(_DashP *o, _DashP nf, const int32_t *p)
 }
 
 void _dash_print_str(STRPTR s) { Printf((CONST_STRPTR)"%s\n", s); }
-void _dash_print_raw(STRPTR s) { Printf((CONST_STRPTR)"%s", s); }      /* Print x; : sin salto de línea */
+void _dash_print_raw(STRPTR s) { Printf((CONST_STRPTR)"%s", s); }      /* Print x, newline = false: sin salto de línea */
 void _dash_print_int(_DashP v) { Printf((CONST_STRPTR)"%ld\n", (LONG)v); }
 void _dash_print_char(_DashP c) { Printf((CONST_STRPTR)"%lc\n", (LONG)(UBYTE)c); }
 void _dash_print_bool(_DashP v) { PutStr((CONST_STRPTR)(v ? "true\n" : "false\n")); }

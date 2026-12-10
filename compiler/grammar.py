@@ -150,9 +150,9 @@ dash_grammar_minimal = r"""
 
     // I/O commands
     wait_cmd: "Wait" expression
-    // Print x; : without the newline, like BASIC's ";" (lo pidió Ferrán García)
-    print_cmd: "Print" expression PRINT_NO_NL?
-    PRINT_NO_NL: ";"
+    // Print x, newline = false: without the newline (lo pidió Ferrán García; forma elegida por el usuario).
+    // Its only named option; the transformer checks the name and that the value is true or false as such
+    print_cmd: "Print" expression ("," ID "=" expression)?
 
     // Control flow
     stop_cmd: "Stop"

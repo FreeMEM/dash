@@ -625,8 +625,16 @@ class DashASTBuilder(Transformer):
         return PrintStmt(message=message)
 
     def print_cmd(self, items) -> PrintStmt:
-        """Build a print command node (legacy grammar). Print x; : without the newline."""
-        newline = not (len(items) > 1 and isinstance(items[-1], Token) and items[-1].type == "PRINT_NO_NL")
+        """Build a print command node (legacy grammar). Print x, newline = false: without the newline,
+        its only named option (newline = true is the same as nothing)."""
+        newline = True
+        if len(items) == 3:
+            name, flag = items[1], items[2]
+            if str(name) != "newline":
+                raise ValueError(f'Print: la única opción es newline = false (o true); "{name}" no existe')
+            if not isinstance(flag, BoolLiteral):
+                raise ValueError("Print: newline = false o newline = true, con true o false tal cual")
+            newline = flag.value
         value = items[0]
         if isinstance(value, Token):
             if value.type == 'ESCAPED_STRING':
