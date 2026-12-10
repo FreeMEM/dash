@@ -27178,7 +27178,8 @@ static LONG _dash_listview_row(_DashGad *g, WORD mouse_y) {
     return (row >= 0 && row < n) ? row : -1;
 }
 
-/* EventLoop: a message from a gadget updates its state; returns its handle (or 0) */
+/* EventLoop: a message from a gadget updates its state; returns nonzero if it is one of ours (gadget_id() is then
+   its handle, or the number of a gt_* gadget, which can be 0) */
 static LONG _dash_gadget_event(struct IntuiMessage *msg) {
     ULONG cls = msg->Class;
     UWORD code = msg->Code;
@@ -27194,6 +27195,20 @@ static LONG _dash_gadget_event(struct IntuiMessage *msg) {
         for (i = 1; i <= _DASH_MAX_GADS; i++)
             if (_dash_gads[i].gad == gad) { g = &_dash_gads[i]; break; }
     }
+#ifdef FLOW_MAX_GADGETS
+    if (!g) {
+        /* a gadget of gt_button, gt_slider... (gt_init): On Gadget with its number, as gt_event gives it (lo vio
+           rapido-tachyon al hacer la web de Dash: with only the handles above, the EventLoop let it pass) */
+        LONG i;
+        for (i = 0; i < _dash_gadget_count; i++)
+            if (_dash_gadgets[i] == gad) {
+                if (cls == IDCMP_GADGETDOWN && _dash_gadget_kinds[i] != SLIDER_KIND && _dash_gadget_kinds[i] != MX_KIND)
+                    return 0;   /* the click ends in GADGETUP */
+                _dash_gadget_last = i;
+                return 1;
+            }
+    }
+#endif
     if (!g) return 0;
     if (g->kind == _DASH_GK_CHECKBOX) g->value = (gad->Flags & GFLG_SELECTED) ? 1 : 0;
     else if (g->kind == _DASH_GK_SLIDER) g->value = (WORD)code;

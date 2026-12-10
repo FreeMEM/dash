@@ -3106,6 +3106,26 @@ end
 Si se eligen varias opciones a la vez (arrastrando con el botón derecho y pulsando el izquierdo),
 `On Menu` se ejecuta una vez por cada una.
 
+Los gadgets de `gt_*` llegan a `On Gadget`, y `gadget_id()` da su número (el que devolvió `gt_button`, empezando en
+0), como `gt_event()`. Un deslizador avisa también mientras se arrastra. No mezclar en una ventana gadgets de `gt_*`
+con los de `button_create` y compañía: los números de unos y otros coinciden (lo vio rapido-tachyon al hacer la web de
+Dash).
+
+```
+vale = gt_button(20, 8, 80, 14, "Vale")
+gt_attach()
+EventLoop
+    On Gadget
+        if gadget_id() == vale
+            Print "Vale"
+        end
+    end
+    On Close
+        Stop
+    end
+end
+```
+
 ### Dialogos ASL
 
 ```
@@ -5648,7 +5668,8 @@ Qué hay:
   `console_read_line`...
 - Ventanas y gráficos del Amiga (`Window`, `EventLoop`, `gfx_*`, bitmaps, teclado, ratón y joystick), imitados
   sobre SDL3. Pantallas propias (`OpenScreenTags`): una ventana a pantalla completa con su paleta, sin cambiar el modo
-  del monitor (Alt+Intro la pasa a ventana).
+  del monitor (Alt+Intro la pasa a ventana). En Linux, `kill` o Ctrl+C en la terminal acaban el programa como cerrar
+  sus ventanas (llega `On Close`); si en 2 segundos no mira sus eventos, o con una segunda vez, acaba ya.
 - GadTools y MUI: se dibujan con el kit de DashOS, igual en todos los sistemas. Las ventanas de `.dashui` valen tal
   cual.
 - Sonido: `sound_*`, con los cuatro canales de Paula sobre SDL3.
