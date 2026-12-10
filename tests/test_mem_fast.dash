@@ -12,6 +12,7 @@
 # expect-out: lo que no cabe da nil: true
 # expect-out: devuelto: true
 # expect-out: otra vez de la fast: true
+# no-memcheck: --memcheck retiene los últimos bloques soltados (el texto y la lista grandes): la chip no vuelve
 # dashos-skip: sin memoria chip
 # anfitrion-skip: sin memoria chip
 

@@ -2563,40 +2563,40 @@ SYSTEM_FUNCTIONS = {
                    "((ULONG (*)(ULONG))0xF0FF60)(15); })",
         description="Stop in the UAE emulator's debugger (nothing on a real Amiga; tools/emu_run.py --debug)"
     ),
-    # Memory
+    # Memory (LONG: an Int, signed in a subtraction, as in the direct path; AvailMem gives a ULONG)
     "mem_chip_free": BuiltinFunc(
         name="mem_chip_free",
         params=[],
         return_type="LONG",
-        c_template="AvailMem(MEMF_CHIP)",
+        c_template="(LONG)AvailMem(MEMF_CHIP)",
         description="Available chip RAM"
     ),
     "mem_fast_free": BuiltinFunc(
         name="mem_fast_free",
         params=[],
         return_type="LONG",
-        c_template="AvailMem(MEMF_FAST)",
+        c_template="(LONG)AvailMem(MEMF_FAST)",
         description="Available fast RAM"
     ),
     "mem_total": BuiltinFunc(
         name="mem_total",
         params=[],
         return_type="LONG",
-        c_template="AvailMem(MEMF_ANY)",
+        c_template="(LONG)AvailMem(MEMF_ANY)",
         description="Free memory, chip and fast (what is available: not the size of the RAM)"
     ),
     "mem_chip_total": BuiltinFunc(
         name="mem_chip_total",
         params=[],
         return_type="LONG",
-        c_template="AvailMem(MEMF_CHIP | MEMF_TOTAL)",
+        c_template="(LONG)AvailMem(MEMF_CHIP | MEMF_TOTAL)",
         description="Size of the chip RAM, in bytes (free and in use: AvailMem with MEMF_TOTAL)"
     ),
     "mem_fast_total": BuiltinFunc(
         name="mem_fast_total",
         params=[],
         return_type="LONG",
-        c_template="AvailMem(MEMF_FAST | MEMF_TOTAL)",
+        c_template="(LONG)AvailMem(MEMF_FAST | MEMF_TOTAL)",
         description="Size of the fast RAM, in bytes (free and in use: AvailMem with MEMF_TOTAL)"
     ),
     "peek_byte": BuiltinFunc(
