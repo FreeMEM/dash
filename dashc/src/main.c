@@ -24,7 +24,7 @@ unsigned long __stack = DASHC_STACK;
 #endif
 
 /* el runtime ya compilado, metido en dashc (build/rt_blob.c) */
-#define DASH_VERSION "3.0.1"
+#define DASH_VERSION "3.1.0"
 #ifndef DASH_FECHA
 #define DASH_FECHA "?"
 #endif

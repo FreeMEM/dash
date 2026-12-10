@@ -33,6 +33,25 @@ compilador que usa (ajuste `dash.updates.check`; la consulta va a `api.github.co
 
 ## Notas de cada versión
 
+### 3.1.0 (2026-12-10)
+
+Una forma nueva de `Print` y dos arreglos. Todo programa que compilaba sigue compilando y hace lo mismo.
+
+- **Nuevo:** `Print x, newline = false` escribe sin salto de línea. Lo siguiente sale en la misma línea. Es la única
+  opción de `Print` y lleva nombre, como en Python. `newline = true` es lo mismo que no ponerla (lo pidió Ferrán
+  García).
+- **Nuevo:** `Print` tiene su apartado en el manual: el salto de línea, la interpolación, el búfer de salida y
+  `console_write` (lo pidió Ferrán García).
+- **Nuevo en el paquete del Amiga:** los documentos de `docs/` van en `DASH:Docs`, cada uno con un icono para
+  abrirlo con MultiView (lo pidió Ferrán García).
+- **Arreglado:** el índice de la ayuda del Amiga (`Dash.guide`) ya no tiene entradas raras. "print" lleva a su
+  apartado, las palabras sin apartado llevan a su capítulo y los títulos repetidos dicen de dónde son (lo contó
+  Ferrán García).
+- **Arreglado:** `On Gadget` de un `EventLoop` recibe los gadgets de `gt_*`. Antes un `gt_button` en un `EventLoop`
+  no hacía nada, en el Amiga y en el PC. `gadget_id()` da su número.
+- **Arreglado en Linux:** un programa con ventanas acaba con `kill` o Ctrl-C como si se cerrara su ventana, con su
+  limpieza. Antes seguía en marcha y solo acababa con `kill -9`.
+
 ### 3.0.1 (2026-12-10)
 
 Arreglos, sobre todo de Windows. Ningún programa tiene que cambiar.
