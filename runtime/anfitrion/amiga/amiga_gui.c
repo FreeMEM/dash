@@ -39,6 +39,7 @@
 #endif
 #include "amiga_motor.h"
 #include "fuente8.h"
+#include "../senal_fin.h"
 
 #undef Delay
 
@@ -1742,6 +1743,7 @@ static void iniciar(void)
     /* (SDL 3 elige X11 antes que Wayland si el compositor no tiene wp_fifo, como niri; por XWayland la pantalla completa
        se quedaba en una ventana en mosaico: Wayland primero, salvo que SDL_VIDEO_DRIVER diga otra cosa) */
     if (getenv("WAYLAND_DISPLAY") && !getenv("SDL_VIDEO_DRIVER")) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland,x11");
+    fin_instalar();
     if (SDL_Init(SDL_INIT_VIDEO)) {
         const SDL_DisplayMode *m = SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());
         con_sdl = 1;
@@ -2670,6 +2672,12 @@ static void bombear(int espera_ms)
         while (SDL_PollEvent(&e)) evento(&e);
     } else if (espera_ms > 0)
         dash_plat_sleep((unsigned long)espera_ms * 1000UL);
+    if (fin_pedido()) {
+        /* SIGTERM o SIGINT (senal_fin.h): como cerrar cada ventana, y Ctrl-C, como cerrar la de una pantalla */
+        Signal(&tarea, SIGBREAKF_CTRL_C);
+        for (v = ventanas; v; v = v->sig)
+            if (v->w.IDCMPFlags & IDCMP_CLOSEWINDOW) mensaje(v, IDCMP_CLOSEWINDOW, 0, NULL);
+    }
     relojes_mirar();
     guion_mirar();
     puntero_mirar();

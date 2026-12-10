@@ -45,6 +45,8 @@ typedef struct Kv {
     struct Kv *sig;
 } Kv;
 
+#include "senal_fin.h"
+
 static Kv *ventanas;
 static int iniciado, con_sdl;
 static Uint64 t0, t_primera;
@@ -326,6 +328,7 @@ static void iniciar(void)
     /* (SDL 3 elige X11 antes que Wayland si el compositor no tiene wp_fifo, como niri; por XWayland la pantalla completa
        se quedaba en una ventana en mosaico: Wayland primero, salvo que SDL_VIDEO_DRIVER diga otra cosa) */
     if (getenv("WAYLAND_DISPLAY") && !getenv("SDL_VIDEO_DRIVER")) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland,x11");
+    fin_instalar();
     con_sdl = SDL_InitSubSystem(SDL_INIT_VIDEO);
     guion_leer(getenv("DASH_EVENTS"));
     foto = getenv("DASH_SHOT");
@@ -762,6 +765,12 @@ int dash_kit_evento(unsigned long long espera_us, int *ev)
             return 1;
         }
         guion_mirar();
+        if (fin_pedido()) {
+            /* SIGTERM o SIGINT (senal_fin.h): como cerrar cada ventana */
+            Kv *k;
+            for (k = ventanas; k; k = k->sig) meter(EV_CERRAR, k->id, 0, 0, 0);
+            if (c_ini != c_fin) continue;
+        }
 #ifndef _WIN32
         if (con_sdl && dms_cambio()) {
             unsigned color;

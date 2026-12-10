@@ -313,6 +313,8 @@ static int16_t abrir(int32_t w, int32_t h, int propia)
         /* (SDL 3 elige X11 antes que Wayland si el compositor no tiene wp_fifo, como niri; por XWayland la pantalla completa
            se quedaba en una ventana en mosaico: Wayland primero, salvo que SDL_VIDEO_DRIVER diga otra cosa) */
         if (getenv("WAYLAND_DISPLAY") && !getenv("SDL_VIDEO_DRIVER")) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland,x11");
+        /* (sin los manejadores de SIGTERM y SIGINT de SDL, que se los quedaban: los de amiga_gui.c, o los de siempre) */
+        SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
         if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) return 0;
         sdl_iniciado = 1;
     }
