@@ -73,8 +73,10 @@ void _dash_stack_free(void)
 
 /* malloc y free para el C de dentro (zlib, lo de @link...): de un pool de exec que se borra al acabar, como el
    malloc de libnix. Con un semáforo, como el de libnix: el C de @link puede pedir memoria desde una tarea suya (el
-   sonido de MintVID) a la vez que el programa (los pools de exec no son para dos a la vez) */
-static APTR dl_malloc_pool;
+   sonido de MintVID) a la vez que el programa (los pools de exec no son para dos a la vez). Con fast, de la fast; si
+   se acaba, de un pool de chip mientras quede libre la reserva de chip (_dash_mem_alloc: lo midió rapido-tachyon con
+   el cuelgue de Tachyon en YouTube) */
+static APTR dl_malloc_pool, dl_malloc_pool_chip;
 static struct SignalSemaphore dl_malloc_sem;
 static volatile LONG dl_malloc_sem_ok;
 
@@ -113,9 +115,13 @@ void *malloc(size_t n)
 {
     ULONG *p = NULL;
     dl_malloc_lock();
-    if (dl_malloc_pool || (dl_malloc_pool = CreatePool(MEMF_ANY, 16384, 4096)))
+    if (dl_malloc_pool || (dl_malloc_pool = CreatePool(_dash_mem_type(), 16384, 4096)))
         p = AllocPooled(dl_malloc_pool, n + 4);
     if (p) dl_pool_sano(dl_malloc_pool);
+    else if (dl_malloc_pool && _dash_chip_rsv != 1 && n < 0xFFF00000UL && _dash_chip_room(n + 4 + 16384)
+             && (dl_malloc_pool_chip || (dl_malloc_pool_chip = CreatePool(MEMF_CHIP, 16384, 4096)))
+             && (p = AllocPooled(dl_malloc_pool_chip, n + 4)))
+        dl_pool_sano(dl_malloc_pool_chip);
     ReleaseSemaphore(&dl_malloc_sem);
     if (!p) return NULL;
     *p = n + 4;
@@ -127,7 +133,7 @@ void free(void *x)
     if (x) {
         ULONG *p = (ULONG *)x - 1;
         dl_malloc_lock();
-        FreePooled(dl_malloc_pool, p, *p);
+        FreePooled(dl_malloc_pool_chip && (TypeOfMem(p) & MEMF_CHIP) ? dl_malloc_pool_chip : dl_malloc_pool, p, *p);
         ReleaseSemaphore(&dl_malloc_sem);
     }
 }
@@ -135,7 +141,8 @@ void free(void *x)
 static void dl_malloc_fin(void)
 {
     if (dl_malloc_pool) DeletePool(dl_malloc_pool);
-    dl_malloc_pool = NULL;
+    if (dl_malloc_pool_chip) DeletePool(dl_malloc_pool_chip);
+    dl_malloc_pool = dl_malloc_pool_chip = NULL;
 }
 void (*_dash_weak_dl_malloc_fin)(void) = dl_malloc_fin;
 

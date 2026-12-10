@@ -2563,40 +2563,40 @@ SYSTEM_FUNCTIONS = {
                    "((ULONG (*)(ULONG))0xF0FF60)(15); })",
         description="Stop in the UAE emulator's debugger (nothing on a real Amiga; tools/emu_run.py --debug)"
     ),
-    # Memory
+    # Memory (LONG: an Int, signed in a subtraction, as in the direct path; AvailMem gives a ULONG)
     "mem_chip_free": BuiltinFunc(
         name="mem_chip_free",
         params=[],
         return_type="LONG",
-        c_template="AvailMem(MEMF_CHIP)",
+        c_template="(LONG)AvailMem(MEMF_CHIP)",
         description="Available chip RAM"
     ),
     "mem_fast_free": BuiltinFunc(
         name="mem_fast_free",
         params=[],
         return_type="LONG",
-        c_template="AvailMem(MEMF_FAST)",
+        c_template="(LONG)AvailMem(MEMF_FAST)",
         description="Available fast RAM"
     ),
     "mem_total": BuiltinFunc(
         name="mem_total",
         params=[],
         return_type="LONG",
-        c_template="AvailMem(MEMF_ANY)",
+        c_template="(LONG)AvailMem(MEMF_ANY)",
         description="Free memory, chip and fast (what is available: not the size of the RAM)"
     ),
     "mem_chip_total": BuiltinFunc(
         name="mem_chip_total",
         params=[],
         return_type="LONG",
-        c_template="AvailMem(MEMF_CHIP | MEMF_TOTAL)",
+        c_template="(LONG)AvailMem(MEMF_CHIP | MEMF_TOTAL)",
         description="Size of the chip RAM, in bytes (free and in use: AvailMem with MEMF_TOTAL)"
     ),
     "mem_fast_total": BuiltinFunc(
         name="mem_fast_total",
         params=[],
         return_type="LONG",
-        c_template="AvailMem(MEMF_FAST | MEMF_TOTAL)",
+        c_template="(LONG)AvailMem(MEMF_FAST | MEMF_TOTAL)",
         description="Size of the fast RAM, in bytes (free and in use: AvailMem with MEMF_TOTAL)"
     ),
     "peek_byte": BuiltinFunc(
@@ -5889,6 +5889,10 @@ TASK_FUNCTIONS = {
     "mem_largest": BuiltinFunc(
         name="mem_largest", params=[], return_type="LONG", c_template="(LONG)AvailMem(MEMF_ANY | MEMF_LARGEST)",
         description="The largest free block of memory, chip or fast, in bytes"),
+    # (lo midió rapido-tachyon con el cuelgue de Tachyon en YouTube: el programa toma la fast, y la chip solo con reserva)
+    "mem_fast_largest": BuiltinFunc(
+        name="mem_fast_largest", params=[], return_type="LONG", c_template="(LONG)AvailMem(MEMF_FAST | MEMF_LARGEST)",
+        description="The largest free block of fast memory, in bytes (0 without fast); on a desktop, as mem_largest"),
     "program_exit": BuiltinFunc(
         name="program_exit", params=["rc"], return_type="void", c_template="_dash_program_exit(${rc})",
         description="Ends the program now with that return code (5 warning, 10 error, 20 failure), after the usual "
@@ -6671,7 +6675,7 @@ def _move(src, names):
 
 
 SYSPROG_FUNCTIONS = _move(TASK_FUNCTIONS, [
-    "time_unix", "clock_days", "mem_largest", "program_exit", "run_command", "wb_open", "program_path", "locale_language",
+    "time_unix", "clock_days", "mem_largest", "mem_fast_largest", "program_exit", "run_command", "wb_open", "program_path", "locale_language",
     "cpu_model", "fpu_model", "chipset_model", "os_name", "library_version", "library_revision", "resident_version", "task_priority",
     "build_date", "build_time", "console_flush", "run_capture", "run_start", "run_ready", "run_break",
     "run_finish", "run_rc", "env_get", "env_get_text", "env_set", "rexx_send", "rexx_send_wait", "rexx_rc", "rexx_port", "rexx_get", "rexx_signal", "rexx_reply", "notify", "ports_read", "port_name", "tasks_read",
@@ -7118,7 +7122,7 @@ TASK_SAFE = frozenset(
     + ["image_decode", "image_decoded_width", "image_decoded_height", "image_decoded_alpha", "image_decoded_pixels",
        "image_decoded_free"]
     + ["time_delay", "time_delay_ms", "cpu_cores", "mem_total", "mem_chip_free", "mem_fast_free", "mem_chip_total",
-       "mem_fast_total", "arena_new", "arena_alloc", "arena_reset", "arena_free", "arena_used", "arena_available"])
+       "mem_fast_total", "mem_fast_largest", "arena_new", "arena_alloc", "arena_reset", "arena_free", "arena_used", "arena_available"])
 
 
 # the @extern functions of the program being compiled that have a builtin's name (abs, adler32...): a call goes to

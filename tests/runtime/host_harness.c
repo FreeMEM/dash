@@ -26,6 +26,14 @@ static void DeletePool(APTR pool){ free(pool); }
 static APTR AllocMem(ULONG n, ULONG f){ return calloc(1,n); }
 static void FreeMem(APTR m, ULONG n){ free(m); }
 static ULONG AvailMem(ULONG f){ return 64UL << 20; }
+/* the program's memory (PROGRAM_HEADER): without fast, as MEMF_ANY */
+#define MEMF_CHIP 2
+#define MEMF_FAST 4
+static ULONG _dash_chip_rsv = 1;
+#define _dash_mem_type() 0UL
+#define _dash_mem_alloc(n, f) AllocMem((n), (f))
+static BOOL _dash_chip_room(ULONG n){ return FALSE; }
+static ULONG TypeOfMem(APTR p){ return 0; }
 /* dos.library's Printf: LONG is 32 bits here, so %ld is printed as %d */
 static int Printf(CONST_STRPTR f, ...){ char fmt[256]; int j=0; va_list ap;
  for(int i=0; f[i] && j<250; i++){ if(f[i]=='%' && f[i+1]=='l' && f[i+2]=='d'){ fmt[j++]='%'; fmt[j++]='d'; i+=2; } else fmt[j++]=f[i]; }

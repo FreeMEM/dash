@@ -1,0 +1,23 @@
+# mem_fast_largest: el bloque de fast libre más grande (AvailMem(MEMF_FAST | MEMF_LARGEST)); en el escritorio, lo mismo
+# que mem_largest (lo midió rapido-tachyon con el cuelgue de Tachyon en YouTube). Las máquinas emuladas tienen fast.
+# (Restas y no sumas: en el escritorio la memoria libre llega a 2 GB - 1 y una suma se sale del Int)
+# expect-out: fast: true
+# expect-out: cabe en la libre: true
+# expect-out: no más que mem_largest: true
+# expect-out: búfer de ese tamaño: true
+# dashos-skip: DashOS no da aún la memoria libre (AvailMem, solo en el escritorio)
+
+Main
+    f = mem_fast_largest()
+    Print "fast: #{f > 0}"
+    Print "cabe en la libre: #{f - mem_fast_free() <= 1048576}"
+    Print "no más que mem_largest: #{f - mem_largest() <= 1048576}"
+    # un búfer de la cuarta parte cabe (como mucho 1 MB)
+    n = f / 4
+    if n > 1048576
+        n = 1048576
+    end
+    b = buffer_alloc(n)
+    Print "búfer de ese tamaño: #{b != nil}"
+    buffer_free(b)
+end

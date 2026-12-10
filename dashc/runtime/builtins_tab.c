@@ -1005,6 +1005,8 @@ const BuiltinInfo builtin_info[] = {
     {"mem_chip_total", 0, 1, 1, 0, 0, 0u, 0u, 1},
     {"mem_fast_free", 0, 1, 1, 0, 0, 0u, 0u, 1},
     {"mem_fast_free", 0, 1, 1, 0, 0, 0u, 0u, 1},
+    {"mem_fast_largest", 0, 1, 1, 0, 0, 0u, 0u, 1},
+    {"mem_fast_largest", 0, 1, 1, 0, 0, 0u, 0u, 1},
     {"mem_fast_total", 0, 1, 1, 0, 0, 0u, 0u, 1},
     {"mem_fast_total", 0, 1, 1, 0, 0, 0u, 0u, 1},
     {"mem_largest", 0, 1, 1, 0, 0, 0u, 0u, 0},
@@ -2304,7 +2306,7 @@ const BuiltinInfo builtin_info[] = {
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u, 0},
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u, 0},
 };
-const int builtin_count = 2302;
+const int builtin_count = 2304;
 /* On Key "NOMBRE": su código de tecla (compiler/ast_nodes.py KEY_NAMES) */
 const KeyName key_names[] = {
     {"BACKSPACE", 65},

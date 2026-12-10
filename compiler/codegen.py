@@ -177,6 +177,49 @@ class CTemplates:
 /* amiga_alloc, amiga_free (@amiga struct) */
 #define _DASH_AMIGA_ALLOC(n) ((LONG)AllocMem((ULONG)(n), MEMF_PUBLIC | MEMF_CLEAR))
 #define _DASH_AMIGA_FREE(p, n) FreeMem((APTR)(p), (ULONG)(n))
+
+/* The program's own memory (the pool of texts, lists and objects, its blocks, buffer_alloc, arenas, pixels...)
+   comes from fast RAM when the machine has some, and from chip only if a reserve of chip stays free after it: a
+   quarter of the chip, 2 MB at most (512 KB on an A1200, 2 MB with 8 MB of chip). With the chip used up the screen
+   and the sound have none left and the whole Amiga freezes (Tachyon inflating 10.7 MB took the free chip from 8 MB
+   to 2.9 MB: measured by rapido-tachyon). Without fast (an A500 without expansion) all from chip, as before. What
+   the custom chips read asks MEMF_CHIP itself: _dash_mem_alloc and _dash_vec_alloc pass it on as it is */
+static ULONG _dash_chip_rsv;        /* 0: not looked at yet; 1: no fast (MEMF_ANY); else the reserve, in bytes */
+static __attribute__((noinline, unused)) ULONG _dash_chip_rsv_get(void) {
+    ULONG c = AvailMem(MEMF_CHIP | MEMF_TOTAL) / 4;
+    if (!AvailMem(MEMF_FAST | MEMF_TOTAL)) c = 1;
+    else if (c > 2048UL * 1024) c = 2048UL * 1024;
+    else if (c < 2) c = 2;
+    return _dash_chip_rsv = c;
+}
+/* the memory of the program: MEMF_FAST with fast, MEMF_ANY (0) without */
+#define _dash_mem_type() ((_dash_chip_rsv ? _dash_chip_rsv : _dash_chip_rsv_get()) == 1 ? 0UL : MEMF_FAST)
+/* may n bytes more come from chip, the reserve staying free? */
+static __attribute__((unused)) BOOL _dash_chip_room(ULONG n) {
+    ULONG f = AvailMem(MEMF_CHIP);
+    return f > _dash_chip_rsv && f - _dash_chip_rsv >= n;
+}
+/* AllocMem and AllocVec for the program's memory (flags: MEMF_CLEAR, MEMF_PUBLIC or 0; with MEMF_CHIP, as asked) */
+static __attribute__((unused)) APTR _dash_mem_alloc(ULONG n, ULONG flags) {
+    APTR p;
+    ULONG t;
+    if (flags & MEMF_CHIP) return AllocMem(n, flags);
+    t = _dash_mem_type();
+    if ((p = AllocMem(n, flags | t)) || !t || !_dash_chip_room(n)) return p;
+    return AllocMem(n, flags | MEMF_CHIP);
+}
+static __attribute__((unused)) APTR _dash_vec_alloc(ULONG n, ULONG flags) {
+    APTR p;
+    ULONG t;
+    if (flags & MEMF_CHIP) return AllocVec(n, flags);
+    t = _dash_mem_type();
+    if ((p = AllocVec(n, flags | t)) || !t || n > 0xFFFFFFF0UL || !_dash_chip_room(n + 8)) return p;
+    return AllocVec(n, flags | MEMF_CHIP);
+}
+#else
+#define _dash_mem_type() 0UL
+#define _dash_mem_alloc(n, f) AllocMem((n), (f))
+#define _dash_vec_alloc(n, f) AllocVec((n), (f))
 #endif
 
 static void _dash_exit(int code);
@@ -593,6 +636,7 @@ typedef struct _DashHeap {
     APTR small_free[_DASH_CLASSES];
     APTR small_rsv[_DASH_CLASSES];          /* (blocks of nearly empty slabs: mem_trim) */
     APTR pool;
+    APTR pool_chip;                         /* (with fast, the chip it took once the fast was used up) */
     struct _DashSlab *slabs;
     UBYTE *slab_next[_DASH_CLASSES], *slab_end[_DASH_CLASSES];
     UWORD slab_blocks[_DASH_CLASSES];
@@ -634,6 +678,7 @@ static __thread _DashHeap _dash_hh;
 #define _dash_trim_tab (_dash_hh.trim_tab)
 #define _dash_trim_mask (_dash_hh.trim_mask)
 #define _dash_pool (_dash_hh.pool)
+#define _dash_pool_chip (_dash_hh.pool_chip)
 #define _dash_slabs (_dash_hh.slabs)
 #define _dash_slab_next (_dash_hh.slab_next)
 #define _dash_slab_end (_dash_hh.slab_end)
@@ -722,12 +767,32 @@ static BOOL _dash_mc_hold(APTR *b, ULONG *size) {
    get one of their own, which goes back to the system when freed */
 static ULONG _dash_puddle = 4096;
 
+#ifndef _DASH_DASHOS
+/* with fast, once it is used up: from a pool of chip while the reserve stays free (_dash_mem_alloc) */
+static __attribute__((noinline)) APTR _dash_alloc_chip(ULONG size) {
+    if (size > 0xFFF00000UL || !_dash_chip_room(size + _dash_puddle)) return NULL;
+    if (!_dash_pool_chip && !(_dash_pool_chip = CreatePool(MEMF_CHIP | MEMF_CLEAR, _dash_puddle, _dash_puddle / 4)))
+        return NULL;
+    return AllocPooled(_dash_pool_chip, size);
+}
+/* a block of the pool back to it (or to the chip one: _dash_alloc_chip) */
+#define _dash_pool_free(b, n) \\
+    FreePooled(_dash_pool_chip && (TypeOfMem(b) & MEMF_CHIP) ? _dash_pool_chip : _dash_pool, (b), (n))
+#else
+#define _dash_pool_free(b, n) FreePooled(_dash_pool, (b), (n))
+#endif
+
 static APTR _dash_alloc(ULONG size) {
+    APTR p;
     if (!_dash_pool) {
-        _dash_pool = CreatePool(MEMF_ANY | MEMF_CLEAR, _dash_puddle, _dash_puddle / 4);
+        _dash_pool = CreatePool(_dash_mem_type() | MEMF_CLEAR, _dash_puddle, _dash_puddle / 4);
         if (!_dash_pool) return NULL;
     }
-    return AllocPooled(_dash_pool, size);
+    p = AllocPooled(_dash_pool, size);
+#ifndef _DASH_DASHOS
+    if (!p && _dash_chip_rsv != 1) p = _dash_alloc_chip(size);
+#endif
+    return p;
 }
 
 /* mem_puddle(bytes): puddles of that size (1 KB to 1 MB), only before the pool exists */
@@ -790,7 +855,7 @@ static __attribute__((noinline)) APTR _dash_small_more(ULONG c) {
     }
     n = _dash_slab_blocks[c];
     if (!n) n = c < _DASH_SMALL_CLASSES ? 16 : 4;
-    s = (_DashSlab *)AllocMem(sizeof(_DashSlab) + n * size, MEMF_ANY | MEMF_CLEAR);
+    s = (_DashSlab *)_dash_mem_alloc(sizeof(_DashSlab) + n * size, MEMF_ANY | MEMF_CLEAR);
     if (!s) return NULL;
     s->next = _dash_slabs;
     _dash_slabs = s;
@@ -922,7 +987,7 @@ static LONG _dash_mem_trim(void) {
     /* the table: under half full */
     for (tab_bytes = 64; tab_bytes < pages * 2; tab_bytes <<= 1) ;
     tab_bytes *= sizeof(APTR);
-    _dash_trim_tab = (_DashSlab **)AllocMem(tab_bytes, MEMF_ANY | MEMF_CLEAR);
+    _dash_trim_tab = (_DashSlab **)_dash_mem_alloc(tab_bytes, MEMF_ANY | MEMF_CLEAR);
     if (_dash_trim_tab) {
         _dash_trim_mask = tab_bytes / sizeof(APTR) - 1;
         for (s = _dash_slabs; s; s = s->next) {
@@ -930,7 +995,7 @@ static LONG _dash_mem_trim(void) {
             _dash_trim_put(s);
         }
     } else {
-        v = (_DashSlab **)AllocMem(n * sizeof(APTR), MEMF_ANY);
+        v = (_DashSlab **)_dash_mem_alloc(n * sizeof(APTR), MEMF_ANY);
         if (!v) return 0;
         for (k = 0, s = _dash_slabs; s; s = s->next) {
             s->free = s->rsv = 0;
@@ -1026,7 +1091,7 @@ static __attribute__((noinline)) void _dash_block_put_mid(APTR b, ULONG size) {
         _dash_small_free[c] = b;
         return;
     }
-    FreePooled(_dash_pool, b, size);
+    _dash_pool_free(b, size);
 }
 
 static __inline__ void _dash_block_put(APTR b, ULONG size) {
@@ -1637,6 +1702,10 @@ static void _dash_heap_empty(void) {
         DeletePool(_dash_pool);
         _dash_pool = NULL;
     }
+    if (_dash_pool_chip) {
+        DeletePool(_dash_pool_chip);
+        _dash_pool_chip = NULL;
+    }
     _dash_slabs_free();
     _dash_ts = NULL;                    /* (a bigger stack was in the pool; the first one, made again on use) */
     _dash_ts_n = 0;
@@ -1666,7 +1735,7 @@ static void _dash_mem_cleanup(void) {
 #define _DASH_HEAP_BYTES sizeof(_DashHeap)
 #endif
 static _DashHeap *_dash_heap_new(void) {
-    _DashHeap *h = (_DashHeap *)AllocMem(_DASH_HEAP_BYTES, MEMF_ANY | MEMF_CLEAR);
+    _DashHeap *h = (_DashHeap *)_dash_mem_alloc(_DASH_HEAP_BYTES, MEMF_ANY | MEMF_CLEAR);
 #ifdef _DASH_HEAP_GLOBAL
     if (h) {
         h->ts_first = (_DashTmp *)(h + 1);
@@ -2657,7 +2726,7 @@ typedef struct {
 } _DashPack;
 
 static APTR _dash_msg_grow(APTR p, ULONG old, ULONG want) {
-    APTR q = AllocVec(want, MEMF_ANY);
+    APTR q = _dash_vec_alloc(want, MEMF_ANY);
     if (q && p) memcpy(q, p, old);
     if (p) FreeVec(p);
     return q;
@@ -2690,8 +2759,8 @@ static _DashP _dash_msg_num(_DashPack *k, void *p, LONG kind) {
     if (kind == _DASH_MSG_OBJ) {
         if ((ULONG)(k->seen_count + 1) * 2 > k->seen_mask + 1) {       /* the table doubles */
             ULONG mask = k->seen_mask * 2 + 1, j;
-            void **seen = (void **)AllocVec((mask + 1) * sizeof(void *), MEMF_ANY | MEMF_CLEAR);
-            LONG *num = (LONG *)AllocVec((mask + 1) * sizeof(LONG), MEMF_ANY);
+            void **seen = (void **)_dash_vec_alloc((mask + 1) * sizeof(void *), MEMF_ANY | MEMF_CLEAR);
+            LONG *num = (LONG *)_dash_vec_alloc((mask + 1) * sizeof(LONG), MEMF_ANY);
             if (!seen || !num) { if (seen) FreeVec(seen); if (num) FreeVec(num); k->failed = TRUE; return 0; }
             for (j = 0; j <= k->seen_mask; j++)
                 if (k->seen[j]) {
@@ -2845,7 +2914,7 @@ static APTR _dash_msg_pack(_DashP v, LONG kind) {
     _DashPack k;
     LONG i;
     memset(&k, 0, sizeof k);
-    k.m = (_DashMsg *)AllocVec(256, MEMF_ANY);
+    k.m = (_DashMsg *)_dash_vec_alloc(256, MEMF_ANY);
     if (!k.m) return NULL;
     k.m->bytes = 256;
     k.m->used = sizeof(_DashMsg);
@@ -2855,10 +2924,10 @@ static APTR _dash_msg_pack(_DashP v, LONG kind) {
     if (kind == _DASH_MSG_VAL || !v) return k.m;
     k.seen_mask = 63;
     k.queue_cap = 64;
-    k.seen = (void **)AllocVec(64 * sizeof(void *), MEMF_ANY | MEMF_CLEAR);
-    k.seen_n = (LONG *)AllocVec(64 * sizeof(LONG), MEMF_ANY);
-    k.queue = (void **)AllocVec(64 * sizeof(void *), MEMF_ANY);
-    k.queue_kind = (UBYTE *)AllocVec(64, MEMF_ANY);
+    k.seen = (void **)_dash_vec_alloc(64 * sizeof(void *), MEMF_ANY | MEMF_CLEAR);
+    k.seen_n = (LONG *)_dash_vec_alloc(64 * sizeof(LONG), MEMF_ANY);
+    k.queue = (void **)_dash_vec_alloc(64 * sizeof(void *), MEMF_ANY);
+    k.queue_kind = (UBYTE *)_dash_vec_alloc(64, MEMF_ANY);
     if (!k.seen || !k.seen_n || !k.queue || !k.queue_kind) k.failed = TRUE;
     else {
         k.m->top = _dash_msg_num(&k, (void *)v, kind);
@@ -2891,7 +2960,7 @@ static _DashP _dash_msg_unpack(APTR mp) {
     LONG i, pass;
     if (!m) return 0;
     if (m->kind == _DASH_MSG_VAL || !m->top) return m->kind == _DASH_MSG_VAL ? m->top : 0;
-    if (!(made = (void **)AllocVec(m->n * sizeof(void *), MEMF_ANY | MEMF_CLEAR))) return 0;
+    if (!(made = (void **)_dash_vec_alloc(m->n * sizeof(void *), MEMF_ANY | MEMF_CLEAR))) return 0;
     for (pass = 0; pass < 2; pass++) {
         w = (_DashP *)(m + 1);
         for (i = 0; i < m->n; i++) {
@@ -3656,7 +3725,7 @@ static void _dash_pg_free(APTR q, const char *where) {
 #define _DASH_PIXFREE(p, w) _dash_pg_free((p), (w))
 #define _DASH_PIXCHECK(p, w) _dash_pg_check((p), (w))
 #else
-#define _DASH_PIXALLOC(n, f) AllocVec((n), (f))
+#define _DASH_PIXALLOC(n, f) _dash_vec_alloc((n), (f))
 #define _DASH_PIXFREE(p, w) FreeVec(p)
 #define _DASH_PIXCHECK(p, w) TRUE
 #endif
@@ -4318,7 +4387,7 @@ static void _dash_gfx_pens_draw_rgb(LONG buffer, LONG w, LONG h, LONG x, LONG y,
     n = w * h;
     if (n * 3 > _dash_pens_rgb_size) {
         if (_dash_pens_rgb_buf) FreeVec(_dash_pens_rgb_buf);
-        _dash_pens_rgb_buf = (UBYTE *)AllocVec(n * 3, MEMF_ANY);
+        _dash_pens_rgb_buf = (UBYTE *)_dash_vec_alloc(n * 3, MEMF_ANY);
         _dash_pens_rgb_size = _dash_pens_rgb_buf ? n * 3 : 0;
         if (!_dash_pens_rgb_buf) return;
     }
@@ -4466,7 +4535,7 @@ static void _dash_gfx_pens_draw(LONG buffer, LONG w, LONG h, LONG x, LONG y, LON
             return;
         }
     } else if (GfxBase->LibNode.lib_Version >= 40) {
-        UBYTE *row = (UBYTE *)AllocVec(dw, MEMF_ANY);
+        UBYTE *row = (UBYTE *)_dash_vec_alloc(dw, MEMF_ANY);
         if (row) {
             for (sy = 0; sy < h; sy++) {
                 UBYTE *src = pix + sy * w, *d = row;
@@ -4663,7 +4732,7 @@ static UWORD *_dash_sprite_read(STRPTR file, LONG planes, LONG *nfp, LONG *hp) {
         w = bmh->bmh_Width;
         h = bmh->bmh_Height;
         nf = w >= 16 ? w / 16 : 1;
-        frames = (UWORD *)AllocVec(nf * h * planes * 2, MEMF_ANY | MEMF_CLEAR);
+        frames = (UWORD *)_dash_vec_alloc(nf * h * planes * 2, MEMF_ANY | MEMF_CLEAR);
         if (frames) {
             InitRastPort(&rp);
             rp.BitMap = bm;
@@ -4804,7 +4873,7 @@ static LONG _dash_image_from_rgb_sized(APTR pixels, LONG sw, LONG sh, LONG alpha
     LONG bpp = alpha ? 4 : 3, x, y, r;
     if (!src || sw <= 0 || sh <= 0) return 0;
     if (w <= 0 || h <= 0 || (w == sw && h == sh)) return _dash_image_from_rgb(pixels, sw, sh, alpha);
-    if (!(dst = (UBYTE *)AllocVec(w * h * bpp, MEMF_ANY))) return 0;
+    if (!(dst = (UBYTE *)_dash_vec_alloc(w * h * bpp, MEMF_ANY))) return 0;
     o = dst;
     for (y = 0; y < h; y++) {
         LONG y0 = y * sh / h, y1 = (y + 1) * sh / h;
@@ -5278,7 +5347,7 @@ static BOOL _dash_single_instance(STRPTR name) {
     struct MsgPort *other, *port;
     STRPTR copy;
     if (_dash_instance_port || !name || !*name) return TRUE;
-    if (!(copy = AllocVec(strlen((char *)name) + 1, MEMF_ANY))) return TRUE;
+    if (!(copy = _dash_vec_alloc(strlen((char *)name) + 1, MEMF_ANY))) return TRUE;
     strcpy((char *)copy, (char *)name);
     port = CreateMsgPort();
     Forbid();
@@ -6318,8 +6387,8 @@ static UBYTE *_dash_icon_scaled(LONG id, LONG w, LONG h) {
     if (!d || iw <= 0 || ih <= 0) return NULL;
     n = iw * ih * 3;
     bm = AllocBitMap(iw, ih, GetBitMapAttr(_dash_rp->BitMap, BMA_DEPTH), BMF_CLEAR, _dash_rp->BitMap);
-    negro = (UBYTE *)AllocVec(n * 2, MEMF_ANY | MEMF_CLEAR);
-    px = (UBYTE *)AllocVec(w * h * 4, MEMF_ANY);
+    negro = (UBYTE *)_dash_vec_alloc(n * 2, MEMF_ANY | MEMF_CLEAR);
+    px = (UBYTE *)_dash_vec_alloc(w * h * 4, MEMF_ANY);
     if (!bm || !negro || !px) {
         if (bm) FreeBitMap(bm);
         if (negro) FreeVec(negro);
@@ -6386,7 +6455,7 @@ static void _dash_icon_draw_size(LONG id, LONG x, LONG y, LONG w, LONG h) {
     if (_dash_icons_fondo_size < (ULONG)n * 3) {
         if (_dash_icons_fondo) FreeVec(_dash_icons_fondo);
         _dash_icons_fondo_size = 0;
-        if (!(_dash_icons_fondo = (UBYTE *)AllocVec(n * 3, MEMF_ANY))) return;
+        if (!(_dash_icons_fondo = (UBYTE *)_dash_vec_alloc(n * 3, MEMF_ANY))) return;
         _dash_icons_fondo_size = n * 3;
     }
     fondo = _dash_icons_fondo;
@@ -7090,7 +7159,7 @@ static BOOL _dash_icon_save(STRPTR path, STRPTR base, LONG type, STRPTR tool, ST
     if (tooltypes && *tooltypes) {
         LONG len = strlen(tooltypes);
         for (n = 1, k = 0; k < len; k++) n += tooltypes[k] == '\n';
-        tt = (STRPTR *)AllocVec((n + 1) * sizeof(STRPTR) + len + 1, MEMF_ANY);
+        tt = (STRPTR *)_dash_vec_alloc((n + 1) * sizeof(STRPTR) + len + 1, MEMF_ANY);
         if (!tt) goto done;
         text = (STRPTR)(tt + n + 1);
         CopyMem(tooltypes, text, len + 1);
@@ -7612,7 +7681,7 @@ static BOOL _dash_catalog_read(STRPTR path, LONG version) {
     if (!f) return FALSE;
     Seek(f, 0, OFFSET_END);
     size = Seek(f, 0, OFFSET_BEGINNING);
-    if (size < 12 || size > 0x00FFFFFFL || !(d = (UBYTE *)AllocVec(size + 1, MEMF_ANY))) { Close(f); return FALSE; }
+    if (size < 12 || size > 0x00FFFFFFL || !(d = (UBYTE *)_dash_vec_alloc(size + 1, MEMF_ANY))) { Close(f); return FALSE; }
     ok = Read(f, d, size) == size;
     Close(f);
     if (!ok || memcmp(d, "FORM", 4) || memcmp(d + 8, "CTLG", 4)) { FreeVec(d); return FALSE; }
@@ -7631,7 +7700,7 @@ static BOOL _dash_catalog_read(STRPTR path, LONG version) {
     }
     if (!strs || (version > 0 && ver != version)) { FreeVec(d); return FALSE; }
     for (q = strs; q + 8 <= strs + strs_len; q += 8 + ((_dash_cat_be32(q + 4) + 3) & ~3UL)) n++;
-    if (!(tab = (struct _DashCatText *)AllocVec((n ? n : 1) * sizeof(*tab), MEMF_ANY))) { FreeVec(d); return FALSE; }
+    if (!(tab = (struct _DashCatText *)_dash_vec_alloc((n ? n : 1) * sizeof(*tab), MEMF_ANY))) { FreeVec(d); return FALSE; }
     for (q = strs, i = 0; q + 8 <= strs + strs_len && i < n; q += 8 + ((_dash_cat_be32(q + 4) + 3) & ~3UL)) {
         ULONG len = _dash_cat_be32(q + 4), room = (len + 3) & ~3UL;
         if (q + 8 + room > strs + strs_len && q + 8 + len > strs + strs_len) break;
@@ -8440,7 +8509,7 @@ static STRPTR _dash_env_get(STRPTR name) {
     STRPTR buf, r;
     if (!name || !*name) return _dash_str_dup((STRPTR)"", TRUE);
     for (;;) {
-        if (!(buf = (STRPTR)AllocVec(size, MEMF_ANY))) return _dash_str_dup((STRPTR)"", TRUE);
+        if (!(buf = (STRPTR)_dash_vec_alloc(size, MEMF_ANY))) return _dash_str_dup((STRPTR)"", TRUE);
         n = GetVar(name, buf, size, 0);
         if (n < size - 1 || size >= 262144) break;
         FreeVec(buf);          /* it may not have fitted */
@@ -8459,7 +8528,7 @@ static STRPTR _dash_env_get_text(STRPTR name) {
     STRPTR buf, r;
     if (!name || !*name) return _dash_str_dup((STRPTR)"", TRUE);
     for (;;) {
-        if (!(buf = (STRPTR)AllocVec(size, MEMF_ANY))) return _dash_str_dup((STRPTR)"", TRUE);
+        if (!(buf = (STRPTR)_dash_vec_alloc(size, MEMF_ANY))) return _dash_str_dup((STRPTR)"", TRUE);
         n = GetVar(name, buf, size, GVF_BINARY_VAR);
         if (n < size - 1 || size >= 4194304) break;
         FreeVec(buf);          /* it may not have fitted */
@@ -8800,7 +8869,7 @@ static BOOL _dash_notify_send(STRPTR title, STRPTR text) {
         }
     }
     if (!quien[0]) _dash_notify_clean(quien, (STRPTR)pr->pr_Task.tc_Node.ln_Name, 60, TRUE);
-    if (!(linea = (char *)AllocVec(1024, MEMF_ANY))) return FALSE;
+    if (!(linea = (char *)_dash_vec_alloc(1024, MEMF_ANY))) return FALSE;
     _dash_notify_clean(t, title, 250, TRUE);
     _dash_notify_clean(x, text, 500, TRUE);
     Forbid();
@@ -8843,9 +8912,9 @@ static void _dash_systab_free(_DashSysTab *t) {
 /* Room for n rows of k texts and k numbers, and size bytes of text */
 static BOOL _dash_systab_alloc(_DashSysTab *t, LONG n, LONG k, LONG size) {
     _dash_systab_free(t);
-    t->text = (char **)AllocVec((n * k + 1) * sizeof(char *), MEMF_ANY | MEMF_CLEAR);
-    t->num = (LONG *)AllocVec((n * k + 1) * sizeof(LONG), MEMF_ANY | MEMF_CLEAR);
-    t->pool = (char *)AllocVec(size + 1, MEMF_ANY);
+    t->text = (char **)_dash_vec_alloc((n * k + 1) * sizeof(char *), MEMF_ANY | MEMF_CLEAR);
+    t->num = (LONG *)_dash_vec_alloc((n * k + 1) * sizeof(LONG), MEMF_ANY | MEMF_CLEAR);
+    t->pool = (char *)_dash_vec_alloc(size + 1, MEMF_ANY);
     if (!t->text || !t->num || !t->pool) { _dash_systab_free(t); return FALSE; }
     return TRUE;
 }
@@ -9312,7 +9381,7 @@ static LONG _dash_gl_texture(APTR pixels, LONG w, LONG h, BOOL alpha) {
     if (!_dash_gl_c || !px || w <= 0 || h <= 0) return 0;
     while (tw * 2 <= w && tw < 256) tw *= 2;
     while (th * 2 <= h && th < 256) th *= 2;
-    if (!(buf = (UBYTE *)AllocVec(tw * th * 4, MEMF_ANY))) return 0;
+    if (!(buf = (UBYTE *)_dash_vec_alloc(tw * th * 4, MEMF_ANY))) return 0;
     d = buf;
     for (y = 0; y < th; y++) {
         const UBYTE *row = px + (y * h / th) * w * bpp;
@@ -9607,7 +9676,7 @@ static BOOL _dbg_read_info(STRPTR path) {
     if (!f) { _dbg_fail("no puedo abrir el programa"); return FALSE; }
     Seek(f, 0, OFFSET_END);
     size = Seek(f, 0, OFFSET_BEGINNING);
-    if (size > 20 && (d = (ULONG *)AllocVec(size + 4, MEMF_ANY)) && Read(f, d, size) == size) ;
+    if (size > 20 && (d = (ULONG *)_dash_vec_alloc(size + 4, MEMF_ANY)) && Read(f, d, size) == size) ;
     else { if (d) FreeVec(d); d = NULL; }
     Close(f);
     if (!d || d[0] != 0x3F3) { if (d) FreeVec(d); _dbg_fail("no es un programa de Amiga"); return FALSE; }
@@ -9623,7 +9692,7 @@ static BOOL _dbg_read_info(STRPTR path) {
         else if (type == 0x3F1) {
             n = d[at];
             if (!strncmp((char *)&d[at + 1], "DASH-DEBUG", 10)) {
-                if ((t = (char *)AllocVec(n * 4 + 2, MEMF_ANY))) {
+                if ((t = (char *)_dash_vec_alloc(n * 4 + 2, MEMF_ANY))) {
                     CopyMem(&d[at + 1], t, n * 4);
                     t[n * 4] = 0;
                 }
@@ -9643,11 +9712,11 @@ static BOOL _dbg_read_info(STRPTR path) {
         else if (*ln == 'V' || *ln == 'G') nv++;
         else if (*ln == 'S') ns++;
     }
-    _dbg.lines = (_DbgLine *)AllocVec((nl + 1) * sizeof(_DbgLine), MEMF_ANY | MEMF_CLEAR);
-    _dbg.bp = (UBYTE *)AllocVec(nl + 1, MEMF_ANY | MEMF_CLEAR);
-    _dbg.funcs = (_DbgFunc *)AllocVec((nf + 1) * sizeof(_DbgFunc), MEMF_ANY | MEMF_CLEAR);
-    _dbg.vars = (_DbgVar *)AllocVec((nv + 1) * sizeof(_DbgVar), MEMF_ANY | MEMF_CLEAR);
-    _dbg.fields = (_DbgField *)AllocVec((ns + 1) * sizeof(_DbgField), MEMF_ANY | MEMF_CLEAR);
+    _dbg.lines = (_DbgLine *)_dash_vec_alloc((nl + 1) * sizeof(_DbgLine), MEMF_ANY | MEMF_CLEAR);
+    _dbg.bp = (UBYTE *)_dash_vec_alloc(nl + 1, MEMF_ANY | MEMF_CLEAR);
+    _dbg.funcs = (_DbgFunc *)_dash_vec_alloc((nf + 1) * sizeof(_DbgFunc), MEMF_ANY | MEMF_CLEAR);
+    _dbg.vars = (_DbgVar *)_dash_vec_alloc((nv + 1) * sizeof(_DbgVar), MEMF_ANY | MEMF_CLEAR);
+    _dbg.fields = (_DbgField *)_dash_vec_alloc((ns + 1) * sizeof(_DbgField), MEMF_ANY | MEMF_CLEAR);
     if (!_dbg.lines || !_dbg.bp || !_dbg.funcs || !_dbg.vars || !_dbg.fields) { _dbg_fail("sin memoria"); return FALSE; }
     for (ln = t; *ln; ln = next) {
         char *p = ln + 2, k = *ln;
@@ -9784,7 +9853,7 @@ static LONG _dash_dbg_start(LONG path_, LONG args_) {
     if (!(_dbg.seg = LoadSeg(path))) { _dbg_free(FALSE); _dbg_fail("no puedo cargar el programa"); return FALSE; }
     _dbg.code = (ULONG)BADDR(_dbg.seg) + 4;
     _dbg.data = *(BPTR *)BADDR(_dbg.seg) ? (ULONG)BADDR(*(BPTR *)BADDR(_dbg.seg)) + 4 : 0;
-    _dbg.path = (char *)AllocVec(strlen((char *)path) + 1, MEMF_ANY);
+    _dbg.path = (char *)_dash_vec_alloc(strlen((char *)path) + 1, MEMF_ANY);
     _dbg.args = (char *)AllocVec((args ? strlen((char *)args) : 0) + 2, MEMF_ANY);
     if (!_dbg.path || !_dbg.args) { _dbg_free(FALSE); _dbg_fail("sin memoria"); return FALSE; }
     strcpy(_dbg.path, (char *)path);
@@ -10370,7 +10439,7 @@ static void _dash_json_fail(const char *why) {
 static LONG _dash_json_node(LONG kind) {
     if (_dash_json_n == _dash_json_cap) {
         LONG cap = _dash_json_cap ? _dash_json_cap * 2 : 64;
-        _DashJsonNode *v = (_DashJsonNode *)AllocVec(cap * sizeof(_DashJsonNode), MEMF_ANY);
+        _DashJsonNode *v = (_DashJsonNode *)_dash_vec_alloc(cap * sizeof(_DashJsonNode), MEMF_ANY);
         if (!v) { _dash_json_fail("out of memory"); return -1; }
         if (_dash_json_n) CopyMem(_dash_json_nodes, v, _dash_json_n * sizeof(_DashJsonNode));
         if (_dash_json_nodes) FreeVec(_dash_json_nodes);
@@ -10389,7 +10458,7 @@ static BOOL _dash_json_put(const void *p, LONG n) {
         LONG cap = _dash_json_bcap ? _dash_json_bcap * 2 : 1024;
         char *b;
         while (cap < _dash_json_blen + n) cap *= 2;
-        if (!(b = (char *)AllocVec(cap, MEMF_ANY))) { _dash_json_fail("out of memory"); return FALSE; }
+        if (!(b = (char *)_dash_vec_alloc(cap, MEMF_ANY))) { _dash_json_fail("out of memory"); return FALSE; }
         if (_dash_json_blen) CopyMem(_dash_json_buf, b, _dash_json_blen);
         if (_dash_json_buf) FreeVec(_dash_json_buf);
         _dash_json_buf = b;
@@ -10858,7 +10927,7 @@ static LONG _dash_base64_to_file(STRPTR text, STRPTR file) {
     BPTR fh;
     if (!text || !file) return -1;
     len = strlen((char *)text);
-    if (!(out = (UBYTE *)AllocVec(len / 4 * 3 + 3, MEMF_ANY))) return -1;
+    if (!(out = (UBYTE *)_dash_vec_alloc(len / 4 * 3 + 3, MEMF_ANY))) return -1;
     for (p = text, o = out; (c = (UBYTE)*p); p++) {
         if (c == ' ' || c == '\\t' || c == '\\r' || c == '\\n') continue;
         if (c == '=') { pads++; continue; }
@@ -12084,7 +12153,7 @@ static BOOL _dash_shot_read(struct Screen *sc, UBYTE *raw, LONG w, LONG h) {
             y0 = ri->RyOffset;
         }
         if (!_dash_shot_split(sc, bm, x0, y0, depth, &row0, pt, stride, &bit)) row0 = 0x7FFF;
-        if (!(line = (UBYTE *)AllocVec(bpr * depth + bpr + 1, MEMF_ANY))) return FALSE;
+        if (!(line = (UBYTE *)_dash_vec_alloc(bpr * depth + bpr + 1, MEMF_ANY))) return FALSE;
         tmp = line + bpr * depth;
         for (y = 0; y < h; y++) {
             for (p = 0; p < depth; p++) {
@@ -12141,14 +12210,14 @@ static BOOL _dash_screen_save_png(STRPTR name) {
     if (w <= 0 || h <= 0) return FALSE;
     row = 1 + w * 3;
     n = row * h;
-    if (!(raw = (UBYTE *)AllocVec(n, MEMF_ANY))) return FALSE;
+    if (!(raw = (UBYTE *)_dash_vec_alloc(n, MEMF_ANY))) return FALSE;
     lock = LockIBase(0);
     if (IntuitionBase->FirstScreen == sc && sc->Width == w && sc->Height == h) ok = _dash_shot_read(sc, raw, w, h);
     UnlockIBase(lock);
     if (ok) {
         ok = FALSE;
         max = n + n / 8 + 1024;
-        if ((zbuf = (UBYTE *)AllocVec(max + 6, MEMF_ANY))) {
+        if ((zbuf = (UBYTE *)_dash_vec_alloc(max + 6, MEMF_ANY))) {
             /* zlib's stream: its 2-byte header, the raw deflate, the Adler-32 of the rows */
             if ((z = dash_zlib_deflate(raw, n, zbuf + 2, max, 6)) > 0) {
                 zbuf[0] = 0x78; zbuf[1] = 0x9C;
@@ -12679,7 +12748,7 @@ static LONG _dash_image_decode_start(STRPTR file, LONG maxw, LONG maxh) {
     _DashImgDecJob *j;
     LONG t;
     if (!file) return 0;
-    if (!(j = (_DashImgDecJob *)AllocVec(sizeof(_DashImgDecJob) + strlen((const char *)file), MEMF_ANY))) return 0;
+    if (!(j = (_DashImgDecJob *)_dash_vec_alloc(sizeof(_DashImgDecJob) + strlen((const char *)file), MEMF_ANY))) return 0;
     j->maxw = maxw;
     j->maxh = maxh;
     strcpy(j->file, (const char *)file);
@@ -15012,7 +15081,7 @@ static BOOL _dash_clip_put(LONG unit, ULONG type, ULONG ck, const UBYTE *data, L
     ULONG id = clid ? _dash_clip_text_sum() : 0;
     UBYTE *buf, *p;
     BOOL ok = FALSE;
-    if (n < 0 || (n && !data) || !(buf = (UBYTE *)AllocVec(8 + size, MEMF_ANY | MEMF_CLEAR))) return FALSE;
+    if (n < 0 || (n && !data) || !(buf = (UBYTE *)_dash_vec_alloc(8 + size, MEMF_ANY | MEMF_CLEAR))) return FALSE;
     h = (ULONG *)buf;
     h[0] = _DASH_CLIP_ID('F', 'O', 'R', 'M'); h[1] = size; h[2] = type;
     p = buf + 12;
@@ -15052,7 +15121,7 @@ static UBYTE *_dash_clip_get(LONG unit, ULONG *len) {
     if (DoIO((struct IORequest *)io) == 0 && io->io_Actual == 8 && head[1] < 0x01000000UL
         && (head[0] == _DASH_CLIP_ID('F', 'O', 'R', 'M') || head[0] == _DASH_CLIP_ID('C', 'A', 'T', ' ')
             || head[0] == _DASH_CLIP_ID('L', 'I', 'S', 'T'))
-        && (buf = (UBYTE *)AllocVec(head[1] + 8, MEMF_ANY))) {
+        && (buf = (UBYTE *)_dash_vec_alloc(head[1] + 8, MEMF_ANY))) {
         ((ULONG *)buf)[0] = head[0]; ((ULONG *)buf)[1] = head[1];
         io->io_Data = (STRPTR)buf + 8;
         io->io_Length = head[1];
@@ -15387,7 +15456,7 @@ again:
         if (n + k > cap) {
             LONG want = cap ? cap * 2 : 512;
             while (want < n + k) want *= 2;
-            if (!(grown = (UBYTE *)AllocVec(want, MEMF_ANY))) break;
+            if (!(grown = (UBYTE *)_dash_vec_alloc(want, MEMF_ANY))) break;
             if (n) CopyMem(buf, grown, n);
             if (buf) FreeVec(buf);
             buf = grown;
@@ -15758,7 +15827,7 @@ static BOOL _dash_net_cached(STRPTR host, struct in_addr *addr) {
 
 static void _dash_net_remember(STRPTR host, struct in_addr addr) {
     LONG n = strlen((char *)host) + 1;
-    STRPTR copy = (STRPTR)AllocVec(n, MEMF_ANY);
+    STRPTR copy = (STRPTR)_dash_vec_alloc(n, MEMF_ANY);
     if (!copy) return;
     CopyMem(host, copy, n);
     if (_dash_net_cache_host[_dash_net_cache_next]) FreeVec(_dash_net_cache_host[_dash_net_cache_next]);
@@ -16213,7 +16282,7 @@ static void _dash_tls_sess_save(void) {
         if (_dash_tls_sess_der[i]) der = _dash_tls_sess_der[i], n = _dash_tls_sess_derlen[i];
         else {
             if (!_dash_tls_sess[i] || (n = i2d_SSL_SESSION(_dash_tls_sess[i], NULL)) <= 0 || n > _DASH_TLS_SESS_DER_MAX) continue;
-            if (!(der = (UBYTE *)AllocVec(n, MEMF_ANY))) continue;
+            if (!(der = (UBYTE *)_dash_vec_alloc(n, MEMF_ANY))) continue;
             p = der;
             if (i2d_SSL_SESSION(_dash_tls_sess[i], &p) != n) n = 0;
         }
@@ -16245,7 +16314,7 @@ static void _dash_tls_sess_load(void) {
         while (Read(fh, &len, 1) == 1 && len < 64 && Read(fh, host, len) == len && Read(fh, &port, 2) == 2 &&
                Read(fh, &vr, 4) == 4 && Read(fh, &n, 4) == 4 && n > 0 && n <= _DASH_TLS_SESS_DER_MAX) {
             host[len] = 0;
-            if (!(der = (UBYTE *)AllocVec(n, MEMF_ANY))) break;
+            if (!(der = (UBYTE *)_dash_vec_alloc(n, MEMF_ANY))) break;
             if (Read(fh, der, n) != n) { FreeVec(der); break; }
             if (_dash_tls_sess_find((STRPTR)host, port) >= 0) { FreeVec(der); continue; }
             i = _dash_tls_sess_next;
@@ -16286,7 +16355,7 @@ static void _dash_tls_sess_keep(LONG t) {
 static void _dash_tls_sess_use(LONG t, SSL *ssl, STRPTR host) {
     LONG i, n = strlen((char *)host);
     _dash_tls_saved[t] = 0;
-    _dash_tls_host[t] = (STRPTR)AllocVec(n + 1, MEMF_ANY);
+    _dash_tls_host[t] = (STRPTR)_dash_vec_alloc(n + 1, MEMF_ANY);
     if (_dash_tls_host[t]) CopyMem(host, _dash_tls_host[t], n + 1);
     _dash_tls_vr[t] = X509_V_OK;
     _dash_tls_sess_load();
@@ -16623,7 +16692,7 @@ static void _dash_tls_ok_load(void) {
     _dash_tls_ok_read = TRUE;
     for (f = 0; f < 2 && !fh; f++) fh = Open((CONST_STRPTR)files[f], MODE_OLDFILE);
     if (!fh) return;
-    buf = (char *)AllocVec(_DASH_TLS_OK_MAX * 110 + 1, MEMF_ANY);
+    buf = (char *)_dash_vec_alloc(_DASH_TLS_OK_MAX * 110 + 1, MEMF_ANY);
     if (buf) n = Read(fh, buf, _DASH_TLS_OK_MAX * 110);
     Close(fh);
     if (!buf) return;
@@ -16652,7 +16721,7 @@ static void _dash_tls_ok_save(void) {
     char *buf, *o;
     LONG d, i, j;
     BPTR fh;
-    buf = (char *)AllocVec(_DASH_TLS_OK_MAX * 110 + 1, MEMF_ANY);
+    buf = (char *)_dash_vec_alloc(_DASH_TLS_OK_MAX * 110 + 1, MEMF_ANY);
     if (!buf) return;
     for (o = buf, i = 0; i < _dash_tls_nok; i++) {
         sprintf(o, "%ld ", (long)_dash_tls_ok[i].day);
@@ -16907,10 +16976,10 @@ static BOOL _dash_ec_set_utf8(OSSL_PARAM *p, const char *s) {
 }
 
 /* keys */
-static void *_dash_ec_new_x(void *pc) { return AllocVec(sizeof(_DashEcKey), MEMF_ANY | MEMF_CLEAR); }
+static void *_dash_ec_new_x(void *pc) { return _dash_vec_alloc(sizeof(_DashEcKey), MEMF_ANY | MEMF_CLEAR); }
 
 static void *_dash_ec_new_ec(void *pc) {
-    _DashEcKey *k = AllocVec(sizeof(_DashEcKey), MEMF_ANY | MEMF_CLEAR);
+    _DashEcKey *k = _dash_vec_alloc(sizeof(_DashEcKey), MEMF_ANY | MEMF_CLEAR);
     if (k) k->ec = 1;
     return k;
 }
@@ -16941,7 +17010,7 @@ static int _dash_ec_match(const void *a, const void *b, int sel) {
 static int _dash_ec_validate(const void *kd, int sel, int checktype) { return _dash_ec_has(kd, sel); }
 
 static void *_dash_ec_dup(const void *kd, int sel) {
-    _DashEcKey *n = AllocVec(sizeof(_DashEcKey), MEMF_ANY);
+    _DashEcKey *n = _dash_vec_alloc(sizeof(_DashEcKey), MEMF_ANY);
     if (n) {
         memcpy(n, kd, sizeof(_DashEcKey));
         if (!(sel & OSSL_KEYMGMT_SELECT_PUBLIC_KEY)) n->has_pub = 0;
@@ -17071,10 +17140,10 @@ static const OSSL_DISPATCH _dash_ec_x_kmgmt[] = {
     { OSSL_FUNC_KEYMGMT_GEN_CLEANUP, _DASH_EC_FN(_dash_ec_x_gen_cleanup) },
     { OSSL_FUNC_KEYMGMT_QUERY_OPERATION_NAME, _DASH_EC_FN(_dash_ec_x_opname) }, { 0, NULL } };
 
-static void *_dash_ec_kex_new(void *pc) { return AllocVec(sizeof(_DashEcKex), MEMF_ANY | MEMF_CLEAR); }
+static void *_dash_ec_kex_new(void *pc) { return _dash_vec_alloc(sizeof(_DashEcKex), MEMF_ANY | MEMF_CLEAR); }
 static void _dash_ec_kex_free(void *c) { FreeVec(c); }
 static void *_dash_ec_kex_dup(void *c) {
-    void *n = AllocVec(sizeof(_DashEcKex), MEMF_ANY);
+    void *n = _dash_vec_alloc(sizeof(_DashEcKex), MEMF_ANY);
     if (n) memcpy(n, c, sizeof(_DashEcKex));
     return n;
 }
@@ -17173,7 +17242,7 @@ static const OSSL_DISPATCH _dash_ec_ec_kmgmt[] = {
     { OSSL_FUNC_KEYMGMT_QUERY_OPERATION_NAME, _DASH_EC_FN(_dash_ec_ec_opname) }, { 0, NULL } };
 
 /* ECDSA: only verifying */
-static void *_dash_ec_sig_new(void *pc, const char *propq) { return AllocVec(sizeof(_DashEcSig), MEMF_ANY | MEMF_CLEAR); }
+static void *_dash_ec_sig_new(void *pc, const char *propq) { return _dash_vec_alloc(sizeof(_DashEcSig), MEMF_ANY | MEMF_CLEAR); }
 static void _dash_ec_sig_free(void *c) {
     _DashEcSig *s = c;
     if (s) { if (s->md) EVP_MD_CTX_free(s->md); FreeVec(s); }
@@ -18082,9 +18151,9 @@ typedef struct {
 } _Dash_Arena;
 
 static _Dash_Arena *_dash_arena_new(LONG size) {
-    _Dash_Arena *arena = (_Dash_Arena *)AllocMem(sizeof(_Dash_Arena), MEMF_CLEAR);
+    _Dash_Arena *arena = (_Dash_Arena *)_dash_mem_alloc(sizeof(_Dash_Arena), MEMF_CLEAR);
     if (!arena) return NULL;
-    arena->base = (UBYTE *)AllocMem(size, MEMF_CLEAR);
+    arena->base = size > 0 ? (UBYTE *)_dash_mem_alloc(size, MEMF_CLEAR) : NULL;
     if (!arena->base) {
         FreeMem(arena, sizeof(_Dash_Arena));
         return NULL;
@@ -18518,7 +18587,7 @@ static BOOL _dash_bitmap_load(LONG id, STRPTR filename) {
             }
             if (campo == 2) fw = n;
         } else if (type == 0x424F4459) {                             /* BODY */
-            body = (UBYTE *)AllocVec(len, MEMF_ANY);
+            body = (UBYTE *)_dash_vec_alloc(len, MEMF_ANY);
             if (!body || Read(fh, body, len) != (LONG)len) goto done;
             body_len = len;
             break;
@@ -19733,7 +19802,7 @@ static void _dash_tilemap_free(LONG id) {
 
 /* A layer of empty cells, visible, of type 0 (tiles), no name */
 static BOOL _dash_tilemap_new_layer(_DashTilemap *m, LONG l) {
-    m->cells[l] = (UWORD *)AllocVec(m->w * m->h * 2, MEMF_ANY | MEMF_CLEAR);
+    m->cells[l] = (UWORD *)_dash_vec_alloc(m->w * m->h * 2, MEMF_ANY | MEMF_CLEAR);
     m->name[l][0] = 0;
     m->type[l] = 0;
     m->visible[l] = 1;
@@ -19754,7 +19823,7 @@ static _DashTilemap *_dash_tilemap_make(LONG id, LONG w, LONG h, LONG tile, LONG
     if (id < 0 || id >= _DASH_MAX_TILEMAPS || !_dash_tilemap_size_ok(w, h)) return NULL;
     if ((tile != 8 && tile != 16 && tile != 32) || layers < 1 || layers > _DASH_TILEMAP_LAYERS) return NULL;
     _dash_tilemap_free(id);
-    m = (_DashTilemap *)AllocVec(sizeof(_DashTilemap), MEMF_ANY | MEMF_CLEAR);
+    m = (_DashTilemap *)_dash_vec_alloc(sizeof(_DashTilemap), MEMF_ANY | MEMF_CLEAR);
     if (!m) return NULL;
     m->w = w; m->h = h; m->tile = tile; m->layers = layers;
     _dash_tilemaps[id] = m;
@@ -19872,7 +19941,7 @@ static BOOL _dash_tilemap_resize(LONG id, LONG w, LONG h) {
     LONG l, y, cw, ch;
     if (!m || !_dash_tilemap_size_ok(w, h)) return FALSE;
     for (l = 0; l < m->layers; l++) {
-        nc[l] = (UWORD *)AllocVec(w * h * 2, MEMF_ANY | MEMF_CLEAR);
+        nc[l] = (UWORD *)_dash_vec_alloc(w * h * 2, MEMF_ANY | MEMF_CLEAR);
         if (!nc[l]) { while (--l >= 0) FreeVec(nc[l]); return FALSE; }
     }
     cw = w < m->w ? w : m->w;
@@ -19903,8 +19972,7 @@ static LONG _dash_tilemap_object_add(LONG id, LONG x, LONG y, STRPTR kind) {
     _DashTilemap *m = _dash_tilemap_get(id);
     struct _DashMapObject *o;
     if (!m) return -1;
-    if (!m->objects && !(m->objects = (struct _DashMapObject *)AllocVec(_DASH_MAP_OBJECTS * sizeof(struct _DashMapObject),
-                                                                         MEMF_ANY | MEMF_CLEAR))) return -1;
+    if (!m->objects && !(m->objects = (struct _DashMapObject *)_dash_vec_alloc(_DASH_MAP_OBJECTS * sizeof(struct _DashMapObject), MEMF_ANY | MEMF_CLEAR))) return -1;
     if (m->nobjects >= _DASH_MAP_OBJECTS) return -1;
     o = &m->objects[m->nobjects];
     memset(o, 0, sizeof(*o));
@@ -20092,7 +20160,7 @@ static BOOL _dash_tilemap_load(LONG id, STRPTR filename) {
             if ((LONG)(len + pad) > hn + cells) Seek(f, len + pad - hn - cells, OFFSET_CURRENT);
             layer++;
         } else if (ch[0] == 0x4F424A53UL && m && len >= 2) {              /* OBJS */
-            UBYTE *b = (UBYTE *)AllocVec(len + pad, MEMF_ANY);
+            UBYTE *b = (UBYTE *)_dash_vec_alloc(len + pad, MEMF_ANY);
             ULONG p = 2;
             LONG cnt, i;
             if (!b || Read(f, b, len + pad) != (LONG)(len + pad)) { if (b) FreeVec(b); ok = FALSE; break; }
@@ -20115,7 +20183,7 @@ static BOOL _dash_tilemap_load(LONG id, STRPTR filename) {
             }
             FreeVec(b);
         } else if (ch[0] == 0x4F424A58UL && m && len >= 2) {              /* OBJX */
-            UBYTE *b = (UBYTE *)AllocVec(len + pad, MEMF_ANY);
+            UBYTE *b = (UBYTE *)_dash_vec_alloc(len + pad, MEMF_ANY);
             LONG cnt, i;
             if (!b || Read(f, b, len + pad) != (LONG)(len + pad)) { if (b) FreeVec(b); ok = FALSE; break; }
             cnt = (b[0] << 8) | b[1];
@@ -21697,14 +21765,14 @@ static LONG _dash_dir_read(STRPTR path) {
         _DashDirEnt *e;
         if (_dash_dir_n == _dash_dir_cap) {
             LONG cap = _dash_dir_cap ? _dash_dir_cap * 2 : 32;
-            _DashDirEnt **v = (_DashDirEnt **)AllocVec(cap * sizeof(APTR), MEMF_ANY);
+            _DashDirEnt **v = (_DashDirEnt **)_dash_vec_alloc(cap * sizeof(APTR), MEMF_ANY);
             if (!v) break;
             if (_dash_dir_n) CopyMem(_dash_dir_ents, v, _dash_dir_n * sizeof(APTR));
             if (_dash_dir_ents) FreeVec(_dash_dir_ents);
             _dash_dir_ents = v;
             _dash_dir_cap = cap;
         }
-        if (!(e = (_DashDirEnt *)AllocVec(sizeof(_DashDirEnt) + strlen(fib->fib_FileName) + 1 +
+        if (!(e = (_DashDirEnt *)_dash_vec_alloc(sizeof(_DashDirEnt) + strlen(fib->fib_FileName) + 1 +
                                           strlen(fib->fib_Comment), MEMF_ANY))) break;
         strcpy(e->name, fib->fib_FileName);
         e->comment = e->name + strlen(e->name) + 1;          /* (after the name, in the same block) */
@@ -21842,7 +21910,7 @@ static LONG _dash_file_copy_begin(STRPTR src, STRPTR dest) {
     if (!src || !dest) return 0;
     for (n = 0; n < _DASH_CP_N && _dash_cp[n].in; n++) ;
     if (n == _DASH_CP_N) return 0;
-    _dash_cp[n].buf = (UBYTE *)AllocVec(_DASH_CP_BUF + strlen(src) + strlen(dest) + 2, MEMF_ANY);
+    _dash_cp[n].buf = (UBYTE *)_dash_vec_alloc(_DASH_CP_BUF + strlen(src) + strlen(dest) + 2, MEMF_ANY);
     if (!_dash_cp[n].buf) return 0;
     _dash_cp[n].src = (char *)_dash_cp[n].buf + _DASH_CP_BUF;
     strcpy(_dash_cp[n].src, src);
@@ -22608,8 +22676,8 @@ static APTR _dash_desk_canvas(LONG x, LONG y, LONG w, LONG h) {
                      d->icons->BytesPerRow == d->mask->BytesPerRow;
     } else if (ok) {
         LONG size = w * h * d->bpp + 16;    /* (Read/WritePixelLine8 write up to 15 bytes past a row) */
-        ok = (d->cb = AllocVec(size, MEMF_ANY)) && (d->cf = AllocVec(size, MEMF_ANY)) &&
-             (d->cw = AllocVec(size, MEMF_ANY)) && (d->cs = AllocVec(size, MEMF_ANY)) &&
+        ok = (d->cb = _dash_vec_alloc(size, MEMF_ANY)) && (d->cf = _dash_vec_alloc(size, MEMF_ANY)) &&
+             (d->cw = _dash_vec_alloc(size, MEMF_ANY)) && (d->cs = _dash_vec_alloc(size, MEMF_ANY)) &&
              (d->ci = AllocVec(w * h + 16, MEMF_CLEAR));
         if (ok && d->bpp == 1) {
             InitRastPort(&d->line);
@@ -26829,7 +26897,7 @@ static LONG _dash_gt_cycle_str(LONG x, LONG y, LONG w, LONG h, STRPTR label, STR
     len = strlen((char *)options);
     for (p = options; *p; p++) if (*p == '|') n++;
     /* one block: the array of pointers, then the text */
-    labels = (STRPTR *)AllocVec((n + 1) * sizeof(STRPTR) + len + 1, MEMF_ANY);
+    labels = (STRPTR *)_dash_vec_alloc((n + 1) * sizeof(STRPTR) + len + 1, MEMF_ANY);
     if (!labels) return -1;
     copy = (STRPTR)(labels + n + 1);
     memcpy(copy, options, len + 1);
@@ -27411,7 +27479,7 @@ static void _dash_listview_clear(LONG h) {
     GT_SetGadgetAttrs(g->gad, g->win, NULL, GTLV_Labels, ~0, TAG_DONE);
     while ((n = RemHead(&g->items))) {
         _dash_str_free((STRPTR)n->ln_Name);
-        FreePooled(_dash_pool, n, sizeof(struct Node));
+        _dash_pool_free(n, sizeof(struct Node));
     }
     GT_SetGadgetAttrs(g->gad, g->win, NULL, GTLV_Labels, (ULONG)&g->items,
                       GTLV_Selected, ~0, TAG_DONE);
@@ -27454,7 +27522,7 @@ static LONG _dash_gad_with_labels(LONG win, LONG kind, ULONG gt_kind, LONG x, LO
         hd = _dash_gad_new(win, kind, gt_kind, x, y, w, h, NULL, 0, tags);
     }
     if (!hd) {
-        FreePooled(_dash_pool, labels, (count + 1) * sizeof(STRPTR));
+        _dash_pool_free(labels, (count + 1) * sizeof(STRPTR));
         _dash_str_free(text);
         return 0;
     }
@@ -27534,7 +27602,7 @@ static void _dash_gadgets_cleanup(void) {
             while ((n = RemHead(&g->items))) _dash_str_free((STRPTR)n->ln_Name);
         }
         if (g->labels) {
-            FreePooled(_dash_pool, g->labels, (g->nlabels + 1) * sizeof(STRPTR));
+            _dash_pool_free(g->labels, (g->nlabels + 1) * sizeof(STRPTR));
             _dash_str_free(g->labels_text);
         }
         g->last->NextGadget = NULL;   /* or FreeGadgets would follow into the next list */
@@ -27991,7 +28059,7 @@ static BOOL _dash_file_copy(STRPTR src, STRPTR dest) {
 }
 
 static APTR _dash_alloc_buffer(LONG size) {
-    return AllocVec(size, MEMF_ANY | MEMF_CLEAR);
+    return _dash_vec_alloc(size, MEMF_ANY | MEMF_CLEAR);
 }
 
 static void _dash_free_buffer(APTR buffer) {
@@ -28867,7 +28935,7 @@ static LONG ra_listbrowser_add_lines(LONG id, STRPTR text) {
     if (!text || !*text) return 0;
     len = _dash_str_len(text);
     /* (cut in a copy: the class copies each line, LBNCA_CopyText) */
-    if (!(copy = (STRPTR)AllocVec(len + 1, MEMF_ANY))) return 0;
+    if (!(copy = (STRPTR)_dash_vec_alloc(len + 1, MEMF_ANY))) return 0;
     CopyMem(text, copy, len + 1);
     SetGadgetAttrs((struct Gadget *)lb, _RA_GWIN(id), NULL, LISTBROWSER_Labels, ~0, TAG_DONE);
     for (start = p = copy; ; p++) {
@@ -30721,7 +30789,7 @@ static void _dash_mui_list_add_lines(APTR obj, STRPTR text) {
     if (!list || !text || !*text) return;
     for (p = text; *p; p++) if (*p == '\\n') n++;
     len = p - text;
-    lines = (STRPTR *)AllocVec((n + 1) * sizeof(STRPTR) + len + 1, MEMF_ANY);
+    lines = (STRPTR *)_dash_vec_alloc((n + 1) * sizeof(STRPTR) + len + 1, MEMF_ANY);
     if (!lines) return;
     copy = (STRPTR)(lines + n + 1);
     CopyMem(text, copy, len + 1);
@@ -31185,7 +31253,7 @@ static void _dash_mui_set_text_now(APTR obj, STRPTR text) {
     if (attr == MUIA_Text_Contents && (pen = _dash_mui_pen_of(obj))) {
         /* (MUI copies the text: a buffer of its own for the escape in front) */
         ULONG len = text ? strlen((char *)text) : 0, plen = strlen(pen);
-        STRPTR both = (STRPTR)AllocVec(len + plen + 1, MEMF_ANY);
+        STRPTR both = (STRPTR)_dash_vec_alloc(len + plen + 1, MEMF_ANY);
         if (both) {
             strcpy((char *)both, pen);
             if (len) strcpy((char *)both + plen, (char *)text);
@@ -31238,7 +31306,7 @@ static void _dash_mui_set_text_pen(APTR obj, LONG r, LONG g, LONG b) {
     {
         /* (the text as it is now, without the colour before: it is replaced) */
         ULONG len = strlen((char *)text);
-        STRPTR copy = (STRPTR)AllocVec(len + 1, MEMF_ANY);
+        STRPTR copy = (STRPTR)_dash_vec_alloc(len + 1, MEMF_ANY);
         if (!copy) return;
         strcpy((char *)copy, (char *)text);
         if (!(pen = _dash_mui_pen_of(obj))) {
@@ -33988,7 +34056,7 @@ static LONG _dash_event_window_handle(void) {{
         # Buffers (A7): in DashOS's buffer memory (below 2 GB: a buffer fits in an Int). The files go through
         # runtime/dashos/dos.c (docs/DASHOS_VENTANAS_LOOP.md, phase 2)
         if CTemplates.FILEIO_RUNTIME in program:
-            program = program.replace("    return AllocVec(size, MEMF_ANY | MEMF_CLEAR);\n",
+            program = program.replace("    return _dash_vec_alloc(size, MEMF_ANY | MEMF_CLEAR);\n",
                                       "    return size > 0 ? dash_plat_buffer_alloc((unsigned long)size) : NULL;\n", 1)
             program = program.replace("    if (buffer) FreeVec(buffer);\n", "    dash_plat_buffer_free(buffer);\n", 1)
         # Catalogs (tr, @catalog): the file through the platform (runtime/dashos/plat.c) and the user's languages
@@ -34268,7 +34336,7 @@ static BOOL _dash_net_cached(STRPTR host, ULONG *addr) {
 
 static void _dash_net_remember(STRPTR host, ULONG addr) {
     LONG n = strlen((char *)host) + 1;
-    STRPTR copy = (STRPTR)AllocVec(n, MEMF_ANY);
+    STRPTR copy = (STRPTR)_dash_vec_alloc(n, MEMF_ANY);
     if (!copy) return;
     CopyMem(host, copy, n);
     if (_dash_net_cache_host[_dash_net_cache_next]) FreeVec(_dash_net_cache_host[_dash_net_cache_next]);
@@ -34568,7 +34636,7 @@ static void _dash_clip_close(struct IOClipReq *io, struct MsgPort *port) { (void
 static BOOL _dash_clip_room(LONG unit, ULONG n) {
     UBYTE *b;
     if (n <= _dash_clip_mem[unit].cap) return TRUE;
-    if (!(b = (UBYTE *)AllocVec(n + 256, MEMF_ANY))) return FALSE;
+    if (!(b = (UBYTE *)_dash_vec_alloc(n + 256, MEMF_ANY))) return FALSE;
     if (_dash_clip_mem[unit].buf) {
         CopyMem(_dash_clip_mem[unit].buf, b, _dash_clip_mem[unit].len);
         FreeVec(_dash_clip_mem[unit].buf);
@@ -34616,7 +34684,7 @@ static void _dash_clip_to_sys(void) {
     ULONG len = _dash_clip_mem[0].len, at = 12, k = 0, i;
     char *t;
     if (!dash_gui_clip_set || len < 12 || ((ULONG *)b)[0] != _DASH_CLIP_ID('F', 'O', 'R', 'M')
-        || ((ULONG *)b)[2] != _DASH_CLIP_ID('F', 'T', 'X', 'T') || !(t = (char *)AllocVec(2 * len + 1, MEMF_ANY)))
+        || ((ULONG *)b)[2] != _DASH_CLIP_ID('F', 'T', 'X', 'T') || !(t = (char *)_dash_vec_alloc(2 * len + 1, MEMF_ANY)))
         return;
     while (at + 8 <= len) {
         ULONG id = ((ULONG *)(b + at))[0], size = ((ULONG *)(b + at))[1];
@@ -35197,7 +35265,7 @@ static void _dash_tls_unlock(void) {
             ("_DashImgDecJob *j = (_DashImgDecJob *)arg;", "_DashImgDecJob *j = (_DashImgDecJob *)(_DashP)arg;"),
             ("    dash_imgdec_free((void *)result);\n    FreeVec((APTR)arg);",
              "    dash_imgdec_free((void *)(_DashP)result);\n    dash_plat_buffer_free((APTR)(_DashP)arg);"),
-            ("(_DashImgDecJob *)AllocVec(sizeof(_DashImgDecJob) + strlen((const char *)file), MEMF_ANY)",
+            ("(_DashImgDecJob *)_dash_vec_alloc(sizeof(_DashImgDecJob) + strlen((const char *)file), MEMF_ANY)",
              "(_DashImgDecJob *)dash_plat_buffer_alloc(sizeof(_DashImgDecJob) + strlen((const char *)file))"),
             ("(APTR)_dash_imgdec_job, (LONG)j, 262144, -1))) FreeVec(j);",
              "(APTR)_dash_imgdec_job, (LONG)(_DashP)j, 262144, -1))) dash_plat_buffer_free(j);"),
@@ -35229,7 +35297,7 @@ static void _dash_tls_unlock(void) {
             ("""    if (!f) return FALSE;
     Seek(f, 0, OFFSET_END);
     size = Seek(f, 0, OFFSET_BEGINNING);
-    if (size < 12 || size > 0x00FFFFFFL || !(d = (UBYTE *)AllocVec(size + 1, MEMF_ANY))) { Close(f); return FALSE; }
+    if (size < 12 || size > 0x00FFFFFFL || !(d = (UBYTE *)_dash_vec_alloc(size + 1, MEMF_ANY))) { Close(f); return FALSE; }
     ok = Read(f, d, size) == size;
     Close(f);
 """, """    if (!(d = (UBYTE *)dash_plat_file_load((const char *)path, &size_l))) return FALSE;
@@ -35247,7 +35315,7 @@ static void _dash_tls_unlock(void) {
         char l2[32];
         for (k = 0; k < i; k++)
             for (t = tab[k].text, need++; *t; t++) need += *t < 0x80 ? 1 : 2;
-        if (!(u = (UBYTE *)AllocVec(need, MEMF_ANY))) { FreeVec(tab); FreeVec(d); return FALSE; }
+        if (!(u = (UBYTE *)_dash_vec_alloc(need, MEMF_ANY))) { FreeVec(tab); FreeVec(d); return FALSE; }
         for (o = u, k = 0; k < i; k++) {
             t = tab[k].text;
             tab[k].text = (STRPTR)o;
@@ -35533,7 +35601,7 @@ static BOOL _dash_icon_save(STRPTR path, STRPTR base, LONG type, STRPTR tool, ST
                "        if (!px) return FALSE;\n"
                "        row = 1 + w * 3;\n"
                "        n = row * h;\n"
-               "        if (!(raw = (UBYTE *)AllocVec(n, MEMF_ANY))) { free(px); return FALSE; }\n"
+               "        if (!(raw = (UBYTE *)_dash_vec_alloc(n, MEMF_ANY))) { free(px); return FALSE; }\n"
                "        for (y = 0; y < h; y++) {\n"
                "            UBYTE *d = raw + y * row;\n"
                "            *d++ = 0;\n"
@@ -35897,7 +35965,7 @@ static STRPTR _dash_env_read(STRPTR name, BOOL whole) {
     if (!(f = Open((CONST_STRPTR)path, MODE_OLDFILE))) return _dash_str_dup((STRPTR)"", TRUE);
     Seek(f, 0, OFFSET_END);
     size = Seek(f, 0, OFFSET_BEGINNING);
-    if (size < 0 || size > 4194304 || !(buf = (STRPTR)AllocVec(size + 1, MEMF_ANY))) {
+    if (size < 0 || size > 4194304 || !(buf = (STRPTR)_dash_vec_alloc(size + 1, MEMF_ANY))) {
         Close(f);
         return _dash_str_dup((STRPTR)"", TRUE);
     }
