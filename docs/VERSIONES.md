@@ -33,6 +33,28 @@ compilador que usa (ajuste `dash.updates.check`; la consulta va a `api.github.co
 
 ## Notas de cada versión
 
+### 3.0.1 (2026-12-10)
+
+Arreglos, sobre todo de Windows. Ningún programa tiene que cambiar.
+
+- **Arreglado:** `console_write` y `Print` mezclados salen en orden. Antes, en el Amiga, lo de `console_write`
+  podía salir antes que lo de un `Print` anterior (lo contó Ferrán García).
+- **Arreglado en Windows:** el programa tiene 8 MB de pila, como en Linux. Con 1 MB, una recursión honda se quedaba
+  sin pila en Windows y en Linux no.
+- **Arreglado en Windows:** algunos `.exe` grandes no arrancaban (en Wine, o en Windows con direcciones al azar).
+  Una reubicación del `.exe` salía mal porque el compilador directo no las daba ordenadas.
+- **Arreglado en Windows:** `PROGDIR:` y `LOCALE:` son la carpeta del programa. Antes eran la carpeta actual, y un
+  programa lanzado desde un acceso directo no encontraba sus iconos, catálogos ni fuentes.
+- **Arreglado en Windows:** un programa con ventanas (MUI, GadTools, gráficos u OpenGL) ya no abre también una
+  ventana negra de consola. Los demás siguen siendo de consola.
+- **Arreglado:** `--linux` y `--windows` vuelven a compilar programas con MUI desde el repositorio con el DashOS
+  más reciente. Los paquetes de 3.0.0 no tenían este fallo.
+- **Nuevo para quien estudia un `.exe` o un ejecutable de Linux:** `DASH_LDFLAGS` añade opciones al enlazar y
+  `DASH_GUARDAR_O` guarda una copia del `.o` del programa.
+- **Sigue pendiente en DashOS:** un programa de consola lanzado desde el Shell de DashOS escribe aún por la salida
+  serie y no en la ventana del Shell. Las notas de 3.0.0 decían que se arreglaba aquí; queda para una versión
+  posterior.
+
 ### 3.0.0 (2026-12-08)
 
 El mismo programa de Dash compila ahora también para **Linux** (x86-64 y ARM64), **Windows** (x86-64) y
