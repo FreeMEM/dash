@@ -242,6 +242,46 @@ Las partes pueden ir en cualquier orden, salvo que una constante solo puede usar
 x = 10  # Comentario al final de linea
 ```
 
+### Print: escribir en la salida
+
+`Print x` escribe el valor de `x` en la salida del programa y después un salto de línea. La salida es la consola
+de la Shell desde la que se arrancó, o la ventana que se abre al arrancar desde el Workbench (ver
+`@workbench_output`). Vale cualquier valor sencillo: un texto, un número (`Int`, `Float`, `Double`, `Fixed`), un
+`Bool` (escribe `true` o `false`) o un carácter (`s[0]` escribe la letra).
+
+```
+Print "Hola"            # Hola
+Print 6 * 7             # 42
+Print 1.5               # 1.5
+Print n > 3             # true o false
+```
+
+Con un punto y coma al final, `Print x;` escribe sin el salto de línea, como el `;` de BASIC: lo siguiente sale en
+la misma línea. Un `Print ""` acaba la línea. Sin el `;`, `Print` hace lo de siempre.
+
+```
+for y in (1..3)
+    for x in (1..3)
+        Print "#{x * y} ";
+    end
+    Print ""
+end
+# 1 2 3
+# 2 4 6
+# 3 6 9
+```
+
+Para juntar textos y valores en una línea está la [interpolación](#interpolacion): `Print "Tienes #{puntos}
+puntos"`. Dentro de `#{...}` va cualquier expresión.
+
+`Print` escribe con el búfer de salida de dos.library (`Printf`): lo escrito se junta y sale por tandas, que es
+mucho más rápido que escribir carácter a carácter, y al acabar el programa sale todo. `Print x;` usa el mismo
+búfer, así que el orden se mantiene. `console_write(texto)` escribe en el momento, sin búfer (antes saca lo que
+`Print` dejó en él, para que lo de los dos no se cruce). Con `DASH_PRINT_FLUSH=1` al compilar, cada `Print` (también
+`Print x;`) sale en el momento, aunque la salida vaya a un fichero; lo mismo con `--debug`.
+
+En Linux, Windows y DashOS, `Print` escribe en la salida estándar, igual.
+
 [Volver al índice](#tabla-de-contenidos)
 
 ---
@@ -840,6 +880,7 @@ dentro de un bucle, son un error: para salir del `EventLoop` se usa `Stop`.
 
 | Comando | Efecto |
 |---------|--------|
+| `Print x` | Escribe `x` y un salto de línea; `Print x;`, sin el salto (ver [Print](#print-escribir-en-la-salida)) |
 | `Stop` | Sale del EventLoop y termina programa |
 | `Wait n` | Espera `n` segundos (`Wait 2`; `n` puede ser una expresion) |
 | `break` | Sale del `while`/`for` más interno |

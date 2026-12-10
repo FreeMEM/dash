@@ -1264,6 +1264,12 @@ Lorraine (suite ofimática en Dash, `~/Projects/lorraine`) encarga lo que le fal
       con el búfer guardado. ReAction: `ra_set_value` baja hasta la línea elegida de una lista
       (`LISTBROWSER_MakeVisible`) y una casilla cambiada o apagada con la ventana abierta se repinta (`RefreshGList`).
       `tests/test_regex_bucle.dash`, `test_listas_varias.dash`, `test_ra_listas.dash`
+- [x] `Print x;` sin salto de línea, como el `;` de BASIC (2026-12-10, lo pidió Ferrán García), en los dos caminos y
+      por el mismo búfer que `Print` (el orden se mantiene). `Print` con su apartado en el manual (2.3) y en la
+      ayuda; el índice alfabético del `.guide` sin entradas repetidas ("nil: nil"), las palabras sin apartado
+      (`screen`, `mui`...) al capítulo y no a su primer apartado, y los títulos repetidos con su capítulo. El paquete
+      del Amiga lleva los `.md` de `docs/` en `DASH:Docs`. `tests/test_print_sin_salto.dash`,
+      `dashc/tests/print_sin_salto.dash`
 
 ## Notas y Decisiones
 

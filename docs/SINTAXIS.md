@@ -115,6 +115,7 @@ si = arr.has(99)               # true si está: como 99 in arr
 s = "Hola, " + nombre          # concatenación
 c = nombre[0]                  # carácter
 m = "Hola #{nombre}!"          # interpolación
+Print m                        # escribe y salta de línea; Print m; sin saltar (como el ; de BASIC)
 ```
 
 [Volver al índice](#indice)
