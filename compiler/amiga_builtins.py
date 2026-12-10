@@ -3069,9 +3069,9 @@ DOS_FUNCTIONS = {
         name="console_write",
         params=["str"],
         return_type="void",
-        c_template="Write(Output(), ${str}, strlen(${str}))",
+        c_template="(Flush(Output()), Write(Output(), ${str}, strlen(${str})))",
         needs_dos=True,
-        description="Write to console"
+        description="Write to console (what Print left in its buffer goes out first, so both keep their order)"
     ),
 
     # Binary File Operations
