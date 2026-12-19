@@ -5230,9 +5230,14 @@ TLS_FUNCTIONS = {
                        "From now on, while the program runs, accept the certificate with that SHA-256 fingerprint "
                        "although it cannot be verified (the others are checked as always); false if it is not a "
                        "fingerprint or there are 64 already"),
+    "tls_trust_host": _text("tls_trust_host", ["fingerprint", "host"], "BOOL",
+                            "_dash_tls_trust_host(${fingerprint}, ${host})",
+                            "As tls_trust, but only on the connections to that server (the name given to tls_connect): "
+                            "the same certificate on another name is checked as always; false if it is not a "
+                            "fingerprint, host is empty or there are 64 already"),
     "tls_untrust": _text("tls_untrust", ["fingerprint"], "BOOL", "_dash_tls_untrust(${fingerprint})",
-                         "Stop accepting a certificate of tls_trust (also a session already kept with it); false if "
-                         "it was not accepted"),
+                         "Stop accepting a certificate of tls_trust or tls_trust_host, for every server (also a "
+                         "session already kept with it); false if it was not accepted"),
     "tls_trust_clear": _text("tls_trust_clear", [], "void", "_dash_tls_trust_clear()",
                              "Stop accepting every certificate of tls_trust"),
 }

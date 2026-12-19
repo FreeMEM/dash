@@ -2155,6 +2155,8 @@ const BuiltinInfo builtin_info[] = {
     {"tls_trust", 1, 2, 0, 0, 0, 1u, 0u, 0},
     {"tls_trust_clear", 0, 0, 0, 0, 0, 0u, 0u, 0},
     {"tls_trust_clear", 0, 0, 0, 0, 0, 0u, 0u, 0},
+    {"tls_trust_host", 2, 2, 0, 0, 0, 3u, 0u, 0},
+    {"tls_trust_host", 2, 2, 0, 0, 0, 3u, 0u, 0},
     {"tls_untrust", 1, 2, 0, 0, 0, 1u, 0u, 0},
     {"tls_untrust", 1, 2, 0, 0, 0, 1u, 0u, 0},
     {"tone_play", 4, 0, 1, 0, 0, 0u, 0u, 0},
@@ -2306,7 +2308,7 @@ const BuiltinInfo builtin_info[] = {
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u, 0},
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u, 0},
 };
-const int builtin_count = 2304;
+const int builtin_count = 2306;
 /* On Key "NOMBRE": su código de tecla (compiler/ast_nodes.py KEY_NAMES) */
 const KeyName key_names[] = {
     {"BACKSPACE", 65},

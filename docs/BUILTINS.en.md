@@ -7,7 +7,7 @@
 The ones marked **not implemented** are declared but have no C code:
 using them gives the error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1152 functions, 1152 implemented, 0 not implemented.
+Total: 1153 functions, 1153 implemented, 0 not implemented.
 
 <a id="index"></a>
 
@@ -39,7 +39,7 @@ Total: 1152 functions, 1152 implemented, 0 not implemented.
 - **[Network](#theme_network)**
   - [Network (TCP)](#net_functions) (26 functions)
   - [Network in a task of its own](#netbg_functions) (13 functions)
-  - [TLS (AmiSSL)](#tls_functions) (14 functions)
+  - [TLS (AmiSSL)](#tls_functions) (15 functions)
 - **[Numbers](#theme_numbers)**
   - [Double and text](#double_functions) (2 functions)
   - [Double math](#math_functions) (20 functions)
@@ -5971,7 +5971,8 @@ everything. To go back to AmiSSL's arithmetic: `ENV:Dash/tls_rapido` set to "0".
 | [`tls_send_buffer(tls, buffer, length)`](#tls_send_buffer) | Int | Send length bytes of a buffer; bytes sent or -1 |  |
 | [`tls_trust(fingerprint)`](#tls_trust) | Bool | From now on, while the program runs, accept the certificate with that SHA-256 fingerprint although it cannot be verified (the others are checked as always); false if it is not a fingerprint or there are 64 already |  |
 | [`tls_trust_clear()`](#tls_trust_clear) | — | Stop accepting every certificate of tls_trust |  |
-| [`tls_untrust(fingerprint)`](#tls_untrust) | Bool | Stop accepting a certificate of tls_trust (also a session already kept with it); false if it was not accepted |  |
+| [`tls_trust_host(fingerprint, host)`](#tls_trust_host) | Bool | As tls_trust, but only on the connections to that server (the name given to tls_connect): the same certificate on another name is checked as always; false if it is not a fingerprint, host is empty or there are 64 already |  |
+| [`tls_untrust(fingerprint)`](#tls_untrust) | Bool | Stop accepting a certificate of tls_trust or tls_trust_host, for every server (also a session already kept with it); false if it was not accepted |  |
 
 <a id="tls_close"></a>
 
@@ -6119,15 +6120,38 @@ if tls_connect(s, host) < 0 and tls_last_cert(host) != ""
 end
 ```
 
-See also: [`tls_last_cert`](#tls_last_cert), [`tls_untrust`](#tls_untrust).
+With `tls_trust` the exception holds for any server that shows that certificate; for a user who accepts a warning,
+better `tls_trust_host`, which keeps it for the server of the warning.
+
+See also: [`tls_trust_host`](#tls_trust_host), [`tls_last_cert`](#tls_last_cert), [`tls_untrust`](#tls_untrust).
 
 <a id="tls_trust_clear"></a>
 
 #### [`tls_trust_clear()`](#tls_functions_table) · [index](#index)
 
-Stop accepting every certificate of `tls_trust`.
+Stop accepting every certificate of `tls_trust` and `tls_trust_host`.
 
 See also: [`tls_untrust`](#tls_untrust).
+
+<a id="tls_trust_host"></a>
+
+#### [`tls_trust_host(fingerprint, host)`](#tls_functions_table) → `Bool` · [index](#index)
+
+- `fingerprint`: as in `tls_trust`.
+- `host`: the server, as given to `tls_connect` (`net_bg_open_tls`...): a name or an IP.
+
+As `tls_trust`, but the exception holds only on the connections to that server. The same certificate on another name
+is checked as always, also its name: a router's or a NAS's factory certificate (the same key in all of them) does not
+stand for any web. Returns `false` if it is not a fingerprint, `host` is empty or 64 are accepted already.
+
+```dash
+if tls_connect(s, host) < 0 and tls_last_cert(host) != ""
+    # show tls_last_cert(host) to the user and, if they accept it:
+    tls_trust_host(tls_last_fingerprint(host), host)
+end
+```
+
+See also: [`tls_trust`](#tls_trust), [`tls_untrust`](#tls_untrust).
 
 <a id="tls_untrust"></a>
 
@@ -6135,7 +6159,7 @@ See also: [`tls_untrust`](#tls_untrust).
 
 - `fingerprint`: as in `tls_trust`.
 
-Stop accepting that certificate. A session already kept with it is not resumed without checking it again. Returns `false` if it was not accepted.
+Stop accepting that certificate, for every server. A session already kept with it is not resumed without checking it again. Returns `false` if it was not accepted.
 
 See also: [`tls_trust`](#tls_trust), [`tls_trust_clear`](#tls_trust_clear).
 

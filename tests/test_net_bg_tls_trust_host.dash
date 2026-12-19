@@ -1,0 +1,66 @@
+# Test: tls_trust_host con net_bg_open_tls, por ./dash directo a hunk (el mismo caso que test_tls_trust_host.dash, que
+# va por --gcc; y el camino de Tachyon). El certificado autofirmado de 40881 (autofirmado_a, para localhost), aceptado
+# solo para 127.0.0.1: conecta con ese nombre y falla con localhost, el mismo servidor y el mismo certificado (cambio
+# certificados-por-servidor de Tachyon). tls_untrust lo quita.
+# emu-net-tls-cert: 40881 tests/certs/autofirmado_a.pem
+# emu-needs: amisslmaster.library
+# dash-direct:
+# expect-out: 127.0.0.1: 6 self-signed certificate
+# expect-out: confia en 127.0.0.1: true
+# expect-out: 127.0.0.1: 4 eco: hola tls
+# expect-out: localhost: 6 self-signed certificate
+# expect-out: quita: true
+# expect-out: 127.0.0.1: 6 self-signed certificate
+# expect-out: fin
+
+# lo que llegue hasta que se cierre (-1), como texto
+func todo(c: Int) -> String
+    buf = buffer_alloc(256)
+    t = ""
+    n = 0
+    vueltas = 0
+    while n >= 0 and vueltas < 250
+        n = net_bg_recv(c, buf, 256)
+        if n > 0
+            t = t + str_from_buffer(buf, 0, n)
+        elif n == 0
+            time_delay_ms(40)
+        end
+        vueltas = vueltas + 1
+    end
+    buffer_free(buf)
+    return str_replace(str_replace(t, "\r", ""), "\n", "")
+end
+
+func esperar(c: Int, estado: Int)
+    vueltas = 0
+    while net_bg_state(c) < estado and vueltas < 400
+        time_delay_ms(40)
+        vueltas = vueltas + 1
+    end
+end
+
+func probar(host: String)
+    c = net_bg_open_tls(host, 40881, 8000)
+    esperar(c, 4)
+    if net_bg_state(c) == 4
+        net_bg_send(c, "hola tls\r\n")
+        Print host + ": 4 " + todo(c)
+    else
+        esperar(c, 5)
+        Print host + ": #{net_bg_state(c)} " + net_bg_error(c)
+    end
+    net_bg_close(c)
+end
+
+Main
+    probar("127.0.0.1")
+    huella = tls_last_fingerprint("127.0.0.1")
+    Print "confia en 127.0.0.1: #{tls_trust_host(huella, "127.0.0.1")}"
+    probar("127.0.0.1")
+    probar("localhost")
+    Print "quita: #{tls_untrust(huella)}"
+    probar("127.0.0.1")
+    net_bg_stop()
+    Print "fin"
+end

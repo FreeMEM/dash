@@ -16421,9 +16421,13 @@ static void _dash_tls_seed(void) {
 /* Certificates the program accepts although they cannot be verified (tls_trust), as a browser's exceptions: the
    SHA-256 of the server's own certificate. The verify callback lets that certificate through, whatever failed in
    its chain (another issuer, its name, its dates); any other one is checked as always. They last while the program
-   runs: it keeps them in its settings and calls tls_trust again at start. The network task reads them: Forbid. */
+   runs: it keeps them in its settings and calls tls_trust again at start. The network task reads them: Forbid.
+   With tls_trust_host the exception is only for that server (the name the program connects to, as tls_connect
+   got it): the same certificate on another name is checked as always, also for its name (a router's or a NAS's
+   factory certificate, the same key in all of them, does not stand for every web). tls_trust: host "", any. */
 #define _DASH_TLS_TRUST_MAX 64
 static UBYTE _dash_tls_trusted[_DASH_TLS_TRUST_MAX][32];
+static char _dash_tls_trusted_host[_DASH_TLS_TRUST_MAX][64];
 static LONG _dash_tls_ntrusted = 0;
 /* The last certificates that could not be verified (tls_last_cert), one per server, the last 4: written by the
    process that owns the network, read by the program (Forbid). By server, not only the last one: with the
@@ -16479,45 +16483,83 @@ static BOOL _dash_tls_fp_parse(STRPTR s, UBYTE *md) {
     return n == 64;
 }
 
-static LONG _dash_tls_trust_find(const UBYTE *md) {   /* (with Forbid) */
-    LONG i, j;
-    for (i = 0; i < _dash_tls_ntrusted; i++) {
-        for (j = 0; j < 32 && _dash_tls_trusted[i][j] == md[j]; j++) ;
-        if (j == 32) return i;
+/* Two server names, as DNS: without case (ASCII) */
+static BOOL _dash_tls_same_host(const char *a, const char *b) {
+    UBYTE x, y;
+    for (;; a++, b++) {
+        x = (UBYTE)*a;
+        y = (UBYTE)*b;
+        if (x >= 'A' && x <= 'Z') x += 32;
+        if (y >= 'A' && y <= 'Z') y += 32;
+        if (x != y) return FALSE;
+        if (!x) return TRUE;
     }
+}
+
+/* The exception for that certificate and exactly that host ("": tls_trust's, for any); -1 (with Forbid) */
+static LONG _dash_tls_trust_find(const UBYTE *md, const char *host) {
+    LONG i;
+    for (i = 0; i < _dash_tls_ntrusted; i++)
+        if (!memcmp(_dash_tls_trusted[i], md, 32) && _dash_tls_same_host(_dash_tls_trusted_host[i], host)) return i;
     return -1;
 }
 
-static BOOL _dash_tls_is_trusted(const UBYTE *md) {
+/* Does an exception let this certificate through on a connection to host? tls_trust's (any host) or
+   tls_trust_host's for that very host */
+static BOOL _dash_tls_is_trusted(const UBYTE *md, const char *host) {
     LONG i;
+    BOOL ok = FALSE;
+    if (!host) host = "";
     Forbid();
-    i = _dash_tls_trust_find(md);
+    for (i = 0; i < _dash_tls_ntrusted && !ok; i++)
+        if (!memcmp(_dash_tls_trusted[i], md, 32) &&
+            (!_dash_tls_trusted_host[i][0] || (*host && _dash_tls_same_host(_dash_tls_trusted_host[i], host)))) ok = TRUE;
     Permit();
-    return i >= 0;
+    return ok;
 }
 
-static BOOL _dash_tls_trust(STRPTR fp) {
+static BOOL _dash_tls_trust_put(STRPTR fp, const char *host) {
     UBYTE md[32];
     BOOL ok = TRUE;
-    if (!_dash_tls_fp_parse(fp, md)) return FALSE;
+    if (!_dash_tls_fp_parse(fp, md) || strlen(host) > 63) return FALSE;
     Forbid();
-    if (_dash_tls_trust_find(md) < 0) {
-        if (_dash_tls_ntrusted < _DASH_TLS_TRUST_MAX) CopyMem(md, _dash_tls_trusted[_dash_tls_ntrusted++], 32);
-        else ok = FALSE;
+    if (_dash_tls_trust_find(md, host) < 0) {
+        if (_dash_tls_ntrusted < _DASH_TLS_TRUST_MAX) {
+            CopyMem(md, _dash_tls_trusted[_dash_tls_ntrusted], 32);
+            strcpy(_dash_tls_trusted_host[_dash_tls_ntrusted], host);
+            _dash_tls_ntrusted++;
+        } else ok = FALSE;
     }
     Permit();
     return ok;
 }
 
+static BOOL _dash_tls_trust(STRPTR fp) {
+    return _dash_tls_trust_put(fp, "");
+}
+
+static BOOL _dash_tls_trust_host(STRPTR fp, STRPTR host) {
+    if (!host || !*host) return FALSE;
+    return _dash_tls_trust_put(fp, (const char *)host);
+}
+
+/* All the exceptions of that certificate go, for any host */
 static BOOL _dash_tls_untrust(STRPTR fp) {
     UBYTE md[32];
     LONG i;
+    BOOL was = FALSE;
     if (!_dash_tls_fp_parse(fp, md)) return FALSE;
     Forbid();
-    if ((i = _dash_tls_trust_find(md)) >= 0 && i != --_dash_tls_ntrusted)
-        CopyMem(_dash_tls_trusted[_dash_tls_ntrusted], _dash_tls_trusted[i], 32);
+    for (i = 0; i < _dash_tls_ntrusted; )
+        if (!memcmp(_dash_tls_trusted[i], md, 32)) {
+            was = TRUE;
+            if (i != --_dash_tls_ntrusted) {
+                CopyMem(_dash_tls_trusted[_dash_tls_ntrusted], _dash_tls_trusted[i], 32);
+                strcpy(_dash_tls_trusted_host[i], _dash_tls_trusted_host[_dash_tls_ntrusted]);
+            }
+        } else i++;
     Permit();
-    return i >= 0;
+    return was;
 }
 
 static void _dash_tls_trust_clear(void) {
@@ -16622,7 +16664,7 @@ static int _dash_tls_verify(int ok, X509_STORE_CTX *x) {
     if (ok) return 1;
     c = X509_STORE_CTX_get0_cert(x);
     if (!_dash_tls_digest(c, md)) return 0;
-    if (_dash_tls_is_trusted(md)) {
+    if (_dash_tls_is_trusted(md, _dash_tls_cur >= 0 ? (const char *)_dash_tls_host[_dash_tls_cur] : "")) {
         if (_dash_tls_cur >= 0) _dash_tls_let[_dash_tls_cur] = 1;
         return 1;
     }
@@ -16899,7 +16941,7 @@ static BOOL _dash_tls_accepted(LONG t, SSL *ssl) {
     if (v == X509_V_OK) return TRUE;
     c = SSL_get0_peer_certificate(ssl);
     if (_dash_tls_digest(c, md)) {
-        if (_dash_tls_is_trusted(md)) return TRUE;
+        if (_dash_tls_is_trusted(md, (const char *)_dash_tls_host[t])) return TRUE;
         _dash_tls_note(t, c, md, _dash_tls_reason(v));
     }
     _dash_net_err = _dash_tls_reason(v);
