@@ -424,8 +424,11 @@ DESC_ES = {
     "tls_last_fingerprint": "La huella SHA-256 (\"AB:CD:...\") de tls_last_cert(host); \"\" si no hay",
     "tls_trust": "Desde ahora, mientras dure el programa, acepta el certificado con esa huella SHA-256 aunque no se pueda "
                  "comprobar (los demás se comprueban como siempre); false si no es una huella o ya hay 64",
-    "tls_untrust": "Deja de aceptar un certificado de tls_trust (también una sesión ya guardada con él); false si no "
-                   "estaba aceptado",
+    "tls_trust_host": "Como tls_trust, pero solo en las conexiones a ese servidor (el nombre que se dio a tls_connect): "
+                      "el mismo certificado con otro nombre se comprueba como siempre; false si no es una huella, host "
+                      "está vacío o ya hay 64",
+    "tls_untrust": "Deja de aceptar un certificado de tls_trust o tls_trust_host, para todos los servidores (también "
+                   "una sesión ya guardada con él); false si no estaba aceptado",
     "tls_trust_clear": "Deja de aceptar todos los certificados de tls_trust",
     # Fuentes y colores
     "font_open": "Abre una fuente (\"helvetica.font\", tamaño en píxeles, 2 como poco): la fuente, o 0 si no hay",

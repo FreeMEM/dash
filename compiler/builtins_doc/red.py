@@ -401,6 +401,9 @@ if tls_connect(s, host) < 0 and tls_last_cert(host) != ""
     tls_trust(tls_last_fingerprint(host))
 end
 ```
+
+Con `tls_trust` la excepción vale para cualquier servidor que presente ese certificado; para la de un usuario que
+acepta un aviso, mejor `tls_trust_host`, que la deja solo para el servidor del aviso.
 """, """\
 - `fingerprint`: the SHA-256 fingerprint of the server's certificate: 64 hexadecimal digits, upper or lower case,
   with colons or without.
@@ -415,14 +418,47 @@ if tls_connect(s, host) < 0 and tls_last_cert(host) != ""
     tls_trust(tls_last_fingerprint(host))
 end
 ```
-""", ["tls_last_cert", "tls_untrust"]),
-    "tls_untrust": _f("- `fingerprint`: como en `tls_trust`.\n\nDeja de aceptar ese certificado. Una sesión ya guardada con "
+
+With `tls_trust` the exception holds for any server that shows that certificate; for a user who accepts a warning,
+better `tls_trust_host`, which keeps it for the server of the warning.
+""", ["tls_trust_host", "tls_last_cert", "tls_untrust"]),
+    "tls_trust_host": _f("""\
+- `fingerprint`: como en `tls_trust`.
+- `host`: el servidor, como se le dio a `tls_connect` (`net_bg_open_tls`...): un nombre o una IP.
+
+Como `tls_trust`, pero la excepción vale solo en las conexiones a ese servidor. El mismo certificado con otro nombre
+se comprueba como siempre, también su nombre: el certificado de fábrica de un router o de un NAS (la misma clave en
+todos) no vale para cualquier web. Devuelve `false` si no es una huella, si `host` está vacío o si ya hay 64
+aceptadas.
+
+```dash
+if tls_connect(s, host) < 0 and tls_last_cert(host) != ""
+    # enseñar tls_last_cert(host) al usuario y, si lo acepta:
+    tls_trust_host(tls_last_fingerprint(host), host)
+end
+```
+""", """\
+- `fingerprint`: as in `tls_trust`.
+- `host`: the server, as given to `tls_connect` (`net_bg_open_tls`...): a name or an IP.
+
+As `tls_trust`, but the exception holds only on the connections to that server. The same certificate on another name
+is checked as always, also its name: a router's or a NAS's factory certificate (the same key in all of them) does not
+stand for any web. Returns `false` if it is not a fingerprint, `host` is empty or 64 are accepted already.
+
+```dash
+if tls_connect(s, host) < 0 and tls_last_cert(host) != ""
+    # show tls_last_cert(host) to the user and, if they accept it:
+    tls_trust_host(tls_last_fingerprint(host), host)
+end
+```
+""", ["tls_trust", "tls_untrust"]),
+    "tls_untrust": _f("- `fingerprint`: como en `tls_trust`.\n\nDeja de aceptar ese certificado, para todos los servidores. Una sesión ya guardada con "
                       "él no se retoma sin volver a comprobarlo. Devuelve `false` si no estaba aceptado.\n",
-                      "- `fingerprint`: as in `tls_trust`.\n\nStop accepting that certificate. A session already kept with "
+                      "- `fingerprint`: as in `tls_trust`.\n\nStop accepting that certificate, for every server. A session already kept with "
                       "it is not resumed without checking it again. Returns `false` if it was not accepted.\n",
                       ["tls_trust", "tls_trust_clear"]),
-    "tls_trust_clear": _f("Deja de aceptar todos los certificados de `tls_trust`.\n",
-                          "Stop accepting every certificate of `tls_trust`.\n", ["tls_untrust"]),
+    "tls_trust_clear": _f("Deja de aceptar todos los certificados de `tls_trust` y `tls_trust_host`.\n",
+                          "Stop accepting every certificate of `tls_trust` and `tls_trust_host`.\n", ["tls_untrust"]),
     # ------------------------------------------------------------ red en una tarea
     "net_bg_open": _f("""\
 - `host`, `port`, `timeout_ms`: como en `net_connect`.

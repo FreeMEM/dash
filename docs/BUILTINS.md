@@ -7,7 +7,7 @@
 Las marcadas **sin implementar** están declaradas pero no tienen código C:
 usarlas da el error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1152 funciones, 1152 implementadas, 0 sin implementar.
+Total: 1153 funciones, 1153 implementadas, 0 sin implementar.
 
 <a id="indice"></a>
 
@@ -51,7 +51,7 @@ Total: 1152 funciones, 1152 implementadas, 0 sin implementar.
 - **[Red](#tema_red)**
   - [Red (TCP)](#net_functions) (26 funciones)
   - [Red en una tarea aparte](#netbg_functions) (13 funciones)
-  - [TLS (AmiSSL)](#tls_functions) (14 funciones)
+  - [TLS (AmiSSL)](#tls_functions) (15 funciones)
 - **[Sistema](#tema_sistema)**
   - [Argumentos](#args_functions) (5 funciones)
   - [DashOS (solo con ./dash --dashos)](#dashos_functions) (32 funciones)
@@ -10720,7 +10720,8 @@ con todo. Para volver a las cuentas de AmiSSL: `ENV:Dash/tls_rapido` con "0".
 | [`tls_send_buffer(tls, buffer, length)`](#tls_send_buffer) | Int | Envía length bytes de un búfer; los bytes enviados o -1 |  |
 | [`tls_trust(fingerprint)`](#tls_trust) | Bool | Desde ahora, mientras dure el programa, acepta el certificado con esa huella SHA-256 aunque no se pueda comprobar (los demás se comprueban como siempre); false si no es una huella o ya hay 64 |  |
 | [`tls_trust_clear()`](#tls_trust_clear) | — | Deja de aceptar todos los certificados de tls_trust |  |
-| [`tls_untrust(fingerprint)`](#tls_untrust) | Bool | Deja de aceptar un certificado de tls_trust (también una sesión ya guardada con él); false si no estaba aceptado |  |
+| [`tls_trust_host(fingerprint, host)`](#tls_trust_host) | Bool | Como tls_trust, pero solo en las conexiones a ese servidor (el nombre que se dio a tls_connect): el mismo certificado con otro nombre se comprueba como siempre; false si no es una huella, host está vacío o ya hay 64 |  |
+| [`tls_untrust(fingerprint)`](#tls_untrust) | Bool | Deja de aceptar un certificado de tls_trust o tls_trust_host, para todos los servidores (también una sesión ya guardada con él); false si no estaba aceptado |  |
 
 <a id="tls_close"></a>
 
@@ -10867,15 +10868,39 @@ if tls_connect(s, host) < 0 and tls_last_cert(host) != ""
 end
 ```
 
-Ver también: [`tls_last_cert`](#tls_last_cert), [`tls_untrust`](#tls_untrust).
+Con `tls_trust` la excepción vale para cualquier servidor que presente ese certificado; para la de un usuario que
+acepta un aviso, mejor `tls_trust_host`, que la deja solo para el servidor del aviso.
+
+Ver también: [`tls_trust_host`](#tls_trust_host), [`tls_last_cert`](#tls_last_cert), [`tls_untrust`](#tls_untrust).
 
 <a id="tls_trust_clear"></a>
 
 #### [`tls_trust_clear()`](#tls_functions_table) · [índice](#indice)
 
-Deja de aceptar todos los certificados de `tls_trust`.
+Deja de aceptar todos los certificados de `tls_trust` y `tls_trust_host`.
 
 Ver también: [`tls_untrust`](#tls_untrust).
+
+<a id="tls_trust_host"></a>
+
+#### [`tls_trust_host(fingerprint, host)`](#tls_functions_table) → `Bool` · [índice](#indice)
+
+- `fingerprint`: como en `tls_trust`.
+- `host`: el servidor, como se le dio a `tls_connect` (`net_bg_open_tls`...): un nombre o una IP.
+
+Como `tls_trust`, pero la excepción vale solo en las conexiones a ese servidor. El mismo certificado con otro nombre
+se comprueba como siempre, también su nombre: el certificado de fábrica de un router o de un NAS (la misma clave en
+todos) no vale para cualquier web. Devuelve `false` si no es una huella, si `host` está vacío o si ya hay 64
+aceptadas.
+
+```dash
+if tls_connect(s, host) < 0 and tls_last_cert(host) != ""
+    # enseñar tls_last_cert(host) al usuario y, si lo acepta:
+    tls_trust_host(tls_last_fingerprint(host), host)
+end
+```
+
+Ver también: [`tls_trust`](#tls_trust), [`tls_untrust`](#tls_untrust).
 
 <a id="tls_untrust"></a>
 
@@ -10883,7 +10908,7 @@ Ver también: [`tls_untrust`](#tls_untrust).
 
 - `fingerprint`: como en `tls_trust`.
 
-Deja de aceptar ese certificado. Una sesión ya guardada con él no se retoma sin volver a comprobarlo. Devuelve `false` si no estaba aceptado.
+Deja de aceptar ese certificado, para todos los servidores. Una sesión ya guardada con él no se retoma sin volver a comprobarlo. Devuelve `false` si no estaba aceptado.
 
 Ver también: [`tls_trust`](#tls_trust), [`tls_trust_clear`](#tls_trust_clear).
 
