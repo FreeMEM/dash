@@ -1,0 +1,11 @@
+# expect: '_Modo' is private to module 'm.dash'
+# Un enum privado de otro módulo como tipo de un parámetro
+import "../lib/privado/m.dash"
+
+func f(m: _Modo) -> Int
+    return m
+end
+
+Main
+    Print "#{f(1)}"
+end

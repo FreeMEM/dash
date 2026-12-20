@@ -691,6 +691,7 @@ class SemanticAnalyzer(ASTVisitor):
                 e.name for e in (self.program.enums if self.program else [])} | getattr(self, "_amiga_types", set())
             if not type_is_known(node.var_type, known):
                 self.error(f"Unknown type '{node.var_type}' (variable '{node.name}')", node)
+            self._check_private_type(node.var_type, self.current_module, node)
             if node.initial_value is not None:
                 self._check_num_list_value(node.var_type, node.initial_value, f"'{node.name}'")
                 self._check_struct_value(node.var_type, node.initial_value, f"'{node.name}'")
@@ -899,6 +900,25 @@ class SemanticAnalyzer(ASTVisitor):
         owner = getattr(symbol.node, "module", None)
         if owner is not None and owner != self.current_module:
             self.error(f"'{name}' is private to module '{os.path.basename(owner)}'", node)
+
+    def _check_private_type(self, type_name: Optional[str], module, node: ASTNode):
+        """A type annotation ("_Modo", "[_Caja]", "{String:_Caja}") naming another module's
+        private struct or enum, from code in `module` (None: the main program)."""
+        if not type_name or not self.program:
+            return
+        value = dict_value_type(type_name)
+        if value is not None:
+            return self._check_private_type(value, module, node)
+        elem = list_elem_type(type_name)
+        if elem is not None:
+            return self._check_private_type(elem, module, node)
+        if not type_name.startswith("_"):
+            return
+        for d in list(self.program.structs) + list(self.program.enums):
+            owner = getattr(d, "module", None)
+            if d.name == type_name and owner is not None and owner != module:
+                self.error(f"'{type_name}' is private to module '{os.path.basename(owner)}'", node)
+                return
 
     def visit_FunctionDef(self, node: FunctionDef):
         """Visit a function definition."""
@@ -1408,6 +1428,7 @@ class SemanticAnalyzer(ASTVisitor):
         """Visit a member access (player.x or Direction.UP)."""
         # Check if it's an enum value access
         symbol = self.lookup_symbol(node.object_name)
+        self._check_private(node.object_name, symbol, node)
         if symbol and symbol.symbol_type == SymbolType.ENUM:
             # Validate enum value exists
             enum_node = symbol.node
@@ -2194,10 +2215,14 @@ class SemanticAnalyzer(ASTVisitor):
         known = self._TYPE_NAMES | {s.name for s in program.structs} | {e.name for e in program.enums} | \
             getattr(self, "_amiga_types", set())
 
+        module = None    # the module the annotation is written in (None: the main program)
+
         def check(type_name, where):
             if type_name and not type_is_known(type_name, known):
                 self.error(f"Unknown type '{type_name}' ({where}); types are "
                            f"{', '.join(sorted(self._TYPE_NAMES))}, or a struct or enum name", where_node)
+            else:
+                self._check_private_type(type_name, module, where_node)
 
         def params(node, what):
             for p in node.params:
@@ -2205,11 +2230,14 @@ class SemanticAnalyzer(ASTVisitor):
                     check(p.param_type, f"parameter '{p.name}' of {what}")
 
         for where_node in program.global_vars:
+            module = getattr(where_node, "module", None)
             check(where_node.var_type, f"global '{where_node.name}'")
         for where_node in list(program.functions) + list(program.native_funcs) + list(program.extern_funcs):
+            module = getattr(where_node, "module", None)
             params(where_node, f"'{where_node.name}'")
             check(where_node.return_type, f"return of '{where_node.name}'")
         for struct in program.structs:
+            module = getattr(struct, "module", None)
             for where_node in struct.fields:
                 check(where_node.field_type, f"field '{where_node.name}' of '{struct.name}'")
                 t = where_node.field_type
