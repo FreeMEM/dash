@@ -138,3 +138,19 @@ class Version(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(), f"Dash {__version__}")
         self.assertRegex(__version__, r"^\d+\.\d+\.\d+$")
+
+
+class MissingOutput(unittest.TestCase):
+    """./dash --dashos / --linux with -o and no file after it (or another option after it) said how to use it? It
+    ended in an IndexError; "-o --memcheck" wrote a file called --memcheck."""
+    def run_dash(self, *args):
+        return subprocess.run([sys.executable, os.path.join(ROOT, "dash"), *args], cwd=ROOT,
+                              capture_output=True, text=True, timeout=60)
+
+    def test_o_at_the_end(self):
+        for target in ("--linux", "--dashos"):
+            for tail in (["-o"], ["-o", "--memcheck"]):
+                r = self.run_dash(target, "examples/hola.dash", *tail)
+                self.assertEqual(r.returncode, 1, (target, tail, r.stderr))
+                self.assertIn("uso:", r.stderr)
+                self.assertNotIn("Traceback", r.stderr)
