@@ -1,0 +1,46 @@
+# Test: lib/red sin red. Tras una redirección a otro origen no siguen Authorization, Proxy-Authorization ni Cookie
+# de las cabeceras extra (sí al mismo origen); y una web no puede poner una cookie para un sufijo público
+# ("co.uk", "github.io") ni con Domain en una IP.
+# expect-out: mismo: [Authorization: Bearer k|X-Otra: 1]
+# expect-out: otro host: [X-Otra: 1]
+# expect-out: otro puerto: [X-Otra: 1|Accept: x]
+# expect-out: a http: []
+# expect-out: vacío: []
+# expect-out: co.uk: [] []
+# expect-out: github.io: [] []
+# expect-out: padre: [b=2] [b=2]
+# expect-out: es.ip: [c=3] []
+# expect-out: ip mala: []
+# expect-out: sufijo propio: [e=5] []
+# expect-out: fin
+
+import "lib/red/http.dash"
+
+func ver(t: String) -> String
+    return "[" + str_replace(t, "\r\n", "|") + "]"
+end
+
+Main
+    a = url_parse("https://api.ejemplo.org/v1")
+    extra = "Authorization: Bearer k\r\nX-Otra: 1"
+    Print "mismo: " + ver(http_extra_tras_redireccion(a, url_parse("https://api.ejemplo.org/v2"), extra))
+    Print "otro host: " + ver(http_extra_tras_redireccion(a, url_parse("https://malo.org/"), extra))
+    otra = "proxy-authorization: x\r\nX-Otra: 1\r\nCOOKIE: s=1\r\nAccept: x"
+    Print "otro puerto: " + ver(http_extra_tras_redireccion(a, url_parse("https://api.ejemplo.org:8443/"), otra))
+    Print "a http: " + ver(http_extra_tras_redireccion(a, url_parse("http://api.ejemplo.org/v1"), "Authorization: Bearer k"))
+    Print "vacío: " + ver(http_extra_tras_redireccion(a, url_parse("https://malo.org/"), ""))
+
+    cookies_recibir(url_parse("https://tienda.co.uk/"), "a=1; Domain=co.uk; Path=/")
+    Print "co.uk: [" + cookies_para(url_parse("https://otra.co.uk/")) + "] [" + cookies_para(url_parse("https://tienda.co.uk/")) + "]"
+    cookies_recibir(url_parse("https://yo.github.io/"), "g=1; Domain=.github.io; Path=/")
+    Print "github.io: [" + cookies_para(url_parse("https://tu.github.io/")) + "] [" + cookies_para(url_parse("https://yo.github.io/")) + "]"
+    cookies_recibir(url_parse("https://www.ejemplo.es/"), "b=2; Domain=ejemplo.es; Path=/")
+    Print "padre: [" + cookies_para(url_parse("https://ejemplo.es/")) + "] [" + cookies_para(url_parse("https://tienda.ejemplo.es/")) + "]"
+    cookies_recibir(url_parse("http://10.0.0.5/"), "c=3; Domain=10.0.0.5; Path=/")
+    Print "es.ip: [" + cookies_para(url_parse("http://10.0.0.5/")) + "] [" + cookies_para(url_parse("http://1.10.0.0.5/")) + "]"
+    cookies_recibir(url_parse("http://10.0.0.5/"), "d=4; Domain=0.0.5; Path=/")
+    Print "ip mala: [" + cookies_para(url_parse("http://9.0.0.5/")) + "]"
+    cookies_recibir(url_parse("https://co.uk/"), "e=5; Domain=co.uk; Path=/")
+    Print "sufijo propio: [" + cookies_para(url_parse("https://co.uk/")) + "] [" + cookies_para(url_parse("https://x.co.uk/")) + "]"
+    Print "fin"
+end
