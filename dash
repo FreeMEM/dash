@@ -63,6 +63,14 @@ SOLO_GCC = {"--multifile", "--small", "-O", "--optimize", "-O0",
 NOTA = "se compila por C con gcc"            # (la extensión de VS Code la busca para saber cómo depurar)
 
 
+def valor_de(opts, opcion):
+    """Lo que sigue a la opción (-o programa); None si no hay nada detrás o si lo que sigue es otra opción"""
+    if opcion not in opts[:-1]:
+        return None
+    valor = opts[opts.index(opcion) + 1]
+    return None if valor.startswith("-") else valor
+
+
 def por_c(args, motivo=None):
     """El programa por C con gcc; con motivo, una línea que dice por qué"""
     if motivo:
@@ -80,7 +88,7 @@ def dashos(args):
     if "--x64" in args:      # (DashOS en x86-64, Dash 3.0 E12b; --arm64, lo de siempre)
         os.environ["DASH_DASHOS_CPU"] = "x64"
     opts = [a for a in args if a not in ("--dashos", "--gcc", "--x64", "--arm64")]
-    out = opts[opts.index("-o") + 1] if "-o" in opts else None
+    out = valor_de(opts, "-o")
     srcs = [a for a in opts if a.endswith(".dash")]
     otras = [a for a in opts if a.startswith("-") and a not in ("-o", "--memcheck", "--pie", "--be")]
     if not out or len(srcs) != 1 or otras:
@@ -117,8 +125,8 @@ def anfitrion(args):
     from pathlib import Path
     por_gcc = "--gcc" in args
     opts = [a for a in args if a not in ("--gcc", sistema, *PROCESADORES)]
-    out = opts[opts.index("-o") + 1] if "-o" in opts else None
-    cabecera = opts[opts.index("--cabecera") + 1] if "--cabecera" in opts[:-1] else None
+    out = valor_de(opts, "-o")
+    cabecera = valor_de(opts, "--cabecera")
     srcs = [a for a in opts if a.endswith(".dash")]
     otras = [a for a in opts if a.startswith("-") and a not in ("-o", "--memcheck", "--cabecera")]
     if not (out or cabecera) or len(srcs) != 1 or otras:
