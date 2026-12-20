@@ -3980,6 +3980,8 @@ tener una `_ayuda` cada uno sin que choquen.
 Lo mismo vale para las constantes, variables globales, structs y enums con `_`: dos modulos
 pueden tener cada uno su `_TOPE` o su `_Caja`. Las que coinciden con las de otro modulo o con
 las del programa cambian de nombre en el C (`_TOPE_m1_a`); las demas lo conservan.
+Fuera de su modulo no se pueden usar de ninguna forma: ni leer un valor de un enum privado
+(`_Modo.UNO`) ni poner un struct o enum privado como tipo (`x: _Caja`, `func f(m: _Modo)`).
 
 Las funciones de un modulo no ven las variables globales (`var`) del programa que lo importa: si el
 modulo hace `actual = 0` y el programa tiene `var actual`, la del modulo es una variable local suya y la

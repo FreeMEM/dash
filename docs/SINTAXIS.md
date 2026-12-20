@@ -254,7 +254,8 @@ Comandos: `Print`, `Wait`, `Stop`.
 - Variables declaradas en bloques (if/while/for) son locales a ese bloque
 - Se puede acceder y modificar variables del scope padre
 - Las variables del bloque hijo NO son visibles en el padre
-- Funciones con prefijo `_` en un módulo importado son privadas
+- Lo que empieza por `_` en un módulo importado (funciones, constantes, globales, structs y enums) es privado:
+  fuera de él no se usa, ni como tipo ni con `_Modo.UNO`
 
 [Volver al índice](#indice)
 
