@@ -249,6 +249,49 @@ pub fn llamada(n: u64, a: [u64; 5]) -> (u64, u64) {
     (-1i64 as u64, 0)
 }
 
+/// Los hilos de DashOS (los usa el sonido de kit-c, `kit-c/src/sonido.rs`). Aquí no hay servicio de sonido (`llaves`
+/// no tiene "sonido" ni "sesiones"), así que kit-c no llega a crear su hilo: `crear` dice que no y `unir` no tiene a
+/// quién esperar. El cerrojo sí cierra (un solo hilo: no espera nunca).
+pub mod hilos {
+    use core::sync::atomic::{AtomicU32, Ordering};
+
+    pub fn crear(_f: fn(u64) -> u64, _arg: u64, _pila: &mut [u8], _tls: u64) -> i64 {
+        -1
+    }
+
+    pub fn unir(_hilo: u64) -> (i64, u64) {
+        (-1, 0)
+    }
+
+    pub struct Cerrojo {
+        estado: AtomicU32,
+    }
+
+    impl Cerrojo {
+        pub const fn nuevo() -> Self {
+            Self { estado: AtomicU32::new(0) }
+        }
+
+        pub fn tomar(&self) {
+            while self.estado.compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed).is_err() {
+                core::hint::spin_loop();
+            }
+        }
+
+        pub fn soltar(&self) {
+            self.estado.store(0, Ordering::Release);
+        }
+    }
+}
+
+/// Los protocolos de los servicios de DashOS que nombra kit-c (los mismos números que `usuario/src/protocolo`).
+pub mod protocolo {
+    pub mod sesiones {
+        /// Pedir a `sesiones` la llave de un servicio.
+        pub const SERVICIO: u32 = 6;
+    }
+}
+
 /// La tabla de llaves del programa: aquí solo "ventanas".
 pub mod llaves {
     pub fn buscar(nombre: &str) -> Option<u32> {
