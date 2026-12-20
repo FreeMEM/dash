@@ -102,6 +102,32 @@ func _http_una(u: Url, espera_ms: Int, fichero: String) -> Respuesta
     return r
 end
 
+# Las cabeceras extra que siguen tras redirigir de "antes" a "despues": a otro origen (esquema, host o puerto
+# distintos) no van las credenciales (Authorization, Proxy-Authorization y Cookie), como en curl y los navegadores
+func http_extra_tras_redireccion(antes: Url, despues: Url, extra: String) -> String
+    if extra == ""
+        return ""
+    end
+    if antes.esquema == despues.esquema and antes.host == despues.host and url_port(antes) == url_port(despues)
+        return extra
+    end
+    queda = ""
+    for linea in str_split(extra, "\r\n")
+        p = str_find(linea, ":")
+        nombre = ""
+        if p >= 0
+            nombre = str_lower(str_trim(linea[:p]))
+        end
+        if nombre != "authorization" and nombre != "proxy-authorization" and nombre != "cookie" and linea != ""
+            if queda != ""
+                queda = queda + "\r\n"
+            end
+            queda = queda + linea
+        end
+    end
+    return queda
+end
+
 # Las Set-Cookie de la respuesta, al tarro (lib/cookies.dash)
 func _http_cookies(u: Url, r: Respuesta)
     if r.set_cookies == nil
@@ -587,7 +613,8 @@ func http_empezar_metodo(direccion: String, metodo: String, cuerpo: String, tipo
 end
 
 # Cualquier método esperando a la respuesta (una API: POST con JSON y una cabecera Authorization). extra son
-# cabeceras de más, una por línea separadas por "\r\n" ("Authorization: Bearer x\r\nX-Title: y")
+# cabeceras de más, una por línea separadas por "\r\n" ("Authorization: Bearer x\r\nX-Title: y"). Si una
+# redirección lleva a otro origen, allí no van Authorization, Proxy-Authorization ni Cookie de extra
 func http_pedir(direccion: String, metodo: String, cuerpo: String, tipo: String, extra: String, espera_ms: Int) -> Respuesta
     c = http_empezar_metodo(direccion, metodo, cuerpo, tipo, extra, espera_ms)
     while not http_avanzar(c)
@@ -858,7 +885,9 @@ func http_avanzar(c: Carga) -> Bool
             r.error = tr(400, "too many redirects")
         else
             c.redirecciones = c.redirecciones + 1
+            antes = c.actual
             c.actual = url_resolve(c.actual, r.cabeceras["location"])
+            c.extra = http_extra_tras_redireccion(antes, c.actual, c.extra)
             if r.estado != 307 and r.estado != 308
                 # tras un POST, la redirección se sigue con GET (como los navegadores)
                 c.metodo = "GET"

@@ -683,7 +683,8 @@ def emu_cert_ports(tests) -> dict:
 
 def emu_http(test_file: Path) -> bool:
     """'# emu-http: PORT' (lib/red/http.dash): the server on PORT speaks HTTP/1.1 and answers each request with
-    JSON of what it got ({"method", "path", "type", "x", "body"}), Content-Length and Connection: close."""
+    JSON of what it got ({"method", "path", "type", "x", "auth", "body"}), Content-Length and Connection: close;
+    /redir-mismo and /redir-fuera redirect to /eco on 127.0.0.1 and on localhost."""
     return any(l.startswith("# emu-http:") for l in test_file.read_text().splitlines())
 
 
@@ -742,6 +743,16 @@ class _EchoServer:
                         time.sleep(8)
                     self.wfile.write(b"%x\r\n%s\r\n0\r\n\r\n" % (len(out), out))
                     return
+                if self.path.startswith("/redir-"):
+                    # a redirect to this server (/redir-mismo) or to the same port by another name (/redir-fuera,
+                    # localhost: another origin, where Authorization must not go)
+                    host = "localhost" if self.path.startswith("/redir-fuera") else "127.0.0.1"
+                    self.send_response(302)
+                    self.send_header("Location", "http://%s:%d/eco" % (host, self.server.server_address[1]))
+                    self.send_header("Content-Length", "0")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    return
                 if self.path.startswith("/error"):
                     out = b'{"error": {"message": "sin cuota"}}'
                     self.send_response(400)
@@ -753,7 +764,8 @@ class _EchoServer:
                     return
                 out = json.dumps({"method": self.command, "path": self.path,
                                   "type": self.headers.get("Content-Type") or "",
-                                  "x": self.headers.get("X-Prueba") or "", "body": body}).encode()
+                                  "x": self.headers.get("X-Prueba") or "",
+                                  "auth": self.headers.get("Authorization") or "", "body": body}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(out)))

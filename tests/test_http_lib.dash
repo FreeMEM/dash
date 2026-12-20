@@ -1,11 +1,14 @@
 # Test: lib/red/http.dash (from Tachyon, Dash 2.0, for Inferencia): GET waiting, POST with JSON and a header of
 # its own (http_pedir), PUT without waiting (http_empezar_metodo), against the runner's HTTP server, which answers
-# with JSON of what it got; and a closed port (an error).
+# with JSON of what it got; a closed port (an error); and Authorization after a redirect: kept to the same origin,
+# dropped to another one (localhost), where X-Prueba still goes.
 # emu-http: 40861
 # expect-out: get: 200 [application/json] GET /hola?x=1
 # expect-out: post: 200 POST /v1/chat [application/json] [clave] {"model":"m","n":2}
 # expect-out: put: true PUT [texto] fases: true
 # expect-out: cerrado: 0 true
+# expect-out: redirección al mismo origen: 200 /eco [Bearer k] [1]
+# expect-out: redirección a otro origen: 200 /eco [] [1]
 # expect-out: fin
 
 import "lib/red/http.dash"
@@ -46,6 +49,19 @@ Main
     r = http_get("http://127.0.0.1:40849/", 5000)
     hay = r.error != ""
     Print "cerrado: #{r.estado} #{hay}"
+
+    for camino in ["mismo", "fuera"]
+        r = http_pedir("http://127.0.0.1:40861/redir-" + camino, "GET", "", "", "Authorization: Bearer k\r\nX-Prueba: 1", 10000)
+        j = json_parse(r.cuerpo)
+        p = json_get_str(j, "path")
+        au = json_get_str(j, "auth")
+        x = json_get_str(j, "x")
+        if camino == "mismo"
+            Print "redirección al mismo origen: #{r.estado} #{p} [#{au}] [#{x}]"
+        else
+            Print "redirección a otro origen: #{r.estado} #{p} [#{au}] [#{x}]"
+        end
+    end
     red_terminar()
     Print "fin"
 end
