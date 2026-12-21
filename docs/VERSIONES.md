@@ -33,6 +33,30 @@ compilador que usa (ajuste `dash.updates.check`; la consulta va a `api.github.co
 
 ## Notas de cada versión
 
+### 3.2.0 (2026-12-21)
+
+Dos builtins nuevos, la memoria de los programas sale de la fast y arreglos de seguridad en `lib/red`. Todo programa
+que compilaba sigue compilando y hace lo mismo.
+
+- **Nuevo:** `tls_trust_host(huella, servidor)` acepta un certificado solo para ese servidor. El mismo certificado con
+  otro nombre se comprueba como siempre. `tls_trust` sigue aceptándolo para cualquier servidor.
+- **Nuevo:** `mem_fast_largest()` da el bloque de memoria fast libre más grande, en bytes (0 sin fast).
+- **Cambiado:** con memoria fast, lo que pide un programa sale de la fast. De la chip solo si después queda libre una
+  reserva (la cuarta parte de la chip, 2 MB como mucho). Si no cabe, nil. Antes, acabada la fast, seguía gastando la
+  chip y el Amiga entero se podía congelar sin memoria para la pantalla y el sonido. Sin fast, todo sale de la chip
+  como antes.
+- **Arreglado (seguridad):** `lib/red/http.dash` ya no manda `Authorization`, `Proxy-Authorization` ni `Cookie` de
+  las cabeceras extra a la web a la que redirige un servidor si es otra, otro puerto o pasa de https a http.
+- **Arreglado (seguridad):** `lib/red/cookies.dash` no acepta una cookie para un sufijo público (`co.uk`,
+  `github.io`...) ni con `Domain` en una IP.
+- **Arreglado:** usar como tipo un struct o un enum privado de otro módulo da error, también sin choque de nombres
+  (lo contó Aurora Rogers, de Perch Scan).
+- **Arreglado:** con `./dash --gcc`, `mem_chip_free() - x` y compañía dan un número con signo, como en `./dash`.
+- **Arreglado:** `./dash --linux` y `--dashos` con `-o` sin fichero detrás dicen cómo se usan, en vez de un error de
+  Python.
+- **Arreglado en Linux y Windows:** los programas con ventanas MUI vuelven a compilar por `--gcc` con el kit de
+  DashOS de ahora.
+
 ### 3.1.0 (2026-12-10)
 
 Una forma nueva de `Print` y dos arreglos. Todo programa que compilaba sigue compilando y hace lo mismo.
