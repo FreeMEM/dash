@@ -32,6 +32,30 @@ compiler it uses (setting `dash.updates.check`; the request goes to `api.github.
 
 ## Notes of each version
 
+### 3.2.0 (2026-12-21)
+
+Two new builtins, the memory of programs comes from fast RAM and security fixes in `lib/red`. Every program that
+compiled still compiles and does the same.
+
+- **New:** `tls_trust_host(fingerprint, host)` accepts a certificate only for that server. The same certificate with
+  another name is checked as always. `tls_trust` still accepts it for any server.
+- **New:** `mem_fast_largest()` gives the largest free block of fast RAM, in bytes (0 without fast).
+- **Changed:** with fast RAM, what a program asks for comes from fast. From chip only if a reserve is left free
+  afterwards (a quarter of the chip, 2 MB at most). If it does not fit, nil. Before, once fast ran out it went on
+  using chip and the whole Amiga could freeze without memory for the screen and sound. Without fast, everything
+  comes from chip as before.
+- **Fixed (security):** `lib/red/http.dash` no longer sends `Authorization`, `Proxy-Authorization` or `Cookie` from
+  the extra headers to the site a server redirects to if it is another one, another port or goes from https to
+  http.
+- **Fixed (security):** `lib/red/cookies.dash` does not accept a cookie for a public suffix (`co.uk`,
+  `github.io`...) nor with `Domain` on an IP.
+- **Fixed:** using a private struct or enum of another module as a type is an error, also without a name clash
+  (reported by Aurora Rogers, of Perch Scan).
+- **Fixed:** with `./dash --gcc`, `mem_chip_free() - x` and the like give a signed number, as with `./dash`.
+- **Fixed:** `./dash --linux` and `--dashos` with `-o` and no file after it say how to use them, instead of a Python
+  error.
+- **Fixed on Linux and Windows:** programs with MUI windows compile again with `--gcc` with the current DashOS kit.
+
 ### 3.1.0 (2026-12-10)
 
 A new form of `Print` and two fixes. Every program that compiled still compiles and does the same.
