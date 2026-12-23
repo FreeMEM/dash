@@ -32,6 +32,22 @@ compiler it uses (setting `dash.updates.check`; the request goes to `api.github.
 
 ## Notes of each version
 
+### 3.2.1 (2026-12-23)
+
+Security fixes for programs that open fonts, images or answers that come from the internet. It is worth compiling them
+again with this version. Every program that compiled still compiles and does the same.
+
+- **Fixed (security):** `font_from_ttf` and `font_ttf_icon` no longer read or write outside their memory with a TTF,
+  OTF, WOFF or WOFF2 font that is cut or made with bad intent. A font that is no good gives 0.
+- **Fixed (security):** `image_decode` gives 0 for an image that claims a size that does not fit in memory. Before, on
+  the Amiga and on Windows, it could write outside.
+- **Fixed (security):** `lib/red/http.dash` gives the error "cut body" if a server sends a chunk with a false size.
+  Before, the program could crash.
+- **Fixed:** if memory runs out while a large answer arrives, `lib/red` gives the error "out of memory" and the program
+  goes on. Before, it crashed.
+- **New:** `red_max_bytes`, in `lib/red/red.dash`: the most a connection keeps unread, in bytes. 512 MB by default; a
+  program can lower it.
+
 ### 3.2.0 (2026-12-21)
 
 Two new builtins, the memory of programs comes from fast RAM and security fixes in `lib/red`. Every program that

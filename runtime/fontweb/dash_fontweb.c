@@ -120,7 +120,7 @@ static UBYTE *_fw_de_woff(const UBYTE *w, LONG largo, LONG *salida) {
     for (i = 0; i < n; i++) {
         const UBYTE *e = w + 44 + 20 * i;
         ULONG off = _fw_u32(e + 4), comp = _fw_u32(e + 8), orig = _fw_u32(e + 12);
-        if (off + comp > (ULONG)largo || pos + orig > total) { FreeVec(s); return NULL; }
+        if (off > (ULONG)largo || comp > (ULONG)largo - off || pos > total || orig > total - pos) { FreeVec(s); return NULL; }
         CopyMem((APTR)e, s + 12 + 16 * i, 4);
         _fw_p32(s + 12 + 16 * i + 4, _fw_u32(e + 16));
         _fw_p32(s + 12 + 16 * i + 8, pos);
@@ -177,7 +177,7 @@ static ULONG _fw2_255(_Fw2L *l) {
     if (c == 254) return _fw2_u8(l) + 506;
     return c;
 }
-static const UBYTE *_fw2_bytes(_Fw2L *l, ULONG n) { const UBYTE *r; if (l->i + n > l->n) { l->ok = 0; return NULL; } r = l->p + l->i; l->i += n; return r; }
+static const UBYTE *_fw2_bytes(_Fw2L *l, ULONG n) { const UBYTE *r; if (n > l->n - l->i) { l->ok = 0; return NULL; } r = l->p + l->i; l->i += n; return r; }
 
 /* Un búfer que crece */
 typedef struct { UBYTE *p; ULONG n, cap; int ok; } _Fw2B;
@@ -192,7 +192,8 @@ static void _fw2_cabe(_Fw2B *b, ULONG mas) {
 }
 static void _fw2_w8(_Fw2B *b, ULONG v) { _fw2_cabe(b, 1); if (b->ok) b->p[b->n++] = (UBYTE)v; }
 static void _fw2_w16(_Fw2B *b, ULONG v) { _fw2_cabe(b, 2); if (b->ok) { _fw_p16(b->p + b->n, (UWORD)v); b->n += 2; } }
-static void _fw2_wb(_Fw2B *b, const UBYTE *d, ULONG n) { _fw2_cabe(b, n); if (b->ok && n) { CopyMem((APTR)d, b->p + b->n, n); b->n += n; } }
+/* (d es NULL si la fuente está cortada: _fw2_bytes) */
+static void _fw2_wb(_Fw2B *b, const UBYTE *d, ULONG n) { if (n && !d) { b->ok = 0; return; } _fw2_cabe(b, n); if (b->ok && n) { CopyMem((APTR)d, b->p + b->n, n); b->n += n; } }
 
 /* El desplazamiento de un punto de la tabla de tripletes de la especificación (5.2) */
 static LONG _fw2_signo(ULONG f, LONG v) { return (f & 1) ? v : -v; }
@@ -217,7 +218,7 @@ static int _fw2_glyf(const UBYTE *t, ULONG n, _Fw2B *glyf, _Fw2B *loca, ULONG *f
     for (k = 0; k < 7; k++) tam[k] = _fw2_u32(&h);
     if (!h.ok || glifos == 0) return 0;
     pos = h.i;
-    for (k = 0; k < 7; k++) if (pos + tam[k] > n || pos + tam[k] < pos) return 0; else pos += tam[k];
+    for (k = 0; k < 7; k++) if (tam[k] > n - pos) return 0; else pos += tam[k];
     pos = h.i;
     nc.p = t + pos; nc.n = tam[0]; nc.i = 0; nc.ok = 1; pos += tam[0];
     np.p = t + pos; np.n = tam[1]; np.i = 0; np.ok = 1; pos += tam[1];
@@ -246,6 +247,7 @@ static int _fw2_glyf(const UBYTE *t, ULONG n, _Fw2B *glyf, _Fw2B *loca, ULONG *f
             ends_pos = glyf->n;
             _fw2_w16(glyf, 0); _fw2_w16(glyf, 0); _fw2_w16(glyf, 0); _fw2_w16(glyf, 0);   /* la caja, luego */
             for (j = 0; j < (ULONG)ncont; j++) { total += _fw2_255(&np); _fw2_w16(glyf, total - 1); }
+            if (total > 65535 || total > fl.n) { glyf->ok = 0; break; }      /* (cada punto trae su byte de marcas) */
             if (total > cap_pts) {
                 if (pts) FreeVec(pts);
                 cap_pts = total + 64;
@@ -348,6 +350,7 @@ static UBYTE *_fw_de_woff2(const UBYTE *w, LONG largo, LONG *salida) {
         trans[i] = orig[i];
         if (((tags[i] == _FW2_GLYF || tags[i] == _FW2_LOCA) && ver[i] == 0) || (tags[i] == _FW2_HMTX && ver[i] == 1)) trans[i] = _fw2_base128(&h);
         else if ((tags[i] == _FW2_GLYF || tags[i] == _FW2_LOCA) ? ver[i] != 3 : ver[i] != 0) return NULL;   /* transformación que no conoce */
+        if (trans[i] > 16UL * 1024 * 1024 - total) return NULL;
         off[i] = total;
         total += trans[i];
         if (tags[i] == _FW2_GLYF) i_glyf = i;
@@ -356,7 +359,7 @@ static UBYTE *_fw_de_woff2(const UBYTE *w, LONG largo, LONG *salida) {
         if (tags[i] == _FW2_HHEA) i_hhea = i;
         if (tags[i] == _FW2_HEAD) i_head = i;
     }
-    if (!h.ok || total == 0 || total > 16 * 1024 * 1024 || h.i + comp_size > (ULONG)largo) return NULL;
+    if (!h.ok || total == 0 || comp_size > (ULONG)largo - h.i) return NULL;
     if (!(dec = (UBYTE *)AllocVec(total, MEMF_ANY))) return NULL;
     dec_size = total;
     if (BrotliDecoderDecompress(comp_size, w + h.i, &dec_size, dec) != BROTLI_DECODER_RESULT_SUCCESS || dec_size != total) { FreeVec(dec); return NULL; }
@@ -460,14 +463,18 @@ static struct TextFont *_fw_crear(UBYTE *datos, LONG largo, LONG tam, LONG ancho
     ULONG *loc;
     WORD *esp, *ker;
     if (tam < 4 || tam > 200) return NULL;
+    stbtt_ini = datos;
+    stbtt_largo = (stbtt_uint32)largo;
+    stbtt_hondo = 0;
     if (!stbtt_InitFont(&fi, datos, stbtt_GetFontOffsetForIndex(datos, 0))) return NULL;
+    if (ttUSHORT(datos + fi.head + 18) < 16) return NULL;      /* (unidades por em: de 16 a 16384) */
     esc = stbtt_ScaleForMappingEmToPixels(&fi, (float)tam);
     /* font-stretch (ancho en %): las letras más anchas o estrechas, como el eje wdth de una fuente variable */
     escx = ancho > 0 ? esc * (float)ancho / 100.0f : esc;
     stbtt_GetFontVMetrics(&fi, &asc, &desc, &gap);
     base = (int)(asc * esc + 0.999f);
     alto = base + (int)(-desc * esc + 0.999f);
-    if (alto < 1) return NULL;
+    if (alto < 1 || alto > tam * 16) return NULL;
     for (i = 0; i < _FW_N; i++) {
         c = i < _FW_N - 1 ? _FW_LO + i : '?';
         if (_fw_icono && c != 'A') {
@@ -480,7 +487,7 @@ static struct TextFont *_fw_crear(UBYTE *datos, LONG largo, LONG tam, LONG ancho
         stbtt_GetGlyphHMetrics(&fi, gl[i], &adv, &lsb);
         ads[i] = (int)(adv * escx + 0.5f);
         stbtt_GetGlyphBitmapBox(&fi, gl[i], escx, esc, &x0, &y0, &x1, &y1);
-        if (x1 < x0 || c == ' ') x1 = x0;
+        if (x1 < x0 || c == ' ' || x1 - x0 > tam * 16) x1 = x0;      /* (una caja sin sentido: vacío) */
         ws[i] = x1 - x0;
         xs[i] = x0;
         /* (Dash: un glifo que ya está, el de otro carácter, no se dibuja otra vez: comparten su trozo del plano;
@@ -490,6 +497,7 @@ static struct TextFont *_fw_crear(UBYTE *datos, LONG largo, LONG tam, LONG ancho
             if (gl[j] == gl[i] && ws[j] == ws[i] && igual[j] < 0) igual[i] = j;
         if (igual[i] < 0) total += ws[i];
     }
+    if (total > 65535) return NULL;                 /* (el sitio de cada letra en el plano va en 16 bits) */
     modulo = ((total + 15) / 16) * 2;
     if (modulo < 2) modulo = 2;
     tam_bloque = sizeof(struct TextFont) + _FW_N * (sizeof(ULONG) + 2 * sizeof(WORD)) + modulo * alto
@@ -514,7 +522,7 @@ static struct TextFont *_fw_crear(UBYTE *datos, LONG largo, LONG tam, LONG ancho
         if (w > 0) {
             stbtt_GetGlyphBitmapBox(&fi, gl[i], escx, esc, &gx0, &gy0, &gx1, &gy1);
             gh = gy1 - gy0;
-            if (gh > 0 && (gris = (UBYTE *)AllocVec(w * gh, MEMF_CLEAR))) {
+            if (gh > 0 && gh <= tam * 16 && (gris = (UBYTE *)AllocVec(w * gh, MEMF_CLEAR))) {
                 stbtt_MakeGlyphBitmap(&fi, gris, w, gh, w, escx, esc, gl[i]);
                 for (yy = 0; yy < gh; yy++) {
                     int fila = base + gy0 + yy;

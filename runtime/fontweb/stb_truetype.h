@@ -1279,16 +1279,23 @@ static stbtt__buf stbtt__cff_index_get(stbtt__buf b, int i)
 // on platforms that don't allow misaligned reads, if we want to allow
 // truetype fonts that aren't padded to alignment, define ALLOW_UNALIGNED_TRUETYPE
 
-#define ttBYTE(p)     (* (stbtt_uint8 *) (p))
-#define ttCHAR(p)     (* (stbtt_int8 *) (p))
+/* (Dash: ninguna lectura de la fuente sale de [stbtt_ini, stbtt_ini + stbtt_largo): fuera hay ceros. Las fuentes vienen
+   de la web y stb_truetype no mira los límites; los pone _fw_crear en cada fuente) */
+static stbtt_uint8 *stbtt_ini;
+static stbtt_uint32 stbtt_largo;
+static int stbtt_hondo, stbtt_piezas;      /* glifos compuestos: cuántos van uno dentro de otro y cuántos en total */
+#define STBTT_DENTRO(p, n) ((size_t)((stbtt_uint8 *)(p) - stbtt_ini) < stbtt_largo && \
+                            stbtt_largo - (size_t)((stbtt_uint8 *)(p) - stbtt_ini) >= (n))
+#define ttBYTE(p)     (STBTT_DENTRO(p, 1) ? *(stbtt_uint8 *)(p) : 0)
+#define ttCHAR(p)     ((stbtt_int8)ttBYTE(p))
 #define ttFixed(p)    ttLONG(p)
 
-static stbtt_uint16 ttUSHORT(stbtt_uint8 *p) { return p[0]*256 + p[1]; }
-static stbtt_int16 ttSHORT(stbtt_uint8 *p)   { return p[0]*256 + p[1]; }
-static stbtt_uint32 ttULONG(stbtt_uint8 *p)  { return (p[0]<<24) + (p[1]<<16) + (p[2]<<8) + p[3]; }
-static stbtt_int32 ttLONG(stbtt_uint8 *p)    { return (p[0]<<24) + (p[1]<<16) + (p[2]<<8) + p[3]; }
+static stbtt_uint16 ttUSHORT(stbtt_uint8 *p) { if (!STBTT_DENTRO(p, 2)) return 0; return p[0]*256 + p[1]; }
+static stbtt_int16 ttSHORT(stbtt_uint8 *p)   { if (!STBTT_DENTRO(p, 2)) return 0; return p[0]*256 + p[1]; }
+static stbtt_uint32 ttULONG(stbtt_uint8 *p)  { if (!STBTT_DENTRO(p, 4)) return 0; return (p[0]<<24) + (p[1]<<16) + (p[2]<<8) + p[3]; }
+static stbtt_int32 ttLONG(stbtt_uint8 *p)    { if (!STBTT_DENTRO(p, 4)) return 0; return (p[0]<<24) + (p[1]<<16) + (p[2]<<8) + p[3]; }
 
-#define stbtt_tag4(p,c0,c1,c2,c3) ((p)[0] == (c0) && (p)[1] == (c1) && (p)[2] == (c2) && (p)[3] == (c3))
+#define stbtt_tag4(p,c0,c1,c2,c3) (STBTT_DENTRO(p, 4) && (p)[0] == (c0) && (p)[1] == (c1) && (p)[2] == (c2) && (p)[3] == (c3))
 #define stbtt_tag(p,str)           stbtt_tag4(p,str[0],str[1],str[2],str[3])
 
 static int stbtt__isfont(stbtt_uint8 *font)
@@ -1416,7 +1423,8 @@ static int stbtt_InitFont_internal(stbtt_fontinfo *info, unsigned char *data, in
       info->fdselect = stbtt__new_buf(NULL, 0);
 
       // @TODO this should use size from table (not 512MB)
-      info->cff = stbtt__new_buf(data+cff, 512*1024*1024);
+      if (cff >= stbtt_largo) return 0;                          /* (Dash: hasta donde acaba el fichero) */
+      info->cff = stbtt__new_buf(data+cff, stbtt_largo - cff);
       b = info->cff;
 
       // read the header
@@ -1698,9 +1706,10 @@ static int stbtt__GetGlyphShapeTT(const stbtt_fontinfo *info, int glyph_index, s
       n = 1+ttUSHORT(endPtsOfContours + numberOfContours*2-2);
 
       m = n + 2*numberOfContours;  // a loose bound on how many vertices we might need
-      vertices = (stbtt_vertex *) STBTT_malloc(m * sizeof(vertices[0]), info->userdata);
+      vertices = (stbtt_vertex *) STBTT_malloc((m + 1) * sizeof(vertices[0]), info->userdata);
       if (vertices == 0)
          return 0;
+      STBTT_memset(&vertices[m], 0, sizeof(vertices[0]));      /* (Dash: se mira el punto i + 1, también en el último) */
 
       next_move = 0;
       flagcount=0;
@@ -1715,9 +1724,10 @@ static int stbtt__GetGlyphShapeTT(const stbtt_fontinfo *info, int glyph_index, s
 
       for (i=0; i < n; ++i) {
          if (flagcount == 0) {
-            flags = *points++;
-            if (flags & 8)
-               flagcount = *points++;
+            flags = ttBYTE(points); points++;
+            if (flags & 8) {
+               flagcount = ttBYTE(points); points++;
+            }
          } else
             --flagcount;
          vertices[off+i].type = flags;
@@ -1728,11 +1738,11 @@ static int stbtt__GetGlyphShapeTT(const stbtt_fontinfo *info, int glyph_index, s
       for (i=0; i < n; ++i) {
          flags = vertices[off+i].type;
          if (flags & 2) {
-            stbtt_int16 dx = *points++;
+            stbtt_int16 dx = ttBYTE(points); points++;
             x += (flags & 16) ? dx : -dx; // ???
          } else {
             if (!(flags & 16)) {
-               x = x + (stbtt_int16) (points[0]*256 + points[1]);
+               x = x + ttSHORT(points);
                points += 2;
             }
          }
@@ -1744,11 +1754,11 @@ static int stbtt__GetGlyphShapeTT(const stbtt_fontinfo *info, int glyph_index, s
       for (i=0; i < n; ++i) {
          flags = vertices[off+i].type;
          if (flags & 4) {
-            stbtt_int16 dy = *points++;
+            stbtt_int16 dy = ttBYTE(points); points++;
             y += (flags & 32) ? dy : -dy; // ???
          } else {
             if (!(flags & 32)) {
-               y = y + (stbtt_int16) (points[0]*256 + points[1]);
+               y = y + ttSHORT(points);
                points += 2;
             }
          }
@@ -1763,7 +1773,7 @@ static int stbtt__GetGlyphShapeTT(const stbtt_fontinfo *info, int glyph_index, s
          x     = (stbtt_int16) vertices[off+i].x;
          y     = (stbtt_int16) vertices[off+i].y;
 
-         if (next_move == i) {
+         if (next_move == i && j < numberOfContours) {         /* (Dash: no más contornos de los que hay sitio) */
             if (i != 0)
                num_vertices = stbtt__close_shape(vertices, num_vertices, was_off, start_off, sx,sy,scx,scy,cx,cy);
 
@@ -1856,7 +1866,13 @@ static int stbtt__GetGlyphShapeTT(const stbtt_fontinfo *info, int glyph_index, s
          n = (float) STBTT_sqrt(mtx[2]*mtx[2] + mtx[3]*mtx[3]);
 
          // Get indexed glyph.
-         comp_num_verts = stbtt_GetGlyphShape(info, gidx, &comp_verts);
+         /* (Dash: un glifo que se lleva dentro a sí mismo no acababa nunca) */
+         if (stbtt_hondo == 0) stbtt_piezas = 0;
+         if (stbtt_hondo < 6 && ++stbtt_piezas <= 256) {
+            stbtt_hondo++;
+            comp_num_verts = stbtt_GetGlyphShape(info, gidx, &comp_verts);
+            stbtt_hondo--;
+         }
          if (comp_num_verts > 0) {
             // Transform vertices.
             for (i = 0; i < comp_num_verts; ++i) {

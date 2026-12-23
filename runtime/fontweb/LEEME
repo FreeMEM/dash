@@ -1,7 +1,9 @@
 Fuentes TrueType para `font_from_ttf` (Dash 2.0: lo que Tachyon hacía con @native, lib/fuente_web.dash).
 
 - stb_truetype v1.26 (Sean Barrett), https://github.com/nothings/stb, commit f58f558c120e9b32c217290b80bad1a0729fbb2c.
-  `stb_truetype.h` sin cambios. Licencia: dominio público o MIT (al final del fichero).
+  `stb_truetype.h` con un cambio (marcado `Dash:`): las fuentes vienen de webs, así que lo que se lee fuera del
+  fichero da 0 (`STBTT_DENTRO`), y los contornos y las letras compuestas tienen tope. Al subir de versión hay que
+  volver a ponerlo; lo prueban `tests/test_font_ttf_mala.dash` y un fuzzer con ASAN. Licencia: dominio público o MIT (al final del fichero).
 - Brotli 1.1.0 (Google), https://github.com/google/brotli: solo el descompresor (`brotli/common`, `brotli/dec`,
   `brotli/include`), sin cambios. Licencia MIT (`brotli/LICENSE`). Para WOFF2.
 
