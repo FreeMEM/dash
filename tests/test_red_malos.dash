@@ -1,0 +1,31 @@
+# Test: lib/red/http.dash with a server that lies. A chunk that says 7fffffff bytes wrapped the sum round and the
+# program read far outside its buffer; an answer larger than red_max_bytes (or than the free memory) gives an error
+# instead of writing in a nil buffer. The next request works.
+# emu-http: 40847
+# expect-out: trozo 7fffffff: [cut body]
+# expect-out: trozo 7ffffff0: [cut body]
+# expect-out: grande con tope: [out of memory]
+# expect-out: grande sin tope: [] 307200
+# expect-out: después: 200 []
+# expect-out: fin
+
+import "lib/red/http.dash"
+
+Main
+    base = "http://127.0.0.1:40847"
+    r = http_get(base + "/trozo-falso-f", 20000)
+    Print "trozo 7fffffff: [" + r.error + "]"
+    r = http_get(base + "/trozo-falso-0", 20000)
+    Print "trozo 7ffffff0: [" + r.error + "]"
+    antes = red_max_bytes
+    red_max_bytes = 65536
+    r = http_get(base + "/grande", 20000)
+    Print "grande con tope: [" + r.error + "]"
+    red_max_bytes = antes
+    r = http_get(base + "/grande", 20000)
+    Print "grande sin tope: [" + r.error + "] #{r.cuerpo.length}"
+    r = http_get(base + "/eco", 20000)
+    Print "después: #{r.estado} [" + r.error + "]"
+    red_terminar()
+    Print "fin"
+end

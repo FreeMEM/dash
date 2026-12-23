@@ -684,7 +684,8 @@ def emu_cert_ports(tests) -> dict:
 def emu_http(test_file: Path) -> bool:
     """'# emu-http: PORT' (lib/red/http.dash): the server on PORT speaks HTTP/1.1 and answers each request with
     JSON of what it got ({"method", "path", "type", "x", "auth", "body"}), Content-Length and Connection: close;
-    /redir-mismo and /redir-fuera redirect to /eco on 127.0.0.1 and on localhost."""
+    /redir-mismo and /redir-fuera redirect to /eco on 127.0.0.1 and on localhost; /trozo-falso and /grande, answers
+    that a client must not swallow (a chunk size that wraps round, 300 KB)."""
     return any(l.startswith("# emu-http:") for l in test_file.read_text().splitlines())
 
 
@@ -742,6 +743,27 @@ class _EchoServer:
                     if self.path.startswith("/lento-flujo"):
                         time.sleep(8)
                     self.wfile.write(b"%x\r\n%s\r\n0\r\n\r\n" % (len(out), out))
+                    return
+                if self.path.startswith("/trozo-falso"):
+                    # (lib/red/http.dash) a chunk of 7fffffff or 7ffffff0 bytes that is not there
+                    self.send_response(200)
+                    self.send_header("Transfer-Encoding", "chunked")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    size = b"7ffffff0" if self.path.endswith("0") else b"7fffffff"
+                    self.wfile.write(b"5\r\nhola \r\n" + size + b"\r\nadios")
+                    return
+                if self.path.startswith("/grande"):
+                    # 300 KB without Content-Length, for a client with a small red_max_bytes (it hangs up half way)
+                    self.send_response(200)
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    try:
+                        for _ in range(300):
+                            self.wfile.write(b"x" * 1024)
+                    except OSError:
+                        pass
+                    self.close_connection = True
                     return
                 if self.path.startswith("/redir-"):
                     # a redirect to this server (/redir-mismo) or to the same port by another name (/redir-fuera,

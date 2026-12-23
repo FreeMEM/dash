@@ -389,6 +389,10 @@ func _leer_cuerpo(c: Conexion, r: Respuesta, f: Int)
     else
         r.cuerpo = red_leer_todo(c)
     end
+    if c.error == "out of memory"
+        # (sin memoria a mitad: lo leído no es la respuesta entera)
+        r.error = _http_error_red(c.error)
+    end
     if b != nil
         if r.error == ""
             _http_inflar(r, b.buf, b.n)
@@ -1122,10 +1126,11 @@ func _chunked_fin(c: Conexion) -> Int
                 p = e + 2
             end
         end
-        p = p + tam + 2
-        if p > n
+        # (sin sumar: un tamaño como 7fffffff daba la vuelta y se leía fuera del buffer)
+        if tam > n - p - 2
             return -1
         end
+        p = p + tam + 2
     end
     return -1
 end

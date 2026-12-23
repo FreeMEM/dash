@@ -118,8 +118,10 @@ static UBYTE *dash_imgdec_file(const char *name, LONG *len)
 
 static DashImgDec *dash_imgdec_new(long w, long h, long alpha)
 {
-    DashImgDec *img = (DashImgDec *)DASH_IMG_ALLOC(sizeof(DashImgDec), MEMF_CLEAR);
-    if (!img) return NULL;
+    DashImgDec *img;
+    /* (w * h * 4 tiene que caber en un long de 32 bits: si no, se reservaba poco y se escribía fuera) */
+    if (w <= 0 || h <= 0 || w > 0x1FFFFFFFL / h) return NULL;
+    if (!(img = (DashImgDec *)DASH_IMG_ALLOC(sizeof(DashImgDec), MEMF_CLEAR))) return NULL;
     img->w = w;
     img->h = h;
     img->alpha = alpha;
