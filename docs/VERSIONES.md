@@ -33,6 +33,22 @@ compilador que usa (ajuste `dash.updates.check`; la consulta va a `api.github.co
 
 ## Notas de cada versión
 
+### 3.2.1 (2026-12-23)
+
+Arreglos de seguridad para los programas que abren fuentes, imágenes o respuestas que vienen de internet. Conviene
+volver a compilarlos con esta versión. Todo programa que compilaba sigue compilando y hace lo mismo.
+
+- **Arreglado (seguridad):** `font_from_ttf` y `font_ttf_icon` ya no leen ni escriben fuera de su memoria con una
+  fuente TTF, OTF, WOFF o WOFF2 cortada o hecha con mala idea. La fuente que no vale da 0.
+- **Arreglado (seguridad):** `image_decode` da 0 con una imagen que dice un tamaño que no cabe en memoria. Antes, en
+  el Amiga y en Windows, podía escribir fuera.
+- **Arreglado (seguridad):** `lib/red/http.dash` da el error "cut body" si un servidor manda un trozo con un tamaño
+  falso. Antes el programa se podía caer.
+- **Arreglado:** si falta memoria al recibir una respuesta grande, `lib/red` da el error "out of memory" y el programa
+  sigue. Antes se caía.
+- **Nuevo:** `red_max_bytes`, en `lib/red/red.dash`: lo más que guarda una conexión sin leer, en bytes. De serie,
+  512 MB; un programa puede bajarlo.
+
 ### 3.2.0 (2026-12-21)
 
 Dos builtins nuevos, la memoria de los programas sale de la fast y arreglos de seguridad en `lib/red`. Todo programa
