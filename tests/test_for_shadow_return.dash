@@ -1,0 +1,82 @@
+# Test: a for whose variable has the name of an owned local, with a return in its body. By C the loop's variable
+# hid the other one: the element was released twice (freed while its list still had it) and the other never
+# expect-out: 1 dos 2
+# expect-out: 2 b 2
+# expect-out: 3 c 3
+# expect-out: 1 dos 2 | c
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+# memcheck
+
+struct Node
+    name: String
+    weak up: Node
+end
+
+func objects(all: [Node], stop: String) -> Int
+    a = all[0]
+    n = 0
+    for a in all
+        n = n + 1
+        if a.name == stop
+            return n
+        end
+    end
+    return n
+end
+
+func texts(all: [String], stop: String) -> Int
+    s = "outside " + stop
+    n = 0
+    for s in all
+        n = n + 1
+        if s == stop
+            return n
+        end
+    end
+    return n
+end
+
+func nested(all: [Node], stop: String) -> Int
+    a = all[1]
+    n = 0
+    for a in all
+        for a in all
+            n = n + 1
+            if a.name == stop
+                return n
+            end
+        end
+    end
+    return n
+end
+
+func numbers(stop: Int) -> Int
+    s = "text " + stop
+    for s in (1..9)
+        if s == stop
+            return s
+        end
+    end
+    return 0
+end
+
+Main
+    var none: Node = nil
+    var all: [Node] = [Node("one", none), Node("dos", none), Node("c", none)]
+    k = 0
+    for i in (1..5)
+        k = objects(all, "dos")
+    end
+    Print "1 " + all[1].name + " " + k
+    var t: [String] = ["a" + k, "b", "c"]
+    for i in (1..5)
+        k = texts(t, "b")
+    end
+    Print "2 " + t[1] + " " + k
+    for i in (1..5)
+        k = nested(all, "c")
+    end
+    Print "3 " + all[2].name + " " + k
+    k = numbers(2)
+    Print "1 " + all[1].name + " " + k + " | " + all[2].name
+end

@@ -29,8 +29,11 @@ NULL_OK = ["-fno-isolate-erroneous-paths-dereference", "-fno-delete-null-pointer
 # (2026-11-02, https://github.com/BlitterStudio/amiberry/issues/2591). It also drops gcc's dbra loops: up to 10 %
 # slower in tight loops on the A500, no clear change on the A1200 (tools/bench.py), 0.13 % smaller.
 NO_DBCC = ["-fno-branch-count-reg"]
-OPTIMIZE = ["-O2", "-fomit-frame-pointer", BBB] + NULL_OK + NO_DBCC
-SMALL = ["-Os", "-fomit-frame-pointer", BBB] + NULL_OK + NO_DBCC
+# -fwrapv: an Int goes round when it overflows, as in dashc and on the PC (tools/anfitrion.py); without it gcc takes
+# out checks like "n < 0" after n * 16 + digit (test_http_malo of dashweb: a chunk size of ffffffff)
+WRAP = ["-fwrapv"]
+OPTIMIZE = ["-O2", "-fomit-frame-pointer", BBB] + NULL_OK + NO_DBCC + WRAP
+SMALL = ["-Os", "-fomit-frame-pointer", BBB] + NULL_OK + NO_DBCC + WRAP
 DEBUG = ["-O0"]
 
 

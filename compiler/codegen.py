@@ -38470,6 +38470,9 @@ static {ret_type} {method_name}({params_str}) {{
         self.emit(self._wrap_loop(indent_base, mark, code))
 
     def visit_ForRangeStmt(self, node: ForRangeStmt):
+        self._loop_apart(node, self._visit_ForRangeStmt)
+
+    def _visit_ForRangeStmt(self, node: ForRangeStmt):
         """Generate code for for-range statement.
         (a..b) counts up; it counts down when a and b are both constants and a > b.
         (a..b step s) uses s; with a run-time s the direction is chosen by its sign."""
@@ -38509,6 +38512,29 @@ static {ret_type} {method_name}({params_str}) {{
             indent=indent, var=var, start=init, cond=cond, incr=incr, body=body)
         self.emit(self._wrap_loop(indent, mark, code))
 
+    def _loop_apart(self, node, generate):
+        """A loop whose variable has the name of an owned one from outside (a = x.parent ... for a in all):
+        in C the loop's hides it, and a return in the body released the loop's twice and never the other.
+        Until the loop ends, the one from outside is released by another name."""
+        v = node.variable
+        hidden, copies = [], ""
+        for i in self.context._frames_in_function():
+            scope = self.context.owned_stack[i]
+            for k, (name, kind) in enumerate(scope):
+                if name in (v, f"_arr_{v}", f"_dk_{v}"):
+                    self._hid_counter = getattr(self, "_hid_counter", 0) + 1
+                    other = f"_dash_out{self._hid_counter}"
+                    hidden.append((scope, k, scope[k]))
+                    scope[k] = (other, kind)
+                    copies += f" __typeof__({name}) {other} = {name};"
+        if copies:
+            self.emit(f"{self.context.indent}{{{copies}\n")
+        generate(node)
+        if copies:
+            self.emit(f"{self.context.indent}}}\n")
+        for scope, k, entry in hidden:
+            scope[k] = entry
+
     def _generate_loop_body(self, node, var_type: str, mark: str) -> str:
         """Generate a for-loop body; the loop variable has its own scope and type."""
         saved_type = self.var_types.get(node.variable)
@@ -38537,6 +38563,9 @@ static {ret_type} {method_name}({params_str}) {{
         return body
 
     def visit_ForEachStmt(self, node: ForEachStmt):
+        self._loop_apart(node, self._visit_ForEachStmt)
+
+    def _visit_ForEachStmt(self, node: ForEachStmt):
         """Generate code for for-each statement."""
         indent = self.context.indent
 
