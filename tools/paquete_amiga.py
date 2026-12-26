@@ -28,6 +28,7 @@ raiz = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(raiz / "tools"))
 from iconos_wb import cajon, documento, instalador, info, WBDRAWER, WBPROJECT   # noqa: E402
 from leeme import texto80   # noqa: E402
+import iconos_os4   # noqa: E402
 from paquete_aminet import leer_paquete, comprobar, readme   # noqa: E402
 
 
@@ -37,6 +38,15 @@ def situar(icono, x, y):
     b[58:62] = x.to_bytes(4, "big")
     b[62:66] = y.to_bytes(4, "big")
     return bytes(b)
+
+
+def poner(fichero, icono, x, y, dibujo, columna, fila, os4):
+    """El icono en su sitio: (x, y), o en AmigaOS 4 el de color, más grande, en su casilla"""
+    if os4:
+        icono = iconos_os4.situar(iconos_os4.con_color(icono, raiz / f"paquete/iconos/{dibujo}.svg"), columna, fila)
+    else:
+        icono = situar(icono, x, y)
+    fichero.write_bytes(icono)
 
 
 def programas_os4(caj):
@@ -72,7 +82,8 @@ def main():
     caj.mkdir(parents=True)
     # la ventana del cajón, con sitio para dos filas de iconos (cada uno en el suyo: si no, el Workbench pone
     # Forja e Inferencia uno encima de otro)
-    (dest / "Dash.info").write_bytes(situar(info(cajon(), WBDRAWER, ventana=(60, 40, 580 if os4 else 440, 190)), 10, 6))
+    poner(dest / "Dash.info", info(cajon(), WBDRAWER, ventana=iconos_os4.ventana(6, 2) if os4 else (60, 40, 440, 190)),
+          10, 6, "dash", 0, 0, os4)
     b = raiz / "dashc/build"
     # (en el Amiga la orden se llama dash, como en el PC; sus runtimes, dash_*.drt)
     if os4:
@@ -116,8 +127,9 @@ def main():
         if (pq / nombre).is_dir():
             shutil.copytree(pq / nombre, caj / nombre)
             if (pq / f"{nombre}.info").exists():
-                x = 250 if nombre == "Forja" else 330
-                (caj / f"{nombre}.info").write_bytes(situar((pq / f"{nombre}.info").read_bytes(), x, 6))
+                ico = (pq / f"{nombre}.info").read_bytes()         # (en AmigaOS 4, ya con su color)
+                n = ("Forja", "Inferencia").index(nombre)
+                (caj / f"{nombre}.info").write_bytes(iconos_os4.situar(ico, 1 + n, 0) if os4 else situar(ico, 250 + 80 * n, 6))
         else:
             print(f"sin {nombre}: falta {pq / nombre} (python3 tools/paquete.py en su proyecto)")
     # dashgit (un git escrito en Dash, GPLv2 como git: DASHGIT o ~/Projects/dashgit), compilado con este Dash: la
@@ -140,25 +152,27 @@ def main():
                            r"--memcheck \1 --debug.\2 DASH:\3_OS4.", guion)
         if n != 8 or "--fpu" in guion or "--stack" in guion:
             sys.exit(f"paquete/Instalar ha cambiado: {n} frases de --fpu, no 8 (tools/paquete_amiga.py)")
-        for n, x in (("LEEME_OS4", 410), ("README_OS4", 490)):
+        for n, col in (("LEEME_OS4", 3), ("README_OS4", 4)):
             (caj / n).write_bytes((raiz / f"paquete/{n}.txt").read_text().replace("@VERSION@", version).encode("latin-1"))
-            (caj / f"{n}.info").write_bytes(situar(info(documento(), WBPROJECT, herramienta="SYS:Utilities/MultiView"), x, 6))
+            poner(caj / f"{n}.info", info(documento(), WBPROJECT, herramienta="SYS:Utilities/MultiView"),
+                  0, 0, "documento", col, 0, os4)
     (caj / "Instalar").write_bytes(guion.encode("latin-1"))
-    (caj / "Instalar.info").write_bytes(
-        situar(info(instalador(), WBPROJECT, herramienta="Installer",
-                    tooltypes=["APPNAME=Dash", "MINUSER=AVERAGE", "DEFUSER=AVERAGE"]), 10, 6))
+    poner(caj / "Instalar.info", info(instalador(), WBPROJECT, herramienta="Installer",
+                                      tooltypes=["APPNAME=Dash", "MINUSER=AVERAGE", "DEFUSER=AVERAGE"]),
+          10, 6, "instalar", 0, 0, os4)
     # los cajones de los ejemplos y de lib/, en la segunda fila
-    (caj / "examples.info").write_bytes(situar(info(cajon(), WBDRAWER), 10, 80))
-    (caj / "lib.info").write_bytes(situar(info(cajon(), WBDRAWER), 90, 80))
+    poner(caj / "examples.info", info(cajon(), WBDRAWER), 10, 80, "examples", 0, 1, os4)
+    poner(caj / "lib.info", info(cajon(), WBDRAWER), 90, 80, "lib", 1, 1, os4)
     # la ayuda (tools/gen_ayuda.py, docs/AYUDA_FORMATO.md): Dash.ayuda y Dash_en.ayuda para Forja, y los AmigaGuide
     # para MultiView, en DASH:Ayuda
     ayuda = caj / "Ayuda"
     subprocess.run([sys.executable, str(raiz / "tools/gen_ayuda.py"), "--salida", str(ayuda)], check=True,
                    stdout=subprocess.DEVNULL)
-    (caj / "Ayuda.info").write_bytes(situar(info(cajon(), WBDRAWER, ventana=(80, 50, 240, 90)), 170, 80))
+    poner(caj / "Ayuda.info", info(cajon(), WBDRAWER, ventana=iconos_os4.ventana(2, 1, 80, 50) if os4 else (80, 50, 240, 90)),
+          170, 80, "ayuda", 2, 1, os4)
     for n, guia in enumerate(("Dash.guide", "Dash_en.guide")):
-        (ayuda / f"{guia}.info").write_bytes(
-            situar(info(documento(), WBPROJECT, herramienta="SYS:Utilities/MultiView"), 10 + 90 * n, 6))
+        poner(ayuda / f"{guia}.info", info(documento(), WBPROJECT, herramienta="SYS:Utilities/MultiView"),
+              10 + 90 * n, 6, "documento", n, 0, os4)
     # los documentos de docs/ en DASH:Docs, en Markdown tal cual (con su índice y sus enlaces de vuelta,
     # tools/doc_indices.py): el datatype de Markdown del Amiga los lee (lo pidió Ferrán García). Sin las bitácoras de
     # las sesiones largas (*_LOOP.md), que son del desarrollo. Los nombres, en ASCII (DISEÑO: DISENO): el Amiga
@@ -169,15 +183,15 @@ def main():
     for n, f in enumerate(mds):
         nombre = f.name.replace("Ñ", "N")
         shutil.copy(f, docs / nombre)
-        (docs / f"{nombre}.info").write_bytes(
-            situar(info(documento(), WBPROJECT, herramienta="SYS:Utilities/MultiView"), 10 + 200 * (n % 3),
-                   6 + 40 * (n // 3)))
-    (caj / "Docs.info").write_bytes(situar(info(cajon(), WBDRAWER, ventana=(60, 30, 620, 200)), 250, 80))
+        poner(docs / f"{nombre}.info", info(documento(), WBPROJECT, herramienta="SYS:Utilities/MultiView"),
+              10 + 200 * (n % 3), 6 + 40 * (n // 3), "documento", 2 * (n % 3), n // 3, os4)   # (nombres largos: cada dos)
+    poner(caj / "Docs.info", info(cajon(), WBDRAWER, ventana=iconos_os4.ventana(6, 4, 60, 30) if os4 else (60, 30, 620, 200)),
+          250, 80, "docs", 3, 1, os4)
     # (a 80 columnas, como texto llano: en el Amiga no hay que desplazarse de lado, tools/leeme.py)
     (caj / "LEEME").write_bytes(texto80((raiz / "README.es.md").read_text()).encode("latin-1", "replace"))
-    (caj / "LEEME.info").write_bytes(situar(info(documento(), WBPROJECT, herramienta="SYS:Utilities/MultiView"), 90, 6))
+    poner(caj / "LEEME.info", info(documento(), WBPROJECT, herramienta="SYS:Utilities/MultiView"), 90, 6, "documento", 4, 1, os4)
     (caj / "README").write_bytes(texto80((raiz / "README.md").read_text()).encode("latin-1", "replace"))
-    (caj / "README.info").write_bytes(situar(info(documento(), WBPROJECT, herramienta="SYS:Utilities/MultiView"), 170, 6))
+    poner(caj / "README.info", info(documento(), WBPROJECT, herramienta="SYS:Utilities/MultiView"), 170, 6, "documento", 5, 1, os4)
     shutil.copy(raiz / "LICENSE", caj / "LICENSE")
     # el .readme de Aminet en la raíz del .lha y al lado (tools/paquete_aminet.py)
     campos, desc = leer_paquete((raiz / ("paquete/paquete_os4.txt" if os4 else "paquete/paquete.txt")).read_text().replace("@VERSION@", version))
