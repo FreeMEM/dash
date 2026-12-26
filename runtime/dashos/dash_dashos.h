@@ -192,6 +192,7 @@ void dash_plat_unlock(void *l);
 void dash_plat_lock_free(void *l);
 void *dash_plat_cond_new(void);
 void dash_plat_cond_wait(void *c, void *l);
+void dash_plat_cond_wait_ms(void *c, void *l, long ms);   /* lo mismo, como mucho ms */
 void dash_plat_cond_wake(void *c);
 void dash_plat_cond_free(void *c);
 long dash_plat_cpu_cores(void);              /* los núcleos del sistema (cpu_cores) */

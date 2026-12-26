@@ -12529,6 +12529,29 @@ static void (*_dash_nbg_tls_close)(LONG t) = NULL;
 static LONG (*_dash_nbg_tls_send)(LONG t, APTR data, LONG len) = NULL;
 static LONG (*_dash_nbg_tls_read)(LONG t, APTR buf, LONG max) = NULL;
 
+/* What the task has moved, counted: net_bg_wait looks at it. On a desktop, with a lock and a condition of the system,
+   and the program wakes the task (_DASH_NBG_POKE) when it leaves something for it; on the Amiga both look every tick */
+static volatile LONG _dash_nbg_moves = 0;
+#ifdef _DASH_HOST
+static void *_dash_nbg_mlock = NULL, *_dash_nbg_mcond = NULL;
+#define _DASH_NBG_POKE() dash_red_avisar()
+#else
+#define _DASH_NBG_POKE()
+#endif
+static void _dash_nbg_moved(void) {
+#ifdef _DASH_HOST
+    if (_dash_nbg_mlock && _dash_nbg_mcond) {
+        dash_plat_lock(_dash_nbg_mlock);
+        _dash_nbg_moves++;
+        dash_plat_cond_wake(_dash_nbg_mcond);
+        dash_plat_unlock(_dash_nbg_mlock);
+    }
+#else
+    _dash_nbg_moves++;
+#endif
+    _dash_task_wake();
+}
+
 static void _dash_nbg_free_slot(_DashNbgSlot *s) {
     if (s->out) FreeVec(s->out);
     if (s->in) FreeVec(s->in);
@@ -12561,6 +12584,27 @@ static void _dash_nbg_in_room(_DashNbgSlot *s, LONG n) {
         s->in = nb;
         s->in_cap = cap;
     }
+}
+
+/* The task, with nothing to move: a tick, or on a desktop until one of its connections, the program or the lookup of
+   a name has something for it (a tick at most: the timeouts are looked at in each turn) */
+static void _dash_nbg_rest(void) {
+#ifdef _DASH_HOST
+    long socks[_DASH_NBG_MAX];
+    char out[_DASH_NBG_MAX];
+    LONG i, n = 0;
+    for (i = 0; i < _DASH_NBG_MAX; i++) {
+        _DashNbgSlot *s = &_dash_nbg[i];
+        LONG e = s->state;
+        if (s->sock < 0 || e < _NBG_CONNECTING || e > _NBG_OPEN) continue;
+        if (e == _NBG_CONNECTING && _dash_net_connect_stage(s->sock) == 0) continue;    /* (looking the name up) */
+        socks[n] = s->sock;
+        out[n++] = e == _NBG_CONNECTING;
+    }
+    dash_red_vigilar(socks, out, n, 20);
+#else
+    Delay(1);
+#endif
 }
 
 /* The task: moves every connection on until net_bg_stop or the idle time without any */
@@ -12705,7 +12749,7 @@ static LONG _dash_nbg_loop(LONG arg) {
             }
         }
         if (done) {
-            _dash_task_wake();
+            _dash_nbg_moved();
             idle = 0;
             continue;
         }
@@ -12713,7 +12757,7 @@ static LONG _dash_nbg_loop(LONG arg) {
             idle += 20;
             if (idle >= _dash_nbg_idle_ms) break;
         } else idle = 0;
-        Delay(1);
+        _dash_nbg_rest();
     }
     /* at the end: everything closed in its own process (the network goes with the task) */
     for (i = 0; i < _DASH_NBG_MAX; i++) {
@@ -12733,6 +12777,7 @@ static LONG _dash_nbg_loop(LONG arg) {
     for (i = 0; i < _DASH_NBG_MAX; i++)
         if (_dash_nbg[i].state != _NBG_FREE && _dash_nbg[i].drop) _dash_nbg_free_slot(&_dash_nbg[i]);
     ReleaseSemaphore(&_dash_nbg_sem);
+    _dash_nbg_moved();
     _dash_nbg_task = NULL;
     return 0;
 }
@@ -12742,6 +12787,10 @@ static void _dash_nbg_ensure(void) {
     if (!_dash_nbg_sem_ready) {
         InitSemaphore(&_dash_nbg_sem);
         _dash_nbg_sem_ready = 1;
+#ifdef _DASH_HOST
+        _dash_nbg_mlock = dash_plat_lock_new();
+        _dash_nbg_mcond = dash_plat_cond_new();
+#endif
     }
     if (_dash_nbg_alive) return;
     if (_dash_nbg_taskh) {
@@ -12770,6 +12819,7 @@ static LONG _dash_net_bg_open_ex(STRPTR host, LONG port, LONG tls, LONG timeout_
         s->tls = -1;
         s->state = _NBG_ASKED;
         ReleaseSemaphore(&_dash_nbg_sem);
+        _DASH_NBG_POKE();
         return i;
     }
     ReleaseSemaphore(&_dash_nbg_sem);
@@ -12786,6 +12836,42 @@ static LONG _dash_net_bg_state(LONG c) {
     if (c < 0 || c >= _DASH_NBG_MAX) return 0;
     if (_dash_nbg[c].state == _NBG_ASKED && !_dash_nbg_alive) _dash_nbg_ensure();
     return _dash_nbg[c].state;
+}
+
+/* Until the task moves something (a connection opens, fails or closes, something was sent or came), ms at most: TRUE
+   if it did. What it moved since the net_bg_wait before counts too: nothing is lost between looking and waiting */
+static BOOL _dash_net_bg_wait(LONG ms) {
+#ifdef _DASH_HOST
+    static __thread LONG seen = 0;
+    unsigned long long end = dash_plat_now_us() + (ms > 0 ? ms : 0) * 1000ULL, now;
+#else
+    static LONG seen = 0;
+    LONG left = ms > 0 ? (ms + 19) / 20 : 0;
+#endif
+    LONG i;
+    BOOL moved;
+    if (!_dash_nbg_alive)
+        for (i = 0; i < _DASH_NBG_MAX; i++)
+            if (_dash_nbg[i].state == _NBG_ASKED) { _dash_nbg_ensure(); break; }
+#ifdef _DASH_HOST
+    Delay(0);                             /* (a program with windows: what is drawn and its events, as in time_delay) */
+    if (!_dash_nbg_mlock || !_dash_nbg_mcond) {
+        dash_plat_sleep((unsigned long)(ms > 0 ? ms : 0) * 1000UL);
+        return FALSE;
+    }
+    dash_plat_lock(_dash_nbg_mlock);
+    while (_dash_nbg_moves == seen && (now = dash_plat_now_us()) < end)
+        dash_plat_cond_wait_ms(_dash_nbg_mcond, _dash_nbg_mlock, (long)((end - now + 999) / 1000));
+    moved = _dash_nbg_moves != seen;
+    seen = _dash_nbg_moves;
+    dash_plat_unlock(_dash_nbg_mlock);
+    Delay(0);
+#else
+    while (_dash_nbg_moves == seen && left-- > 0) Delay(1);
+    moved = _dash_nbg_moves != seen;
+    seen = _dash_nbg_moves;
+#endif
+    return moved;
 }
 
 static LONG _dash_net_bg_stage(LONG c) {
@@ -12834,6 +12920,7 @@ static BOOL _dash_net_bg_send_buffer(LONG c, APTR data, LONG n) {
     if (n) memcpy(s->out + s->out_len, data, n);
     s->out_len += n;
     ReleaseSemaphore(&_dash_nbg_sem);
+    _DASH_NBG_POKE();
     return TRUE;
 }
 
@@ -12881,6 +12968,7 @@ static void _dash_net_bg_close(LONG c) {
         else _dash_nbg_free_slot(&_dash_nbg[c]);    /* (no task: here) */
     }
     ReleaseSemaphore(&_dash_nbg_sem);
+    _DASH_NBG_POKE();
 }
 
 static void _dash_net_bg_idle(LONG ms) { _dash_nbg_idle_ms = ms > 0 ? ms : 1; }
@@ -12888,6 +12976,7 @@ static void _dash_net_bg_idle(LONG ms) { _dash_nbg_idle_ms = ms > 0 ? ms : 1; }
 /* The task ends (it closes what is open) and the program waits for it */
 static void _dash_net_bg_stop(void) {
     _dash_nbg_quit = 1;
+    _DASH_NBG_POKE();
     if (_dash_nbg_taskh) {
         _dash_task_free(_dash_nbg_taskh);
         _dash_nbg_taskh = 0;
@@ -34539,6 +34628,8 @@ void dash_red_cerrar(long s);
 void dash_red_sin_espera(long s, int on);
 int dash_red_conectar(long s, unsigned ip, int puerto);
 int dash_red_esperar(long s, int escribir, long ms);
+void dash_red_avisar(void);
+void dash_red_vigilar(const long *s, const char *escribir, int n, long ms);
 int dash_red_error_pendiente(long s);
 long dash_red_enviar(long s, const void *datos, long n);
 long dash_red_recibir(long s, void *buf, long max);
@@ -34739,6 +34830,7 @@ static void *_dash_net_dns_thread(void *arg) {
     unsigned a;
     if (dash_red_buscar(d->host, &a) == 0) { d->addr = a; d->ok = 1; }
     if (__atomic_fetch_or(&d->state, 1, __ATOMIC_ACQ_REL) & 2) FreeVec(d);
+    dash_red_avisar();      /* (the task of net_bg_*, if it waits for it) */
     __atomic_fetch_sub(&_dash_net_dns_live, 1, __ATOMIC_ACQ_REL);
     return NULL;
 }

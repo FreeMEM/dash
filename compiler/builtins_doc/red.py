@@ -503,6 +503,23 @@ nothing is left.
 """, ["net_bg_pending", "task_signal"]),
     "net_bg_pending": _f(_C_ES + "\nDevuelve cuántos bytes han llegado y aún no se han leído.\n",
                          _C_EN + "\nReturns how many bytes have arrived and not been read yet.\n", ["net_bg_recv"]),
+    "net_bg_wait": _f("""\
+- `ms`: cuántos milisegundos como mucho.
+
+Espera a que la tarea de la red mueva algo en cualquiera de sus conexiones: una que se abre, falla o se cierra, algo que
+se envía o que llega. Devuelve `true` en cuanto pasa, o `false` si se acaba el tiempo. Cuenta también lo que se movió
+desde la `net_bg_wait` anterior, así que nada se pierde entre mirar y esperar; por eso la primera puede volver enseguida.
+En un bucle: mira las conexiones y, si no había nada, `net_bg_wait(20)`. En Linux y Windows vuelve en el momento; en el
+Amiga mira cada 20 ms.
+""", """\
+- `ms`: how many milliseconds at most.
+
+Waits until the network task moves something in any of its connections: one that opens, fails or closes, something sent
+or received. Returns `true` as soon as it happens, or `false` if the time runs out. What moved since the last
+`net_bg_wait` counts too, so nothing is lost between looking and waiting; that is why the first one may return at once.
+In a loop: look at the connections and, if there was nothing, `net_bg_wait(20)`. On Linux and Windows it returns
+right away; on the Amiga it looks every 20 ms.
+""", ["net_bg_recv", "net_bg_state", "task_signal"]),
     "net_bg_close": _f(_C_ES + "\nCierra la conexión y deja libre su número.\n", _C_EN + "\nCloses the connection and frees its number.\n",
                        ["net_bg_open"]),
     "net_bg_idle": _f("""\
