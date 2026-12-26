@@ -54,6 +54,8 @@ static struct { Common *v; int n, cap; } commons;
 static struct { const char **v; int n, cap; } link_files;
 void link_add(const char *path) { VEC_PUSH(link_files, path); }
 /* el escritorio (Dash 3.0, E3): las rutas de @link, una por línea, para quien enlaza el objeto */
+int links_any(void) { return link_files.n > 0; }
+
 void links_write(const char *path)
 {
     FILE *f = fopen(path, "w");
