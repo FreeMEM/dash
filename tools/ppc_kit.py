@@ -72,6 +72,8 @@ def ejecuta(sistema, ordenes):
     # (de los avisos, solo los errores, si los hay)
     msg = r.stdout + r.stderr
     malo = [x for x in msg.splitlines() if re.search(r"error:|undefined reference|cannot find|Error:", x)]
+    if all("collect2" in x for x in malo):          # (el ld no pone "error:" en todos los suyos)
+        malo = []
     return r.returncode == 0, "\n".join(malo) + "\n" if malo else msg
 
 
@@ -202,7 +204,7 @@ def enlaza_con_c(exe, links, lib, sistema):
                 return False, msg
         prog = Path(tmp) / "prog.o"
         shutil.move(exe, prog)
-        return ejecuta(sistema, [["gcc", *s["ldflags"], "-Wl,--gc-sections", "-Wl,-S", prog, "-Wl,--start-group", *objs, lib,
+        return ejecuta(sistema, [["gcc", *s["ldflags"], "-Wl,--gc-sections", "-Wl,-S", "-Wl,-z,muldefs", prog, "-Wl,--start-group", *objs, lib,
                                   "-Wl,--end-group", "-lm", "-o", Path(exe).resolve()]])
 
 
