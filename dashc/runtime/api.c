@@ -102,10 +102,14 @@ static void dl_malloc_lock(void)
    hueco entre el MemHeader y su primer bloque).
    Solo en los charcos con esa forma (mh_Lower = MemHeader + 4: exec 40 de 3.1 y exec 47 de 3.2). El exec 45 de 3.9
    (AmigaOS ROM Update) pone mh_Lower en +68 y guarda en +32 un puntero suyo: el 0 le rompÃ­a el pool (Recoverable
-   Alert 0100000F en una PiStorm con CaffeineOS, lo contÃ³ JaviTecH; medido en FS-UAE con exec 45.20) */
+   Alert 0100000F en una PiStorm con CaffeineOS, lo contÃ³ JaviTecH; medido en FS-UAE con exec 45.20).
+   En AmigaOS 4 y MorphOS (exec 50 o más) un pool no es una lista de MemHeader: mirarlo por dentro lee una dirección
+   cualquiera y el programa se cae (Tachyon de 68k en AmigaOS 4, 2026-12-26) */
 static void dl_pool_sano(APTR pool)
 {
-    struct Node *h = (struct Node *)((struct MinList *)pool)->mlh_Head;
+    struct Node *h;
+    if (SysBase->LibNode.lib_Version >= 50) return;
+    h = (struct Node *)((struct MinList *)pool)->mlh_Head;
     if (h->ln_Succ && h->ln_Type == NT_MEMORY
         && (UBYTE *)((struct MemHeader *)h)->mh_Lower == (UBYTE *)h + sizeof(struct MemHeader) + 4)
         *(ULONG *)((UBYTE *)h + sizeof(struct MemHeader)) = 0;

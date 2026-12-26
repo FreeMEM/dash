@@ -96,9 +96,9 @@ def adaptar(text, sistema="aos4"):
     text = once(text, "/* A heap of its own for a task of task_start", "static ULONG _dash_serial_max = 0xFFFFFFFF;\n"
                 "ULONG *dl_tmp_serial_p = &_dash_heap0.tmp_serial;\n\n/* A heap of its own for a task of task_start")
     text = re.sub(r"static void __attribute__\(\(used\)\) _dash_heap_(save|load)\(.*\n", "", text)
-    a = text.index("    _dash_hook_code(t->hooks, t->heap, _dash_heap_save);")
-    b = text.index("    CacheClearU();                   /* (the task's hooks")
-    b = text.index("\n", b) + 1
+    a = text.index("    if (_dash_on_ppc()) {            /* no hooks there")
+    fin = "    CacheClearU();                   /* (the task's hooks, code just written) */\n    }\n"
+    b = text.index(fin, a) + len(fin)
     text = text[:a] + "    _dash_heap_multi = TRUE;\n    dl_tmp_serial_p = &_dash_serial_max;\n" + text[b:]
     # las pilas de los procesos y de las órdenes: las del 68000 se quedan cortas en PowerPC
     text = re.sub(r"NP_StackSize, (8192|16384|32768)\b", lambda m: f"NP_StackSize, {int(m.group(1)) * 4}", text)

@@ -54,6 +54,7 @@ static void _dash_task_proc(void) {
     struct _DashTask *t = _dash_task_next;
     struct Task *me = FindTask(NULL);
     jmp_buf fin;
+    _dash_task_next = NULL;                     /* (recogida: task_start sigue) */
     t->self = me;
     t->heap->owner = me;
     me->tc_UserData = t->heap;

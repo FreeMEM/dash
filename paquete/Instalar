@@ -1,35 +1,77 @@
 ; Instalador de Dash para el Installer del sistema (AmigaOS 2.0 a 3.2).
 ; Copia el cajón Dash (la orden dash, sus runtimes, lib/, los ejemplos y la ayuda) donde se elija y añade a S:User-Startup el
-; Assign DASH: y el Path, para escribir "dash" desde cualquier Shell. Habla en inglés, o en castellano si el
-; sistema lo está. Este fichero se escribe en UTF-8 y tools/paquete_amiga.py lo pasa a ISO-8859-1, que es lo que
+; Assign DASH: y el Path, para escribir "dash" desde cualquier Shell. Habla en el idioma
+; del sistema si está entre los de abajo, y si no, en inglés. Este fichero se escribe en UTF-8 y tools/paquete_amiga.py lo pasa a ISO-8859-1, que es lo que
 ; lee el Amiga.
 
 (set @app-name "Dash")
-(set #es (OR (= @language "español") (= @language "spanish")))
+
+; --- El idioma: el del sistema (@language), con el nombre que le da Locale ("deutsch") o el inglés ("german"); el que no
+; esté aquí, en inglés. Cada texto es un (select #habla ...) en este orden: inglés, español, alemán, francés, italiano,
+; portugués, sueco y finlandés. Los que no son inglés ni español no los ha revisado un nativo ---
+; (el Installer del 3.1 no mira Locale y dice siempre "english": entonces, el de ENV:Language, que pone IPrefs)
+(set #lengua @language)
+(if (= #lengua "english") (set #lengua (getenv "Language")))
+(set #habla 0)
+(if (OR (= #lengua "español") (= #lengua "spanish")) (set #habla 1))
+(if (OR (= #lengua "deutsch") (= #lengua "german")) (set #habla 2))
+(if (OR (= #lengua "français") (= #lengua "french")) (set #habla 3))
+(if (OR (= #lengua "italiano") (= #lengua "italian")) (set #habla 4))
+(if (OR (= #lengua "português") (= #lengua "portuguese")) (set #habla 5))
+(if (OR (= #lengua "svenska") (= #lengua "swedish")) (set #habla 6))
+(if (OR (= #lengua "suomi") (= #lengua "finnish")) (set #habla 7))
 
 (welcome
-    (if #es "Este programa instala Dash @VERSION@: el compilador de Dash (la orden dash), que corre en el propio Amiga y hace ejecutables sin compilador de C. Trae también Forja, su entorno de programación, Inferencia, la IA que programa en el Amiga, y dashgit, un git escrito en Dash (en alfa: queda mucho por probar)."
-            "This program installs Dash @VERSION@: the Dash compiler (the dash command), which runs on the Amiga itself and makes executables without a C compiler. It also brings Forja, its programming environment, Inferencia, the AI that programs on the Amiga, and dashgit, a git written in Dash (in alpha: much is still to be tested)."))
+    (select #habla
+        "This program installs Dash @VERSION@: the Dash compiler (the dash command), which runs on the Amiga itself and makes executables without a C compiler. It also brings Forja, its programming environment, Inferencia, the AI that programs on the Amiga, and dashgit, a git written in Dash (in alpha: much is still to be tested)."
+        "Este programa instala Dash @VERSION@: el compilador de Dash (la orden dash), que corre en el propio Amiga y hace ejecutables sin compilador de C. Trae también Forja, su entorno de programación, Inferencia, la IA que programa en el Amiga, y dashgit, un git escrito en Dash (en alfa: queda mucho por probar)."
+        "Dieses Programm installiert Dash @VERSION@: den Dash-Compiler (den Befehl dash), der auf dem Amiga selbst läuft und ohne C-Compiler ausführbare Programme erzeugt. Dabei sind auch Forja, die Programmierumgebung, Inferencia, die KI, die auf dem Amiga programmiert, und dashgit, ein in Dash geschriebenes git (Alpha: vieles ist noch zu testen)."
+        "Ce programme installe Dash @VERSION@ : le compilateur Dash (la commande dash), qui tourne sur l'Amiga lui-même et crée des exécutables sans compilateur C. Il apporte aussi Forja, son environnement de programmation, Inferencia, l'IA qui programme sur l'Amiga, et dashgit, un git écrit en Dash (en alpha : il reste beaucoup à tester)."
+        "Questo programma installa Dash @VERSION@: il compilatore Dash (il comando dash), che gira sull'Amiga stesso e crea eseguibili senza compilatore C. Include anche Forja, il suo ambiente di programmazione, Inferencia, l'IA che programma sull'Amiga, e dashgit, un git scritto in Dash (in alfa: resta molto da provare)."
+        "Este programa instala o Dash @VERSION@: o compilador de Dash (o comando dash), que corre no próprio Amiga e faz executáveis sem compilador de C. Traz também a Forja, o seu ambiente de programação, a Inferencia, a IA que programa no Amiga, e o dashgit, um git escrito em Dash (em alfa: falta testar muito)."
+        "Det här programmet installerar Dash @VERSION@: Dash-kompilatorn (kommandot dash), som körs på Amigan själv och skapar körbara program utan C-kompilator. Med följer också Forja, dess programmeringsmiljö, Inferencia, AI:n som programmerar på Amigan, och dashgit, ett git skrivet i Dash (i alfa: mycket återstår att testa)."
+        "Tämä ohjelma asentaa Dash @VERSION@:n: Dash-kääntäjän (komento dash), joka toimii itse Amigassa ja tekee ohjelmia ilman C-kääntäjää. Mukana ovat myös Forja, sen ohjelmointiympäristö, Inferencia, Amigassa ohjelmoiva tekoäly, ja dashgit, Dashilla kirjoitettu git (alfa: paljon on vielä testaamatta)."))
 
 (if (< (/ (getversion "exec.library" (resident)) 65536) 36)
-    (message (if #es "Dash necesita AmigaOS 2.0 o superior. Se instalará igual."
-                     "Dash needs AmigaOS 2.0 or later. It will be installed anyway.")))
+    (message (select #habla
+                 "Dash needs AmigaOS 2.0 or later. It will be installed anyway."
+                 "Dash necesita AmigaOS 2.0 o superior. Se instalará igual."
+                 "Dash benötigt AmigaOS 2.0 oder neuer. Es wird trotzdem installiert."
+                 "Dash nécessite AmigaOS 2.0 ou plus récent. Il sera installé quand même."
+                 "Dash richiede AmigaOS 2.0 o successivo. Verrà installato comunque."
+                 "O Dash precisa do AmigaOS 2.0 ou superior. Será instalado na mesma."
+                 "Dash kräver AmigaOS 2.0 eller senare. Det installeras ändå."
+                 "Dash vaatii AmigaOS 2.0:n tai uudemman. Se asennetaan silti.")))
 
 ; --- Dónde: encima de la de antes si hay DASH: (y se quiere); si no, se pregunta (Work: si lo hay; si no, SYS:) ---
 (set #antes (getassign "DASH" "a"))
 (set #cajon "")
 (if (AND (<> #antes "") (exists #antes (noreq)))
     (if (askbool
-            (prompt (if #es (cat "Ya hay Dash en " #antes ". ¿Lo pongo al día ahí?")
-                            (cat "Dash is already in " #antes ". Shall I update it there?")))
+            (prompt (select #habla
+                        (cat "Dash is already in " #antes ". Shall I update it there?")
+                        (cat "Ya hay Dash en " #antes ". ¿Lo pongo al día ahí?")
+                        (cat "Dash ist bereits vorhanden in " #antes ". Dort aktualisieren?")
+                        (cat "Dash est déjà dans " #antes ". Le mettre à jour à cet endroit ?")
+                        (cat "Dash è già in " #antes ". Lo aggiorno lì?")
+                        (cat "Já há um Dash em " #antes ". Atualizo-o aí?")
+                        (cat "Dash finns redan i " #antes ". Uppdatera det där?")
+                        (cat "Dash on jo paikassa " #antes ". Päivitetäänkö se siellä?")))
             (help @askbool-help)
             (default 1))
         (set #cajon #antes)))
 (if (= #cajon "")
     (set #cajon (tackon
         (askdir
-            (prompt (if #es "¿Dónde instalo Dash? Se creará ahí el cajón \"Dash\"."
-                            "Where should Dash go? The \"Dash\" drawer will be made there."))
+            (prompt (select #habla
+                        "Where should Dash go? The \"Dash\" drawer will be made there."
+                        "¿Dónde instalo Dash? Se creará ahí el cajón \"Dash\"."
+                        "Wohin soll Dash? Dort wird die Schublade \"Dash\" angelegt."
+                        "Où installer Dash ? Le tiroir \"Dash\" y sera créé."
+                        "Dove installo Dash? Lì verrà creato il cassetto \"Dash\"."
+                        "Onde instalo o Dash? Será criada aí a gaveta \"Dash\"."
+                        "Var ska Dash installeras? Lådan \"Dash\" skapas där."
+                        "Mihin Dash asennetaan? Sinne luodaan laatikko \"Dash\"."))
             (help @askdir-help)
             (default (if (exists "Work:" (noreq)) "Work:" "SYS:")))
         "Dash")))
@@ -54,8 +96,15 @@
 
 ; --- DASH: y el Path, en S:User-Startup (entre ;BEGIN Dash y ;END Dash: otra instalación lo cambia) ---
 (startup "Dash"
-    (prompt (if #es "Añado a S:User-Startup el Assign DASH: y el Path, para usar dash, forja e inferencia desde cualquier Shell."
-                    "I add the DASH: assign and the Path to S:User-Startup, to use dash, forja and inferencia from any Shell."))
+    (prompt (select #habla
+                "I add the DASH: assign and the Path to S:User-Startup, to use dash, forja and inferencia from any Shell."
+                "Añado a S:User-Startup el Assign DASH: y el Path, para usar dash, forja e inferencia desde cualquier Shell."
+                "Die Zuweisung DASH: und der Pfad werden in S:User-Startup eingetragen, damit dash, forja und inferencia aus jeder Shell funktionieren."
+                "J'ajoute l'assignation DASH: et le Path à S:User-Startup, pour utiliser dash, forja et inferencia depuis n'importe quel Shell."
+                "Aggiungo l'assign DASH: e il Path a S:User-Startup, per usare dash, forja e inferencia da qualsiasi Shell."
+                "Acrescento a S:User-Startup o Assign DASH: e o Path, para usar dash, forja e inferencia a partir de qualquer Shell."
+                "Tilldelningen DASH: och sökvägen läggs till i S:User-Startup, så att dash, forja och inferencia kan användas från alla Shell."
+                "Lisätään DASH:-assign ja Path tiedostoon S:User-Startup, jotta dash, forja ja inferencia toimivat mistä tahansa Shellistä."))
     (help @startup-help)
     ; (solo si el cajón está: si un día se mueve, el arranque no se para en "Can't find")
     ; (Forja e Inferencia también en el Path: "forja" o "inferencia" desde cualquier Shell, como pidió Ferrán)
@@ -74,7 +123,16 @@
 (if #forja (textfile (dest "ENVARC:Forja/dashc") (append "DASH:dash")))
 (if #forja (textfile (dest "ENV:Forja/dashc") (append "DASH:dash")))
 
-(exit (if #es
+(exit (select #habla
+          (cat "Dash is in " #cajon ".\n\n"
+               "From a new Shell (or after rebooting), to build an example:\n"
+               "  dash DASH:examples/hola.dash -o RAM:hola\n"
+               "and to run it:\n"
+               "  RAM:hola\n\n"
+               "With --fpu (68020 and FPU), --memcheck and --stack. More in DASH:README.\n\n"
+               "Forja, the programming environment, is in DASH:Forja.\n"
+               "The help of the language and its functions, in DASH:Ayuda/Dash_en.guide (MultiView).\n"
+               "The documents (the manual, the builtins...), in DASH:Docs.")
           (cat "Dash está en " #cajon ".\n\n"
                "Desde un Shell nuevo (o tras reiniciar), para compilar un ejemplo:\n"
                "  dash DASH:examples/hola.dash -o RAM:hola\n"
@@ -84,12 +142,57 @@
                "Forja, el entorno de programación, está en DASH:Forja.\n"
                "La ayuda del lenguaje y de sus funciones, en DASH:Ayuda/Dash.guide (MultiView).\n"
                "Los documentos (el manual, los builtins...), en DASH:Docs.")
-          (cat "Dash is in " #cajon ".\n\n"
-               "From a new Shell (or after rebooting), to build an example:\n"
+          (cat "Dash ist in " #cajon ".\n\n"
+               "In einer neuen Shell (oder nach einem Neustart) ein Beispiel kompilieren:\n"
                "  dash DASH:examples/hola.dash -o RAM:hola\n"
-               "and to run it:\n"
+               "und es ausführen:\n"
                "  RAM:hola\n\n"
-               "With --fpu (68020 and FPU), --memcheck and --stack. More in DASH:README.\n\n"
-               "Forja, the programming environment, is in DASH:Forja.\n"
-               "The help of the language and its functions, in DASH:Ayuda/Dash_en.guide (MultiView).\n"
-               "The documents (the manual, the builtins...), in DASH:Docs.")))
+               "Mit --fpu (68020 und FPU), --memcheck und --stack. Mehr in DASH:README.\n\n"
+               "Forja, die Programmierumgebung, ist in DASH:Forja.\n"
+               "Die Hilfe zur Sprache und ihren Funktionen (Englisch): DASH:Ayuda/Dash_en.guide (MultiView).\n"
+               "Die Dokumente (das Handbuch, die Builtins...) sind in DASH:Docs.")
+          (cat "Dash est dans " #cajon ".\n\n"
+               "Depuis un nouveau Shell (ou après un redémarrage), pour compiler un exemple :\n"
+               "  dash DASH:examples/hola.dash -o RAM:hola\n"
+               "et pour l'exécuter :\n"
+               "  RAM:hola\n\n"
+               "Avec --fpu (68020 et FPU), --memcheck et --stack. Plus de détails dans DASH:README.\n\n"
+               "Forja, l'environnement de programmation, est dans DASH:Forja.\n"
+               "L'aide du langage et de ses fonctions (en anglais) : DASH:Ayuda/Dash_en.guide (MultiView).\n"
+               "Les documents (le manuel, les builtins...) sont dans DASH:Docs.")
+          (cat "Dash è in " #cajon ".\n\n"
+               "Da una nuova Shell (o dopo il riavvio), per compilare un esempio:\n"
+               "  dash DASH:examples/hola.dash -o RAM:hola\n"
+               "e per eseguirlo:\n"
+               "  RAM:hola\n\n"
+               "Con --fpu (68020 e FPU), --memcheck e --stack. Altro in DASH:README.\n\n"
+               "Forja, l'ambiente di programmazione, è in DASH:Forja.\n"
+               "La guida del linguaggio e delle sue funzioni (in inglese): DASH:Ayuda/Dash_en.guide (MultiView).\n"
+               "I documenti (il manuale, i builtin...) sono in DASH:Docs.")
+          (cat "O Dash está em " #cajon ".\n\n"
+               "Numa Shell nova (ou depois de reiniciar), para compilar um exemplo:\n"
+               "  dash DASH:examples/hola.dash -o RAM:hola\n"
+               "e para o executar:\n"
+               "  RAM:hola\n\n"
+               "Com --fpu (68020 e FPU), --memcheck e --stack. Mais em DASH:README.\n\n"
+               "A Forja, o ambiente de programação, está em DASH:Forja.\n"
+               "A ajuda da linguagem e das suas funções (em inglês): DASH:Ayuda/Dash_en.guide (MultiView).\n"
+               "Os documentos (o manual, os builtins...) estão em DASH:Docs.")
+          (cat "Dash finns i " #cajon ".\n\n"
+               "Från en ny Shell (eller efter omstart), för att kompilera ett exempel:\n"
+               "  dash DASH:examples/hola.dash -o RAM:hola\n"
+               "och för att köra det:\n"
+               "  RAM:hola\n\n"
+               "Med --fpu (68020 och FPU), --memcheck och --stack. Mer i DASH:README.\n\n"
+               "Forja, programmeringsmiljön, finns i DASH:Forja.\n"
+               "Hjälpen om språket och dess funktioner (på engelska): DASH:Ayuda/Dash_en.guide (MultiView).\n"
+               "Dokumenten (handboken, builtins...) finns i DASH:Docs.")
+          (cat "Dash on paikassa " #cajon ".\n\n"
+               "Uudesta Shellistä (tai uudelleenkäynnistyksen jälkeen) esimerkin kääntäminen:\n"
+               "  dash DASH:examples/hola.dash -o RAM:hola\n"
+               "ja sen ajaminen:\n"
+               "  RAM:hola\n\n"
+               "Valitsimet --fpu (68020 ja FPU), --memcheck ja --stack. Lisää: DASH:README.\n\n"
+               "Forja, ohjelmointiympäristö, on paikassa DASH:Forja.\n"
+               "Kielen ja sen funktioiden ohje (englanniksi): DASH:Ayuda/Dash_en.guide (MultiView).\n"
+               "Asiakirjat (käsikirja, builtins...) ovat paikassa DASH:Docs.")))

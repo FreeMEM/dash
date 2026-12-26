@@ -1,0 +1,41 @@
+# Varias tareas a la vez que piden y sueltan memoria mientras el programa hace lo mismo, tareas empezadas y soltadas
+# seguidas, y un programa que pregunta sin esperar. En AmigaOS 4 y MorphOS las tareas de un programa de 68k van por
+# turnos (TURN_RUNTIME): los ganchos de cambio de tarea congelan allí la máquina.
+# expect-out: yo 30480
+# expect-out: tareas 30480 30480 30480 30480
+# expect-out: sin esperar 30480 true
+# expect-out: fin
+func trabaja(a: Int) -> Int
+    suma = 0
+    for v in (1..20)
+        lista = [""]
+        for i in (1..60)
+            lista.push("tarea #{a} vuelta #{v} texto #{i}")
+        end
+        for t in lista
+            suma = suma + t.length
+        end
+        Wait 0.02
+    end
+    return suma
+end
+Main
+    a = task_start(trabaja, 1)
+    b = task_start(trabaja, 2)
+    c = task_start(trabaja, 3)
+    d = task_start(trabaja, 4)
+    mia = trabaja(5)
+    Print "yo #{mia}"
+    Print "tareas #{task_result(a)} #{task_result(b)} #{task_result(c)} #{task_result(d)}"
+    n = 0
+    e = task_start(trabaja, 6)
+    while not task_done(e)
+        n = n + 1
+    end
+    Print "sin esperar #{task_result(e)} #{n > 0}"
+    for i in (1..10)
+        t = task_start(trabaja, 7)
+        task_free(t)
+    end
+    Print "fin"
+end

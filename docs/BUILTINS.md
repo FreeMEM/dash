@@ -12864,7 +12864,8 @@ para Exchange, el reloj y el idioma del usuario, ficheros vigilados, el fondo de
 **Tareas.** `task_start(f, arg)` ejecuta una función en otro proceso mientras el programa sigue. La función solo
 puede usar números, booleanos y builtins que no den textos ni listas (el compilador lo comprueba): los textos de
 Dash no se pueden compartir entre procesos. `task_done` dice si acabó, `task_result` da lo que devolvió y
-`task_free` la olvida.
+`task_free` la olvida. En AmigaOS 4 y MorphOS, las tareas de un programa de 68000 van por turnos: una tarea que
+calcula sin esperar a nada (`Wait`, la red, un canal...) no deja seguir al programa hasta que acaba.
 
 **Commodities.** `cx_broker` pone el programa en Exchange, `cx_hotkey` le da una tecla rápida y `cx_wait` espera
 sus órdenes sin gastar CPU.
@@ -13131,7 +13132,7 @@ Ver también: [`cpu_task_name`](#cpu_task_name), [`cpu_task_load`](#cpu_task_loa
 
 #### [`cpu_start()`](#task_functions_table) → `Bool` · [índice](#indice)
 
-Empieza a medir la CPU que gasta cada tarea. Devuelve `false` antes de AmigaOS 2.04 o sin el reloj fino del sistema.
+Empieza a medir la CPU que gasta cada tarea. Devuelve `false` antes de AmigaOS 2.04, sin el reloj fino del sistema, y en AmigaOS 4 y MorphOS.
 
 Ver también: [`cpu_sample`](#cpu_sample), [`cpu_stop`](#cpu_stop).
 

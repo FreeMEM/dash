@@ -26,7 +26,7 @@ AR = "/opt/amiga/bin/m68k-amigaos-ar"
 AMISSL = os.environ.get("DASH_AMISSL_SDK") or os.path.expanduser("~/.cache/dash-amissl/x/AmiSSL/Developer")
 # (las de ./dash, compiler/cflags.py: sin las pasadas de -fbbb que dan código erróneo)
 sys.path.insert(0, str(REPO))
-from compiler.cflags import opt_flags  # noqa: E402
+from compiler.cflags import cpu_flags, opt_flags  # noqa: E402
 FLAGS = [*opt_flags(), "-m68000", "-noixemul", "-fno-common", "-ffunction-sections", "-fdata-sections"]
 LIBGCC = ["_udivdi3.o", "_umoddi3.o", "_divdi3.o", "_moddi3.o", "_muldi3.o", "_udivmoddi4.o", "_clz.o",
           "_fixunssfsi.o", "_clzsi2.o", "_clzdi2.o", "xfpgnulib__extendsfdf2.o",
@@ -34,6 +34,10 @@ LIBGCC = ["_udivdi3.o", "_umoddi3.o", "_divdi3.o", "_moddi3.o", "_muldi3.o", "_u
           "_ashldi3.o", "_lshrdi3.o", "_ashrdi3.o", "_cmpdi2.o", "_ucmpdi2.o", "_negdi2.o", "_fixdfdi.o",
           "_fixunsdfdi.o", "_floatdidf.o", "_floatundidf.o", "_fixunsdfsi.o", "_ctzsi2.o", "_ctzdi2.o",
           "_popcountsi2.o", "_popcountdi2.o", "_popcount_tab.o", "_bswapsi2.o", "_bswapdi2.o", "_ffssi2.o", "_ffsdi2.o"]
+
+# (las que dan runtime/fpu/div64.s y bits64.c)
+DIV64 = ["_udivdi3.o", "_umoddi3.o", "_divdi3.o", "_moddi3.o", "_udivmoddi4.o", "_clzdi2.o", "_ctzsi2.o", "_ctzdi2.o",
+         "_ffssi2.o", "_ffsdi2.o"]
 
 
 def run(cmd):
@@ -60,7 +64,8 @@ def main():
     # --fpu: todo para 68020 + 68881 (como ./dash --fpu), el Float de dashc por rt_fpu.s
     # (con el as de compiler/emu68: un move.l tras cada muls.l de 32 bits, por el JIT de Emu68 1.1.0-beta.1)
     from compiler.cflags import emu68_flags
-    fpu = [f for f in FLAGS if f != "-m68000"] + ["-m68020", "-m68881"]
+    # (cpu_flags: con el as de compiler/emu68, por el JIT de Emu68 y el emulador de 68k de AmigaOS 4)
+    fpu = [f for f in FLAGS if f != "-m68000"] + cpu_flags("68020", True)
     fpu += emu68_flags(fpu)
     run([GCC, *fpu, *inc, "-c", str(src), "-o", str(build / "dashlib_fpu.o")])
     run([GCC, *fpu, *inc, "-DDASH_MEMCHECK", "-c", str(src), "-o", str(build / "dashlib_fpu_mc.o")])
@@ -105,6 +110,10 @@ def objects(build, flags, sfx, *cpu):
         common.append(build / "rt_fpu.o")
         run([GCC, *cpu, "-c", str(REPO / "runtime" / "fpu" / "fixuns.s"), "-o", str(build / "fpu_fixuns.o")])
         common.append(build / "fpu_fixuns.o")
+        # la división de 64 bits de 68020, en vez de la de libgcc (runtime/fpu/div64.s dice por qué)
+        for f in ("div64.s", "bits64.c"):
+            run([GCC, *flags, "-fno-builtin", "-c", str(REPO / "runtime" / "fpu" / f), "-o", str(build / (f[:-2] + ".o"))])
+            common.append(build / (f[:-2] + ".o"))
     else:
         # Float por software, como compiler/softfloat.py (fp-bit.c en simple precisión, con su suma, resta y
         # producto renombrados, y fastfp.c, que los usa de respaldo), una sección por función
@@ -128,7 +137,7 @@ def objects(build, flags, sfx, *cpu):
                             text=True).stdout.strip()
     with tempfile.TemporaryDirectory() as tmp:
         # (con FPU, las conversiones a entero sin signo van en rt_fpu.s: las de esta libgcc redondean)
-        lista = [o for o in LIBGCC if not (fpu and o in ("_fixunsdfsi.o", "_fixunsdfdi.o"))]
+        lista = [o for o in LIBGCC if not (fpu and o in ("_fixunsdfsi.o", "_fixunsdfdi.o", *DIV64))]
         subprocess.run([AR, "x", libgcc, *lista], cwd=tmp, check=True)
         for o in lista:
             dst = build / f"libgcc{sfx}{o}"

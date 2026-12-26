@@ -8745,7 +8745,8 @@ per task, USB mice).
 **Tasks.** `task_start(f, arg)` runs a function in another process while the program carries on. The function may
 only use numbers, booleans and builtins that give no texts or lists (the compiler checks): Dash texts cannot be
 shared between processes. `task_done` says whether it finished, `task_result` gives what it returned and
-`task_free` forgets it.
+`task_free` forgets it. On AmigaOS 4 and MorphOS, the tasks of a 68000 program take turns: a task that calculates
+without waiting for anything (`Wait`, the network, a channel...) does not let the program go on until it ends.
 
 **Commodities.** `cx_broker` puts the program in Exchange, `cx_hotkey` gives it a hot key and `cx_wait` waits for its
 commands without using CPU.
@@ -9012,7 +9013,7 @@ See also: [`cpu_task_name`](#cpu_task_name), [`cpu_task_load`](#cpu_task_load).
 
 #### [`cpu_start()`](#task_functions_table) → `Bool` · [index](#index)
 
-Starts measuring the CPU each task uses. Returns `false` before AmigaOS 2.04 or without the system's fine clock.
+Starts measuring the CPU each task uses. Returns `false` before AmigaOS 2.04, without the system's fine clock, and on AmigaOS 4 and MorphOS.
 
 See also: [`cpu_sample`](#cpu_sample), [`cpu_stop`](#cpu_stop).
 
