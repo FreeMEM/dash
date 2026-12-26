@@ -644,6 +644,8 @@ typedef struct _DashHeap {
     struct _DashSlab **trim_tab;            /* (while mem_trim runs) */
     ULONG trim_mask;
     BOOL str_quiet;
+    STRPTR code_s;                          /* the text of C read last with str_code, and how much of it is known */
+    LONG code_n;
     APTR chan_got;                          /* for m in c: the message taken (CHAN_RUNTIME, T3) */
 #ifdef _DASH_HEAP_GLOBAL
     struct _DashConv *conv;                 /* its texts of str(n)...: after it (_dash_heap_new); NULL, the program's */
@@ -18024,10 +18026,21 @@ static void _dash_str_append(STRPTR *var, STRPTR add) {
     *var = r;
 }
 
-/* s[i]: the byte (0 outside the text) */
+/* s[i]: the byte (0 outside the text). Of a text of C (no length in a header), measured only up to i, and going on from
+   there if the next ones are read in order: a loop over one of 600 KB (a page that Tachyon puts with innerHTML)
+   measured it whole for each letter. If it goes back more than a little, or the end known changed, from the start
+   again (C may have written another text there) */
+#define _DASH_CODE_BACK 64
 static LONG _dash_str_code_f(STRPTR s, LONG i) {
-    if (!s || i < 0 || i >= _dash_str_len(s)) return 0;
-    return ((UBYTE *)s)[i];
+    LONG n;
+    if (!s || i < 0) return 0;
+    if (_DASH_STR_OURS(s)) return i < _dash_str_len(s) ? ((UBYTE *)s)[i] : 0;
+    n = _dash_hh.code_n;
+    if (s != _dash_hh.code_s || !i || n < 1 || i + _DASH_CODE_BACK < n || !s[n - 1]) n = 0;
+    while (n <= i && s[n]) n++;
+    _dash_hh.code_s = s;
+    _dash_hh.code_n = n;
+    return i < n ? ((UBYTE *)s)[i] : 0;
 }
 
 /* In line when s is a text of Dash (its length in the header) */
