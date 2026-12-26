@@ -18,6 +18,7 @@
    ~/.cache/DankMaterialShell/dms-colors.json, para ir a juego con su barra (lo pidió el usuario); si DMS reescribe
    el fichero (otro fondo, otro esquema), EV_TEMA. */
 #include <SDL3/SDL.h>
+#include "dialogo_sdl.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

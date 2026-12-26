@@ -11100,6 +11100,9 @@ See also: [`dialog_file`](#dialog_file).
 Opens the system's file requester (ASL) and waits. Returns the full path of the chosen file, or `""` if it was
 cancelled. Next time it opens in the last drawer.
 
+On Windows it is the Windows dialog, and on Linux that of `zenity` or `kdialog`: one of them has to be installed. If it
+cannot be shown, there is a warning and it returns `""`.
+
 See also: [`dialog_file_at`](#dialog_file_at), [`file_open_dialog`](#file_open_dialog).
 
 <a id="dialog_file_at"></a>

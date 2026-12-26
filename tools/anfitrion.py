@@ -271,8 +271,9 @@ def win_libz(cpu="x64"):
 
 
 def plat_sources(sistema="linux"):
-    """El C de la plataforma: plat.c, red.c (los sockets, E12c) y en Windows win32.c, aparte por windows.h"""
-    return [RT / "plat.c", REPO / "runtime" / "anfitrion" / "red.c"] + \
+    """El C de la plataforma: plat.c, red.c (los sockets, E12c), dialogos.c (los diálogos de ficheros del sistema) y en
+    Windows win32.c, aparte por windows.h"""
+    return [RT / "plat.c", REPO / "runtime" / "anfitrion" / "red.c", REPO / "runtime" / "anfitrion" / "dialogos.c"] + \
         ([REPO / "runtime" / "anfitrion" / "win32.c"] if sistema == "windows" else [])
 
 

@@ -5685,6 +5685,10 @@ Qué hay:
   sus ventanas (llega `On Close`); si en 2 segundos no mira sus eventos, o con una segunda vez, acaba ya.
 - GadTools y MUI: se dibujan con el kit de DashOS, igual en todos los sistemas. Las ventanas de `.dashui` valen tal
   cual.
+- Diálogos de ficheros: `dialog_file`, `dialog_file_at`, `dialog_drawer`, `file_open_dialog` y `file_save_dialog` abren
+  el de Windows o, en Linux, el de `zenity` o `kdialog` (en KDE, antes `kdialog`). En Linux hace falta uno de los dos
+  instalado. Si no lo hay, el programa saca un aviso y el diálogo devuelve `""`. Las rutas salen como las del sistema
+  (`/home/x/foto.png`, `C:/x/foto.png`), de 255 bytes como mucho.
 - Sonido: `sound_*`, con los cuatro canales de Paula sobre SDL3.
 - 3D: `gl_*` (lo de MiniGL) sobre el OpenGL del sistema.
 - `@extern("lib")` llama a funciones de C de las librerías del sistema (`@extern("m")`: la libm; `@extern("z")`:

@@ -34223,6 +34223,9 @@ static LONG _dash_event_window_handle(void) {{
             program = program.replace(CTemplates.DATE_RUNTIME, self.HOST_DATE_RUNTIME, 1)
         if self.host and CTemplates.COLLATE_RUNTIME in program:
             program = program.replace(CTemplates.COLLATE_RUNTIME, self.HOST_COLLATE_RUNTIME, 1)
+        # The file dialogs on a desktop: the system's (dash_plat_dialogo), not DashOS's selector
+        if self.host and CTemplates.DASHOS_ASL_RUNTIME in program:
+            program = program.replace(CTemplates.DASHOS_ASL_RUNTIME, self.HOST_ASL_RUNTIME, 1)
         # dos_requesters on a desktop: there are no "Insert volume" requesters there, nothing to switch off
         if self.host and CTemplates.DOSREQ_RUNTIME in program:
             program = program.replace(CTemplates.DOSREQ_RUNTIME, self.HOST_DOSREQ_RUNTIME, 1)
@@ -35971,6 +35974,46 @@ static void _dash_task_cleanup(void) {
     HOST_GL_RUNTIME = """\
 /* Dash MiniGL Runtime on a desktop: the gl_* builtins over the system's OpenGL (runtime/anfitrion/amiga/amiga_gl.c) */
 #include "amiga/amiga_gl.h"
+
+"""
+
+    # DASHOS_ASL_RUNTIME on a desktop: the system's own file dialog (dash_plat_dialogo: runtime/dashos/dos.c and
+    # runtime/anfitrion/dialogos.c), with title, pattern, drawer and name, and paths of the system
+    HOST_ASL_RUNTIME = """\
+/* Dash ASL Runtime (a desktop: the system's file dialog) */
+static char _dash_dos_full[1024];
+static char _dash_dos_path[1024];
+static char _dash_dos_file[1024];
+
+static BOOL _dash_dos_choose(STRPTR title, STRPTR pattern, BOOL save, STRPTR drawer, STRPTR file) {
+    char buf[1024], *p, *cut;
+    if (dash_plat_dialogo(save ? 1 : 0, (const char *)title, (const char *)pattern, (const char *)drawer,
+                          (const char *)file, buf, sizeof buf) != 1) return FALSE;
+    /* the drawer and the file apart (file_get_path, file_get_name): "/home/ana" and "x.txt"; "/" and "C:/" keep it */
+    strcpy(_dash_dos_full, buf);
+    for (p = cut = buf; *p; p++) if (*p == '/') cut = p + 1;
+    strcpy(_dash_dos_file, cut);
+    if (cut > buf + 1 && cut[-2] != ':') cut--;
+    *cut = 0;
+    strcpy(_dash_dos_path, buf);
+    return TRUE;
+}
+static STRPTR _dash_dos_get_path(void) { return (STRPTR)_dash_dos_path; }
+static STRPTR _dash_dos_get_file(void) { return (STRPTR)_dash_dos_file; }
+static STRPTR _dash_dos_fullpath(void) { return (STRPTR)_dash_dos_full; }
+
+/* dialog_drawer: the folder the user picks ("" if cancelled) */
+static STRPTR _dash_dos_dialog_drawer(STRPTR title, STRPTR initial) {
+    char buf[1024];
+    if (dash_plat_dialogo(2, (const char *)title, NULL, (const char *)initial, NULL, buf, sizeof buf) != 1) buf[0] = 0;
+    return _dash_str_dup((STRPTR)buf, TRUE);
+}
+
+/* dialog_file and dialog_file_at: the full path, "" if cancelled (a temporary string) */
+static STRPTR _dash_dos_dialog_file(STRPTR title, STRPTR pattern, LONG save_mode, STRPTR drawer, STRPTR file) {
+    if (!_dash_dos_choose(title, pattern, save_mode != 0, drawer, file)) return _dash_str_dup((STRPTR)"", TRUE);
+    return _dash_str_dup(_dash_dos_fullpath(), TRUE);
+}
 
 """
 

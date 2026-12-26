@@ -22,6 +22,7 @@
    amiga_gui.c, DASH_SHOT=fichero.png guarda en PNG lo dibujado: el último gl_swap antes de gl_close o, con
    DASH_SHOT_MS=n, el primer gl_swap pasados n ms desde gl_open. */
 #include <SDL3/SDL.h>
+#include "../dialogo_sdl.h"
 #include <SDL3/SDL_opengl.h>
 #include <math.h>
 #include <stdlib.h>

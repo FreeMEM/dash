@@ -159,6 +159,11 @@ void *dash_plat_file_load(const char *path, long *size);
 /* el selector de ficheros de DashOS: el usuario elige un fichero para leer (save 0: luego es "Elegido:") o una carpeta
    para guardar (save 1: "Carpeta:"); 1 si eligió, 0 si no, -1 si no hay selector (en Linux, nunca) */
 long dash_plat_choose(int save);
+/* los diálogos de ficheros de un escritorio (dos.c y runtime/anfitrion/dialogos.c): modo 0 abrir, 1 guardar, 2 cajón;
+   el patrón, el cajón y el nombre, como los da el programa. 1 y la ruta entera en out, 0 si se canceló, -1 si no se
+   pudo enseñar (con un aviso) */
+long dash_plat_dialogo(int modo, const char *titulo, const char *patron, const char *cajon, const char *nombre,
+                       char *out, long cap);
 /* una variable del entorno (en Linux; en DashOS aún no hay: NULL) */
 const char *dash_plat_getenv(const char *name);
 /* la llave del compositor ("ventanas"), según las que traía el programa al nacer: 3 si las tenía, si no 1 */

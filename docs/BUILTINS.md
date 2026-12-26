@@ -6432,6 +6432,9 @@ Ver también: [`dialog_file`](#dialog_file).
 Abre la petición de ficheros del sistema (ASL) y espera. Devuelve la ruta entera del fichero elegido, o `""` si se
 canceló. La siguiente vez se abre en el cajón de la última.
 
+En Windows sale el diálogo de Windows, y en Linux el de `zenity` o `kdialog`: hace falta uno de los dos instalado. Si no
+se puede enseñar, sale un aviso y devuelve `""`.
+
 Ver también: [`dialog_file_at`](#dialog_file_at), [`file_open_dialog`](#file_open_dialog).
 
 <a id="dialog_file_at"></a>
