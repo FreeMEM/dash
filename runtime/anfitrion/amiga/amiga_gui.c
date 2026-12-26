@@ -620,9 +620,9 @@ LONG ObtainBestPenA(struct ColorMap *cm, ULONG r, ULONG g, ULONG b, const struct
     r >>= 24; g >>= 24; b >>= 24;
     for (i = 0; i < 256; i++)
         if (p->uso[i] && (d = distancia(p->rgb[i], r, g, b)) < dm) { dm = d; mejor = i; }
-    /* (como graphics.library: con PRECISION_IMAGE vale uno que no se aleje más de 16 por componente; ICON y GUI
-       admiten más) */
-    tol = precision < 0 ? 0 : 3 * (16 + precision) * (16 + precision);
+    /* (como graphics.library: con PRECISION_IMAGE vale uno muy parecido, medido en 3.2 con 256 lápices: a 3 en un
+       componente, sí; a 5, o a 3 en los tres, no. ICON y GUI admiten más) */
+    tol = precision < 0 ? 0 : precision == PRECISION_IMAGE ? 16 : 3 * (16 + precision) * (16 + precision);
     if (mejor >= 0 && dm <= tol) { p->uso[mejor]++; return mejor; }
     for (i = 255; i >= 8 && p->uso[i]; i--) ;
     if (i >= 8) {
