@@ -1,0 +1,80 @@
+# Lo que parece de otro tipo y vale: un struct por su interfaz, 0 por nil, lo que sale de un Array, listas y diccionarios
+# que nacen vacíos, y los números entre sí
+# expect-out: 7 7 nada
+# expect-out: 1 0 0 1 0 0
+# expect-out: 3 2.5 1
+
+interface Habla
+    func di() -> Int
+end
+
+struct Perro: Habla
+    n: Int
+    func di() -> Int
+        return self.n
+    end
+end
+
+struct Nodo
+    valor: Int
+    sig: Nodo
+end
+
+struct Caja
+    l: [String]
+    d: {String: [Int]}
+end
+
+func oye(h: Habla) -> Int
+    return h.di()
+end
+
+func de_perro(p: Perro) -> Int
+    return p.di()
+end
+
+func textos(l: [String]) -> Int
+    return l.length
+end
+
+func dic(d: {String: String}) -> Int
+    return d.length
+end
+
+func medio(f: Float) -> Float
+    return f / 2
+end
+
+func uno(b: Bool) -> Int
+    if b
+        return 1
+    end
+    return 0
+end
+
+func primero(l: Array) -> Perro
+    return l[0]
+end
+
+Main
+    p = Perro(7)
+    l = [p]
+    n = Nodo(1, 0)
+    q = primero(l)
+    s = "algo"
+    if n.sig == nil
+        s = "nada"
+    end
+    Print "#{oye(p)} #{de_perro(q)} #{s}"
+    x = []
+    x.push("a")
+    y = []
+    var d: {String: String} = {}
+    d["a"] = "b"
+    e = {}
+    c = Caja([], {})
+    c.l = []
+    c.d = {}
+    Print "#{textos(x)} #{textos(y)} #{textos([])} #{dic(d)} #{dic(e)} #{dic({})}"
+    Print "#{medio(5) + 0.5} #{medio(5)} #{uno(p.n > 3)}"
+end
