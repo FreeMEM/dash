@@ -6048,8 +6048,13 @@ static BOOL _dash_wm_hide(LONG id, BOOL show) {
     if (!_dash_wm_can_hide()) return FALSE;
     Forbid();
     if (!(w = _dash_wm_find(id))) { Permit(); return FALSE; }
-    if (show) ShowWindow(w, (struct Window *)1);   /* (WINDOW_FRONTMOST) */
-    else HideWindow(w);
+    if (show) {
+        /* WINDOW_FRONTMOST puts it in front of every layer. PowerWindows (CoffinOS, CaffeineOS) keeps four without
+           a window there and makes Intuition open and bring windows behind them, but not ShowWindow: no other window
+           (a new one, a menu, one clicked to the front) could cover it. WindowToFront puts it with the others */
+        ShowWindow(w, (struct Window *)1);
+        WindowToFront(w);
+    } else HideWindow(w);
     Permit();
     return TRUE;
 }
