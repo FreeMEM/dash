@@ -33,6 +33,12 @@
     DASH_GADGET(IGadTools->CreateGadget((k), _dp, (ng), __VA_ARGS__), ng); })
 #define CreateGadgetA(k, p, ng, t) ({ struct Gadget *_dp = (p); \
     DASH_GADGET(IGadTools->CreateGadgetA((k), _dp, (ng), (t)), ng); })
+
+/* Un bitmap "como la pantalla" cuyas filas no caben en 4096 bytes (más de 2048 puntos con 16 bits) puede salir con ellas
+   a la mitad, según la tarjeta: cada una pisa la anterior, y leerlo se sale de su memoria (ppc_rt.c) */
+#include <proto/graphics.h>
+static struct BitMap *_dash_ppc_alloc_bitmap(ULONG w, ULONG h, ULONG depth, ULONG flags, struct BitMap *friend);
+#define AllocBitMap(w, h, d, f, fr) _dash_ppc_alloc_bitmap((w), (h), (d), (f), (fr))
 #endif
 
 /* Las librerías: en OS4 se llama a través de su interfaz. OpenLibrary y CloseLibrary del runtime pasan por aquí, que
