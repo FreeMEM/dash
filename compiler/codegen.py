@@ -21115,8 +21115,9 @@ static ULONG _dash_desk_hook_fn(struct Hook *h __asm("a0"), struct RastPort *rp 
 
 /* The desktop's backdrop window, with the screen's LayerInfo locked (no window opens or closes meanwhile;
    LockIBase here could deadlock with Intuition opening one): the frontmost backdrop window as wide as the
-   screen and down to its bottom, the Workbench's or the one of a program in its place (Directory Opus 5,
-   Scalos: no WFLG_WBENCHWINDOW). NULL: the Workbench is a window, the desktop is the screen's background */
+   screen, from its title bar (or higher) down to its bottom, the Workbench's or the one of a program in its
+   place (Directory Opus 5, Scalos: no WFLG_WBENCHWINDOW). One that starts lower is a program's panel (fxPaint's
+   layers), not the desktop. NULL: the Workbench is a window, the desktop is the screen's background */
 static struct Window *_dash_desk_find(void) {
     struct Layer *l;
     struct Window *w = NULL;
@@ -21125,7 +21126,7 @@ static struct Window *_dash_desk_find(void) {
     for (l = s->LayerInfo.top_layer; l && !w; l = l->back) {
         struct Window *v = (struct Window *)l->Window;
         if (v && (v->Flags & WFLG_BACKDROP) && v->LeftEdge <= 0 && v->LeftEdge + v->Width >= s->Width &&
-            v->TopEdge + v->Height >= s->Height)
+            v->TopEdge <= s->BarHeight + 1 && v->TopEdge + v->Height >= s->Height)
             w = v;
     }
     Permit();
