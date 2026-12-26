@@ -11,7 +11,8 @@ para Exchange, el reloj y el idioma del usuario, ficheros vigilados, el fondo de
 **Tareas.** `task_start(f, arg)` ejecuta una función en otro proceso mientras el programa sigue. La función solo
 puede usar números, booleanos y builtins que no den textos ni listas (el compilador lo comprueba): los textos de
 Dash no se pueden compartir entre procesos. `task_done` dice si acabó, `task_result` da lo que devolvió y
-`task_free` la olvida.
+`task_free` la olvida. En AmigaOS 4 y MorphOS, las tareas de un programa de 68000 van por turnos: una tarea que
+calcula sin esperar a nada (`Wait`, la red, un canal...) no deja seguir al programa hasta que acaba.
 
 **Commodities.** `cx_broker` pone el programa en Exchange, `cx_hotkey` le da una tecla rápida y `cx_wait` espera
 sus órdenes sin gastar CPU.
@@ -27,7 +28,8 @@ per task, USB mice).
 **Tasks.** `task_start(f, arg)` runs a function in another process while the program carries on. The function may
 only use numbers, booleans and builtins that give no texts or lists (the compiler checks): Dash texts cannot be
 shared between processes. `task_done` says whether it finished, `task_result` gives what it returned and
-`task_free` forgets it.
+`task_free` forgets it. On AmigaOS 4 and MorphOS, the tasks of a 68000 program take turns: a task that calculates
+without waiting for anything (`Wait`, the network, a channel...) does not let the program go on until it ends.
 
 **Commodities.** `cx_broker` puts the program in Exchange, `cx_hotkey` gives it a hot key and `cx_wait` waits for its
 commands without using CPU.
@@ -325,8 +327,8 @@ Devuelve los bytes escritos, o -1 si el texto no es base64 (y entonces no se cre
 
 Returns the bytes written, or -1 if the text is not base64 (and then no file is created) or it cannot be written.
 """, []),
-    "cpu_start": _f("Empieza a medir la CPU que gasta cada tarea. Devuelve `false` antes de AmigaOS 2.04 o sin el reloj fino del sistema.\n",
-                    "Starts measuring the CPU each task uses. Returns `false` before AmigaOS 2.04 or without the system's fine clock.\n",
+    "cpu_start": _f("Empieza a medir la CPU que gasta cada tarea. Devuelve `false` antes de AmigaOS 2.04, sin el reloj fino del sistema, y en AmigaOS 4 y MorphOS.\n",
+                    "Starts measuring the CPU each task uses. Returns `false` before AmigaOS 2.04, without the system's fine clock, and on AmigaOS 4 and MorphOS.\n",
                     ["cpu_sample", "cpu_stop"]),
     "cpu_sample": _f("Toma una muestra y devuelve cuántas tareas hay, ordenadas de la que más gastó desde la muestra anterior a la que menos.\n",
                      "Takes a sample and returns how many tasks there are, sorted from the one that used most since the previous sample to the least.\n",
