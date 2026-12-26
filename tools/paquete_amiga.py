@@ -136,11 +136,11 @@ def main():
     # el Amiga lee ISO-8859-1: el script (con el número de la versión) y los textos, de UTF-8 a Latin-1
     guion = (raiz / "paquete/Instalar").read_text().replace("@VERSION@", version)
     if os4:                                  # (sin --fpu ni --stack, que son del 68000; el LEEME, el suyo)
-        for a, z in (("Con --fpu (68020 y FPU), --memcheck y --stack. Más en DASH:LEEME.", "Con --memcheck y --debug. Más en DASH:LEEME_OS4."),
-                     ("With --fpu (68020 and FPU), --memcheck and --stack. More in DASH:README.", "With --memcheck and --debug. More in DASH:README_OS4.")):
-            if a not in guion:
-                sys.exit(f"paquete/Instalar ya no dice {a!r}: revisar tools/paquete_amiga.py")
-            guion = guion.replace(a, z)
+        # (la frase del final, en los ocho idiomas)
+        guion, n = re.subn(r"--fpu \(68020 \S+ FPU\), --memcheck (\S+) --stack\.(.*?) DASH:(LEEME|README)\.",
+                           r"--memcheck \1 --debug.\2 DASH:\3_OS4.", guion)
+        if n != 8 or "--fpu" in guion or "--stack" in guion:
+            sys.exit(f"paquete/Instalar ha cambiado: {n} frases de --fpu, no 8 (tools/paquete_amiga.py)")
         for n, x in (("LEEME_OS4", 410), ("README_OS4", 490)):
             (caj / n).write_bytes((raiz / f"paquete/{n}.txt").read_text().replace("@VERSION@", version).encode("latin-1"))
             (caj / f"{n}.info").write_bytes(situar(info(documento(), WBPROJECT, herramienta="SYS:Utilities/MultiView"), x, 6))
