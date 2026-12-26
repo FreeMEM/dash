@@ -7,6 +7,8 @@
 # expect-out: update 2: dentro 3, fuera 1
 # expect-out: redraw: fondo 0, dentro 1
 # expect-out: fin
+# ppc-line 1: *  (la pluma del fondo de MUI es otra)
+# ppc-line 4: *  (la pluma del fondo de MUI es otra)
 
 var completas: Int = 0
 var updates: Int = 0

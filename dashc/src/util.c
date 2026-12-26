@@ -38,7 +38,7 @@ int lex_file;
    de compilar (y la memoria, troceada). Aquí: los trozos pequeños salen de bloques de 64 KB, de corrido, y al
    soltarlos van a una lista por tamaño (de 8 en 8 bytes) de donde sale el siguiente de ese tamaño; los grandes van
    aparte (AllocMem), en una lista para soltarlos al acabar. */
-#ifdef __amigaos__
+#if defined(__amigaos__) && !defined(__amigaos4__)
 #define HDR 4                     /* el tamaño del trozo, delante (con el bit 0 si es grande) */
 /* (los bloques de los nodos, desde arriba de la memoria: juntos, para que al soltarlos quede un hueco grande donde
    juntar el código; si no, con 8 MB no había 700 KB seguidos) */
@@ -206,22 +206,22 @@ void *node_arena(size_t size)
        va más lento en un 68020) */
     size_t sz = (size + 3) & ~(size_t)3;
     void *n;
-#if !defined(__amigaos__)
+#if !defined(__amigaos__) || defined(__amigaos4__)
     sz = (size + 7) & ~(size_t)7;                  /* (los double y punteros del PC, alineados) */
 #endif
     if ((size_t)(end - at) < sz) {
         struct NodeBlock *b;
-#ifdef __amigaos__
+#if defined(__amigaos__) && !defined(__amigaos4__)
         alloc_top = 1;
 #endif
         b = xmalloc(32 * 1024);
-#ifdef __amigaos__
+#if defined(__amigaos__) && !defined(__amigaos4__)
         alloc_top = 0;
 #endif
         b->next = node_blocks;
         node_blocks = b;
         at = (uint8_t *)(b + 1);
-#if !defined(__amigaos__)
+#if !defined(__amigaos__) || defined(__amigaos4__)
         at = (uint8_t *)b + 8;
 #endif
         end = (uint8_t *)b + 32 * 1024;

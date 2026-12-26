@@ -8,6 +8,7 @@
 # expect-out: marcador: true
 # expect-out: sin marcador: true
 # expect-out: fin
+# ppc-skip: scroll por hardware (el chipset)
 
 func png_pixel(d: Int, x: Int, y: Int) -> Int
     p = image_decoded_pixels(d)

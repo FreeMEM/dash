@@ -9,6 +9,7 @@
 # expect-out: eco: hola red
 # expect-out: a tiempo: true
 # expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+# ppc-line 2: *  (OS4 sí cuenta el tráfico de la red)
 
 Main
     s = net_connect("127.0.0.1", 40831, 5000)

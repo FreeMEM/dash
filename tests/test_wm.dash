@@ -10,6 +10,7 @@
 # expect-out: cerrada false false
 # expect-out: teclas true true false true
 # expect-out: hasta 64 true false
+# ppc-line 5: limite 80x48  (OS4 no admite una ventana más baja que su barra de título)
 
 # the own window among the ones of the screen; -1 if it is not there
 func propia(titulo: String) -> Int

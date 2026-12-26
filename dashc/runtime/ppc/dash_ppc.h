@@ -1,0 +1,96 @@
+/* Lo que cambia para el C del runtime de Dash en AmigaOS 4 y MorphOS (docs/PPC_LOOP.md). adaptar.py lo pone delante del
+   todo; el resto de los cambios, por nombre de función, en ppc_rt.c. */
+#ifndef DASH_PPC_H
+#define DASH_PPC_H
+#define _DASH_PPC 1
+
+#include <exec/types.h>
+#include <exec/exec.h>
+#include <proto/exec.h>
+#include <dos/dos.h>
+#include <dos/dosextens.h>
+#include <dos/dostags.h>
+#include <setjmp.h>
+#ifdef __amigaos4__
+#include <dos/obsolete.h>
+/* los nombres de siempre de lo que OS4 llama de otra forma */
+#define dol_Task dol_Port
+#define dn_Task dn_Port
+#define pr_HomeDir pr_ProgramDir
+#define pr_TaskNum pr_CliNum
+#define cli_CommandDir cli_PathList
+
+/* GadTools de OS4 no crea un campo de texto más bajo que su letra más un punto (18 de serie), y los programas suelen
+   pedirlos de 14: crece lo justo */
+#include <proto/gadtools.h>
+#include <proto/layers.h>
+#undef CreateGadget
+#undef CreateGadgetA
+#define DASH_GADGET(call, ng) ({ struct Gadget *_dg; struct NewGadget *_dn = (struct NewGadget *)(ng); int _di = 0; \
+    while (!(_dg = (call)) && _di++ < 32) _dn->ng_Height++; \
+    _dg; })
+#define CreateGadget(k, p, ng, ...) ({ struct Gadget *_dp = (p); \
+    DASH_GADGET(IGadTools->CreateGadget((k), _dp, (ng), __VA_ARGS__), ng); })
+#define CreateGadgetA(k, p, ng, t) ({ struct Gadget *_dp = (p); \
+    DASH_GADGET(IGadTools->CreateGadgetA((k), _dp, (ng), (t)), ng); })
+#endif
+
+/* Las librerías: en OS4 se llama a través de su interfaz. OpenLibrary y CloseLibrary del runtime pasan por aquí, que
+   pide la interfaz al abrir (IGraphics, IMUIMaster...) y la suelta con el último cierre (ppc_rt.c) */
+struct Library *dash_open_library(CONST_STRPTR name, ULONG version);
+void dash_close_library(struct Library *base);
+BOOL dash_legible(APTR p);              /* ¿se puede leer esa dirección? (OS4 protege las páginas que no son de nadie) */
+struct SocketIFace *dash_isocket(struct Library *base);
+struct Device *dash_device_base(struct Device *dev, const char *which);
+#undef OpenLibrary
+#undef CloseLibrary
+#define OpenLibrary(n, v) dash_open_library((CONST_STRPTR)(n), (v))
+#define CloseLibrary(b) dash_close_library((struct Library *)(b))
+
+/* La pantalla de los juegos (scroll_screen_open, y screen_open_custom con screen_double_buffer) y la entrada, que en el
+   Amiga clásico van a los chips: ppc_rt.c */
+#include <graphics/rastport.h>
+#include <graphics/gfx.h>
+struct Screen;
+static void (*_dash_screen_closing)(struct Screen *) = NULL;
+static void (*_dash_screen_sprites_off)(void) = NULL;
+static struct RastPort _dash_ppc_rp;                    /* donde se dibuja sin doble buffer */
+static LONG _dash_ppc_zoom, _dash_ppc_x0, _dash_ppc_y0; /* cuánto se amplía cada punto, y dónde empieza la imagen */
+static ULONG *_dash_ppc_last;                           /* lo último que se enseñó: solo se escriben las líneas que cambian */
+static struct { WORD shape, x, y; } _dash_ppc_put[128]; /* sprite_put: los de esta imagen */
+static LONG _dash_ppc_nput;
+static struct TextFont *_dash_ppc_font;
+static LONG _dash_scr_depth;                             /* los planos que pidió scroll_screen_open */
+static volatile LONG _dash_ppc_moved[2];                /* mouse_dx, mouse_dy */
+#include <libraries/lowlevel.h>
+#include <proto/lowlevel.h>
+static struct BitMap *_dash_ppc_bm(LONG w, LONG h);
+static BOOL _dash_ppc_lock(struct BitMap *bm, APTR *lock, UBYTE **base, ULONG *bpr, ULONG *fmt);
+static void _dash_ppc_unlock(struct BitMap *bm, APTR lock);
+static BOOL _dash_ppc_game_open(LONG w, LONG h, LONG tw, LONG th, LONG zmin);
+static void _dash_ppc_frame(void);
+static void _dash_ppc_present(struct BitMap *bm);
+static LONG _dash_ppc_wait_vblank(void);
+
+static inline LONG _dash_ppc_mem(BOOL chip, ULONG flags) {
+    ULONG m = AvailMem(MEMF_ANY | flags), c = m < 0x200000 ? m : 0x200000;
+    if (m > 0x7FFFFFFF) m = 0x7FFFFFFF;               /* (Int: 2 GB como mucho) */
+    return (LONG)(chip ? c : m - c);
+}
+
+/* El sonido: los cuatro canales de Paula, por programa. Los mezcla un proceso y los da a ahi.device (ppc_rt.c) */
+#include <devices/ahi.h>
+#define DASH_PA_HZ 44100
+static struct {
+    BYTE *p;                    /* lo que suena, sus bytes y por dónde va (con 16 bits de fracción aparte) */
+    ULONG len, pos, frac;
+    BYTE *rp;                   /* lo que sigue al acabar (el bucle de un módulo); NULL: lo mismo otra vez */
+    ULONG rlen;
+    LONG cycles;                /* las veces que quedan; 0, para siempre */
+    LONG per, vol;
+    volatile BOOL on;
+} _dash_pa[4];
+static volatile LONG _dash_pa_state;                    /* 0 no hay proceso, 1 arranca, 2 en marcha */
+static volatile BOOL _dash_pa_quit, _dash_pa_mod;       /* que acabe; el módulo suena */
+static LONG _dash_mod_vblank(void);
+#endif

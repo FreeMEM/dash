@@ -3,6 +3,7 @@
 # expect-out: pantalla: 0 5 16 17 31 dcha izq arriba abajo esquina 2planos bien
 # expect-out: scroll: 0 5 16 17 31 dcha izq arriba abajo esquina 2planos bien
 # expect-out: fin
+# ppc-skip: planos de la pantalla y blitter (el chipset)
 
 const FW = 12
 const FH = 10

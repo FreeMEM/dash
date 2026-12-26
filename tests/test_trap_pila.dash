@@ -8,6 +8,7 @@
 # expect-rc: 20
 # expect-out: ventana abierta
 # expect-out: Error: instrucción de línea F (excepción 11)
+# ppc-skip: el error de línea F del 68000
 # ignore-out: en 
 
 @stack 400000

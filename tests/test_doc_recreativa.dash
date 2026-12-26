@@ -6,6 +6,7 @@
 # expect-out: balas sin sprite: 0
 # expect-out: rayo: 3
 # expect-out: fin
+# ppc-skip: planos de la pantalla y blitter (el chipset)
 
 Main
     scroll_screen_open(320, 200, 672, 200, 3)      # delante, 3 planos (colores 0 a 7)

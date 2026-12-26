@@ -31,6 +31,8 @@
 # expect-out: faltan: AmigaOS (exec 50) / nadaquehay.library 3
 # expect-out: chipset conocido: true
 # expect-out: fin
+# ppc-line 23: cumple V50: 1  (OS4 pasa de la V50)
+# ppc-line 28: faltan: nadaquehay.library 3  (OS4 pasa de la V50)
 
 import "lib/requisitos.dash"
 

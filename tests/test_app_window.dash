@@ -15,6 +15,7 @@
 # expect-out: cerrada ""
 # expect-out: icono true true
 # expect-out: libre 0
+# ppc-line 4: *  (la pantalla de 16 bits de OS4 mezcla los colores al componer las ventanas)
 
 Window Dock
     title "Dock a"

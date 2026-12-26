@@ -14,6 +14,7 @@
 # expect-out: true
 # expect-out: true
 # expect-out: false
+# ppc-skip: el OS4 de la máquina de pruebas no tiene tarjeta de sonido (audio.device no abre); sin comprobar
 
 Main
     Print sound_create(0, 2000, 8000)

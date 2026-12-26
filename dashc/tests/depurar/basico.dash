@@ -24,7 +24,9 @@ Main
     es = str_ends(f, "depurado.dash")
     Print "parado: #{e} #{dbg_function()} #{dbg_line()} #{es}"
     pc = dbg_reg(16)
-    Print "pc en la línea: #{dbg_peek(pc, 2) == 0x4E4F}"
+    # la parada: un TRAP #15 en el 68000, un bl en PowerPC
+    op = dbg_peek(pc, 2)
+    Print "pc en la línea: #{op == 0x4E4F or op >> 10 == 18}"
     s = dbg_output()
     Print "salida hasta aquí: [#{str_trim(s)}]"
     dbg_unbreak("depurado.dash", 10)

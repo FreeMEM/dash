@@ -7,6 +7,7 @@
 # expect-out: primera: 0
 # expect-out: un segundo: true
 # expect-out: espera una imagen: true
+# ppc-skip: las líneas de la pantalla PAL (el chipset)
 
 Main
     Print "PAL: #{video_pal()} #{beam_lines()}"

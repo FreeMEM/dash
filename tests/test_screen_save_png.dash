@@ -7,6 +7,7 @@
 # expect-out: fondo: true
 # expect-out: sin sitio: false
 # expect-out: fin
+# ppc-line 3: *  (la pantalla de 16 bits de OS4 mezcla los colores al componer las ventanas)
 
 Window Prueba
     title "Captura"

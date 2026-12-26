@@ -361,6 +361,9 @@ int runtime_has(const char *sym)
     static NameIdx idx;
     static int loaded;
     int i;
+#ifdef DASH_PPC
+    if (ppc_has(sym) >= 0) return ppc_has(sym[0] == '_' ? sym + 1 : sym);   /* (los nombres del 68000 llevan un _ más) */
+#endif
     if (!loaded) {
         loaded = 1;
         if (sidx_find(rt_blob, rt_blob_len, "") != -2) {

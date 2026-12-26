@@ -1,6 +1,7 @@
 # Un sprite de hardware: se dibuja fila a fila, se le dan colores y se mueve por la pantalla.
 # expect-out: sprite: true
 # expect-out: fin
+# ppc-skip: sprites de hardware (el chipset)
 
 Main
     screen_open_custom(320, 200, 3, "Sprite")

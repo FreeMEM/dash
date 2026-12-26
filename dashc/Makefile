@@ -29,6 +29,10 @@ dashc-a64: $(SRC) src/elf.c src/dashc.h src/ta64_base.c src/ta64_ops.c src/ta64_
 dashc-x64: $(SRC) src/elf.c src/coff.c src/dashc.h src/tx64_base.c src/tx64_ops.c src/tx64_arith.c src/tx64_opt.c build/rt_blob.c build/rt_fpu_blob.c build/rt_fpu_mc_blob.c build/builtins_tab.c
 	$(CC) $(CFLAGS) -DDASH_A64 -DDASH_X64 -o $@ $(SRC) src/elf.c src/coff.c build/rt_blob.c build/rt_fpu_blob.c build/rt_fpu_mc_blob.c build/builtins_tab.c $(RYU) $(ZLIB)
 
+# dashc para PowerPC (AmigaOS 4 y MorphOS, docs/PPC_LOOP.md): el objeto ELF de 32 bits se enlaza con el runtime de cada uno
+dashc-ppc: $(SRC) src/elf.c src/enlaza_ppc.c src/dashc.h src/tppc_base.c src/tppc_ops.c src/tppc_arith.c src/tppc_opt.c build/rt_blob.c build/rt_fpu_blob.c build/rt_fpu_mc_blob.c build/builtins_tab.c
+	$(CC) $(CFLAGS) -DDASH_PPC -o $@ $(SRC) src/elf.c src/enlaza_ppc.c build/rt_blob.c build/rt_fpu_blob.c build/rt_fpu_mc_blob.c build/builtins_tab.c $(RYU) $(ZLIB)
+
 amiga: build/dashc.amiga
 # (los runtimes de --memcheck y --fpu van aparte, en build/dashc_mc.drt y build/dashc_fpu.drt: se copian junto a dashc)
 # -fomit-frame-pointer: sin link/unlk en cada función (un 4 % menos al compilar en un A1200, docs/DASHC_LOOP.md)
