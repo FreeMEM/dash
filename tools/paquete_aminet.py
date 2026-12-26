@@ -37,8 +37,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-ORDEN = ["Short", "Author", "Uploader", "Type", "Version", "Replaces", "Architecture", "Requires", "Provides",
-         "Install", "Run", "License", "URL", "Distribution"]
+ORDEN = ["Format", "Name", "Short", "Author", "Uploader", "Type", "Version", "Replaces", "Architecture", "Requires",
+         "Provides", "Install", "Run", "Assigns", "Startup", "Permissions", "License", "URL", "Distribution"]
 OBLIGATORIOS = ["Short", "Author", "Type", "Version"]
 CAJONES_AMINET = {"biz", "comm", "demo", "dev", "disk", "docs", "driver", "game", "gfx", "hard", "misc", "mods",
                   "mus", "pix", "text", "util"}
