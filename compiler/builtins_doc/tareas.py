@@ -276,6 +276,33 @@ de toda su limpieza. Para aplicar una actualización.
 When it ends, the program starts again the way it started, from the Workbench or the Shell with its arguments, after
 all its cleanup. To apply an update.
 """, ["program_exit"]),
+    "wb_let_close": _f("""\
+Para un programa que siempre tiene una ventana en el Workbench (un dock, una barra, un reloj). VisualPrefs, Plumage y
+otros aplican sus cambios cerrando y abriendo la pantalla del Workbench, y AmigaOS no la cierra mientras un programa
+tenga allí una ventana. Con esta llamada, una vez al empezar:
+
+- cuando otro programa va a cerrarla, este recibe un Ctrl-C (`break_check`, o el bucle de eventos acaba), como el que
+  manda `single_instance`, y acaba como siempre;
+- cuando ya no le queda nada en la pantalla, se cierra;
+- cuando vuelve a estar abierta, el programa empieza otra vez, como con `program_relaunch`. Un Ctrl-C mientras espera
+  lo acaba del todo.
+
+El aviso lo da `screennotify.library` (la llevan CoffinOS y otros). Sin ella devuelve `false` y todo sigue
+como antes.
+""", """\
+For a program that always has a window on the Workbench (a dock, a bar, a clock). VisualPrefs, Plumage and others
+apply their changes by closing the Workbench screen and opening it again, and AmigaOS does not close it while a
+program has a window there. With this call, once at the start:
+
+- when another program is about to close it, this one gets a Ctrl-C (`break_check`, or its event loop ends), like the
+  one `single_instance` sends, and ends as usual;
+- once it has nothing left on the screen, the screen closes;
+- when it is open again, the program starts again, as with `program_relaunch`. A Ctrl-C while it waits ends it for
+  good.
+
+`screennotify.library` gives the notice (CoffinOS and others have it). Without it this returns `false` and everything
+stays as before.
+""", ["program_relaunch", "single_instance", "break_check"]),
     "dos_requesters": _f("""\
 - `on`: `false` quita los requesters de "Inserta el volumen" y de errores de disco para este programa (la llamada
   falla en su lugar); `true` los vuelve a poner.

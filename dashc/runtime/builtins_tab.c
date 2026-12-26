@@ -2209,6 +2209,8 @@ const BuiltinInfo builtin_info[] = {
     {"wait_key", 0, 1, 1, 0, 0, 0u, 0u, 0},
     {"wait_vblank", 0, 0, 1, 0, 0, 0u, 0u, 0},
     {"wait_vblank", 0, 0, 1, 0, 0, 0u, 0u, 0},
+    {"wb_let_close", 0, 2, 1, 0, 0, 0u, 0u, 0},
+    {"wb_let_close", 0, 2, 1, 0, 0, 0u, 0u, 0},
     {"wb_open", 1, 2, 0, 0, 0, 1u, 0u, 0},
     {"wb_open", 1, 2, 0, 0, 0, 1u, 0u, 0},
     {"wifi_noise", 0, 1, 1, 0, 0, 0u, 0u, 0},
@@ -2308,7 +2310,7 @@ const BuiltinInfo builtin_info[] = {
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u, 0},
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u, 0},
 };
-const int builtin_count = 2306;
+const int builtin_count = 2308;
 /* On Key "NOMBRE": su código de tecla (compiler/ast_nodes.py KEY_NAMES) */
 const KeyName key_names[] = {
     {"BACKSPACE", 65},
