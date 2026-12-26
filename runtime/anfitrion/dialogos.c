@@ -264,7 +264,7 @@ int dash_dialogo_sistema(int modo, const char *titulo, const char *globs, const 
         return -1;
     }
     for (i = 0; i < 2; i++) {
-        char *a[10];
+        char *a[12];
         n = 0;
         inicio[0] = 0;
         if (kde ? i == 0 : i == 1) {
@@ -292,7 +292,10 @@ int dash_dialogo_sistema(int modo, const char *titulo, const char *globs, const 
             }
             snprintf(inicio, sizeof inicio, "--filename=%s%s%s", cajon, cajon[strlen(cajon) - 1] == '/' ? "" : "/", nombre);
             a[n++] = inicio;
-            if (modo == 1) a[n++] = (char *)"--save";
+            if (modo == 1) {
+                a[n++] = (char *)"--save";
+                a[n++] = (char *)"--confirm-overwrite";   /* (zenity 3 no pregunta sin esto; el 4, siempre) */
+            }
             if (modo == 2) a[n++] = (char *)"--directory";
             if (modo != 2 && *globs) {
                 static char otro[64];

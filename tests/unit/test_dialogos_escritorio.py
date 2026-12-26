@@ -93,7 +93,7 @@ class Linux(unittest.TestCase):
                                                 f"partes [{d}/años] [mi canción.zip] [{elegido}]"])
             self.assertEqual(err, "")
             self.assertEqual(args[0], ["zenity", "--file-selection", "--title=Guardar 'señal' $(touch HECHO) `x`",
-                                       f"--filename={d}/años/.._año; x.zip", "--save",
+                                       f"--filename={d}/años/.._año; x.zip", "--save", "--confirm-overwrite",
                                        "--file-filter=*.lha *.zip | *.[lL][hH][aA] *.[zZ][iI][pP]",
                                        "--file-filter=Todos los ficheros | *"])
             # (sin cajón: el del último fichero, como el requester del Amiga)
