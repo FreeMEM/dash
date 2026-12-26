@@ -237,6 +237,18 @@ rt_ppc_end:
                               *s["ldflags"], "-Wl,-S", "-lm", "-o", out]])
 
 
+def licencia_libc(sistema):
+    """Los avisos de la libc que llevan dentro los programas (y dash): van con lo que se reparta"""
+    ruta = "/ppc-amigaos/SDK/Documentation/Libs/newlib/COPYING.NEWLIB"
+    s = SISTEMAS[sistema]
+    propio = os.environ.get(s["env"] + "_GCC") or shutil.which(s["gcc"])
+    if propio:
+        return Path(str(Path(propio).parent.parent) + ruta).read_bytes()
+    motor = shutil.which("podman") or shutil.which("docker")
+    return subprocess.run([motor, "run", "--rm", os.environ.get(s["env"] + "_IMAGEN", s["imagen"]), "cat", str(Path(s["dir"]).parent) + ruta],
+                          check=True, capture_output=True).stdout
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("sistema", choices=SISTEMAS)

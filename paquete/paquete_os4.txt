@@ -1,0 +1,15 @@
+Short:        Lenguaje Dash: compilador e IDE para OS4
+Author:       FreeMEM
+Type:         dev/lang
+Version:      @VERSION@
+Architecture: ppc-amigaos >= 4.1.0
+License:      MIT
+URL:          https://dash.freemem.space
+
+Dash es un lenguaje de alto nivel para el Amiga. La orden dash compila un
+programa .dash a un ejecutable de PowerPC para AmigaOS 4.1, en el propio
+Amiga y sin compilador de C.
+
+Trae los ejemplos, la carpeta lib/ de los import, dashgit, Forja, el entorno
+de Dash, e Inferencia. El instalador pone la asignación DASH: y la orden en
+el camino de búsqueda. Es una versión de pruebas: lea LEEME_OS4.
