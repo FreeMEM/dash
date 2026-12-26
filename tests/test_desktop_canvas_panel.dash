@@ -14,6 +14,24 @@
 
 @header "static struct Window *fondo, *panel;"
 
+# LoadWB comes back before the Workbench has its window (AmigaOS 3.2): opened after ours, it would be the desktop
+@native func esperar_workbench()
+"""
+    struct Screen *s = LockPubScreen((CONST_STRPTR)"Workbench");
+    LONG n;
+    for (n = 0; s && FindTask((CONST_STRPTR)"Workbench") && n < 100; n++) {
+        struct Window *w;
+        Forbid();
+        for (w = s->FirstWindow; w && !(w->Flags & WFLG_WBENCHWINDOW); w = w->NextWindow) ;
+        Permit();
+        if (w) break;
+        Delay(5);
+    }
+    Delay(10);
+    if (s) UnlockPubScreen(NULL, s);
+"""
+end
+
 @native func abrir(parte: Bool) -> Bool
 """
     struct Screen *s = LockPubScreen((CONST_STRPTR)"Workbench");
@@ -66,6 +84,7 @@ func pintar(x: Int, y: Int, w: Int, h: Int)
 end
 
 Main
+    esperar_workbench()
     Print "fondo abierto: #{abrir(false)}"
     c = desktop_canvas(10, 10, 100, 30)
     desktop_canvas_on_draw(c, pintar)
