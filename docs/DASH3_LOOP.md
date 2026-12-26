@@ -757,3 +757,13 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   abrirse. De paso: `mui_poll_event` no veía los eventos de las ventanas si el programa solo sondeaba, y el aviso de
   otra tarea podía tardar un segundo si llegaba junto a un movimiento del ratón. En `DASH_EVENTS`, `rdown` y `rup`.
   Tests: `test_anfitrion_menu_contextual` y `test_anfitrion_menu_dashui`.
+- 2026-12-26, los certificados en Windows (lo encontró la sesión de funciones de Tachyon). Un Windows recién instalado
+  rechazaba webs buenas ("unable to get local issuer certificate" en github.com). Desde 0e57d122 (2026-12-05) la cadena se
+  comprueba después de la negociación, en un `X509_STORE_CTX` propio que no llevaba la conexión apuntada:
+  `_dash_tls_win_chain` decía que no sin llegar a preguntar a Windows. No entraba nada malo; se quedaba fuera lo bueno.
+  Al volver a preguntar, cuatro cosas más: la respuesta de Windows va en el `X509_STORE_CTX` de esa comprobación (antes,
+  por su dirección, que OpenSSL repite en la conexión siguiente); el nombre del certificado lo decide OpenSSL (con una
+  dirección IP, Windows no tiene nombre que mirar); las CA de una cadena que solo aceptó Windows no se apuntan como
+  verificadas; y `dash_win_verify` mira también el estado de la cadena (la política SSL de wine da por buena una que no
+  llega a una raíz). Test: `tests/unit/test_tls_windows.py`, con wine y por los dos caminos. Wine no baja raíces: eso se
+  prueba en un Windows de verdad.
