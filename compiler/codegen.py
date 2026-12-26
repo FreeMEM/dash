@@ -16062,6 +16062,7 @@ struct _DashDns {
     volatile LONG done, ok, abandoned;
     struct in_addr addr;
     struct Task *owner;            /* signalled (net_signal) when the lookup ends */
+    struct _DashDns *next;
     BYTE pri;
     char host[1];
 };
@@ -16073,7 +16074,7 @@ static struct {
     struct _DashDns *dns;
 } _dash_net_pend[_DASH_NET_PENDING];
 static UBYTE _dash_net_npend = 0;
-static struct _DashDns *volatile _dash_net_dns_next;
+static struct _DashDns *volatile _dash_net_dns_next = NULL;   /* the lookups no helper has taken yet */
 static volatile LONG _dash_net_dns_live = 0;
 
 /* A small cache of names already found (a page asks the same server many times) */
@@ -16109,43 +16110,71 @@ static void _dash_net_remember(STRPTR host, struct in_addr addr) {
     _dash_net_cache_next = (_dash_net_cache_next + 1) % _DASH_NET_CACHE;
 }
 
-/* The helper process: starts above the program's priority, so it takes its job before the
-   program goes on, and drops to the program's priority to wait for the name server */
+/* The first lookup nobody has taken, out of the queue; the ones given up before that go away here */
+static struct _DashDns *_dash_net_dns_take(void) {
+    struct _DashDns *d;
+    Forbid();
+    while ((d = _dash_net_dns_next)) {
+        _dash_net_dns_next = d->next;
+        if (!d->abandoned) break;
+        FreeVec(d);
+    }
+    Permit();
+    return d;
+}
+
+/* The helper process: starts above the program's priority and drops to it to wait for the name server. It takes
+   its job from a queue: on AmigaOS 4 the program may go on, and ask for another one, before this has begun */
 static void _dash_net_dns_proc(void) {
-    struct _DashDns *d = _dash_net_dns_next;
+    struct _DashDns *d = _dash_net_dns_take();
     struct Library *SocketBase;
     struct hostent *he;
-    SetTaskPri(FindTask(NULL), d->pri);
-    if ((SocketBase = OpenLibrary((CONST_STRPTR)"bsdsocket.library", 4))) {
-        he = gethostbyname((STRPTR)d->host);
-        if (he && he->h_length == 4) {
-            memcpy(&d->addr, he->h_addr, 4);
-            d->ok = 1;
+    if (d) {
+        SetTaskPri(FindTask(NULL), d->pri);
+        if ((SocketBase = OpenLibrary((CONST_STRPTR)"bsdsocket.library", 4))) {
+            he = gethostbyname((STRPTR)d->host);
+            if (he && he->h_length == 4) {
+                memcpy(&d->addr, he->h_addr, 4);
+                d->ok = 1;
+            }
+            CloseLibrary(SocketBase);
         }
-        CloseLibrary(SocketBase);
     }
     Forbid();                      /* the program may only end once this process has gone */
-    d->done = 1;
-    if (_dash_net_sigmask) Signal(d->owner, _dash_net_sigmask);
-    if (d->abandoned) FreeVec(d);
+    if (d) {
+        d->done = 1;
+        if (d->abandoned) FreeVec(d);     /* (whoever asked may have gone: no signal) */
+        else if (_dash_net_sigmask) Signal(d->owner, _dash_net_sigmask);
+    }
     _dash_net_dns_live--;
 }
 
 static struct _DashDns *_dash_net_dns_start(STRPTR host) {
     struct Task *me = FindTask(NULL);
     LONG n = strlen((char *)host);
+    struct _DashDns *volatile *p;
     struct _DashDns *d = (struct _DashDns *)AllocVec(sizeof(struct _DashDns) + n, MEMF_PUBLIC | MEMF_CLEAR);
+    BYTE pri = me->tc_Node.ln_Pri;
     if (!d) return NULL;
     CopyMem(host, d->host, n + 1);
-    d->pri = me->tc_Node.ln_Pri;
+    d->pri = pri;
     d->owner = me;
-    _dash_net_dns_next = d;
+    Forbid();
+    for (p = &_dash_net_dns_next; *p; p = (struct _DashDns *volatile *)&(*p)->next) ;
+    *p = d;
     _dash_net_dns_live++;
+    Permit();
     if (!CreateNewProcTags(NP_Entry, (ULONG)_dash_net_dns_proc, NP_Name, (ULONG)"dash_dns",
-                           NP_Priority, d->pri + 1, NP_StackSize, 16384, TAG_DONE)) {
+                           NP_Priority, pri + 1, NP_StackSize, 16384, TAG_DONE)) {
+        Forbid();
         _dash_net_dns_live--;
-        FreeVec(d);
-        return NULL;
+        for (p = &_dash_net_dns_next; *p && *p != d; p = (struct _DashDns *volatile *)&(*p)->next) ;
+        if (*p) {                  /* (if not, an earlier helper took it: it goes on) */
+            *p = d->next;
+            FreeVec(d);
+            d = NULL;
+        }
+        Permit();
     }
     return d;
 }
