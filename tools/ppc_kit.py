@@ -87,7 +87,7 @@ def runtime(sistema, memcheck=False):
     from compiler.clibs import LIBRARIES
     s = SISTEMAS[sistema]
     d = build_dir(sistema)
-    fuentes = [HERE / f for f in ("adaptar.py", "ppc_rt.c", "perfil.c", "dash_ppc.h")] + [Path(__file__), REPO / "compiler" / "clibs.py"]
+    fuentes = [HERE / f for f in ("adaptar.py", "ppc_rt.c", "arranque_os4.c", "perfil.c", "dash_ppc.h")] + [Path(__file__), REPO / "compiler" / "clibs.py"]
     fuentes += list((REPO / "compiler").glob("*.py")) + list((REPO / "dashc" / "runtime").glob("*.[ch]"))
     fuentes += list((REPO / "dashc" / "runtime").glob("*.py")) + list((REPO / "lib" / "amiga").glob("*.dash"))
     for n in LIBRARIES:
@@ -140,13 +140,15 @@ def runtime(sistema, memcheck=False):
     if not ok:
         return None, msg
     if sistema == "aos4":
-        # el runtime con lo que necesita de newlib y libgcc, en un solo objeto: dashc lo enlaza con el programa él solo
+        # el runtime con lo que necesita, en un solo objeto: dashc lo enlaza con el programa él solo. Del SDK no lleva
+        # nada: el arranque y lo que usa de la biblioteca de C son nuestros (arranque_os4.c); de gcc, solo libgcc
         rt = d / f"rt{tag}.o"
         rt.unlink(missing_ok=True)
-        crt = "@GCC@/../ppc-amigaos/SDK/newlib/lib"
-        ok, msg = ejecuta(sistema, [["gcc", *s["ldflags"], "-r", "-nostdlib", "-Wl,-d,-x,-u,_start", f"{crt}/crtbegin.o", "-Wl,--whole-archive", lib,
-                                     "-Wl,--no-whole-archive", "-lm", "-lgcc", "-lgcc_eh", "-Wl,--start-group", "-lc",
-                                     "-Wl,--end-group", "-lgcc", f"{crt}/crtend.o", "-o", rt]])
+        ok, msg = ejecuta(sistema, [["gcc", *CFLAGS, *s["cflags"], "-ffreestanding", "-fno-tree-loop-distribute-patterns", "-c",
+                                     HERE / "arranque_os4.c", "-o", d / "arranque_os4.o"]])
+        if ok:
+            ok, msg = ejecuta(sistema, [["gcc", *s["ldflags"], "-r", "-nostdlib", "-Wl,-d,-x,-u,_start", d / "arranque_os4.o",
+                                         "-Wl,--whole-archive", lib, "-Wl,--no-whole-archive", "-lgcc", "-o", rt]])
         if not ok:
             return None, msg
     sello.write_text(marca.hexdigest())
@@ -232,13 +234,13 @@ rt_ppc_end:
 ''')
     s = SISTEMAS[sistema]
     cf = [x for x in s["cflags"] if x.startswith("-mcrt") or x.startswith("-noix") or "USE_" in x]
-    return ejecuta(sistema, [["gcc", "-O2", "-std=gnu99", "-Uamiga", *cf, "-DDASH_PPC", "-DDASH_RT_PPC", f'-DDASH_FECHA="{time.strftime("%-d.%-m.%Y")}"',
+    return ejecuta(sistema, [["gcc", "-O2", "-std=gnu99", "-Uamiga", *cf, "-DDASH_PPC", "-DDASH_RT_PPC", f"-fmacro-prefix-map={REPO}/=", f'-DDASH_FECHA="{time.strftime("%-d.%-m.%Y")}"',
                               "-DZ_PREFIX", "-DNO_GZIP", f"-I{REPO}/runtime/ryu", f"-I{REPO}/runtime/zlib", *src, d / "rt_ppc.S",
                               *s["ldflags"], "-Wl,-S", "-lm", "-o", out]])
 
 
 def licencia_libc(sistema):
-    """Los avisos de la libc que llevan dentro los programas (y dash): van con lo que se reparta"""
+    """Los avisos de la libc que lleva dentro la orden dash, y los programas con C propio, que enlaza gcc"""
     ruta = "/ppc-amigaos/SDK/Documentation/Libs/newlib/COPYING.NEWLIB"
     s = SISTEMAS[sistema]
     propio = os.environ.get(s["env"] + "_GCC") or shutil.which(s["gcc"])

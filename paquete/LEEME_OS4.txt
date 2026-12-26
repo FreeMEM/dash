@@ -34,5 +34,5 @@ SI ALGO FALLA
   ventana de error si la hay: https://github.com/FreeMEM/dash/issues
 
 LICENCIA
-  Dash es MIT (LICENSE). Los programas compilados con él llevan dentro trozos
-  de newlib: si los repartes, pon a su lado COPYING.NEWLIB.
+  Dash es MIT (LICENSE). La orden dash está hecha con newlib (sus avisos, en
+  COPYING.NEWLIB). Los programas que compiles con ella no la llevan.

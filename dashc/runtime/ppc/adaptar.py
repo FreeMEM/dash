@@ -180,6 +180,9 @@ def adaptar(text, sistema="aos4"):
         q = "MEMF_CHIP" if chip else "MEMF_FAST"
         text = once(text, f"LONG db_mem_{n}(void) {{ return (LONG)((LONG)AvailMem({q}{'' if flags == '0' else ' | ' + flags})); }}",
                     f"LONG db_mem_{n}(void) {{ return _dash_ppc_mem({chip}, {flags}); }}")
+    text = once(text, "LONG db_mem_fast_largest(void) { return (LONG)((LONG)AvailMem(MEMF_FAST | MEMF_LARGEST)); }",
+                "LONG db_mem_fast_largest(void) { LONG n = _dash_ppc_mem(0, 0), m = AvailMem(MEMF_ANY | MEMF_LARGEST); "
+                "return m < 0 || m > n ? n : m; }")
     # la pantalla de los juegos (ppc_rt.c): wait_vblank la enseña, y un bitmap "como la pantalla" es como donde dibuja
     text = once(text, "LONG db_wait_vblank(void) { WaitTOF(); return 0; }", "LONG db_wait_vblank(void) { return _dash_ppc_wait_vblank(); }")
     text = once(text, "        friend = scr->RastPort.BitMap;\n        depth = GetBitMapAttr(friend, BMA_DEPTH);",

@@ -35,5 +35,5 @@ IF SOMETHING FAILS
   https://github.com/FreeMEM/dash/issues
 
 LICENCE
-  Dash is MIT (LICENSE). Programs built with it contain parts of newlib: if
-  you distribute them, put COPYING.NEWLIB next to them.
+  Dash is MIT (LICENSE). The dash command is built with newlib (its notices
+  are in COPYING.NEWLIB). The programs you build with it do not contain it.
