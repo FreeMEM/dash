@@ -203,7 +203,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
 - **macOS:** un colega del usuario tiene un Mac con M2 (2026-12-04). Prueba el ARM64 nativo y el x86-64 por
   Rosetta, así que no hace falta emular macOS. Las pruebas de E7 se juntan en tandas: un guion que compila nada,
   solo ejecuta los binarios ya hechos y devuelve la salida. Falta saber si da acceso por SSH o lo ejecuta él.
-- **MorphOS:** `~/Documentos/Documentos_freemem/morphos-3.14.iso`. Falta instalarlo en un disco de QEMU.
+- **MorphOS:** falta la máquina de pruebas.
 
 ## Preguntas abiertas
 
