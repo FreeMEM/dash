@@ -1302,7 +1302,14 @@ static int types_clash(int tt, int et)
     int a = type_class(tt), b = type_class(et);
     if (!a || !b || tt == et) return 0;
     if (a != b) return 1;
-    if (a == 3) return 1;
+    if (a == 3) {
+        /* (a una interfaz, los structs que la cumplen) */
+        Struct *si = &prog->structs.v[tt - TY_STRUCT], *st = &prog->structs.v[et - TY_STRUCT];
+        int i;
+        if (si->iface)
+            for (i = 0; i < st->ifaces.n; i++) if (!strcmp(st->ifaces.v[i], si->name)) return 0;
+        return 1;
+    }
     if (a == 4) return dict_types.v[tt - TY_DICT].key != dict_types.v[et - TY_DICT].key ||
                        types_clash(dict_val(tt), dict_val(et));
     if (a == 5) {
@@ -1336,12 +1343,38 @@ static const char *type_text(int t, char *b, size_t n)
     return b;
 }
 
+/* ¿Es un número de verdad? Int es también el tipo de lo que no se sabe (lo que sale de un Array sin decir de qué, y la
+   variable que lo guarda), y un 0 vale por nil */
+static int sure_number(Node *v)
+{
+    int idx;
+    switch (v->kind) {
+    case E_INT: return v->val != 0;
+    case E_FLOAT: case E_BOOL: case E_CMP: case E_NOT: case E_AND: case E_OR: case E_IN: case E_INRANGE: case E_BNOT:
+    case E_NEG: return 1;
+    case E_BIN: return 1;
+    case E_CALL: return !strcmp(v->name, "Int") || !strcmp(v->name, "Float") || !strcmp(v->name, "Double") ||
+                        !strcmp(v->name, "Fixed") || (!find_func(v->name, &idx) && find_struct(v->name) < 0 &&
+                        (idx = find_builtin(v->name)) >= 0 && builtin_info[idx].ret == 2);
+    case E_FIELD: return 1;
+    }
+    return 0;
+}
+
+/* Una variable que nació vacía (x = [], d = {}) y aún no se sabe de qué es: sale como de Int */
+static int maybe_empty(Node *v, int tt, int et)
+{
+    if (v->kind != E_VAR) return 0;
+    return (IS_ARR(tt) && IS_ARR(et) && et - TY_ARR == TY_INT) || (IS_DICT(tt) && IS_DICT(et) && dict_val(et) == TY_INT &&
+           dict_types.v[tt - TY_DICT].key == dict_types.v[et - TY_DICT].key);
+}
+
 /* v va a donde se espera un tt (what lo dice: "el argumento 2 de f"): error si no tiene nada que ver */
 static void check_value_type(Node *v, int tt, const char *what, const char *name, int num)
 {
     int et = expr_type(v);
     char a[120], b[120], donde[160];
-    if (!types_clash(tt, et)) return;
+    if (!types_clash(tt, et) || (type_class(et) == 1 && !sure_number(v)) || maybe_empty(v, tt, et)) return;
     if ((v->kind == E_LIST && IS_ARR(tt)) || (v->kind == E_DICT && IS_DICT(tt))) return;   /* (toma el tipo de su destino) */
     snprintf(donde, sizeof donde, what, name, num);
     fatal_node(v, "%s es %s y se le da %s", donde, type_text(tt, a, sizeof a), type_text(et, b, sizeof b));
@@ -6482,7 +6515,7 @@ static void check_assign_type(Node *n, int tt, int et)
         why = " (usa Float())";
     else if ((tt == TY_FIXED && (et == TY_FLOAT || et == TY_DOUBLE)) || (et == TY_FIXED && (tt == TY_FLOAT || tt == TY_DOUBLE)))
         why = tt == TY_FIXED ? " (usa Fixed())" : tt == TY_FLOAT ? " (usa Float())" : " (usa Double())";
-    else if (types_clash(tt, et) && !(n->a->kind == E_LIST && IS_ARR(tt)) && !(n->a->kind == E_DICT && IS_DICT(tt)))
+    else if (types_clash(tt, et) && !maybe_empty(n->a, tt, et) && !(tt >= TY_ARR && et >= TY_ARR && tt == TY_ARR + TY_INT) && !(n->a->kind == E_LIST && IS_ARR(tt)) && !(n->a->kind == E_DICT && IS_DICT(tt)))
         why = "";                                      /* un struct por otro, una lista por un diccionario... */
     if (why) {
         char et_name[80];
