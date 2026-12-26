@@ -319,6 +319,32 @@ static void hacer_foto(Kv *v)
 
 /* ---- lo que llama el compositor (kit/dashos/ventanas.rs) ---- */
 
+/* ---- el portapapeles del sistema para los campos de texto (Ctrl con C, X y V) ---- */
+/* (débil: un DashOS de antes no la tiene) */
+extern __attribute__((weak)) void dash_ui_portapapeles(size_t (*leer)(char *, size_t), void (*poner)(const char *, size_t));
+
+static size_t portapapeles_leer(char *b, size_t max)
+{
+    char *t = con_sdl ? SDL_GetClipboardText() : NULL;
+    size_t n;
+    if (!t) return 0;
+    n = strlen(t);
+    if (n > max) n = max;
+    memcpy(b, t, n);
+    SDL_free(t);
+    return n;
+}
+
+static void portapapeles_poner(const char *t, size_t n)
+{
+    char *c = con_sdl ? (char *)malloc(n + 1) : NULL;
+    if (!c) return;
+    memcpy(c, t, n);
+    c[n] = 0;
+    SDL_SetClipboardText(c);
+    free(c);
+}
+
 static void iniciar(void)
 {
     const char *e;
@@ -330,6 +356,7 @@ static void iniciar(void)
     if (getenv("WAYLAND_DISPLAY") && !getenv("SDL_VIDEO_DRIVER")) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland,x11");
     fin_instalar();
     con_sdl = SDL_InitSubSystem(SDL_INIT_VIDEO);
+    if (con_sdl && dash_ui_portapapeles) dash_ui_portapapeles(portapapeles_leer, portapapeles_poner);
     guion_leer(getenv("DASH_EVENTS"));
     foto = getenv("DASH_SHOT");
     if ((e = getenv("DASH_SHOT_MS")) && *e) foto_ms = strtol(e, NULL, 10);
