@@ -1748,6 +1748,94 @@ static _DashHeap *_dash_heap_new(void) {
 
 """
 
+    # AmigaOS 4 and MorphOS: the tasks of a 68k program take turns (with TASK_RUNTIME, right after the memory runtime:
+    # every wait of the program's runtime goes through it)
+    TURN_RUNTIME = """\
+/* Dash Turn Runtime: a 68k program with tasks on a PowerPC system (AmigaOS 4, MorphOS). There the scheduler is PowerPC
+   code and calls tc_Switch and tc_Launch as such: hooks of 68k code freeze the whole machine, so the heaps cannot be
+   swapped at the switches. Instead only one task of the program runs its code at a time: it has the turn (a semaphore)
+   and gives it up while it waits for the system (Delay, Wait, the network, another program...). Who takes the turn
+   finds its own heap in _dash_hh. On an Amiga _dash_turn_on stays FALSE and each wait costs a test.
+   A task that calculates without waiting keeps the turn until it ends, or until it asks for the turn's sake
+   (_dash_turn_yield: task_done, the channels) */
+#if !defined(_DASH_DASHOS) && !defined(_DASH_HOST) && !defined(_DASH_PPC)
+#define _DASH_TURN_RUNTIME 1
+#include <exec/semaphores.h>
+#include <proto/exec.h>
+#include <proto/dos.h>
+#include <proto/graphics.h>
+static struct SignalSemaphore _dash_turn_sem;
+static volatile BOOL _dash_turn_on = FALSE;
+/* (by pointers, set with the first task: a program without tasks does not carry them) */
+static _DashHeap *(*_dash_turn_leave)(void);
+static void (*_dash_turn_enter)(_DashHeap *);
+static _DashHeap *_dash_turn_heap;           /* whose heap is in _dash_hh (NULL: of a task that ended) */
+
+/* The system is PowerPC and this program runs in its 68k emulator */
+static BOOL _dash_on_ppc(void) {
+    static BYTE is = -1;
+    if (is < 0) is = FindResident((CONST_STRPTR)"MorphOS") || FindResident((CONST_STRPTR)"elf.library") ? 1 : 0;
+    return is;
+}
+
+/* The turn for the task of heap h (waits for it) */
+static void _dash_turn_in(_DashHeap *h) {
+    ObtainSemaphore(&_dash_turn_sem);
+    if (_dash_turn_heap != h) {
+        if (_dash_turn_heap) *_dash_turn_heap = _dash_hh;
+        _dash_hh = *h;
+        _dash_turn_heap = h;
+    }
+}
+
+/* Gives the turn up: the heap to ask for it again with, or NULL if the caller did not have it (no tasks, an Amiga, or
+   code of ours that another task calls) */
+static _DashHeap *_dash_turn_out(void) {
+    _DashHeap *h;
+    if (!_dash_turn_on || _dash_turn_sem.ss_Owner != FindTask(NULL)) return NULL;
+    h = _dash_turn_heap;
+    ReleaseSemaphore(&_dash_turn_sem);
+    return h;
+}
+
+/* A moment for the others, for who asks again and again without waiting */
+static void _dash_turn_yield(void) {
+    _DashHeap *h;
+    if (_dash_turn_leave && (h = _dash_turn_leave())) _dash_turn_enter(h);
+}
+
+/* The waits, without the turn */
+#define _DASH_TURN(T, call) _DashHeap *_h = _dash_turn_leave ? _dash_turn_leave() : NULL; T _r = call; if (_h) _dash_turn_enter(_h); return _r
+#define _DASH_TURN_V(call) _DashHeap *_h = _dash_turn_leave ? _dash_turn_leave() : NULL; call; if (_h) _dash_turn_enter(_h)
+static __inline ULONG _dash_t_wait(ULONG m) { _DASH_TURN(ULONG, Wait(m)); }
+static __inline void _dash_t_waitport(struct MsgPort *p) { _DASH_TURN_V(WaitPort(p)); }
+static __inline LONG _dash_t_waitio(struct IORequest *r) { _DASH_TURN(LONG, WaitIO(r)); }
+static __inline LONG _dash_t_doio(struct IORequest *r) { _DASH_TURN(LONG, DoIO(r)); }
+static __inline void _dash_t_obtain(struct SignalSemaphore *s) { _DASH_TURN_V(ObtainSemaphore(s)); }
+static __inline void _dash_t_delay(LONG t) { _DASH_TURN_V(Delay(t)); }
+static __inline LONG _dash_t_system(CONST_STRPTR c, const struct TagItem *t) { _DASH_TURN(LONG, SystemTagList(c, t)); }
+static __inline void _dash_t_tof(void) { _DASH_TURN_V(WaitTOF()); }
+#undef Wait
+#define Wait(m) _dash_t_wait(m)
+#undef WaitPort
+#define WaitPort(p) _dash_t_waitport(p)
+#undef WaitIO
+#define WaitIO(r) _dash_t_waitio(r)
+#undef DoIO
+#define DoIO(r) _dash_t_doio(r)
+#undef ObtainSemaphore
+#define ObtainSemaphore(s) _dash_t_obtain(s)
+#undef Delay
+#define Delay(t) _dash_t_delay(t)
+#undef SystemTagList
+#define SystemTagList(c, t) _dash_t_system((CONST_STRPTR)(c), (t))
+#undef SystemTags
+#define SystemTags(c, ...) ({ ULONG _tags[] = { __VA_ARGS__ }; SystemTagList(c, (struct TagItem *)_tags); })
+#undef WaitTOF
+#define WaitTOF() _dash_t_tof()
+#endif
+"""
+
     # Array runtime (included when arrays are used)
     ARRAY_RUNTIME = """\
 /* Dash Array Runtime */
@@ -3231,6 +3319,9 @@ static BOOL _dash_chan_send(LONG h, _DashP v) {
 static APTR _dash_chan_take(_DashChan *c, BOOL wait) {
     _DashChanMsg *n;
     APTR m = NULL;
+#ifdef _DASH_TURN_RUNTIME
+    if (!wait) _dash_turn_yield();
+#endif
     _DASH_CH_LOCK(c);
     while (!(n = c->head) && !c->closed && wait)
         if (_dash_chan_wait(c)) break;
@@ -3282,6 +3373,9 @@ static LONG _dash_chan_pending(LONG h) {
     _DashChan *c = (_DashChan *)(_DashP)h;
     LONG n;
     if (!c) return 0;
+#ifdef _DASH_TURN_RUNTIME
+    _dash_turn_yield();
+#endif
     _DASH_CH_LOCK(c);
     n = c->count;
     _DASH_CH_UNLOCK(c);
@@ -3298,6 +3392,9 @@ static void _dash_chan_close(LONG h) {
 }
 
 static BOOL _dash_chan_closed(LONG h) {
+#ifdef _DASH_TURN_RUNTIME
+    _dash_turn_yield();
+#endif
     return h && ((_DashChan *)(_DashP)h)->closed;
 }
 
@@ -3415,7 +3512,7 @@ struct _DashTask {
 #endif
 };
 static struct _DashTask *_dash_tasks = NULL;
-static struct _DashTask *_dash_task_next = NULL;
+static struct _DashTask *volatile _dash_task_next = NULL;
 static volatile ULONG _dash_task_sigmask = 0;
 static BYTE _dash_task_sigbit = -1;
 
@@ -3467,14 +3564,18 @@ __asm__(
 #endif
 static void _dash_task_proc(void) {
     struct _DashTask *t = _dash_task_next;
+    _dash_task_next = NULL;          /* (taken: task_start goes on) */
     t->self = FindTask(NULL);
 #ifdef _DASH_TASK_HEAPS
-    Forbid();                        /* (its hooks and its heap in _dash_hh before anything switches) */
-    t->self->tc_Switch = (APTR)t->hooks;
-    t->self->tc_Launch = (APTR)(t->hooks + 20);
-    t->self->tc_Flags |= TF_SWITCH | TF_LAUNCH;
-    _dash_heap_load(t->heap);
-    Permit();
+    if (_dash_turn_on) _dash_turn_in(t->heap);   /* (AmigaOS 4 and MorphOS: TURN_RUNTIME) */
+    else {
+        Forbid();                    /* (its hooks and its heap in _dash_hh before anything switches) */
+        t->self->tc_Switch = (APTR)t->hooks;
+        t->self->tc_Launch = (APTR)(t->hooks + 20);
+        t->self->tc_Flags |= TF_SWITCH | TF_LAUNCH;
+        _dash_heap_load(t->heap);
+        Permit();
+    }
 #endif
 #ifndef _DASH_DASHOS
     if (_dash_brk_task) {
@@ -3503,7 +3604,10 @@ static void _dash_task_proc(void) {
 #endif
     Forbid();             /* done only once this process has left the program's code */
 #ifdef _DASH_TASK_HEAPS
-    t->self->tc_Flags &= ~(TF_SWITCH | TF_LAUNCH);
+    if (_dash_turn_on) {
+        _dash_turn_heap = NULL;
+        ReleaseSemaphore(&_dash_turn_sem);
+    } else t->self->tc_Flags &= ~(TF_SWITCH | TF_LAUNCH);
     _dash_heap_dispose(t->heap);
     t->heap = NULL;
 #endif
@@ -3547,6 +3651,16 @@ static LONG _dash_task_start_in(APTR func, LONG arg, LONG stack, LONG pri, APTR 
         FreeVec(t);
         return 0;
     }
+    if (_dash_on_ppc()) {            /* no hooks there: the tasks take turns, and the program has the first one */
+        if (!_dash_turn_on) {
+            InitSemaphore(&_dash_turn_sem);
+            _dash_turn_heap = &_dash_heap_main;
+            ObtainSemaphore(&_dash_turn_sem);
+            _dash_turn_enter = _dash_turn_in;
+            _dash_turn_leave = _dash_turn_out;
+            _dash_turn_on = TRUE;
+        }
+    } else {
     _dash_hook_code(t->hooks, t->heap, _dash_heap_save);
     _dash_hook_code(t->hooks + 20, t->heap, _dash_heap_load);
     if (!_dash_main_task) {          /* the first task: the program gets its hooks too */
@@ -3562,6 +3676,7 @@ static LONG _dash_task_start_in(APTR func, LONG arg, LONG stack, LONG pri, APTR 
         Permit();
     }
     CacheClearU();                   /* (the task's hooks, code just written) */
+    }
 #endif
     t->func = (LONG (*)(LONG))func;
     t->arg = arg;
@@ -3572,6 +3687,7 @@ static LONG _dash_task_start_in(APTR func, LONG arg, LONG stack, LONG pri, APTR 
     _dash_tasks = t;
     if (!CreateNewProcTags(NP_Entry, (ULONG)_dash_task_proc, NP_Name, (ULONG)"dash_task",
                            NP_Priority, me->tc_Node.ln_Pri + 1, NP_StackSize, stack, TAG_DONE)) {
+        _dash_task_next = NULL;
         _dash_tasks = t->next;
 #ifdef _DASH_TASK_HEAPS
         _dash_heap_dispose(t->heap);
@@ -3579,6 +3695,9 @@ static LONG _dash_task_start_in(APTR func, LONG arg, LONG stack, LONG pri, APTR 
         FreeVec(t);
         return 0;
     }
+    /* it runs at once, above us; but on AmigaOS 4 its start waits for something, and the next task_start would come
+       before it had looked at which one it is */
+    while (_dash_task_next) Delay(1);
     return (LONG)t;
 }
 
@@ -3591,6 +3710,9 @@ static LONG _dash_task_start(APTR func, LONG arg) {
 }
 
 static LONG _dash_task_done(LONG h) {
+#ifdef _DASH_TURN_RUNTIME
+    _dash_turn_yield();
+#endif
     return h && ((struct _DashTask *)h)->done;
 }
 
@@ -3666,6 +3788,13 @@ static void _dash_task_cleanup(void) {
         _dash_task_free((LONG)t);
     }
     if (_dash_task_sigbit >= 0) { FreeSignal(_dash_task_sigbit); _dash_task_sigbit = -1; _dash_task_sigmask = 0; }
+#ifdef _DASH_TURN_RUNTIME
+    if (_dash_turn_on) {
+        _dash_turn_on = FALSE;
+        _dash_turn_leave = NULL;
+        ReleaseSemaphore(&_dash_turn_sem);
+    }
+#endif
 #ifdef _DASH_TASK_HEAPS
     if (_dash_main_task) {           /* (every task has ended: the program's heap is the only one) */
         Forbid();                    /* (none put back: whoever put them may have gone; cpu_sample hooks it again) */
@@ -14417,6 +14546,8 @@ static BOOL _dash_cpu_start(void) {
     if (_dash_cpu_on) return TRUE;
     _dash_time_init();
     if (!_dash_time_freq || SysBase->LibNode.lib_Version < 37) return FALSE;
+    /* (AmigaOS 4, MorphOS: the scheduler is PowerPC code, and hooks of 68k code freeze the machine) */
+    if (FindResident((CONST_STRPTR)"MorphOS") || FindResident((CONST_STRPTR)"elf.library")) return FALSE;
     if (!at_exit) at_exit = _dash_atexit(_dash_cpu_stop) == 0;
     _dash_cpu_n = _dash_cpu_sum = 0;
     {
@@ -15645,6 +15776,28 @@ static LONG _dash_str_to_buffer(STRPTR s, APTR buffer, LONG offset) {
 """ + BRIEF_SOCKET_C + """
 struct Library *SocketBase = NULL;
 static const char *_dash_net_err = "";
+#ifdef _DASH_TURN_RUNTIME
+/* (the waits of the network, without the turn: TURN_RUNTIME; with the SocketBase of who calls,
+   that of its own process: the one that looks names up has another) */
+static __inline struct hostent *_dash_t_gethost(struct Library *SocketBase, CONST_STRPTR n) { _DASH_TURN(struct hostent *, gethostbyname((STRPTR)n)); }
+static __inline LONG _dash_t_select(struct Library *SocketBase, LONG n, APTR r, APTR w, APTR e, struct timeval *t, ULONG *s) { _DASH_TURN(LONG, WaitSelect(n, r, w, e, t, s)); }
+static __inline LONG _dash_t_connect(struct Library *SocketBase, LONG s, struct sockaddr *a, LONG n) { _DASH_TURN(LONG, connect(s, a, n)); }
+static __inline LONG _dash_t_accept(struct Library *SocketBase, LONG s, struct sockaddr *a, LONG *n) { _DASH_TURN(LONG, accept(s, a, (APTR)n)); }
+static __inline LONG _dash_t_send(struct Library *SocketBase, LONG s, APTR b, LONG n, LONG f) { _DASH_TURN(LONG, send(s, b, n, f)); }
+static __inline LONG _dash_t_recv(struct Library *SocketBase, LONG s, APTR b, LONG n, LONG f) { _DASH_TURN(LONG, recv(s, b, n, f)); }
+#undef gethostbyname
+#define gethostbyname(n) _dash_t_gethost(SocketBase, (CONST_STRPTR)(n))
+#undef WaitSelect
+#define WaitSelect(n, r, w, e, t, s) _dash_t_select(SocketBase, (n), (r), (w), (e), (APTR)(t), (s))
+#undef connect
+#define connect(s, a, n) _dash_t_connect(SocketBase, (s), (a), (n))
+#undef accept
+#define accept(s, a, n) _dash_t_accept(SocketBase, (s), (a), (LONG *)(n))
+#undef send
+#define send(s, b, n, f) _dash_t_send(SocketBase, (s), (APTR)(b), (n), (f))
+#undef recv
+#define recv(s, b, n, f) _dash_t_recv(SocketBase, (s), (APTR)(b), (n), (f))
+#endif
 
 /* The network belongs to one process at a time (D69): the program, or a task of task_start that uses it
    first. Each AmigaOS process needs its own bsdsocket.library, and its sockets, lookups and TLS are its
@@ -16325,6 +16478,20 @@ static LONG _dash_net_udp_from_port(void) { return _dash_net_from_port; }
 #include <openssl/core_names.h>   /* (only names: the provider of _dash_ec_load) */
 static BOOL _dash_tls_v4 = FALSE;    /* AmiSSL 6 opened (its API, OpenSSL 4), not AmiSSL 5 */
 #include <dash_amissl.h>
+#ifdef _DASH_TURN_RUNTIME
+static __inline int _dash_t_ssl_connect(SSL *s) { _DASH_TURN(int, SSL_connect(s)); }
+static __inline int _dash_t_ssl_read(SSL *s, void *b, int n) { _DASH_TURN(int, SSL_read(s, b, n)); }
+static __inline int _dash_t_ssl_write(SSL *s, const void *b, int n) { _DASH_TURN(int, SSL_write(s, b, n)); }
+static __inline int _dash_t_ssl_shutdown(SSL *s) { _DASH_TURN(int, SSL_shutdown(s)); }
+#undef SSL_connect
+#define SSL_connect(s) _dash_t_ssl_connect(s)
+#undef SSL_read
+#define SSL_read(s, b, n) _dash_t_ssl_read((s), (b), (n))
+#undef SSL_write
+#define SSL_write(s, b, n) _dash_t_ssl_write((s), (b), (n))
+#undef SSL_shutdown
+#define SSL_shutdown(s) _dash_t_ssl_shutdown(s)
+#endif
 #include <utility/tagitem.h>
 #include <errno.h>
 #include <devices/timer.h>
@@ -33640,6 +33807,8 @@ class CodeGenerator(ASTVisitor):
         if self._uses_pool():
             memory = CTemplates.MEMORY_RUNTIME
             parts.append(memory)
+            if self.uses_tasks:
+                parts.append(CTemplates.TURN_RUNTIME)
         else:
             # Loops and functions mark and release temporaries: nothing to do without strings
             parts.append("#define _dash_tmp_mark() 0UL\n#define _dash_tmp_release(m) ((void)(m))\n")

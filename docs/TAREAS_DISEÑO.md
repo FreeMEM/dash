@@ -205,6 +205,14 @@ pequeños. Los píxeles, en búferes, que viajan como número.
 - **Con `cpu_start` (Trasfondo):** la medida de CPU usa los mismos ganchos. Los del montón acaban saltando por una
   celda que `cpu_start` apunta a los suyos, sea del mismo programa o de otro que mida. Al acabar, el programa no
   devuelve los ganchos que tenía: quien los puso pudo irse ya, y el siguiente `cpu_sample` lo engancha otra vez.
+- **En AmigaOS 4 y MorphOS (un programa de 68000):** el planificador es código PowerPC y llama a `tc_Switch` y
+  `tc_Launch` como tal: un gancho de 68000 congela la máquina entera (lo encontró Hangar, 2026-12-26). Allí
+  (`FindResident`: "MorphOS" o "elf.library") no se tocan. Las tareas van por turnos (TURN_RUNTIME): solo la que tiene
+  el turno, un semáforo, ejecuta código del programa, y quien lo coge pone su montón en `_dash_hh`. Lo suelta en cada
+  espera del runtime (`Wait`, `WaitPort`, `DoIO`, `Delay`, semáforos, `SystemTags`, sockets, AmiSSL) y al preguntar
+  sin esperar (`task_done`, los canales). La que calcula sin esperar no lo suelta hasta que acaba. En un Amiga cada
+  espera cuesta mirar un puntero; pedir memoria, nada. `cpu_start` devuelve `false` allí. Además, `task_start` espera
+  a que el proceso nuevo mire qué tarea le toca: en AmigaOS 4 la siguiente podía llegar antes.
 - **En el escritorio:** `_dash_hh` es memoria propia de cada hilo (`__thread`). El escritorio usa las cabeceras de
   DashOS, así que el programa lleva `_DASH_HOST` para distinguirlos. Hilos de pthreads, y en Windows
   `CreateThread`, como hoy. Canales con un cerrojo y una variable de condición. En el directo de escritorio, el
