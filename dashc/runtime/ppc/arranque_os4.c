@@ -1,6 +1,7 @@
 /* El arranque de un programa de Dash en AmigaOS 4 y lo poco que el runtime usa de la biblioteca de C, para que dashc
    enlace solo con código de Dash (y de libgcc): ni crtbegin.o ni libc.a del SDK, y el programa no pide newlib.library.
-   Va solo en rt.o (tools/ppc_kit.py). Un programa con C propio (@link) lo enlaza gcc con newlib, y esto no entra. */
+   Va solo en rt.o (tools/ppc_kit.py). Un programa con C propio (@link) lo enlaza gcc con newlib, y esto no entra.
+   Con DASH_ORDEN es el arranque de la orden dash: la memoria, los ficheros y printf son los de libc_os4.c. */
 #undef __USE_INLINE__                        /* (aquí, las llamadas con su interfaz: IExec->...) */
 #include <exec/exec.h>
 #include <dos/dosextens.h>
@@ -37,6 +38,11 @@ __asm__(
 /* --- memoria y textos --------------------------------------------------------------------------------------------- */
 
 static APTR montones;
+
+#ifdef DASH_ORDEN
+#define malloc dash_pide
+#define free dash_suelta
+#endif
 
 void *malloc(size_t n)
 {
@@ -222,6 +228,7 @@ long strtol(const char *s, char **fin, int base)
     return v > 0x7FFFFFFF ? 0x7FFFFFFF : v < -0x7FFFFFFFLL - 1 ? -0x7FFFFFFF - 1 : (long)v;
 }
 
+#ifndef DASH_ORDEN
 /* sprintf, con lo que usa el runtime: %s %c %d %u %x %X, con l, ancho, 0, - y precisión en los textos */
 int sprintf(char *o, const char *f, ...)
 {
@@ -296,6 +303,8 @@ int sscanf(const char *s, const char *f, ...)
     return n;
 }
 
+#endif
+
 /* qsort por montículo: sin pila ni memoria aparte, y nunca se hace lento */
 static void cambia(char *a, char *b, size_t t)
 {
@@ -331,12 +340,14 @@ void qsort(void *base, size_t n, size_t t, int (*cmp)(const void *, const void *
     }
 }
 
+#ifndef DASH_ORDEN
 /* nanosvg también sabe leer de un fichero: el runtime le da siempre la memoria, y esto nadie lo llama */
 FILE *fopen(const char *n, const char *m) { return NULL; }
 int fclose(FILE *f) { return 0; }
 int fseek(FILE *f, long p, int d) { return -1; }
 long ftell(FILE *f) { return -1; }
 size_t fread(void *p, size_t t, size_t n, FILE *f) { return 0; }
+#endif
 
 /* --- el arranque -------------------------------------------------------------------------------------------------- */
 
@@ -418,7 +429,13 @@ int _start(char *args, int largo, struct ExecBase *sys)
                 v[++n] = NULL;
             }
         }
+#ifdef DASH_ORDEN
+        dash_libc_ini();
+#endif
         if (wb || v) rc = setjmp(salida) ? codigo : main(n, wb ? (char **)wb : v);
+#ifdef DASH_ORDEN
+        dash_libc_fin();
+#endif
     }
     if (montones) IExec->FreeSysObject(ASOT_MEMPOOL, montones);
     if (IDOS) IExec->DropInterface((struct Interface *)IDOS);

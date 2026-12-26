@@ -149,6 +149,9 @@ def runtime(sistema, memcheck=False):
         if ok:
             ok, msg = ejecuta(sistema, [["gcc", *s["ldflags"], "-r", "-nostdlib", "-Wl,-d,-x,-u,_start", d / "arranque_os4.o",
                                          "-Wl,--whole-archive", lib, "-Wl,--no-whole-archive", "-lgcc", "-o", rt]])
+        if ok:
+            # (sin la depuración que trae libgcc; y la marca de ppc_rt.c para el arranque de newlib, que aquí no está)
+            ok, msg = ejecuta(sistema, [["objcopy", "--strip-debug", "--rename-section", ".__newlib_version=.rodata.fin", rt]])
         if not ok:
             return None, msg
     sello.write_text(marca.hexdigest())
@@ -234,21 +237,36 @@ rt_ppc_end:
 ''')
     s = SISTEMAS[sistema]
     cf = [x for x in s["cflags"] if x.startswith("-mcrt") or x.startswith("-noix") or "USE_" in x]
-    return ejecuta(sistema, [["gcc", "-O2", "-std=gnu99", "-Uamiga", *cf, "-DDASH_PPC", "-DDASH_RT_PPC", f"-fmacro-prefix-map={REPO}/=", f'-DDASH_FECHA="{time.strftime("%-d.%-m.%Y")}"',
-                              "-DZ_PREFIX", "-DNO_GZIP", f"-I{REPO}/runtime/ryu", f"-I{REPO}/runtime/zlib", *src, d / "rt_ppc.S",
-                              *s["ldflags"], "-Wl,-S", "-lm", "-o", out]])
+    defs = ["-DDASH_PPC", "-DDASH_RT_PPC", f"-fmacro-prefix-map={REPO}/=", f'-DDASH_FECHA="{time.strftime("%-d.%-m.%Y")}"',
+            "-DZ_PREFIX", "-DNO_GZIP", f"-I{REPO}/runtime/ryu", f"-I{REPO}/runtime/zlib"]
+    if sistema != "aos4":
+        return ejecuta(sistema, [["gcc", "-O2", "-std=gnu99", "-Uamiga", *cf, *defs, *src, d / "rt_ppc.S",
+                                  *s["ldflags"], "-Wl,-S", "-lm", "-o", out]])
+    # en AmigaOS 4, sin nada del SDK: su biblioteca de C es la nuestra (libc_os4.c, con sus cabeceras en libc/); de gcc,
+    # solo libgcc. En dash.map, de dónde sale cada trozo (de_fuera lo comprueba)
+    gcc = "/opt/ppc-amigaos/lib/gcc/ppc-amigaos/11.5.0/include"
+    sdk = ["-isystem", gcc, "-isystem", "/opt/ppc-amigaos/ppc-amigaos/SDK/include/include_h"]
+    objs, ordenes = [], []
+    for f in [*src, HERE / "libc_num.c", HERE / "libc_os4.c", HERE / "arranque_os4.c", d / "rt_ppc.S"]:
+        objs.append(d / f"orden_{Path(f).stem}.o")
+        propio = ["-ffreestanding", "-fno-tree-loop-distribute-patterns", "-DDASH_ORDEN"] if Path(f).parent == HERE else []
+        ordenes.append(["gcc", "-O2", "-std=gnu99", "-Uamiga", *[x for x in cf if "USE_" in x], *defs, *propio, "-nostdinc", f"-I{HERE}/libc", *sdk, "-c", f, "-o", objs[-1]])
+    ok, msg = ejecuta(sistema, ordenes)
+    if not ok:
+        return False, msg
+    ok, msg2 = ejecuta(sistema, [["gcc", *cf, *s["ldflags"], "-nostdlib", "-Wl,-S", f"-Wl,-Map={d / 'dash.map'}", *objs, "-lgcc", "-o", out]])
+    fuera = de_fuera(d / "dash.map") if ok else []
+    if fuera:
+        return False, "la orden dash lleva algo del SDK: " + ", ".join(fuera)
+    return ok, msg + msg2
 
 
-def licencia_libc(sistema):
-    """Los avisos de la libc que lleva dentro la orden dash, y los programas con C propio, que enlaza gcc"""
-    ruta = "/ppc-amigaos/SDK/Documentation/Libs/newlib/COPYING.NEWLIB"
-    s = SISTEMAS[sistema]
-    propio = os.environ.get(s["env"] + "_GCC") or shutil.which(s["gcc"])
-    if propio:
-        return Path(str(Path(propio).parent.parent) + ruta).read_bytes()
-    motor = shutil.which("podman") or shutil.which("docker")
-    return subprocess.run([motor, "run", "--rm", os.environ.get(s["env"] + "_IMAGEN", s["imagen"]), "cat", str(Path(s["dir"]).parent) + ruta],
-                          check=True, capture_output=True).stdout
+def de_fuera(mapa):
+    """Los objetos que el enlace ha metido y que no son nuestros ni de libgcc, según su mapa"""
+    texto = Path(mapa).read_text(encoding="utf-8", errors="replace")
+    texto = texto[texto.index("Linker script and memory map"):]
+    fs = {m[1] for m in re.finditer(r"0x[0-9a-f]+ +0x[0-9a-f]*[1-9a-f][0-9a-f]* +(\S.*)$", texto, re.M) if "/" in m[1] or m[1].endswith(".o")}
+    return sorted(f for f in fs if "/libgcc.a(" not in f and not f.startswith(str(REPO)))
 
 
 def main():
