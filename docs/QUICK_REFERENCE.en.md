@@ -248,6 +248,7 @@ l.has(x)                                                     # true if it is the
 l.sort(f)                   # stable; f(a, b) -> Bool (a before b) or Int (<0 before, 0 equal, >0 after)
 d = {"a": 1, "b": 2}        # dictionary {String: T}: d["c"] = 3, d["a"], d.has("a"),
 d.remove("a")  d.keys()  d.clear()  d.length    # missing key: 0 / nil
+f = d.copy()                 # another with the same: at once, without looking up each key again (the same objects)
 d.get("c", 0)                # the value, or the default if missing (one lookup; objects: nil only)
 e = {1: "uno", 7: "siete"}   # Int keys: {Int: T} (var e: {Int: String} = {}), same methods; keys() is [Int]
 "Hola Dash"[5:]             # Strings too: "Dash"

@@ -408,7 +408,7 @@
     "member": {
       "patterns": [
         {
-          "match": "(\\.)(insert|remove|clear|keys|push|has|pop)\\b(?=\\s*\\()",
+          "match": "(\\.)(insert|remove|clear|copy|keys|push|has|pop)\\b(?=\\s*\\()",
           "captures": {
             "2": {
               "name": "support.function.method.dash"

@@ -999,6 +999,7 @@ static int expr_type(Node *n)
             if (!strcmp(n->name, "get")) return dict_val(ta);
             if (!strcmp(n->name, "has")) return TY_BOOL;
             if (!strcmp(n->name, "keys")) return TY_ARR + dict_types.v[ta - TY_DICT].key;
+            if (!strcmp(n->name, "copy")) return ta;
         }
         if (IS_STRUCT(ta) && prog->structs.v[ta - TY_STRUCT].iface) {
             IfaceMethod *m;
@@ -2369,6 +2370,11 @@ static int gen_dict_method(Node *n)
         args_to_stack(a, 1, NULL);
         rt_call("_dl_dict_keys", 1, 1);
         return TY_ARR + dict_types.v[t - TY_DICT].key;
+    }
+    if (!strcmp(n->name, "copy") && na == 0) {
+        args_to_stack(a, 1, NULL);
+        rt_call("_dl_dict_copy", 1, 1);
+        return t;
     }
     if (!strcmp(n->name, "clear") && na == 0) {
         args_to_stack(a, 1, NULL);

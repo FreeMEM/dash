@@ -248,6 +248,7 @@ l.has(x)                                                     # true si está (co
 l.sort(f)                   # estable; f(a, b) -> Bool (a antes que b) o Int (<0 antes, 0 igual, >0 después)
 d = {"a": 1, "b": 2}        # diccionario {String: T}: d["c"] = 3, d["a"], d.has("a"),
 d.remove("a")  d.keys()  d.clear()  d.length    # clave que no está: 0 / nil
+f = d.copy()                 # otro con lo mismo: de golpe, sin volver a buscar cada clave (los objetos, los mismos)
 d.get("c", 0)                # el valor, o el de por defecto si no está (una búsqueda; objetos: solo nil)
 e = {1: "uno", 7: "siete"}   # claves Int: {Int: T} (var e: {Int: String} = {}), mismos métodos; keys() es [Int]
 "Hola Dash"[5:]             # también en textos: "Dash"

@@ -1747,6 +1747,10 @@ class SemanticAnalyzer(ASTVisitor):
                  if f.name == expr.name), None)
             return func.return_type if func else None
         if isinstance(expr, MethodCall):
+            if expr.method == "copy":
+                value = self._dict_value_of(expr.object)
+                if value is not None:
+                    return f"{{{self._dict_key_of(expr.object)}: {value}}}"
             owner = self._struct_name_of(expr.object)
             struct = self.program.get_struct(owner) if owner else None
             method = struct.get_method(expr.method) if struct else None
@@ -1938,10 +1942,10 @@ class SemanticAnalyzer(ASTVisitor):
             self.visit(node.object)
             for arg in node.arguments:
                 self.visit(arg)
-            wanted = {"has": 1, "remove": 1, "keys": 0, "clear": 0, "get": 2}.get(node.method)
+            wanted = {"has": 1, "remove": 1, "keys": 0, "clear": 0, "get": 2, "copy": 0}.get(node.method)
             if wanted is None:
-                self.error(f"Dictionaries have no method '{node.method}' (they have get, has, remove, keys "
-                           f"and clear)", node)
+                self.error(f"Dictionaries have no method '{node.method}' (they have get, has, remove, keys, "
+                           f"clear and copy)", node)
             elif len(node.arguments) != wanted:
                 self.error(f"{node.method}() on a dictionary takes {wanted} argument(s), "
                            f"got {len(node.arguments)}", node)
