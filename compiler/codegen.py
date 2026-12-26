@@ -2567,8 +2567,15 @@ static LONG _dash_color_pen(LONG r, LONG g, LONG b) {
                          (ULONG)(b & 255) * 0x01010101UL, depth >= 8 ? 255 : (1L << depth) - 1);
     }
 #endif
-    pen = ObtainBestPen(cm, (ULONG)(r & 255) * 0x01010101UL, (ULONG)(g & 255) * 0x01010101UL,
-                        (ULONG)(b & 255) * 0x01010101UL, OBP_Precision, PRECISION_IMAGE, TAG_DONE);
+    /* 256 colours or more: that exact colour, while there are free pens (PRECISION_IMAGE takes a pen already in use
+       that is near: up to 3 away in a component in 3.2). With fewer colours, near pens are shared, as before */
+    pen = -1;
+    if (GetBitMapAttr(scr->RastPort.BitMap, BMA_DEPTH) >= 8)
+        pen = ObtainBestPen(cm, (ULONG)(r & 255) * 0x01010101UL, (ULONG)(g & 255) * 0x01010101UL,
+                            (ULONG)(b & 255) * 0x01010101UL, OBP_Precision, PRECISION_EXACT, OBP_FailIfBad, TRUE, TAG_DONE);
+    if (pen < 0)
+        pen = ObtainBestPen(cm, (ULONG)(r & 255) * 0x01010101UL, (ULONG)(g & 255) * 0x01010101UL,
+                            (ULONG)(b & 255) * 0x01010101UL, OBP_Precision, PRECISION_IMAGE, TAG_DONE);
     if (pen < 0) return 1;
     if (_dash_pens < _DASH_PENS_MAX) {
         _dash_pen_cm[_dash_pens] = cm;
