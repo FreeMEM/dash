@@ -154,7 +154,7 @@ st = State.RUNNING
 @extern("mylib.library")
 func MyFunc(x: Int) -> Int
 @extern("m") func pow(x: Double, y: Double) -> Double   # Linux/Windows: la librería del sistema (libm)
-@link "c/geo.c"                                          # Linux/Windows: un .c se compila con clang
+@link "c/geo.c"                                          # un .c se compila (Linux/Windows: clang; AmigaOS 4: gcc)
 @extern("", byval) func area(r: Rect) -> Int             # byval: structs de 1 a 4 Int por valor, como en C
 
 @native func peek(addr: Pointer) -> Int
@@ -163,6 +163,11 @@ func MyFunc(x: Int) -> Int
 """
 end
 ```
+
+`@link` en AmigaOS 4 (`--aos4`): un `.o` o un `.a` es el del Amiga de 68000, así que se coge el de PowerPC, que va con el
+mismo nombre en un cajón `aos4` a su lado (`@link "lib/libx.a"` usa `lib/aos4/libx.a`). Si no está pero hay un `.c` con ese
+nombre, se compila. Un programa con `@link` necesita el gcc cruzado de AmigaOS 4 (los demás los enlaza Dash solo) y lleva
+dentro trozos de su biblioteca de C, newlib: al repartirlo, su licencia va con él.
 
 [Volver al índice](#indice)
 
