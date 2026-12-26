@@ -204,8 +204,9 @@ def enlaza_con_c(exe, links, lib, sistema):
                 return False, msg
         prog = Path(tmp) / "prog.o"
         shutil.move(exe, prog)
-        return ejecuta(sistema, [["gcc", *s["ldflags"], "-Wl,--gc-sections", "-Wl,-S", "-Wl,-z,muldefs", prog, "-Wl,--start-group", *objs, lib,
-                                  "-Wl,--end-group", "-lm", "-o", Path(exe).resolve()]])
+        return ejecuta(sistema, [["gcc", *s["ldflags"], "-Wl,--gc-sections", "-Wl,-S", "-Wl,-z,muldefs",
+                                  prog, "-Wl,--start-group", *objs, lib, "-Wl,--end-group", "-lm",
+                                  "-o", Path(exe).resolve()]])
 
 
 def build_many(pares, sistema, memcheck=False, debug=False):
