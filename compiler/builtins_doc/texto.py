@@ -88,6 +88,21 @@ Como `str_find`, empezando en `start`. Para encontrar todas: se vuelve a buscar 
 
 Like `str_find`, starting at `start`. To find them all, search again from the previous one plus one.
 """, ["str_find"]),
+    "str_find_any": _f(_S_ES + """\
+- `bytes`: los caracteres que valen, juntos en un texto.
+- `start`: desde qué posición; una negativa es el principio.
+
+Devuelve la posición del primer carácter que sea cualquiera de los de `bytes`, o -1 si no hay o si `start` se pasa del
+final. Es la forma rápida de partir un texto por sus signos: `str_find_any(css, "{};", i)`. Con los signos escritos ahí
+mismo, entre comillas, es más rápida que con ellos en una variable.
+""", _S_EN + """\
+- `bytes`: the characters that match, together in a text.
+- `start`: the position to start at; a negative one is the beginning.
+
+Returns the position of the first character that is any of those in `bytes`, or -1 if there is none or if `start` is past
+the end. It is the fast way to split a text at its signs: `str_find_any(css, "{};", i)`. With the signs written right
+there, in quotes, it is faster than with them in a variable.
+""", ["str_find_from", "buffer_find_any"]),
     "str_starts": _f(_S_ES + "- `prefix`: el principio.\n\nDevuelve `true` si `s` empieza por `prefix`.\n",
                      _S_EN + "- `prefix`: the beginning.\n\nReturns `true` if `s` starts with `prefix`.\n", ["str_ends"]),
     "str_ends": _f(_S_ES + "- `suffix`: el final.\n\nDevuelve `true` si `s` acaba en `suffix`: `str_ends(nombre, \".iff\")`.\n",

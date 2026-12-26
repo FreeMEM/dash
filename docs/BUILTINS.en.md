@@ -7,7 +7,7 @@
 The ones marked **not implemented** are declared but have no C code:
 using them gives the error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1155 functions, 1155 implemented, 0 not implemented.
+Total: 1156 functions, 1156 implemented, 0 not implemented.
 
 <a id="index"></a>
 
@@ -56,7 +56,7 @@ Total: 1155 functions, 1155 implemented, 0 not implemented.
   - [Clipboard](#clip_functions) (5 functions)
   - [Regular expressions and wildcards](#regex_functions) (11 functions)
   - [Sorting texts by language](#collate_functions) (1 functions)
-  - [Text](#text_functions) (19 functions)
+  - [Text](#text_functions) (20 functions)
   - [UTF-8](#utf8_functions) (8 functions)
 - **[User interface](#theme_user_interface)**
   - [ASL requesters](#asl_functions) (5 functions)
@@ -10132,6 +10132,7 @@ end
 | [`str_contains(s, sub)`](#str_contains) | Bool | Whether sub is in s ("" is in every text) |  |
 | [`str_ends(s, suffix)`](#str_ends) | Bool | Does s end with suffix? |  |
 | [`str_find(s, sub)`](#str_find) | Int | Position of the first sub in s, -1 if it is not there |  |
+| [`str_find_any(s, bytes, start)`](#str_find_any) | Int | Position in s, from position start, of the first character that is one of those of bytes; -1 if none |  |
 | [`str_find_from(s, sub, start)`](#str_find_from) | Int | Position of the first sub in s from position start, -1 if none |  |
 | [`str_from_buffer(buffer, offset, length)`](#str_from_buffer) | String | String with length bytes of a buffer from offset (bytes 0 become spaces) |  |
 | [`str_from_int(n, base)`](#str_from_int) | String | n written in that base (2-36, lowercase letters) |  |
@@ -10220,6 +10221,20 @@ See also: [`str_starts`](#str_starts).
 Returns the position of its first appearance, or -1 if it is not there. It is case sensitive.
 
 See also: [`str_find_from`](#str_find_from), [`str_contains`](#str_contains).
+
+<a id="str_find_any"></a>
+
+#### [`str_find_any(s, bytes, start)`](#text_functions_table) → `Int` · [index](#index)
+
+- `s`: the text.
+- `bytes`: the characters that match, together in a text.
+- `start`: the position to start at; a negative one is the beginning.
+
+Returns the position of the first character that is any of those in `bytes`, or -1 if there is none or if `start` is past
+the end. It is the fast way to split a text at its signs: `str_find_any(css, "{};", i)`. With the signs written right
+there, in quotes, it is faster than with them in a variable.
+
+See also: [`str_find_from`](#str_find_from), [`buffer_find_any`](#buffer_find_any).
 
 <a id="str_find_from"></a>
 

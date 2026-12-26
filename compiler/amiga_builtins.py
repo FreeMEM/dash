@@ -5025,6 +5025,10 @@ TEXT_FUNCTIONS = {
     "str_find_from": _text("str_find_from", ["s", "sub", "start"], "LONG",
                            "_dash_str_find_from(${s}, ${sub}, ${start})",
                            "Position of the first sub in s from position start, -1 if none"),
+    "str_find_any": _text("str_find_any", ["s", "bytes", "start"], "LONG",
+                          "_dash_str_find_any(${s}, ${bytes}, ${start})",
+                          "Position in s, from position start, of the first character that is one of those of bytes; "
+                          "-1 if none"),
     "str_starts": _text("str_starts", ["s", "prefix"], "BOOL", "_dash_str_starts(${s}, ${prefix})",
                         "Does s start with prefix?"),
     "str_ends": _text("str_ends", ["s", "suffix"], "BOOL", "_dash_str_ends(${s}, ${suffix})",

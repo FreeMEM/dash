@@ -132,7 +132,7 @@ const NAMES = ["a", "b"]    # const: any other expression (a list...) goes as is
 s.length  s[i]  s[2:5]      # length, character, slice
 Int(s[i])  str_code(s, i)   # character code (0-255)
 str_char(65)                # "A"
-str_find(s, "x")            # position or -1; str_find_from(s, "x", start)
+str_find(s, "x")            # position or -1; str_find_from(s, "x", start); str_find_any(s, ",;", start): the first of those
 regex_match("D.", s, false)  # whole text, ICU syntax; regex_find(p, s, from, icase) -1 / regex_length(); regex_group(1) regex_groups() (groups); regex_error(); wildcard_match("*.ods", s, true)
 str_starts(s, "a")  str_ends(s, "z")
 str_lower(s)  str_upper(s)  str_trim(s)

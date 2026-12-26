@@ -646,6 +646,7 @@ typedef struct _DashHeap {
     BOOL str_quiet;
     STRPTR code_s;                          /* the text of C read last with str_code, and how much of it is known */
     LONG code_n;
+    struct _DashAny *any;                   /* the tables of str_find_any (NULL: none yet) */
     APTR chan_got;                          /* for m in c: the message taken (CHAN_RUNTIME, T3) */
 #ifdef _DASH_HEAP_GLOBAL
     struct _DashConv *conv;                 /* its texts of str(n)...: after it (_dash_heap_new); NULL, the program's */
@@ -18220,6 +18221,59 @@ static LONG _dash_str_find_from(STRPTR s, STRPTR sub, LONG from) {
     if (!s || !sub || n > len) return -1;
     for (i = from; i + n <= len; i++) {
         if (s[i] == sub[0] && !strncmp((char *)s + i, (char *)sub, n)) return i;
+    }
+    return -1;
+}
+
+/* The sets of str_find_any that are a literal have a table, made the first time: t[g][c] has the set's bit if the byte
+   c is in it. The first 16 of each task (their addresses say which: a literal's never changes); for the others, and
+   for a set that is not a literal, a map of 256 bits is made each time */
+struct _DashAny {
+    const UBYTE *set[16];
+    UBYTE bit[16];
+    LONG n;
+    UBYTE t[2][256];
+};
+static const UBYTE *_dash_any_table(const UBYTE *set, UBYTE *bit) {
+    struct _DashAny *a = _dash_hh.any;
+    LONG i, n = a ? a->n : 0;
+    UBYTE *t;
+    for (i = 0; i < n; i++) if (a->set[i] == set) { *bit = a->bit[i]; return a->t[i >> 3]; }
+    if (n == 16 || !_DASH_STR_LIT(set)) return NULL;
+    if (!a) {
+        if (!(a = (struct _DashAny *)_dash_alloc(sizeof(struct _DashAny)))) return NULL;
+        memset(a, 0, sizeof(struct _DashAny));
+        _dash_hh.any = a;
+    }
+    a->set[n] = set;
+    *bit = a->bit[n] = 1 << (n & 7);
+    a->n = n + 1;
+    for (t = a->t[n >> 3]; *set; set++) t[*set] |= *bit;
+    return a->t[n >> 3];
+}
+
+/* Position in s, from from, of the first byte that is one of those of the text bytes, or -1 */
+static LONG _dash_str_find_any(STRPTR s, STRPTR bytes, LONG from) {
+    const UBYTE *p, *b, *t, *e = NULL;
+    UBYTE bit;
+    if (!s || !bytes) return -1;
+    if (from < 0) from = 0;
+    if (_DASH_STR_OURS(s)) {
+        if (from >= _dash_str_len(s)) return -1;
+        e = (const UBYTE *)s + _dash_str_len(s);
+    } else if (from && !_dash_str_code_f(s, from - 1)) return -1;     /* (a text of C: not measured whole each time) */
+    p = (const UBYTE *)s + from;
+    if ((t = _dash_any_table((const UBYTE *)bytes, &bit))) {
+        if (e) { while (p < e) if (t[*p++] & bit) return (LONG)(p - (const UBYTE *)s) - 1; }
+        else for (; *p; p++) if (t[*p] & bit) return (LONG)(p - (const UBYTE *)s);
+    } else {
+        ULONG m[8], c;
+        m[0] = m[1] = m[2] = m[3] = m[4] = m[5] = m[6] = m[7] = 0;
+        for (b = (const UBYTE *)bytes; (c = *b); b++) m[c >> 5] |= 1UL << (c & 31);
+        for (; e ? p < e : *p; p++) {
+            c = *p;
+            if (m[c >> 5] & (1UL << (c & 31))) return (LONG)(p - (const UBYTE *)s);
+        }
     }
     return -1;
 }
@@ -41001,6 +41055,8 @@ static {ret_type} {method_name}({params_str}) {{
                     # them past a barrier; a volatile store pins the result first
                     hoisted.append(f"volatile __typeof__({code}) {tmp} = ({code});")
                     code = tmp
+                if builtin.name == "str_find_any" and param_name == "bytes" and re.fullmatch(r'"(?:[^"\\]|\\.)*"', code):
+                    code = f"_DASH_KEY({code}, 0)"      # a fixed text: its table is made once (the hash is not used)
                 param_values[param_name] = code
             else:
                 param_values[param_name] = "0"  # Default for missing params

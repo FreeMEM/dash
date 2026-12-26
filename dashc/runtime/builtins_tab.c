@@ -1993,6 +1993,8 @@ const BuiltinInfo builtin_info[] = {
     {"str_ends", 2, 2, 0, 0, 0, 3u, 0u, 1},
     {"str_find", 2, 1, 0, 0, 0, 3u, 0u, 1},
     {"str_find", 2, 1, 0, 0, 0, 3u, 0u, 1},
+    {"str_find_any", 3, 1, 0, 0, 0, 3u, 0u, 1},
+    {"str_find_any", 3, 1, 0, 0, 0, 3u, 0u, 1},
     {"str_find_from", 3, 1, 0, 0, 0, 3u, 0u, 1},
     {"str_find_from", 3, 1, 0, 0, 0, 3u, 0u, 1},
     {"str_from_buffer", 3, 3, 0, 0, 0, 0u, 0u, 1},
@@ -2312,7 +2314,7 @@ const BuiltinInfo builtin_info[] = {
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u, 0},
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u, 0},
 };
-const int builtin_count = 2310;
+const int builtin_count = 2312;
 /* On Key "NOMBRE": su código de tecla (compiler/ast_nodes.py KEY_NAMES) */
 const KeyName key_names[] = {
     {"BACKSPACE", 65},

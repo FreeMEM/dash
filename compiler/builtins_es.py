@@ -354,6 +354,7 @@ DESC_ES = {
     "str_code": "El código (0-255) del carácter en la posición i; 0 fuera del texto",
     "str_char": "Un texto de un carácter con ese código",
     "str_find": "La posición del primer sub en s; -1 si no está",
+    "str_find_any": "La posición en s, desde start, del primer carácter que es uno de los de bytes; -1 si no hay",
     "str_find_from": "La posición del primer sub en s desde start; -1 si no está",
     "str_starts": "¿Empieza s por prefix?",
     "str_ends": "¿Acaba s en suffix?",

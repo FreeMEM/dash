@@ -7,7 +7,7 @@
 Las marcadas **sin implementar** están declaradas pero no tienen código C:
 usarlas da el error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1155 funciones, 1155 implementadas, 0 sin implementar.
+Total: 1156 funciones, 1156 implementadas, 0 sin implementar.
 
 <a id="indice"></a>
 
@@ -65,7 +65,7 @@ Total: 1155 funciones, 1155 implementadas, 0 sin implementar.
   - [Expresiones regulares y comodines](#regex_functions) (11 funciones)
   - [Ordenar textos según el idioma](#collate_functions) (1 funciones)
   - [Portapapeles](#clip_functions) (5 funciones)
-  - [Texto](#text_functions) (19 funciones)
+  - [Texto](#text_functions) (20 funciones)
   - [UTF-8](#utf8_functions) (8 funciones)
 
 <a id="tema_datos_y_buferes"></a>
@@ -14613,6 +14613,7 @@ end
 | [`str_contains(s, sub)`](#str_contains) | Bool | Si sub está en s ("" está en todos) |  |
 | [`str_ends(s, suffix)`](#str_ends) | Bool | ¿Acaba s en suffix? |  |
 | [`str_find(s, sub)`](#str_find) | Int | La posición del primer sub en s; -1 si no está |  |
+| [`str_find_any(s, bytes, start)`](#str_find_any) | Int | La posición en s, desde start, del primer carácter que es uno de los de bytes; -1 si no hay |  |
 | [`str_find_from(s, sub, start)`](#str_find_from) | Int | La posición del primer sub en s desde start; -1 si no está |  |
 | [`str_from_buffer(buffer, offset, length)`](#str_from_buffer) | String | Un texto con length bytes de un búfer desde offset (los bytes 0 pasan a espacios) |  |
 | [`str_from_int(n, base)`](#str_from_int) | String | n escrito en esa base (2-36, letras en minúscula) |  |
@@ -14701,6 +14702,20 @@ Ver también: [`str_starts`](#str_starts).
 Devuelve la posición de su primera aparición, o -1 si no está. Distingue mayúsculas.
 
 Ver también: [`str_find_from`](#str_find_from), [`str_contains`](#str_contains).
+
+<a id="str_find_any"></a>
+
+#### [`str_find_any(s, bytes, start)`](#text_functions_table) → `Int` · [índice](#indice)
+
+- `s`: el texto.
+- `bytes`: los caracteres que valen, juntos en un texto.
+- `start`: desde qué posición; una negativa es el principio.
+
+Devuelve la posición del primer carácter que sea cualquiera de los de `bytes`, o -1 si no hay o si `start` se pasa del
+final. Es la forma rápida de partir un texto por sus signos: `str_find_any(css, "{};", i)`. Con los signos escritos ahí
+mismo, entre comillas, es más rápida que con ellos en una variable.
+
+Ver también: [`str_find_from`](#str_find_from), [`buffer_find_any`](#buffer_find_any).
 
 <a id="str_find_from"></a>
 
