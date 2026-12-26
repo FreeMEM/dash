@@ -7,7 +7,7 @@
 Las marcadas **sin implementar** están declaradas pero no tienen código C:
 usarlas da el error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1154 funciones, 1154 implementadas, 0 sin implementar.
+Total: 1155 funciones, 1155 implementadas, 0 sin implementar.
 
 <a id="indice"></a>
 
@@ -50,7 +50,7 @@ Total: 1154 funciones, 1154 implementadas, 0 sin implementar.
   - [Matemáticas de Double](#math_functions) (20 funciones)
 - **[Red](#tema_red)**
   - [Red (TCP)](#net_functions) (26 funciones)
-  - [Red en una tarea aparte](#netbg_functions) (13 funciones)
+  - [Red en una tarea aparte](#netbg_functions) (14 funciones)
   - [TLS (AmiSSL)](#tls_functions) (15 funciones)
 - **[Sistema](#tema_sistema)**
   - [Argumentos](#args_functions) (5 funciones)
@@ -10538,6 +10538,7 @@ llega algo. Así carga Tachyon las imágenes de una página.
 | [`net_bg_stage(c)`](#net_bg_stage) | Int | Mientras conecta, en qué fase está, como net_connect_stage |  |
 | [`net_bg_state(c)`](#net_bg_state) | Int | 1 pedida, 2 conectando, 3 negociando la TLS, 4 abierta, 5 cerrada, 6 error (net_bg_error dice por qué) |  |
 | [`net_bg_stop()`](#net_bg_stop) | — | Acaba la tarea ya (cierra lo que esté abierto) y la espera; también al acabar el programa |  |
+| [`net_bg_wait(ms)`](#net_bg_wait) | Bool | Espera a que la tarea de la red mueva algo (una conexión que se abre, falla o se cierra, algo enviado o recibido), ms como mucho: true si lo movió, también si fue desde la net_bg_wait anterior |  |
 
 <a id="net_bg_close"></a>
 
@@ -10671,6 +10672,20 @@ Ver también: [`net_bg_error`](#net_bg_error), [`net_bg_stage`](#net_bg_stage).
 Acaba la tarea de la red ya, cerrando lo que esté abierto, y la espera. Al acabar el programa se hace solo.
 
 Ver también: [`net_bg_idle`](#net_bg_idle).
+
+<a id="net_bg_wait"></a>
+
+#### [`net_bg_wait(ms)`](#netbg_functions_table) → `Bool` · [índice](#indice)
+
+- `ms`: cuántos milisegundos como mucho.
+
+Espera a que la tarea de la red mueva algo en cualquiera de sus conexiones: una que se abre, falla o se cierra, algo que
+se envía o que llega. Devuelve `true` en cuanto pasa, o `false` si se acaba el tiempo. Cuenta también lo que se movió
+desde la `net_bg_wait` anterior, así que nada se pierde entre mirar y esperar; por eso la primera puede volver enseguida.
+En un bucle: mira las conexiones y, si no había nada, `net_bg_wait(20)`. En Linux y Windows vuelve en el momento; en el
+Amiga mira cada 20 ms.
+
+Ver también: [`net_bg_recv`](#net_bg_recv), [`net_bg_state`](#net_bg_state), [`task_signal`](#task_signal).
 
 [Volver al índice](#indice)
 

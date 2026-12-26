@@ -1,0 +1,106 @@
+# net_bg_wait y la espera de la tarea de net_bg_* en el escritorio (lo pidió la sesión de Tachyon): 50 preguntas
+# seguidas por una conexión contra un servidor en otra tarea. La tarea de la red espera en sus sockets y el programa a
+# la tarea: antes, cada pregunta costaba de 20 a 40 ms por las dos siestas (un segundo largo entre las 50).
+# anfitrion-only: la red de DashOS mismo llegará con su pila
+# expect-out: abierta: 4
+# expect-out: respuestas: 50 de 50
+# expect-out: sin siestas: true
+# expect-out: sin nada que mover: false true
+# expect-out: cerrada: true 5
+# expect-out: nombre: 4
+# expect-out: rechazada: 6
+# expect-out: fin
+
+func servidor(s: Int) -> Int
+    a = net_accept(s, 5000)
+    n = 0
+    while n < 50
+        t = net_recv(a, 100, 5000)
+        if t == nil or t == ""
+            break
+        end
+        net_send(a, "eco " + t)
+        n = n + 1
+    end
+    # (la de cierre: espera a que el programa haya visto que no hay nada)
+    t = net_recv(a, 100, 5000)
+    net_close(a)
+    # la de "localhost"
+    a = net_accept(s, 5000)
+    net_close(a)
+    return n
+end
+
+# hasta que la conexión llegue a ese estado o pase de él
+func estado(c: Int, cual: Int) -> Int
+    vueltas = 0
+    while net_bg_state(c) < cual and vueltas < 500
+        net_bg_wait(20)
+        vueltas = vueltas + 1
+    end
+    return net_bg_state(c)
+end
+
+Main
+    s = net_listen(0)
+    p = net_port(s)
+    tarea = task_start(servidor, s)
+    c = net_bg_open("127.0.0.1", p, 3000)
+    Print "abierta: #{estado(c, 4)}"
+    buf = buffer_alloc(200)
+    bien = 0
+    t0 = time_ms()
+    for i in (1..50)
+        net_bg_send(c, "pregunta #{i}")
+        n = 0
+        vueltas = 0
+        while n == 0 and vueltas < 500
+            n = net_bg_recv(c, buf, 200)
+            if n == 0
+                net_bg_wait(20)
+            end
+            vueltas = vueltas + 1
+        end
+        if n > 0 and str_from_buffer(buf, 0, n) == "eco pregunta #{i}"
+            bien = bien + 1
+        end
+    end
+    tarda = time_ms() - t0
+    Print "respuestas: #{bien} de 50"
+    # (menos de 6 ms cada una; en un PC sin nada más que hacer, menos de una décima)
+    Print "sin siestas: #{tarda < 300}"
+
+    # sin nada que mover: se acaba el tiempo, y no antes
+    net_bg_wait(20)
+    net_bg_wait(20)
+    t0 = time_ms()
+    algo = net_bg_wait(100)
+    tarda = time_ms() - t0
+    Print "sin nada que mover: #{algo} #{tarda >= 95 and tarda < 1000}"
+
+    # el servidor cierra: despierta al programa
+    net_bg_send(c, "adiós")
+    t0 = time_ms()
+    e = 4
+    while e == 4 and time_ms() - t0 < 5000
+        net_bg_wait(1000)
+        e = net_bg_state(c)
+    end
+    Print "cerrada: #{time_ms() - t0 < 900} #{e}"
+    net_bg_close(c)
+
+    # con el nombre buscado en su hilo, que también avisa
+    c = net_bg_open("localhost", p, 3000)
+    Print "nombre: #{estado(c, 4)}"
+    task_result(tarea)
+    net_bg_close(c)
+    net_close(s)
+
+    # un puerto sin nadie
+    c = net_bg_open("127.0.0.1", p, 3000)
+    Print "rechazada: #{estado(c, 5)}"
+    net_bg_close(c)
+    net_bg_stop()
+    buffer_free(buf)
+    Print "fin"
+end

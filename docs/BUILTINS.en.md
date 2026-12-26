@@ -7,7 +7,7 @@
 The ones marked **not implemented** are declared but have no C code:
 using them gives the error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1154 functions, 1154 implemented, 0 not implemented.
+Total: 1155 functions, 1155 implemented, 0 not implemented.
 
 <a id="index"></a>
 
@@ -38,7 +38,7 @@ Total: 1154 functions, 1154 implemented, 0 not implemented.
   - [Simulated keyboard and mouse](#siminput_functions) (10 functions)
 - **[Network](#theme_network)**
   - [Network (TCP)](#net_functions) (26 functions)
-  - [Network in a task of its own](#netbg_functions) (13 functions)
+  - [Network in a task of its own](#netbg_functions) (14 functions)
   - [TLS (AmiSSL)](#tls_functions) (15 functions)
 - **[Numbers](#theme_numbers)**
   - [Double and text](#double_functions) (2 functions)
@@ -5783,6 +5783,7 @@ program when something arrives. That is how Tachyon loads a page's pictures.
 | [`net_bg_stage(c)`](#net_bg_stage) | Int | While connecting, its stage, as net_connect_stage |  |
 | [`net_bg_state(c)`](#net_bg_state) | Int | 1 asked, 2 connecting, 3 negotiating TLS, 4 open, 5 closed, 6 error (net_bg_error says why) |  |
 | [`net_bg_stop()`](#net_bg_stop) | — | End the task now (it closes what is open) and wait for it; also done at the end of the program |  |
+| [`net_bg_wait(ms)`](#net_bg_wait) | Bool | Wait until the network task moves something (a connection opens, fails or closes, something was sent or came), ms at most: true if it did, also if it was since the last net_bg_wait |  |
 
 <a id="net_bg_close"></a>
 
@@ -5917,6 +5918,20 @@ See also: [`net_bg_error`](#net_bg_error), [`net_bg_stage`](#net_bg_stage).
 Ends the network task now, closing whatever is open, and waits for it. It happens on its own when the program ends.
 
 See also: [`net_bg_idle`](#net_bg_idle).
+
+<a id="net_bg_wait"></a>
+
+#### [`net_bg_wait(ms)`](#netbg_functions_table) → `Bool` · [index](#index)
+
+- `ms`: how many milliseconds at most.
+
+Waits until the network task moves something in any of its connections: one that opens, fails or closes, something sent
+or received. Returns `true` as soon as it happens, or `false` if the time runs out. What moved since the last
+`net_bg_wait` counts too, so nothing is lost between looking and waiting; that is why the first one may return at once.
+In a loop: look at the connections and, if there was nothing, `net_bg_wait(20)`. On Linux and Windows it returns
+right away; on the Amiga it looks every 20 ms.
+
+See also: [`net_bg_recv`](#net_bg_recv), [`net_bg_state`](#net_bg_state), [`task_signal`](#task_signal).
 
 [Back to the index](#index)
 

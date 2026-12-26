@@ -20,6 +20,7 @@ typedef SOCKET sock_t;
 #include <poll.h>
 #include <unistd.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #define CERRAR close
 #define ERR() errno
@@ -122,6 +123,109 @@ int dash_red_esperar(long s, int escribir, long ms)
     do r = poll(&p, 1, ms < 0 ? -1 : (int)ms); while (r < 0 && INTERRUMPIDO(ERR()));
     return r > 0 ? 1 : r == 0 ? 0 : -1;
 #endif
+}
+
+/* La espera del hilo de net_bg_* (uno solo): a sus conexiones y a un aviso de otro hilo. El aviso es una tubería;
+   en Windows, donde select solo mira sockets, un socket UDP conectado consigo mismo. */
+static sock_t aviso_lee, aviso_da;
+static int aviso_hay = 0;              /* 1 abierto, -1 no se pudo */
+static int aviso_dado = 0;             /* (uno pendiente basta) */
+
+static void aviso_abrir(void)
+{
+    int bien = 0;
+#ifdef _WIN32
+    struct sockaddr_in sa;
+    int l = sizeof sa;
+    u_long uno = 1;
+    memset(&sa, 0, sizeof sa);
+    sa.sin_family = AF_INET;
+    sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    aviso_lee = socket(AF_INET, SOCK_DGRAM, 0);
+    if (aviso_lee != INVALID_SOCKET) {
+        bien = bind(aviso_lee, (struct sockaddr *)&sa, sizeof sa) == 0 &&
+               getsockname(aviso_lee, (struct sockaddr *)&sa, &l) == 0 &&
+               connect(aviso_lee, (struct sockaddr *)&sa, sizeof sa) == 0 && ioctlsocket(aviso_lee, FIONBIO, &uno) == 0;
+        if (!bien) closesocket(aviso_lee);
+    }
+    aviso_da = aviso_lee;
+#else
+    int p[2], i;
+    if (pipe(p) == 0) {
+        for (i = 0; i < 2; i++) {
+            fcntl(p[i], F_SETFL, O_NONBLOCK);
+            fcntl(p[i], F_SETFD, FD_CLOEXEC);
+        }
+        aviso_lee = p[0];
+        aviso_da = p[1];
+        bien = 1;
+    }
+#endif
+    __atomic_store_n(&aviso_hay, bien ? 1 : -1, __ATOMIC_SEQ_CST);
+}
+
+/* Despierta a dash_red_vigilar (o a la siguiente, si ahora no espera). Lo que tenga que ver, puesto antes */
+void dash_red_avisar(void)
+{
+    char c = 0;
+    if (__atomic_load_n(&aviso_hay, __ATOMIC_SEQ_CST) != 1 || __atomic_exchange_n(&aviso_dado, 1, __ATOMIC_SEQ_CST)) return;
+#ifdef _WIN32
+    send(aviso_da, &c, 1, 0);
+#else
+    { ssize_t r = write(aviso_da, &c, 1); (void)r; }
+#endif
+}
+
+/* Espera, como mucho ms, a que se pueda leer de alguno de los n sockets (escribir en él, si escribir[i]) o a
+   dash_red_avisar. Sin aviso (no se pudo abrir), 2 ms como mucho: lo que ponga otro hilo no la despierta */
+void dash_red_vigilar(const long *s, const char *escribir, int n, long ms)
+{
+    int i, hay, toca = 0;
+    if (!aviso_hay) aviso_abrir();
+    hay = aviso_hay == 1;
+    if (!hay && ms > 2) ms = 2;
+#ifdef _WIN32
+    {
+        fd_set lee, da, ex;
+        struct timeval tv;
+        FD_ZERO(&lee);
+        FD_ZERO(&da);
+        FD_ZERO(&ex);
+        if (hay) FD_SET(aviso_lee, &lee);
+        for (i = 0; i < n && i < FD_SETSIZE - 1; i++) {
+            if (!escribir[i]) { FD_SET((sock_t)s[i], &lee); continue; }
+            FD_SET((sock_t)s[i], &da);
+            FD_SET((sock_t)s[i], &ex);      /* (un connect que falla sale en las excepciones) */
+        }
+        tv.tv_sec = ms / 1000;
+        tv.tv_usec = (ms % 1000) * 1000;
+        if (!hay && !n) Sleep((DWORD)ms);   /* (select sin ninguno es un error) */
+        else if (select(0, &lee, &da, &ex, &tv) > 0) toca = hay && FD_ISSET(aviso_lee, &lee);
+    }
+#else
+    {
+        struct pollfd p[65];
+        if (n > 64) n = 64;
+        for (i = 0; i < n; i++) {
+            p[i].fd = (sock_t)s[i];
+            p[i].events = escribir[i] ? POLLOUT : POLLIN;
+            p[i].revents = 0;
+        }
+        p[n].fd = hay ? aviso_lee : -1;
+        p[n].events = POLLIN;
+        p[n].revents = 0;
+        if (poll(p, n + 1, (int)ms) > 0) toca = p[n].revents != 0;
+    }
+#endif
+    if (toca) {
+        char b[16];
+#ifdef _WIN32
+        while (recv(aviso_lee, b, sizeof b, 0) > 0) ;
+#else
+        while (read(aviso_lee, b, sizeof b) > 0) ;
+#endif
+        __atomic_store_n(&aviso_dado, 0, __ATOMIC_SEQ_CST);   /* (quien llama mira todo después) */
+    }
 }
 
 /* El error pendiente de un socket (SO_ERROR): 0 si no hay */

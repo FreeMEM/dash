@@ -783,6 +783,8 @@ DESC_ES = {
     "net_bg_recv": "Hasta max bytes de lo que ha llegado, a un búfer, sin esperar: cuántos (0: nada aún), -1 si está "
                    "cerrada y no queda nada. task_signal despierta al programa cuando llega algo",
     "net_bg_pending": "Cuántos bytes han llegado y no se han leído",
+    "net_bg_wait": "Espera a que la tarea de la red mueva algo (una conexión que se abre, falla o se cierra, algo enviado o "
+                   "recibido), ms como mucho: true si lo movió, también si fue desde la net_bg_wait anterior",
     "net_bg_close": "Cierra una conexión y deja libre su número",
     "net_bg_idle": "La tarea acaba sola tras tantos ms sin tráfico (2000; una conexión que el programa sigue leyendo, "
                    "esperando la respuesta, cuenta como tráfico); cuando hace falta empieza otra",
