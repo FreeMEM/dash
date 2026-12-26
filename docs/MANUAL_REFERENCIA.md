@@ -5248,6 +5248,7 @@ lo depura gdb, como en la 1.x; `"debugger": "gdb"` en `launch.json` elige ese ca
 ```bash
 make -C dashc amiga                             # dashc/build/dashc.amiga (necesita el gcc de bebbo)
 python3 tools/paquete_amiga.py                  # el paquete para el Amiga, con su instalador
+python3 tools/paquete_amiga.py --aos4           # el de AmigaOS 4 (PowerPC)
 ```
 
 `dashc/build/dashc.amiga` es el compilador para el Amiga (corre en un 68000). El paquete lo copia con el nombre

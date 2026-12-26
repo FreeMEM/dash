@@ -366,6 +366,7 @@ void err_printf(const char *fmt, ...);   /* util.c: por DASHC_ERR, en Latin-1 en
 #else
 #define DASHC_ERR stderr
 #endif
+const char *visible_name(const char *f);   /* parser.c: el de un fichero, para los avisos del programa */
 extern char dash_home[1024];        /* main.c: la carpeta de Dash (con lib/), "" sin ella */
 int runtime_has(const char *sym);    /* hunk.c: ¿define el runtime este símbolo? */
 extern const uint8_t *rt_blob;       /* main.c: el runtime que se va a enlazar */

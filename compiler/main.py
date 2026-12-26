@@ -608,6 +608,7 @@ class DashCompiler:
             print("Stage 3: Generating C code...", file=sys.stderr)
 
         generator = CodeGenerator(analysis)
+        generator.main_file = filename
         try:
             c_code = generator.generate()
         except ValueError as e:

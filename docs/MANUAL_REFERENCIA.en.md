@@ -5245,6 +5245,7 @@ and debugged by gdb, as in 1.x; `"debugger": "gdb"` in `launch.json` always pick
 ```bash
 make -C dashc amiga                             # dashc/build/dashc.amiga (needs bebbo's gcc)
 python3 tools/paquete_amiga.py                  # the package for the Amiga, with its installer
+python3 tools/paquete_amiga.py --aos4           # the one for AmigaOS 4 (PowerPC)
 ```
 
 `dashc/build/dashc.amiga` is the compiler for the Amiga (it runs on a 68000). The package copies it as `dash`, and

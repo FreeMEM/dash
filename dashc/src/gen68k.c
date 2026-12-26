@@ -6447,7 +6447,7 @@ static void gen_stmt(Node *n)
     if (memcheck) {
         /* el sitio de la instrucción, para los avisos (_DASH_MC_WHERE de ./dash) */
         char where[600];
-        snprintf(where, sizeof where, "%s:%d", src_files.v[n->file], n->line);
+        snprintf(where, sizeof where, "%s:%d", visible_name(src_files.v[n->file]), n->line);
         set_rt_var("__dash_mc_where", where, 0);
     }
     switch (n->kind) {
@@ -8133,7 +8133,10 @@ void gen_program(Program *p, Obj *o)
     /* los nombres de los ficheros (_dash_srcfiles de ./dash), terminados en 0 */
     code_align();
     def_label(files_label);
-    for (i = 0; i < src_files.n && i < 63; i++) code_data_ptr(add_string(src_files.v[i], (int)strlen(src_files.v[i])));
+    for (i = 0; i < src_files.n && i < 63; i++) {
+        const char *f = visible_name(src_files.v[i]);
+        code_data_ptr(add_string(f, (int)strlen(f)));
+    }
     code_long(0);
 #ifndef DASH_ELF
     if (brk_label >= 0) {
