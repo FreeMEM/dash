@@ -58,7 +58,7 @@ Dash is a high-level programming language designed for writing applications and 
 - Clear, modern syntax inspired by Ruby and Python
 - Native integration with AmigaOS (Intuition, Graphics, DOS, Exec, Commodities, Locale...)
 - Simplified window and graphics system
-- 1154 built-in functions (each one explained in [BUILTINS.en.md](BUILTINS.en.md)) for graphics, audio, files, networking (TCP, UDP,
+- 1156 built-in functions (each one explained in [BUILTINS.en.md](BUILTINS.en.md)) for graphics, audio, files, networking (TCP, UDP,
   TLS), GUI (GadTools, ReAction, MUI), commodities, catalogs, date and time, disks and WiFi, and more
 - Structs with methods (lightweight object-oriented programming)
 - Automatic memory management with Reference Counting
@@ -687,6 +687,7 @@ They return new strings (the original does not change) or numbers. Positions sta
 | `str_code(s, i)`, `Int(s[i])` | Character code (0-255, Latin-1) |
 | `str_char(codigo)` | One-character string with that code |
 | `str_find(s, sub)`, `str_find_from(s, sub, desde)` | Position of `sub`, or -1 |
+| `str_find_any(s, signs, start)` | Position of the first character that is one of those in `signs`, or -1 |
 | `str_starts(s, prefijo)`, `str_ends(s, sufijo)` | Starts / ends with |
 | `str_lower(s)`, `str_upper(s)` | Lowercase / uppercase (also `Ñ`, `É`...) |
 | `str_trim(s)` | Without spaces, tabs or line breaks at either end |

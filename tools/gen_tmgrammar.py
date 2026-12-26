@@ -35,7 +35,7 @@ KEYWORDS = {
     "variable.language.self": ["self"],
     "keyword.other.directive": ["@native", "@extern", "@export", "@header", "@link", "@c", "@stack", "@workbench_output", "@catalog", "@version", "@handler", "@amiga"],
 }
-LIST_METHODS = ["push", "pop", "insert", "remove", "clear", "has", "keys"]
+LIST_METHODS = ["push", "pop", "insert", "remove", "clear", "has", "keys", "copy"]
 IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 
 

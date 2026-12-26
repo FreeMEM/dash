@@ -132,7 +132,7 @@ const NAMES = ["a", "b"]    # const: otra expresión (lista...) va tal cual en c
 s.length  s[i]  s[2:5]      # longitud, carácter, trozo
 Int(s[i])  str_code(s, i)   # código del carácter (0-255)
 str_char(65)                # "A"
-str_find(s, "x")            # posición o -1; str_find_from(s, "x", inicio)
+str_find(s, "x")            # posición o -1; str_find_from(s, "x", inicio); str_find_any(s, ",;", inicio): el primero de esos
 regex_match("D.", s, false)  # todo el texto, sintaxis ICU; regex_find(p, s, desde, icase) -1 / regex_length(); regex_group(1) regex_groups() (grupos); regex_error(); wildcard_match("*.ods", s, true)
 str_starts(s, "a")  str_ends(s, "z")
 str_lower(s)  str_upper(s)  str_trim(s)
@@ -248,6 +248,7 @@ l.has(x)                                                     # true si está (co
 l.sort(f)                   # estable; f(a, b) -> Bool (a antes que b) o Int (<0 antes, 0 igual, >0 después)
 d = {"a": 1, "b": 2}        # diccionario {String: T}: d["c"] = 3, d["a"], d.has("a"),
 d.remove("a")  d.keys()  d.clear()  d.length    # clave que no está: 0 / nil
+f = d.copy()                 # otro con lo mismo: de golpe, sin volver a buscar cada clave (los objetos, los mismos)
 d.get("c", 0)                # el valor, o el de por defecto si no está (una búsqueda; objetos: solo nil)
 e = {1: "uno", 7: "siete"}   # claves Int: {Int: T} (var e: {Int: String} = {}), mismos métodos; keys() es [Int]
 "Hola Dash"[5:]             # también en textos: "Dash"

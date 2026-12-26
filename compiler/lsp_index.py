@@ -20,7 +20,8 @@ LIST_MEMBERS = [("push", "push(valor)", "Añade al final"), ("pop", "pop()", "Qu
                 ("has", "has(valor)", "true si algún elemento es igual (como valor in lista)")]
 DICT_MEMBERS = [("get", "get(clave, defecto)", "El valor de esa clave, o el defecto si no está (una sola búsqueda)"),
                 ("has", "has(clave)", "true si tiene esa clave"), ("keys", "keys()", "Lista de las claves"),
-                ("remove", "remove(clave)", "Quita esa clave"), ("clear", "clear()", "Vacía el diccionario")]
+                ("remove", "remove(clave)", "Quita esa clave"), ("clear", "clear()", "Vacía el diccionario"),
+                ("copy", "copy()", "Otro diccionario con las mismas claves y valores")]
 C_TO_DASH = {"LONG": "Int", "ULONG": "Int", "WORD": "Int", "UWORD": "Int", "BYTE": "Int", "UBYTE": "Int",
              "int": "Int", "STRPTR": "String", "BOOL": "Bool", "void": "Void", "APTR": "Pointer",
              "float": "Float", "FLOAT": "Float", "DashFixed": "Fixed"}
