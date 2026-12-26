@@ -935,6 +935,10 @@ The `return` is checked against the declared type: it is an error to return a st
 `Bool` is expected (and vice versa), a struct of another type, `nil` in an `Int`, `Float`, `Fixed` or `Bool` function, or a
 value in a `Void` function. An integer is valid for `Bool` and for `Fixed` (it is converted).
 
+The same goes for what is given to a parameter, a field or a constructor: a struct where a dictionary is expected,
+a list where a string goes or a string where a number goes are errors (one used to be read as if it were the
+other). Only what is certain is reported: an element of an `Array` can be anything, and `0` stands for `nil`.
+
 ### Calling Functions
 
 ```
@@ -1336,6 +1340,10 @@ as with 10,000 (hash table).
 `d.get(clave, defecto)` looks up once: `if d.has(k)` followed by `d[k]` looks up twice. The default has the type
 of the values (`""` in a `{String: String}`); in a dictionary of structs, lists or dictionaries it can only
 be `nil`. The result is used like that of `d[k]`.
+
+`d.copy()` gives another dictionary with the same contents. Changing one does not change the other, but the
+structs, lists and dictionaries inside are the same in both. It is about four times faster than going through the
+keys and copying them one by one.
 
 ### nil
 
