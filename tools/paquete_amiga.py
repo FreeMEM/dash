@@ -40,7 +40,7 @@ def situar(icono, x, y):
 
 
 def programas_os4(caj):
-    """La orden dash de AmigaOS 4 con sus runtimes, y los avisos de la libc que lleva ella (los programas, no)"""
+    """La orden dash de AmigaOS 4 con sus runtimes"""
     import ppc_kit
     ok, msg = ppc_kit.dash_nativo("aos4", caj / "dash")
     if not ok:
@@ -49,7 +49,6 @@ def programas_os4(caj):
     if not lib:
         sys.exit(msg)
     shutil.copy(lib.parent / "rt_mc.o", caj / "dash_mc.drt")
-    (caj / "COPYING.NEWLIB").write_bytes(ppc_kit.licencia_libc("aos4"))
 
 
 def ejemplos_os4():
