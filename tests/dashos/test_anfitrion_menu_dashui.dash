@@ -1,0 +1,36 @@
+# "context_menus" y "context_menu" de un .dashui en el escritorio, con mui_poll_event: el botón derecho abre el menú en
+# una ventana más baja que él (la rueda y las teclas lo desplazan), y Esc lo cierra sin elegir.
+# anfitrion-only: ventanas de SDL3, solo en el escritorio
+# anfitrion-env: DASH_EVENTS=rclick@400:60,30,raw@600:1,rclick@800:60,30,raw@1000:107,raw@1050:28,rclick@1250:150,20,raw@1450:108,raw@1500:108,raw@1550:28,close@1800
+# expect-out: título: Pegar
+# expect-out: evento 44 botón 2
+# expect-out: evento 42 botón 2
+# expect-out: fin
+
+import "../lib/hoja_contexto.dashui"
+
+const ID_CERRAR = 7
+
+func dibuja(x: Int, y: Int, w: Int, h: Int)
+    gfx_pen(2)
+    gfx_rect(x, y, w, h)
+end
+
+Main
+    mui_app_begin("Contexto", "CTXUI")
+    v = Hoja_create()
+    mui_canvas_on_draw(v.hoja, dibuja)
+    Print "título: #{mui_get_text(v.pegar)}"
+    mui_on_close(v.window, ID_CERRAR)
+    mui_window_open(v.window)
+    ev = mui_poll_event()
+    while ev != -1 and ev != ID_CERRAR
+        if ev != 0
+            Print "evento #{ev} botón #{mui_canvas_button(v.hoja)}"
+        end
+        time_delay_ms(10)
+        ev = mui_poll_event()
+    end
+    mui_app_end()
+    Print "fin"
+end

@@ -25,6 +25,7 @@
 #include "sdl_nada.h"
 #else
 #include <SDL3/SDL.h>
+#include "../dialogo_sdl.h"
 #define dash_raiz __builtin_sqrt
 #endif
 #include <stdio.h>

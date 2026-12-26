@@ -5680,6 +5680,11 @@ What there is:
   (Alt+Enter turns it into a window). On Linux, `kill` or Ctrl+C in the terminal end the program like closing its
   windows (`On Close` arrives); if it does not look at its events within 2 seconds, or on a second one, it ends at once.
 - GadTools and MUI: drawn with the DashOS kit, the same on every system. `.dashui` windows work as they are.
+  Right-button menus (`mui_set_context_menu`) open inside the window, on Linux and Windows.
+- File dialogs: `dialog_file`, `dialog_file_at`, `dialog_drawer`, `file_open_dialog` and `file_save_dialog` open the
+  Windows one or, on Linux, that of `zenity` or `kdialog` (on KDE, `kdialog` first). On Linux one of them has to be
+  installed. Without them the program shows a warning and the dialog returns `""`. Paths come as the system's
+  (`/home/x/photo.png`, `C:/x/photo.png`), 255 bytes at most.
 - Sound: `sound_*`, with Paula's four channels on SDL3.
 - 3D: `gl_*` (MiniGL's) on the system's OpenGL.
 - `@extern("lib")` calls C functions of the system's libraries (`@extern("m")`: libm; `@extern("z")`: zlib). An

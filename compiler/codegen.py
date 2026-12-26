@@ -34223,6 +34223,9 @@ static LONG _dash_event_window_handle(void) {{
             program = program.replace(CTemplates.DATE_RUNTIME, self.HOST_DATE_RUNTIME, 1)
         if self.host and CTemplates.COLLATE_RUNTIME in program:
             program = program.replace(CTemplates.COLLATE_RUNTIME, self.HOST_COLLATE_RUNTIME, 1)
+        # The file dialogs on a desktop: the system's (dash_plat_dialogo), not DashOS's selector
+        if self.host and CTemplates.DASHOS_ASL_RUNTIME in program:
+            program = program.replace(CTemplates.DASHOS_ASL_RUNTIME, self.HOST_ASL_RUNTIME, 1)
         # dos_requesters on a desktop: there are no "Insert volume" requesters there, nothing to switch off
         if self.host and CTemplates.DOSREQ_RUNTIME in program:
             program = program.replace(CTemplates.DOSREQ_RUNTIME, self.HOST_DOSREQ_RUNTIME, 1)
@@ -35974,6 +35977,46 @@ static void _dash_task_cleanup(void) {
 
 """
 
+    # DASHOS_ASL_RUNTIME on a desktop: the system's own file dialog (dash_plat_dialogo: runtime/dashos/dos.c and
+    # runtime/anfitrion/dialogos.c), with title, pattern, drawer and name, and paths of the system
+    HOST_ASL_RUNTIME = """\
+/* Dash ASL Runtime (a desktop: the system's file dialog) */
+static char _dash_dos_full[1024];
+static char _dash_dos_path[1024];
+static char _dash_dos_file[1024];
+
+static BOOL _dash_dos_choose(STRPTR title, STRPTR pattern, BOOL save, STRPTR drawer, STRPTR file) {
+    char buf[1024], *p, *cut;
+    if (dash_plat_dialogo(save ? 1 : 0, (const char *)title, (const char *)pattern, (const char *)drawer,
+                          (const char *)file, buf, sizeof buf) != 1) return FALSE;
+    /* the drawer and the file apart (file_get_path, file_get_name): "/home/ana" and "x.txt"; "/" and "C:/" keep it */
+    strcpy(_dash_dos_full, buf);
+    for (p = cut = buf; *p; p++) if (*p == '/') cut = p + 1;
+    strcpy(_dash_dos_file, cut);
+    if (cut > buf + 1 && cut[-2] != ':') cut--;
+    *cut = 0;
+    strcpy(_dash_dos_path, buf);
+    return TRUE;
+}
+static STRPTR _dash_dos_get_path(void) { return (STRPTR)_dash_dos_path; }
+static STRPTR _dash_dos_get_file(void) { return (STRPTR)_dash_dos_file; }
+static STRPTR _dash_dos_fullpath(void) { return (STRPTR)_dash_dos_full; }
+
+/* dialog_drawer: the folder the user picks ("" if cancelled) */
+static STRPTR _dash_dos_dialog_drawer(STRPTR title, STRPTR initial) {
+    char buf[1024];
+    if (dash_plat_dialogo(2, (const char *)title, NULL, (const char *)initial, NULL, buf, sizeof buf) != 1) buf[0] = 0;
+    return _dash_str_dup((STRPTR)buf, TRUE);
+}
+
+/* dialog_file and dialog_file_at: the full path, "" if cancelled (a temporary string) */
+static STRPTR _dash_dos_dialog_file(STRPTR title, STRPTR pattern, LONG save_mode, STRPTR drawer, STRPTR file) {
+    if (!_dash_dos_choose(title, pattern, save_mode != 0, drawer, file)) return _dash_str_dup((STRPTR)"", TRUE);
+    return _dash_str_dup(_dash_dos_fullpath(), TRUE);
+}
+
+"""
+
     # DOSREQ_RUNTIME on a desktop (Dash 3.0, E12c: Tachyon by the direct path): a desktop has no "Insert volume"
     # requesters, so dos_requesters does nothing
     HOST_DOSREQ_RUNTIME = """\
@@ -36440,7 +36483,134 @@ static _DashP _dash_mui_app_begin(STRPTR title, STRPTR base) {
     return dash_ui_app_begin(_DASH_UI_S(title), _DASH_UI_S(base));
 }
 static void _dash_mui_app_end(void) { if (dash_ui_app_end) dash_ui_app_end(); }
-static _DashP _dash_mui_window_begin(STRPTR title, LONG id) { return dash_ui_window_begin(_DASH_UI_S(title), id); }
+#ifdef _DASH_HOST
+/* Context menus on a desktop. The kit has none, but its menus open anywhere: runtime/anfitrion/kit/dashos/contexto.rs
+   runs one and kit_ventanas.c shows it over its window. Here are the menus as the program built them, their objects,
+   and which one a right click opens: that of the smallest object under it. Their numbers (menus and options) go from
+   _DASH_CTX_ID up, far from the kit's */
+extern _DASH_UI void dash_kit_menu_activa(void);
+extern _DASH_UI int dash_kit_menu_pide(int *, int *);
+extern _DASH_UI int dash_kit_menu_abre(void);
+extern _DASH_UI int dash_kit_menu_elegido(void);
+extern _DASH_UI void dash_kit_abre_de(int);
+extern _DASH_UI void dash_ctx_empieza(void);
+extern _DASH_UI void dash_ctx_opcion(int, int, const char *, const char *, int, int);
+extern _DASH_UI void dash_ctx_separador(int);
+extern _DASH_UI void dash_ctx_submenu(const char *, int);
+extern _DASH_UI int dash_ui_canvas_info(int, int);
+extern _DASH_UI int dash_ui_wait_event_until(int);
+#define _DASH_CTX_ID 0x40000000
+enum { _DASH_CTX_MENU, _DASH_CTX_ITEM, _DASH_CTX_BAR, _DASH_CTX_SUB };
+/* (mark: 0 none, 1 and 2 a check off and on, 3 and 4 a radio off and on; menu and sub: the ones it is in, as numbers) */
+struct _DashCtxOp { char *title, *key; LONG id; int menu, sub; UBYTE kind, enabled, mark; };
+static struct _DashCtxOp *_dash_ctx_ops;
+static struct { int obj, win, menu; } *_dash_ctx_objs;
+static int *_dash_ctx_wins;
+static int _dash_ctx_nops, _dash_ctx_nobjs, _dash_ctx_nwins;
+static int _dash_ctx_menu, _dash_ctx_sub;               /* the one being built */
+static int _dash_ctx_canvas, _dash_ctx_x, _dash_ctx_y;  /* the last right click, over a canvas (mui_canvas_button 2) */
+
+static char *_dash_ctx_text(STRPTR s) {
+    const char *t = _DASH_UI_S(s);
+    char *p = (char *)malloc(strlen(t) + 1);
+    if (p) strcpy(p, t);
+    return p;
+}
+/* Room for one more in a table of n (it grows by doubling) */
+static BOOL _dash_ctx_room(void **p, int n, size_t size) {
+    void *q;
+    if (n && (n < 16 || (n & (n - 1)))) return 1;
+    if (!(q = realloc(*p, (n ? 2 * (size_t)n : 16) * size))) return 0;
+    *p = q;
+    return 1;
+}
+static struct _DashCtxOp *_dash_ctx_op(int h) {
+    h -= _DASH_CTX_ID + 1;
+    return h >= 0 && h < _dash_ctx_nops ? &_dash_ctx_ops[h] : NULL;
+}
+static _DashP _dash_ctx_add(int kind, STRPTR title, STRPTR key, LONG id, int mark) {
+    struct _DashCtxOp *o;
+    if (!_dash_ctx_room((void **)&_dash_ctx_ops, _dash_ctx_nops, sizeof *_dash_ctx_ops)) return 0;
+    o = &_dash_ctx_ops[_dash_ctx_nops++];
+    o->title = _dash_ctx_text(title);
+    o->key = _dash_ctx_text(key);
+    o->id = id;
+    o->menu = _dash_ctx_menu;
+    o->sub = _dash_ctx_sub;
+    o->kind = (UBYTE)kind;
+    o->enabled = 1;
+    o->mark = (UBYTE)mark;
+    return _DASH_CTX_ID + _dash_ctx_nops;
+}
+/* A radio marked: the others of its group (the ones next to it) are not */
+static void _dash_ctx_mark(struct _DashCtxOp *o, BOOL on) {
+    int i = (int)(o - _dash_ctx_ops), k, d;
+    if (o->mark == 1 || o->mark == 2) o->mark = on ? 2 : 1;
+    if (o->mark < 3) return;
+    for (d = -1; on && d <= 1; d += 2)
+        for (k = i + d; k >= 0 && k < _dash_ctx_nops && _dash_ctx_ops[k].mark >= 3 && _dash_ctx_ops[k].menu == o->menu
+                        && _dash_ctx_ops[k].sub == o->sub; k += d) _dash_ctx_ops[k].mark = 3;
+    o->mark = on ? 4 : 3;
+}
+static void _dash_ctx_open(int win, int x, int y) {
+    struct _DashCtxOp *o;
+    int i, best = -1, ox, oy, w, h, bx = 0, by = 0;
+    long long area = 0;
+    for (i = 0; i < _dash_ctx_nobjs; i++) {
+        if (_dash_ctx_objs[i].win != win || !_dash_ctx_objs[i].menu) continue;
+        w = dash_ui_get_size(_dash_ctx_objs[i].obj, 0);
+        h = dash_ui_get_size(_dash_ctx_objs[i].obj, 1);
+        ox = dash_ui_get_size(_dash_ctx_objs[i].obj, 2);
+        oy = dash_ui_get_size(_dash_ctx_objs[i].obj, 3);
+        if (w <= 0 || h <= 0 || x < ox || y < oy || x >= ox + w || y >= oy + h) continue;
+        if (best >= 0 && (long long)w * h >= area) continue;
+        best = i;
+        area = (long long)w * h;
+        bx = ox;
+        by = oy;
+    }
+    if (best < 0 || !(o = _dash_ctx_op(_dash_ctx_objs[best].menu)) || !o->enabled) return;
+    dash_ctx_empieza();
+    for (i = 0; i < _dash_ctx_nops; i++) {
+        o = &_dash_ctx_ops[i];
+        if (o->menu != _dash_ctx_objs[best].menu) continue;
+        if (o->kind == _DASH_CTX_ITEM) dash_ctx_opcion(o->sub != 0, i + 1, o->title, o->key, o->enabled, o->mark);
+        else if (o->kind == _DASH_CTX_BAR) dash_ctx_separador(o->sub != 0);
+        else if (o->kind == _DASH_CTX_SUB) dash_ctx_submenu(o->title, o->enabled);
+    }
+    if (!dash_kit_menu_abre()) return;
+    if (!dash_ui_canvas_info || dash_ui_canvas_info(_dash_ctx_objs[best].obj, 12) <= 0) return;
+    _dash_ctx_canvas = _dash_ctx_objs[best].obj;
+    _dash_ctx_x = x - bx;
+    _dash_ctx_y = y - by;
+}
+/* The event of the option picked (0: none), and a right click to attend to */
+static LONG _dash_ctx_look(void) {
+    struct _DashCtxOp *o;
+    int x, y, n;
+    if ((n = dash_kit_menu_elegido()) && (o = _dash_ctx_op(_DASH_CTX_ID + n))) {
+        if (o->mark) _dash_ctx_mark(o, o->mark != 2);
+        if (o->id) return o->id;
+    }
+    if ((n = dash_kit_menu_pide(&x, &y))) _dash_ctx_open(n, x, y);
+    return 0;
+}
+static LONG _dash_ctx_wait(void) {
+    LONG id;
+    for (;;) {
+        if ((id = _dash_ctx_look())) return id;
+        if ((id = dash_ui_wait_event_until(1000))) return id;
+    }
+}
+#endif
+static _DashP _dash_mui_window_begin(STRPTR title, LONG id) {
+    _DashP win = dash_ui_window_begin(_DASH_UI_S(title), id);
+#ifdef _DASH_HOST
+    if (win && _dash_ctx_room((void **)&_dash_ctx_wins, _dash_ctx_nwins, sizeof *_dash_ctx_wins))
+        _dash_ctx_wins[_dash_ctx_nwins++] = (int)win;
+#endif
+    return win;
+}
 static void _dash_mui_window_end(void) { dash_ui_window_end(); }
 /* mui_window_size: el tamaño al abrirse, en % de la pantalla; en el escritorio lo pone su compositor
    (dash_kit_tam_siguiente de kit_ventanas.c, a la siguiente ventana que se abre). En DashOS aún no */
@@ -36453,6 +36623,15 @@ static LONG _dash_mui_window_open(APTR win) {
             dash_kit_tam_siguiente(_dash_mui_tam[i].pw, _dash_mui_tam[i].ph);
             break;
         }
+#ifdef _DASH_HOST
+    if (dash_kit_abre_de) {         /* (so kit_ventanas.c knows whose the new window is) */
+        LONG ok;
+        dash_kit_abre_de(_DASH_UI_H(win));
+        ok = dash_ui_window_open(_DASH_UI_H(win));
+        dash_kit_abre_de(0);
+        return ok;
+    }
+#endif
     return dash_ui_window_open(_DASH_UI_H(win));
 }
 static void _dash_mui_window_close(APTR win) { dash_ui_window_close(_DASH_UI_H(win)); }
@@ -36489,9 +36668,66 @@ static void _dash_mui_list_clear(APTR list) { dash_ui_list_clear(_DASH_UI_H(list
 static LONG _dash_mui_list_count(APTR list) { return dash_ui_list_count(_DASH_UI_H(list)); }
 static STRPTR _dash_mui_list_get(APTR list, LONG pos) { return (STRPTR)dash_ui_list_get(_DASH_UI_H(list), pos); }
 static void _dash_mui_on_double(APTR list, LONG id) { dash_ui_on(_DASH_UI_H(list), 3, id); }
-/* (a context menu: the kit has none yet, so its options, from mui_context_menu_begin to its mui_menu_end, are left
-   out instead of going to the window's menus) */
+/* (a context menu, up to its mui_menu_end: on a desktop, above; on DashOS the kit has none yet, so its options are
+   left out instead of going to the window's menus) */
 static int _dash_mui_ctx;
+#ifdef _DASH_HOST
+static _DashP _dash_mui_context_menu_begin(STRPTR title) {
+    _DashP m;
+    _dash_mui_ctx = 1;
+    _dash_ctx_menu = _dash_ctx_sub = 0;
+    m = _dash_ctx_add(_DASH_CTX_MENU, title, NULL, 0, 0);
+    _dash_ctx_menu = (int)m;
+    return m;
+}
+/* (the window of the object: the last one begun before it, as the kit's numbers go up) */
+static void _dash_mui_set_context_menu(APTR obj, APTR menu) {
+    int i, h = _DASH_UI_H(obj), win = 0;
+    if (!h || !dash_kit_menu_activa || !dash_ui_wait_event_until || !dash_ui_get_size) return;
+    for (i = 0; i < _dash_ctx_nwins; i++) if (_dash_ctx_wins[i] < h && _dash_ctx_wins[i] > win) win = _dash_ctx_wins[i];
+    for (i = 0; i < _dash_ctx_nobjs && _dash_ctx_objs[i].obj != h; i++) ;
+    if (i == _dash_ctx_nobjs) {
+        if (!_dash_ctx_room((void **)&_dash_ctx_objs, i, sizeof *_dash_ctx_objs)) return;
+        _dash_ctx_nobjs++;
+    }
+    _dash_ctx_objs[i].obj = h;
+    _dash_ctx_objs[i].win = win;
+    _dash_ctx_objs[i].menu = _DASH_UI_H(menu);
+    dash_kit_menu_activa();
+}
+static _DashP _dash_mui_menu_begin(STRPTR title) { return dash_ui_menu_begin(_DASH_UI_S(title)); }
+static _DashP _dash_mui_menu_item(STRPTR title, STRPTR key, LONG id) {
+    if (_dash_mui_ctx) return _dash_ctx_add(_DASH_CTX_ITEM, title, key, id, 0);
+    return dash_ui_menu_item(_DASH_UI_S(title), _DASH_UI_S(key), id);
+}
+static _DashP _dash_mui_menu_separator(void) {
+    if (_dash_mui_ctx) return _dash_ctx_add(_DASH_CTX_BAR, NULL, NULL, 0, 0);
+    dash_ui_menu_separator();
+    return 0;
+}
+static void _dash_mui_menu_end(void) { if (_dash_mui_ctx) _dash_mui_ctx = 0; else dash_ui_menu_end(); }
+static _DashP _dash_mui_menu_check(STRPTR title, STRPTR key, LONG id, LONG checked) {
+    if (_dash_mui_ctx) return _dash_ctx_add(_DASH_CTX_ITEM, title, key, id, checked ? 2 : 1);
+    if (!dash_ui_menu_check) return _dash_mui_menu_item(title, key, id);
+    return dash_ui_menu_check(_DASH_UI_S(title), _DASH_UI_S(key), id, checked != 0);
+}
+static _DashP _dash_mui_menu_radio(STRPTR title, STRPTR key, LONG id, LONG checked) {
+    if (_dash_mui_ctx) return _dash_ctx_add(_DASH_CTX_ITEM, title, key, id, checked ? 4 : 3);
+    if (!dash_ui_menu_radio) return _dash_mui_menu_item(title, key, id);
+    return dash_ui_menu_radio(_DASH_UI_S(title), _DASH_UI_S(key), id, checked != 0);
+}
+static _DashP _dash_mui_submenu_begin(STRPTR title) {
+    if (_dash_mui_ctx) {
+        _dash_ctx_sub = 0;
+        return _dash_ctx_sub = (int)_dash_ctx_add(_DASH_CTX_SUB, title, NULL, 0, 0);
+    }
+    return dash_ui_menu_sub_begin ? dash_ui_menu_sub_begin(_DASH_UI_S(title)) : 0;
+}
+static void _dash_mui_submenu_end(void) {
+    if (_dash_mui_ctx) _dash_ctx_sub = 0;
+    else if (dash_ui_menu_sub_end) dash_ui_menu_sub_end();
+}
+#else
 static _DashP _dash_mui_context_menu_begin(STRPTR title) { (void)title; _dash_mui_ctx = 1; return 1; }
 static void _dash_mui_set_context_menu(APTR obj, APTR menu) { (void)obj; (void)menu; }
 static _DashP _dash_mui_menu_begin(STRPTR title) { return dash_ui_menu_begin(_DASH_UI_S(title)); }
@@ -36515,6 +36751,7 @@ static _DashP _dash_mui_submenu_begin(STRPTR title) {
     return !_dash_mui_ctx && dash_ui_menu_sub_begin ? dash_ui_menu_sub_begin(_DASH_UI_S(title)) : 0;
 }
 static void _dash_mui_submenu_end(void) { if (!_dash_mui_ctx && dash_ui_menu_sub_end) dash_ui_menu_sub_end(); }
+#endif
 /* (the scroll bars, DASHOS_MUI_CANVAS_RUNTIME: Dash paints them in an area of the kit and keeps their value;
    op 0 get, 1 set, 2 on change; FALSE if obj is no scroll bar) */
 static BOOL (*_dash_mui_ks_valor)(APTR obj, int op, LONG *v) = 0;
@@ -36524,17 +36761,47 @@ static void _dash_mui_on_change(APTR obj, LONG id) {
 static void _dash_mui_on_close(APTR win, LONG id) { dash_ui_on(_DASH_UI_H(win), 2, id); }
 /* (Intro in a field of the kit is a click: E12a C4) */
 static void _dash_mui_on_ack(APTR obj, LONG id) { dash_ui_on(_DASH_UI_H(obj), 0, id); }
-static STRPTR _dash_mui_get_text(APTR obj) { return (STRPTR)dash_ui_get_text(_DASH_UI_H(obj)); }
-static void _dash_mui_set_text(APTR obj, STRPTR text) { dash_ui_set_text(_DASH_UI_H(obj), _DASH_UI_S(text)); }
+static STRPTR _dash_mui_get_text(APTR obj) {
+#ifdef _DASH_HOST
+    struct _DashCtxOp *o = _dash_ctx_op(_DASH_UI_H(obj));
+    if (o) return (STRPTR)(o->title ? o->title : "");
+#endif
+    return (STRPTR)dash_ui_get_text(_DASH_UI_H(obj));
+}
+static void _dash_mui_set_text(APTR obj, STRPTR text) {
+#ifdef _DASH_HOST
+    struct _DashCtxOp *o = _dash_ctx_op(_DASH_UI_H(obj));
+    if (o) {
+        char *t = _dash_ctx_text(text);
+        if (t) { free(o->title); o->title = t; }
+        return;
+    }
+#endif
+    dash_ui_set_text(_DASH_UI_H(obj), _DASH_UI_S(text));
+}
 static LONG _dash_mui_get_value(APTR obj) {
     LONG v;
+#ifdef _DASH_HOST
+    struct _DashCtxOp *o = _dash_ctx_op(_DASH_UI_H(obj));
+    if (o) return o->mark == 2 || o->mark == 4;
+#endif
     if (_dash_mui_ks_valor && _dash_mui_ks_valor(obj, 0, &v)) return v;
     return dash_ui_get_value(_DASH_UI_H(obj));
 }
 static void _dash_mui_set_value(APTR obj, LONG value) {
+#ifdef _DASH_HOST
+    struct _DashCtxOp *o = _dash_ctx_op(_DASH_UI_H(obj));
+    if (o) { _dash_ctx_mark(o, value != 0); return; }
+#endif
     if (!_dash_mui_ks_valor || !_dash_mui_ks_valor(obj, 1, &value)) dash_ui_set_value(_DASH_UI_H(obj), value);
 }
-static void _dash_mui_set_enabled(APTR obj, LONG enabled) { dash_ui_set_enabled(_DASH_UI_H(obj), enabled); }
+static void _dash_mui_set_enabled(APTR obj, LONG enabled) {
+#ifdef _DASH_HOST
+    struct _DashCtxOp *o = _dash_ctx_op(_DASH_UI_H(obj));
+    if (o) { o->enabled = enabled != 0; return; }
+#endif
+    dash_ui_set_enabled(_DASH_UI_H(obj), enabled);
+}
 /* (E12a C4: hide, size, focus and the cursor of a string; with a kit-c from before them, nothing and 0) */
 static void _dash_mui_set_visible(APTR obj, LONG visible) {
     if (dash_ui_set_visible) dash_ui_set_visible(_DASH_UI_H(obj), visible != 0);
@@ -36742,7 +37009,11 @@ static LONG _dash_mui_wait_event(void) {
     LONG id;
     if (_dash_mui_pendiente) { id = _dash_mui_pendiente; _dash_mui_pendiente = 0; return id; }
     if (!dash_ui_wait_event) return -1;
+#ifdef _DASH_HOST
+    do id = _dash_ctx_nobjs ? _dash_ctx_wait() : dash_ui_wait_event();
+#else
     do id = dash_ui_wait_event();
+#endif
     while ((_dash_mui_kb_hook && _dash_mui_kb_hook(&id)) || (_dash_mui_ks_hook && _dash_mui_ks_hook(&id))
            || (_dash_mui_kz_hook && _dash_mui_kz_hook(id)));
     return id;
@@ -36765,6 +37036,9 @@ static LONG _dash_mui_wait_event_signals(ULONG mask) {
             _dash_mui_got_k = got;
             return 0;
         }
+#ifdef _DASH_HOST
+        if (_dash_ctx_nobjs && (id = _dash_ctx_look())) return id;
+#endif
         id = dash_ui_wait_event_until(1000);
         if (!id) continue;
         if ((_dash_mui_kb_hook && _dash_mui_kb_hook(&id)) || (_dash_mui_ks_hook && _dash_mui_ks_hook(&id))
@@ -36786,6 +37060,9 @@ static LONG _dash_mui_poll_event(void) {
     do id = dash_ui_poll_event();
     while (id > 0 && ((_dash_mui_kb_hook && _dash_mui_kb_hook(&id)) || (_dash_mui_ks_hook && _dash_mui_ks_hook(&id))
                       || (_dash_mui_kz_hook && _dash_mui_kz_hook(id))));
+#ifdef _DASH_HOST
+    if (!id && _dash_ctx_nobjs) id = _dash_ctx_look();
+#endif
     return id;
 }
 static LONG _dash_mui_signals(void) { return (LONG)_dash_mui_got_k; }
@@ -36869,6 +37146,11 @@ static LONG _dash_kz_evento(LONG id) {
     /* (letting go of the button is no input event of MUI's area: only clicks, the wheel and keys) */
     for (i = 0; i < _dash_kz_n; i++)
         if (_dash_kz[i].input_id == id && dash_ui_canvas_info(_dash_kz[i].h, 0) == 2) return 1;
+#ifdef _DASH_HOST
+    /* (a click, the wheel or a key after a context menu: the right button is over) */
+    for (i = 0; i < _dash_kz_n; i++)
+        if (_dash_kz[i].input_id == id && _dash_kz[i].h == _dash_ctx_canvas) _dash_ctx_canvas = 0;
+#endif
     if (id < _DASH_KZ_ID || id >= _DASH_KZ_ID + _dash_kz_n) return 0;
     _dash_kz_pintar(&_dash_kz[id - _DASH_KZ_ID], FALSE);
     return 1;
@@ -36939,6 +37221,10 @@ static LONG _dash_mui_canvas_input(APTR obj, LONG what) {
     if (!_dash_kz_de(obj)) return 0;
     h = _DASH_UI_H(obj);
     que = dash_ui_canvas_info(h, 0);
+#ifdef _DASH_HOST
+    /* (the right button, as on the Amiga: where it opened the context menu of the area) */
+    if (h == _dash_ctx_canvas && what < 5) return what == 0 ? _dash_ctx_x : what == 1 ? _dash_ctx_y : what == 2 ? 2 : what == 4 ? -1 : 0;
+#endif
     switch (what) {
     case 0: return dash_ui_canvas_info(h, 1);
     case 1: return dash_ui_canvas_info(h, 2);

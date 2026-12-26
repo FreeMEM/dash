@@ -742,3 +742,21 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   `./dash --linux|--windows programa.dash --cabecera x.h [--gcc]` da la de cada camino.
   `tests/unit/test_dashc_cabecera_x64.py` compara los dos lados: el C comprueba sus desplazamientos con los de
   dashc, lee lo que escribió Dash y escribe lo que Dash lee. Con la cabecera de antes, falla.
+- 2026-12-26, los diálogos de ficheros en el escritorio (lo encontró la sesión de Tachyon). `dialog_file`,
+  `dialog_file_at`, `dialog_drawer`, `file_open_dialog` y `file_save_dialog` daban "" al momento: usaban el selector de
+  DashOS y en el escritorio `dash_plat_choose` era un hueco que devolvía -1. Ahora `HOST_ASL_RUNTIME` llama a
+  `dash_plat_dialogo` (dos.c: cajón, nombre y patrón del Amiga a lo del sistema) y `runtime/anfitrion/dialogos.c` enseña
+  el de Windows (IFileDialog) o el de zenity o kdialog, lanzados sin shell. No se usa el portal de escritorio: pide
+  D-Bus, esperar su señal y un "backend" con selector; zenity 4 ya pasa por él si lo hay. Sin ninguno, un aviso. Mientras
+  está abierto se atienden las ventanas de SDL (`dialogo_sdl.h`). Un texto que no es UTF-8 se toma por Latin-1.
+  `tests/unit/test_dialogos_escritorio.py`: zenity y kdialog falsos, y el diálogo de verdad con wine.
+- 2026-12-26, el menú del botón derecho en el escritorio (lo encontró la sesión de Tachyon). `mui_set_context_menu` y
+  los "context_menus" de un `.dashui` no abrían nada: el runtime de MUI del escritorio tiraba las opciones, porque
+  kit-c no tiene menús contextuales. Se arregla en Dash, sin tocar el kit: `kit/dashos/contexto.rs` abre un menú de
+  `kit::menus` donde se pulsó, `kit_ventanas.c` lo enseña encima de su ventana y le da el ratón y el teclado mientras
+  está abierto, y `_dash_ctx_*` (`compiler/codegen.py`, solo con `_DASH_HOST`) guarda los menús del programa y busca el
+  objeto más pequeño bajo el ratón (`dash_ui_get_size`). En una zona, `mui_canvas_button` da 2 y `mui_canvas_mouse_x`/
+  `_y` dónde se pulsó, como en el Amiga. El menú no sale de la ventana: si no cabe, se desplaza. En DashOS sigue sin
+  abrirse. De paso: `mui_poll_event` no veía los eventos de las ventanas si el programa solo sondeaba, y el aviso de
+  otra tarea podía tardar un segundo si llegaba junto a un movimiento del ratón. En `DASH_EVENTS`, `rdown` y `rup`.
+  Tests: `test_anfitrion_menu_contextual` y `test_anfitrion_menu_dashui`.

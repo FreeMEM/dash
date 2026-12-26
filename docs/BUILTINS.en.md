@@ -11100,6 +11100,9 @@ See also: [`dialog_file`](#dialog_file).
 Opens the system's file requester (ASL) and waits. Returns the full path of the chosen file, or `""` if it was
 cancelled. Next time it opens in the last drawer.
 
+On Windows it is the Windows dialog, and on Linux that of `zenity` or `kdialog`: one of them has to be installed. If it
+cannot be shown, there is a warning and it returns `""`.
+
 See also: [`dialog_file_at`](#dialog_file_at), [`file_open_dialog`](#file_open_dialog).
 
 <a id="dialog_file_at"></a>
@@ -13016,6 +13019,9 @@ See also: [`mui_set_text_pen`](#mui_set_text_pen).
 
 The right button over the object opens that menu, and its items give their events. On a drawing area,
 `mui_canvas_mouse_x` and `_y` say where it was pressed.
+
+On Linux and Windows the menu opens inside the window. If it does not fit, the wheel and the arrow keys scroll it. On
+DashOS it does not open yet.
 
 See also: [`mui_context_menu_begin`](#mui_context_menu_begin).
 

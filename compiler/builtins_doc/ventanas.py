@@ -599,6 +599,9 @@ Creates a bordered box that shows a number and cannot be edited. For a counter o
 
 Abre la petición de ficheros del sistema (ASL) y espera. Devuelve la ruta entera del fichero elegido, o `""` si se
 canceló. La siguiente vez se abre en el cajón de la última.
+
+En Windows sale el diálogo de Windows, y en Linux el de `zenity` o `kdialog`: hace falta uno de los dos instalado. Si no
+se puede enseñar, sale un aviso y devuelve `""`.
 """,
         "en": """\
 - `title`: the requester's title.
@@ -607,6 +610,9 @@ canceló. La siguiente vez se abre en el cajón de la última.
 
 Opens the system's file requester (ASL) and waits. Returns the full path of the chosen file, or `""` if it was
 cancelled. Next time it opens in the last drawer.
+
+On Windows it is the Windows dialog, and on Linux that of `zenity` or `kdialog`: one of them has to be installed. If it
+cannot be shown, there is a warning and it returns `""`.
 """,
         "see": ["dialog_file_at", "file_open_dialog"],
     },
