@@ -17099,7 +17099,11 @@ static struct sockaddr_in _dash_tls_addr[_DASH_TLS_MAX];  /* the server's addres
 
 /* AmigaOS 4 and MorphOS: AmiSSL is PowerPC code there, whatever 68k CPU they say they emulate */
 static BOOL _dash_tls_ppc(void) {
+#ifdef __amigaos__
     return FindResident((CONST_STRPTR)"MorphOS") || FindResident((CONST_STRPTR)"elf.library");
+#else
+    return FALSE;                                /* (Dash 3.0 on a PC) */
+#endif
 }
 
 static BOOL _dash_tls_slow(void) {
