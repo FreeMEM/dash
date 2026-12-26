@@ -9,6 +9,8 @@
 # expect-out: visitas con la consola: 1
 # expect-out: visitas sin ella: 0
 # expect-out: fin
+# ppc-line 4: visitas con la consola: 2  (la consola de OS4 abre la pantalla dos veces)
+# ppc-line 5: *  (la consola de OS4 se cierra un poco después)
 
 Main
     w = rtg_get_width()

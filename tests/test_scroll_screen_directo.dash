@@ -13,6 +13,7 @@
 # expect-out: doble: true
 # expect-out: mapa doble: ............ cambio 0 0
 # expect-out: fin
+# ppc-skip: scroll por hardware (el chipset)
 
 import "lib/scroll_comun.dash"
 

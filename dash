@@ -6,6 +6,7 @@
     ./dash --dashos programa.dash -o programa [--x64] [--memcheck] [--gcc] [--pie] [--be]
     ./dash --linux programa.dash -o programa [--x64 | --arm64] [--memcheck] [--gcc]
     ./dash --windows programa.dash -o programa.exe [--memcheck] [--gcc]
+    ./dash --aos4 programa.dash -o programa [--memcheck] [--debug]
     ./dash --linux programa.dash --cabecera tipos.h [--x64 | --arm64] [--gcc]   los structs del programa en C para el
                                                C de @link, como los coloca ese camino (sin -o, solo eso)
     ./dash --check programa.dash [--gcc]       solo comprueba: los errores (todos los que puede, hasta 20), sin
@@ -39,6 +40,10 @@ Con --linux, el programa es para Linux (Dash 3.0, docs/DASH3_LOOP.md), de moment
 Con --windows, un .exe de Windows de 64 bits (10 o más nuevo), directo o, con --gcc, por C; los dos enlazan con
 llvm-mingw (x86_64-w64-mingw32-clang en el PATH, o DASH_MINGW; o dash --preparar windows, que lo baja).
 --macos llegará después.
+
+Con --aos4, un ejecutable de PowerPC para AmigaOS 4.1 (docs/PPC_LOOP.md). Se enlaza con el gcc de OS4: el del PATH
+(ppc-amigaos-gcc), el de DASH_AOS4_GCC o, con podman o docker, el del contenedor walkero/amigagccondocker. --mos, para
+MorphOS, llegará después.
 
     ./dash --preparar windows       baja llvm-mingw para compilar para Windows
     ./dash --preparar linux-arm64   baja las bibliotecas de Linux ARM64 para compilar para él desde un PC"""
@@ -194,6 +199,32 @@ def anfitrion(args):
     return 0 if ok else 1
 
 
+POWERPC = {"--aos4": "aos4", "--mos": "mos"}
+
+
+def powerpc(args):
+    """--aos4 (y más adelante --mos): directo (dashc-ppc), enlazado con el gcc de ese sistema (tools/ppc_kit.py)"""
+    opcion = next(a for a in args if a in POWERPC)
+    if opcion == "--mos":
+        print("dash: --mos aún no está hecho (docs/PPC_LOOP.md); hoy: --aos4", file=sys.stderr)
+        return 1
+    opts = [a for a in args if a not in POWERPC]
+    out = valor_de(opts, "-o")
+    srcs = [a for a in opts if a.endswith(".dash")]
+    otras = [a for a in opts if a.startswith("-") and a not in ("-o", "--memcheck", "--debug")]
+    if not out or len(srcs) != 1 or otras:
+        print("uso: dash --aos4 programa.dash -o programa [--memcheck]" +
+              (f" (AmigaOS 4 aún no admite {' '.join(otras)})" if otras else ""), file=sys.stderr)
+        return 1
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import ppc_kit
+    from pathlib import Path
+    src = Path(srcs[0]).resolve()
+    mal = ppc_kit.build_many([(src, Path(out).resolve())], POWERPC[opcion], "--memcheck" in opts, "--debug" in opts)
+    sys.stderr.write("".join(mal.values()))
+    return 1 if mal else 0
+
+
 def main():
     args = sys.argv[1:]
     if args[:1] == ["--preparar"]:          # (lo que un destino necesita y no viene con Dash: tools/preparar.py)
@@ -204,6 +235,8 @@ def main():
         return anfitrion(args)
     if "--dashos" in args:
         return dashos(args)
+    if any(a in POWERPC for a in args):
+        return powerpc(args)
     if "--gcc" in args:
         return por_c([a for a in args if a != "--gcc"])
     if "--version" in args:

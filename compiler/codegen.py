@@ -21045,6 +21045,8 @@ static BOOL _dash_audio_open(void) {
     if (OpenDevice((CONST_STRPTR)"audio.device", 0, (struct IORequest *)_dash_aopen, 0) != 0) {
         DeleteIORequest((struct IORequest *)_dash_aopen);
         _dash_aopen = NULL;
+        DeleteMsgPort(_dash_aport);      /* (each try left a signal taken) */
+        _dash_aport = NULL;
         return FALSE;
     }
     for (c = 0; c < 4; c++) {

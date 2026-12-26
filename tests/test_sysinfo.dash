@@ -16,6 +16,7 @@
 # expect-out: teclas: 0
 # expect-out: antes del flush
 # expect-out: después, sin búfer
+# ppc-line 8: cpu: true 68881  (un PowerPC lleva coma flotante)
 
 Main
     u = time_unix()

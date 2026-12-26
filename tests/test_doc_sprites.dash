@@ -6,6 +6,7 @@
 # expect-out: fondo devuelto: 3
 # expect-out: sprite: true
 # expect-out: fin
+# ppc-skip: sprites de hardware (el chipset)
 
 Main
     screen_open_custom(320, 200, 3, "Sprites")

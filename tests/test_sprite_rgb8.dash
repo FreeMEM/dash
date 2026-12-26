@@ -6,6 +6,7 @@
 # expect-c: SetRGB32(&_dash_screen->ViewPort, colorbase + index
 # expect-out: creado: true
 # expect-out: fin
+# ppc-skip: sprites de hardware (el chipset)
 
 Main
     if screen_open(4, "Sprites")

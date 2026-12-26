@@ -14,6 +14,7 @@
 # expect-out: menú 2
 # expect-out: casilla después: true
 # expect-out: fin
+# ppc-skip: GadTools de OS4 no guarda el texto de la casilla, y gadget_index no la encuentra
 
 Window W
     title "Buscar ventanas"

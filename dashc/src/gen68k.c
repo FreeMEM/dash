@@ -47,6 +47,8 @@ static int prof_label = -1;   /* los nombres de las funciones, para el perfil */
 
 #if defined(DASH_X64)
 #include "tx64_base.c"
+#elif defined(DASH_PPC)
+#include "tppc_base.c"
 #elif defined(DASH_A64)
 #include "ta64_base.c"
 #else
@@ -743,6 +745,8 @@ static int body_calls(NodeList *b);
 
 #if defined(DASH_X64)
 #include "tx64_ops.c"
+#elif defined(DASH_PPC)
+#include "tppc_ops.c"
 #elif defined(DASH_A64)
 #include "ta64_ops.c"
 #else
@@ -2499,6 +2503,8 @@ static void mark_end(MarkScope *m)
 
 #if defined(DASH_X64)
 #include "tx64_arith.c"
+#elif defined(DASH_PPC)
+#include "tppc_arith.c"
 #elif defined(DASH_A64)
 #include "ta64_arith.c"
 #else
@@ -2577,6 +2583,8 @@ static int var_range(Node *n, nlong *lo, nlong *hi)
 
 #if defined(DASH_X64)
 #include "tx64_opt.c"
+#elif defined(DASH_PPC)
+#include "tppc_opt.c"
 #elif defined(DASH_A64)
 #include "ta64_opt.c"
 #else
@@ -2863,7 +2871,7 @@ static const struct { const char *name, *sym, *args; int ret; } builtins[] = {
     {NULL, NULL, NULL, 0}
 };
 static nlong sink_off = -1;
-#ifndef DASH_A64
+#ifndef DASH_ELF
 static char builtin_warned[4096];   /* los avisos de handler, uno por builtin */
 #endif
 
@@ -2875,7 +2883,7 @@ static int gen_dash_builtin(Node *n)
     int b, i, np;
     char *sym;
     if ((b = find_builtin(n->name)) < 0) fatal_node(n, "la función %s no existe", n->name);
-#ifndef DASH_A64
+#ifndef DASH_ELF
     if ((prog->handler || handler_mode) && (!strncmp(n->name, "file_", 5) || !strncmp(n->name, "dir_", 4) ||
                                             !strncmp(n->name, "path_", 5)) && b < (int)sizeof builtin_warned && !builtin_warned[b]) {
         /* un handler de DOS que pide al DOS algo de su propio volumen se espera a sí mismo (docs/HANDLER_LOOP.md) */
@@ -2884,6 +2892,8 @@ static int gen_dash_builtin(Node *n)
                    "handler lo bloquearía (las de otros volúmenes, bien)\n", src_files.v[n->file], n->line, n->col,
                    n->name);
     }
+    if (builtin_info[b].dashos == 1) fatal_node(n, "%s es solo de DashOS (./dash --dashos)", n->name);
+#elif defined(DASH_PPC)
     if (builtin_info[b].dashos == 1) fatal_node(n, "%s es solo de DashOS (./dash --dashos)", n->name);
 #elif defined(DASH_X64)
     /* el escritorio (Dash 3.0): lo de DashOS no; lo que falta en el escritorio, tampoco. Con --dashos (E12b), como
@@ -3545,7 +3555,7 @@ static int gen_inline(Node *n, Func *f, int idx, int branch_to, int when_true)
    entradas van ahí, se guardan con movem los registros de d2-d7/a2-a6 que el bloque toca, se cargan las entradas,
    va el bloque, cada salida a su hueco, se recuperan los registros y cada __dash_asm_out saca la suya (la última
    suelta los huecos que sobran). */
-#ifndef DASH_A64
+#ifndef DASH_ELF
 static int asm_const(const char *name, int file, nlong *val)
 {
     int i;
@@ -3627,9 +3637,13 @@ static int gen_asm(Node *n)
     if (n->args.n < 1 || n->args.v[0]->kind != E_INT || n->args.v[0]->val < 0 || n->args.v[0]->val >= asm_blocks.n)
         fatal_node(n, "%s es interna de los bloques asm", n->name);
     bk = &asm_blocks.v[n->args.v[0]->val];
-#ifdef DASH_A64
+#ifdef DASH_ELF
     (void)bk; (void)k; (void)m; (void)rs; (void)i; (void)ns;
+#ifdef DASH_PPC
+    fatal_node(n, "asm: el ensamblador en línea es de 68000: no vale en PowerPC");
+#else
     fatal_node(n, "asm: el ensamblador en línea es de 68000: no vale en DashOS");
+#endif
     return TY_VOID;
 #else
     k = bk->nin;
@@ -7025,7 +7039,7 @@ static Mark mark(void)
     m.dvars_n = dbg_vars.n;
     m.brk_n = brk_sites.n;
     m.sink = sink_off;
-#ifndef DASH_A64
+#ifndef DASH_ELF
     m.chip_n = obj->chip.n;
     m.bss = obj->bss;
     m.chipbss = obj->chipbss;
@@ -7050,7 +7064,7 @@ static void undo(Mark *m)
     dbg_vars.n = m->dvars_n;
     brk_sites.n = m->brk_n;
     sink_off = m->sink;
-#ifndef DASH_A64
+#ifndef DASH_ELF
     obj->chip.n = m->chip_n;
     obj->bss = m->bss;
     obj->chipbss = m->chipbss;
@@ -7150,7 +7164,7 @@ static int assigns(Node *n, const char *name)
 
 static void gen_one(int idx, int label, Func *f, NodeList *body)
 {
-#ifndef DASH_A64
+#ifndef DASH_ELF
     /* lo ya hecho, aparte (menos lo último, que aún pueden mirar las mejoras de def_label y load_var): con un programa
        grande, el código y los datos no crecen copiándolo todo (gen_program los junta al acabar) */
     buf_spill(&obj->code, 64);
@@ -7770,11 +7784,14 @@ static void debug_text(Program *p)
     int i, j;
     debug_info.n = 0;
     dbg_printf("DASH-DEBUG 1\n");
+#ifdef DASH_PPC
+    dbg_printf("H %d\nM %d\n", (int)dbg_stub, (int)dbg_mark);
+#endif
     for (i = 0; i < src_files.n; i++) dbg_printf("F %d %s\n", i, src_files.v[i]);
     for (i = 0; i < p->globals.n; i++) {
         dbg_printf("G %s ", p->globals.v[i].name);
         dbg_type(global_type[i]);
-        dbg_printf(" %d %d\n", i * 4, p->globals.v[i].file);
+        dbg_printf(" %d %d\n", (int)global_off(i), p->globals.v[i].file);
     }
     for (i = 0; i < p->structs.n; i++) {
         Struct *st = &p->structs.v[i];
@@ -7860,6 +7877,7 @@ static int prog_handles_break(Program *p)
 void gen_program(Program *p, Obj *o)
 {
     int i, main_label, again, files_label, brk_label = -1;
+    (void)brk_label;
     prog = p;
     obj = o;
     {
@@ -8023,12 +8041,12 @@ void gen_program(Program *p, Obj *o)
     }
     if (p->wb_output) set_rt_var("__dash_stdiowin", p->wb_output, 0);
     if (p->version) set_rt_var("__dash_version", p->version, 0);   /* program_version() */
-#ifndef DASH_A64
+#ifndef DASH_ELF
     /* un handler de DOS: _dash_init toma el mensaje de arranque por el paquete del DOS (HANDLER_RUNTIME) */
     if (p->handler || handler_mode) set_rt_var("__dash_hd_on", NULL, 1);
 #endif
     if (autoclose) set_rt_var("__dash_ac_secs", NULL, autoclose);
-#ifndef DASH_A64
+#ifndef DASH_ELF
     if (auto_brk) {
         brk_label = new_label();
         set_rt_label("_dl_brk_sites", brk_label);    /* los NOP de Ctrl-C de los bucles (brk_check) */
@@ -8117,7 +8135,7 @@ void gen_program(Program *p, Obj *o)
     def_label(files_label);
     for (i = 0; i < src_files.n && i < 63; i++) code_data_ptr(add_string(src_files.v[i], (int)strlen(src_files.v[i])));
     code_long(0);
-#ifndef DASH_A64
+#ifndef DASH_ELF
     if (brk_label >= 0) {
         /* los NOP de Ctrl-C (brk_check), terminados en 0: el runtime los cambia por TRAP #14 al llegar Ctrl-C */
         code_align();
@@ -8133,14 +8151,17 @@ void gen_program(Program *p, Obj *o)
         code_data_ptr(add_string("Main", 4));
         for (i = 0; i < p->funcs.n; i++) code_data_ptr(add_string(p->funcs.v[i].name, (int)strlen(p->funcs.v[i].name)));
     }
-#ifndef DASH_A64
+#ifndef DASH_ELF
     node_free_all();                                   /* (el árbol ya no hace falta: su sitio, para juntar el código) */
     buf_flatten(&obj->code);
     buf_flatten(&obj->data);
     rel_flatten();
 #endif
+#ifdef DASH_PPC
+    if (debug) debug_hook();
+#endif
     resolve_fixups();
-#ifndef DASH_A64
+#ifndef DASH_ELF
     asm_resolve();
 #endif
     {
@@ -8178,7 +8199,7 @@ void gen_program(Program *p, Obj *o)
         if (j == obj->deplibs.n) VEC_PUSH(obj->deplibs, lib);
     }
 #endif
-#ifndef DASH_A64
+#ifndef DASH_ELF
     labels_free();
 #endif
 }

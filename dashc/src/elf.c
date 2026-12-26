@@ -19,10 +19,25 @@ static void e32(Buf *b, uint32_t v)
 {
     if (elf_be) { e16(b, v >> 16); e16(b, v & 0xFFFF); } else { e16(b, v & 0xFFFF); e16(b, v >> 16); }
 }
-static void e64(Buf *b, uint64_t v)
+static __attribute__((unused)) void e64(Buf *b, uint64_t v)
 {
     if (elf_be) { e32(b, (uint32_t)(v >> 32)); e32(b, (uint32_t)v); } else { e32(b, (uint32_t)v); e32(b, (uint32_t)(v >> 32)); }
 }
+
+/* una dirección, un desplazamiento o un tamaño: 64 bits, o 32 en el PowerPC (ELF32) */
+#ifdef DASH_PPC
+#define EADDR(b, v) e32(b, (uint32_t)(v))
+#define EHSIZE 52
+#define SHSIZE 40
+#define RELASIZE 12
+#define SYMSIZE 16
+#else
+#define EADDR(b, v) e64(b, v)
+#define EHSIZE 64
+#define SHSIZE 64
+#define RELASIZE 24
+#define SYMSIZE 24
+#endif
 
 /* las secciones: 0 nula, 1 .text, 2 .data, 3 .rela.text, 4 .rela.data, 5 .symtab, 6 .strtab, 7 .shstrtab y, si
    el programa llama a librerías del sistema (el escritorio, @extern), 8 .deplibs: sus nombres, que el enlazador
@@ -39,7 +54,7 @@ static uint32_t str_add(Buf *b, const char *s)
     return off;
 }
 
-void write_elf_obj(Obj *obj, const char *out)
+void elf_obj(Obj *obj, Buf *res)
 {
     Buf strtab, shstr, symtab, relt, reld, file, deplibs;
     int nsec;
@@ -49,7 +64,6 @@ void write_elf_obj(Obj *obj, const char *out)
     uint32_t sh_name[ES_N];
     uint64_t off[ES_N], size[ES_N];
     Sym s;
-    FILE *f;
 
     memset(&strtab, 0, sizeof strtab); memset(&shstr, 0, sizeof shstr); memset(&symtab, 0, sizeof symtab);
     memset(&relt, 0, sizeof relt); memset(&reld, 0, sizeof reld); memset(&file, 0, sizeof file);
@@ -98,11 +112,17 @@ void write_elf_obj(Obj *obj, const char *out)
     }
     for (i = 0; i < syms.n; i++) {
         e32(&symtab, syms.v[i].name);
+#ifdef DASH_PPC
+        e32(&symtab, (uint32_t)syms.v[i].value);       /* (Elf32_Sym: el valor y el tamaño, delante) */
+        e32(&symtab, (uint32_t)syms.v[i].size);
+#endif
         buf_byte(&symtab, syms.v[i].info);
         buf_byte(&symtab, syms.v[i].other);
         e16(&symtab, syms.v[i].shndx);
+#ifndef DASH_PPC
         e64(&symtab, syms.v[i].value);
         e64(&symtab, syms.v[i].size);
+#endif
     }
     /* las reubicaciones (Elf64_Rela: offset, info = símbolo << 32 | tipo, sumando), cada una en la suya */
     for (i = 0; i < obj->relocs.n; i++) {
@@ -116,9 +136,13 @@ void write_elf_obj(Obj *obj, const char *out)
             for (j = 0; strcmp(ext[j].name, r->sym); j++) ;
             sym = (uint64_t)ext[j].idx;
         }
-        e64(b, r->off);
+        EADDR(b, r->off);
+#ifdef DASH_PPC
+        e32(b, (uint32_t)sym << 8 | (uint32_t)r->type);
+#else
         e64(b, sym << 32 | (uint32_t)r->type);
-        e64(b, (uint64_t)r->addend);
+#endif
+        EADDR(b, (uint64_t)r->addend);
     }
     sh_name[0] = 0;
     sh_name[ES_TEXT] = str_add(&shstr, ".text");
@@ -133,7 +157,7 @@ void write_elf_obj(Obj *obj, const char *out)
     /* el fichero: cabecera (64 bytes), las secciones (alineadas a 16) y la tabla de secciones */
     {
         Buf *body[ES_N];
-        uint64_t pos = 64;
+        uint64_t pos = EHSIZE;
         body[0] = NULL;
         body[ES_TEXT] = &obj->code;
         body[ES_DATA] = &obj->data;
@@ -153,24 +177,30 @@ void write_elf_obj(Obj *obj, const char *out)
         pos = (pos + 15) & ~(uint64_t)15;
         /* cabecera */
         buf_bytes(&file, "\177ELF", 4);
+#ifdef DASH_PPC
+        buf_byte(&file, 1);                            /* ELFCLASS32 */
+#else
         buf_byte(&file, 2);                            /* ELFCLASS64 */
+#endif
         buf_byte(&file, elf_be ? 2 : 1);               /* ELFDATA2MSB o ELFDATA2LSB */
         buf_byte(&file, 1);                            /* EV_CURRENT */
         for (i = 0; i < 9; i++) buf_byte(&file, 0);
         e16(&file, 1);                                /* ET_REL */
-#ifdef DASH_X64
+#if defined(DASH_PPC)
+        e16(&file, 20);                               /* EM_PPC */
+#elif defined(DASH_X64)
         e16(&file, 62);                               /* EM_X86_64 */
 #else
         e16(&file, 183);                              /* EM_AARCH64 */
 #endif
         e32(&file, 1);
-        e64(&file, 0);                                /* e_entry */
-        e64(&file, 0);                                /* e_phoff */
-        e64(&file, pos);                              /* e_shoff */
+        EADDR(&file, 0);                                /* e_entry */
+        EADDR(&file, 0);                                /* e_phoff */
+        EADDR(&file, pos);                              /* e_shoff */
         e32(&file, 0);                                /* e_flags */
-        e16(&file, 64);
+        e16(&file, EHSIZE);
         e16(&file, 0); e16(&file, 0);                /* sin cabeceras de programa */
-        e16(&file, 64);                               /* e_shentsize */
+        e16(&file, SHSIZE);                           /* e_shentsize */
         e16(&file, nsec);
         e16(&file, ES_SHSTR);
         for (i = 1; i < nsec; i++) {
@@ -187,23 +217,31 @@ void write_elf_obj(Obj *obj, const char *out)
             uint32_t link = 0, info = 0;
             uint64_t entsize = 0;
             if (i == ES_DEPLIBS) entsize = 1;
-            if (i == ES_RELT || i == ES_RELD) { link = ES_SYM; info = i == ES_RELT ? ES_TEXT : ES_DATA; entsize = 24; }
-            if (i == ES_SYM) { link = ES_STR; info = (uint32_t)nlocal; entsize = 24; }
+            if (i == ES_RELT || i == ES_RELD) { link = ES_SYM; info = i == ES_RELT ? ES_TEXT : ES_DATA; entsize = RELASIZE; }
+            if (i == ES_SYM) { link = ES_STR; info = (uint32_t)nlocal; entsize = SYMSIZE; }
             e32(&file, sh_name[i]);
             e32(&file, type[i]);
-            e64(&file, flags[i]);
-            e64(&file, 0);
-            e64(&file, off[i]);
-            e64(&file, size[i]);
+            EADDR(&file, flags[i]);
+            EADDR(&file, 0);
+            EADDR(&file, off[i]);
+            EADDR(&file, size[i]);
             e32(&file, link);
             e32(&file, info);
-            e64(&file, align[i]);
-            e64(&file, entsize);
+            EADDR(&file, align[i]);
+            EADDR(&file, entsize);
         }
     }
+    xfree(ext);
+    *res = file;
+}
+
+void write_elf_obj(Obj *obj, const char *out)
+{
+    Buf file;
+    FILE *f;
+    elf_obj(obj, &file);
     f = fopen(out, "wb");
     if (!f) fatal("no se puede escribir %s", out);
     fwrite(file.p, 1, file.n, f);
     fclose(f);
-    xfree(ext);
 }

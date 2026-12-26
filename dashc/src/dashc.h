@@ -374,8 +374,14 @@ extern size_t rt_blob_len;
 /* ---- código 68000 (gen68k.c) ---- */
 enum { HK_CODE = 0, HK_DATA = 1, HK_CHIP = 2, HK_BSS = 3, HK_CHIPBSS = 4 };   /* (los de asm: section) */
 
+/* El destino: el 68000 (sin nada: ejecutable Hunk, con su runtime dentro); DASH_A64, los de 64 bits (DASH_X64: Intel);
+   DASH_PPC, el PowerPC de 32 bits (AmigaOS 4 y MorphOS). DASH_ELF: los que escriben un objeto para un enlazador */
+#if defined(DASH_A64) || defined(DASH_PPC)
+#define DASH_ELF 1
+#endif
+
 typedef struct {
-#ifndef DASH_A64
+#ifndef DASH_ELF
     /* (8 bytes: un programa grande lleva decenas de miles) */
     uint32_t off : 28; /* dónde está el long que hay que reubicar */
     int hunk : 4;      /* HK_CODE, HK_DATA, HK_CHIP..., o -1 si va a un símbolo del runtime */
@@ -385,7 +391,7 @@ typedef struct {
     int hunk;
     const char *sym;
 #endif
-#ifdef DASH_A64
+#ifdef DASH_ELF
     int type;          /* AArch64: el tipo de reubicación de ELF (R_AARCH64_*); el 68000 no lo usa */
     nlong addend;       /* AArch64: el sumando (en el 68000 va en los bytes del código) */
     int in_data;       /* AArch64: el sitio está en los datos (si no, en el código) */
@@ -468,7 +474,12 @@ void asm_assemble(AsmBlock *bk, AsmOut *o, int cpu020, int fpu, AsmConstFn cfn, 
 
 /* ---- enlazado y ejecutable (hunk.c) ---- */
 void link_exe(Obj *obj, const uint8_t *rt, size_t rtlen, const char *out);
+void elf_obj(Obj *obj, Buf *res);                /* el objeto ELF, en memoria */
 void write_elf_obj(Obj *obj, const char *out);
+/* dashc-ppc: el programa (su objeto ELF) con el runtime, a un ejecutable de AmigaOS 4 (enlaza_ppc.c) */
+void link_ppc(const uint8_t *prog, size_t proglen, const char *out);
+void ppc_runtime(const uint8_t *rt, size_t len);
+int ppc_has(const char *sym);
 extern int x64_dashos;  /* dashc-x64 --dashos (Dash 3.0, E12b): para DashOS en x86-64, con sus builtins */
 extern int a64_escritorio;   /* dashc-a64 --escritorio (Dash 3.0, E12d): Linux ARM64 con su libc (main.c) */
 extern int x64_win;     /* dashc-x64 --windows (Dash 3.0, E6): la convención de Microsoft y el objeto COFF (coff.c) */

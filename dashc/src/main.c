@@ -12,7 +12,9 @@
 #else
 #include <sys/stat.h>
 #endif
-#ifdef __amigaos__
+#ifdef __amigaos4__
+static const char __attribute__((used)) dash_stack[] = "$STACK:1048576";   /* (la pila que le da el Shell) */
+#elif defined(__amigaos__)
 /* en el Amiga: 128 KB de pila (el shell da 4 KB); libnix cambia de pila antes de main. Con 64 KB, Forja (un texto de
    mil trozos sumados) la agotaba */
 extern void __stkinit(void);
@@ -38,8 +40,12 @@ extern const unsigned int rt_normal_len, rt_mc_zlen, rt_mc_len;
 extern const unsigned char rt_fpu[], rt_fpu_mc[];
 extern const unsigned int rt_fpu_len, rt_fpu_mc_len;
 
+#ifdef DASH_RT_PPC
+extern const unsigned char rt_ppc[], rt_ppc_end[];     /* el runtime de PowerPC, dentro (tools/ppc_kit.py: rt.o) */
+#endif
+
 /* descomprime z en dst, que tiene sitio para raw bytes */
-static void rt_unpack(const unsigned char *z, unsigned int zlen, uint8_t *dst, unsigned int raw)
+static __attribute__((unused)) void rt_unpack(const unsigned char *z, unsigned int zlen, uint8_t *dst, unsigned int raw)
 {
     z_stream s;
     memset(&s, 0, sizeof s);
@@ -208,9 +214,12 @@ int a64_escritorio;   /* dashc-a64 --escritorio (Dash 3.0, E12d): Linux ARM64 co
 int main(int argc, char **argv)
 {
     mem_init();
+#ifdef DASH_PPC
+    elf_be = 1;
+#endif
     find_dash_home(argv[0]);
     const char *in = NULL, *out = NULL, *rt_path = NULL, *header = NULL;
-#ifdef DASH_A64
+#ifdef DASH_ELF
     const char *links_out = NULL;
 #endif
     const uint8_t *rt = NULL;
@@ -234,12 +243,16 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--debug")) debug = 1;
         else if (!strcmp(argv[i], "--debug-info") && i + 1 < argc) return debug_info_show(argv[i + 1]);
         else if (!strcmp(argv[i], "--perfil") || !strcmp(argv[i], "--profile")) profile = 1;
+#ifdef DASH_PPC
+        /* (PowerPC: siempre con su FPU y sus divisiones; se admite para compilar igual que en el 68000) */
+        else if (!strcmp(argv[i], "--fpu")) fpu = 0;
+#endif
         else if (!strcmp(argv[i], "--fpu")) fpu = cpu020 = fpu881 = 1;   /* (la FPU pide un 68020) */
         else if (!strcmp(argv[i], "--cabecera") && i + 1 < argc) header = argv[++i];
-#ifdef DASH_A64
+#ifdef DASH_ELF
         /* --enlaces f: lo de @link, una ruta por línea, para quien enlaza el objeto (tools/anfitrion.py) */
         else if (!strcmp(argv[i], "--enlaces") && i + 1 < argc) links_out = argv[++i];
-#ifndef DASH_X64
+#if defined(DASH_A64) && !defined(DASH_X64)
         else if (!strcmp(argv[i], "--escritorio")) a64_escritorio = 1;   /* (E12d: Linux ARM64 con su libc) */
 #endif
 #endif
@@ -248,7 +261,9 @@ int main(int argc, char **argv)
             if (strcmp(c, "68000") && strcmp(c, "68020") && strcmp(c, "68030") && strcmp(c, "68040") &&
                 strcmp(c, "68060"))
                 fatal("--cpu: 68000, 68020, 68030, 68040 o 68060");
+#ifndef DASH_PPC
             cpu020 = strcmp(c, "68000") != 0;          /* muls.l y divs.l */
+#endif
         }
         else if (!strcmp(argv[i], "--tiempos")) tiempos = 1;
         else if (!strcmp(argv[i], "--check")) check = check_mode = 1;
@@ -287,6 +302,7 @@ int main(int argc, char **argv)
     if (check) atexit(check_flush);
     tiempo("cargar");
 
+#ifndef DASH_RT_PPC
     rt = rt_normal;
     rtlen = rt_normal_len;
     if (memcheck && fpu) {
@@ -323,11 +339,25 @@ int main(int argc, char **argv)
         fclose(f);
         rt = read_file("PROGDIR:dash_fpu.drt", &rtlen);
     }
+#endif
     src_name = in;
     VEC_PUSH(src_files, in);
     lex_file = 0;
     src = read_file(texto_de(in), &len);
+#ifdef DASH_PPC
+    if (!rt_path) {
+#ifdef DASH_RT_PPC
+        if (!memcheck) ppc_runtime(rt_ppc, (size_t)(rt_ppc_end - rt_ppc));
+        else rt_path = "PROGDIR:dash_mc.drt";
+#endif
+    }
+    if (rt_path) {
+        rt = read_file(rt_path, &rtlen);
+        ppc_runtime(rt, rtlen);
+    }
+#else
     if (rt_path) rt = read_file(rt_path, &rtlen);
+#endif
 
     rt_blob = rt;
     rt_blob_len = rtlen;
@@ -358,10 +388,17 @@ int main(int argc, char **argv)
         check_flush();
         return check_errors ? 1 : 0;
     }   /* --check: los errores salen al generar; sin ejecutable */
-#ifdef DASH_A64
+#ifdef DASH_ELF
 #ifdef DASH_X64
     if (x64_win) write_coff_obj(&obj, out);   /* (Windows: COFF) */
     else
+#endif
+#ifdef DASH_PPC
+    if (ppc_has("_start") > 0) {                       /* con --runtime rt.o: el ejecutable, sin gcc (enlaza_ppc.c) */
+        Buf o;
+        elf_obj(&obj, &o);
+        link_ppc((const uint8_t *)o.p, o.n, out);
+    } else
 #endif
     write_elf_obj(&obj, out);   /* (se enlaza aparte con el runtime para ARM: docs/AARCH64_LOOP.md) */
     if (links_out) links_write(links_out);
