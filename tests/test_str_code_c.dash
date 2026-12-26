@@ -39,5 +39,5 @@ Main
     d = str_code(s, 3)
     s = texto_c(3)
     Print "encima #{d} #{str_code(s, 3)} #{str_code(s, 1)}"
-    Print "deprisa #{t < 15000}"
+    Print "deprisa #{t < 40000}"                # (16,6 s en un A500; midiendo el texto en cada letra, horas)
 end
