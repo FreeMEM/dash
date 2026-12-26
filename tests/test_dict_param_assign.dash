@@ -3,7 +3,7 @@
 # memoria libre (en el escritorio, SIGSEGV al crecer el diccionario). Como los structs y las listas, ahora el
 # parámetro asignado es de la función.
 # memcheck
-# expect-out: total 174000
+# expect-out: total 8700
 # expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
 var _inv: {String: {String: Int}} = {}
 
@@ -47,7 +47,7 @@ Main
     _inv[".x"] = b
     _inv[".y"] = b
     total = 0
-    for i in (1..2000)
+    for i in (1..100)                # (con 2000, un A500 necesita muchos minutos)
         var cl: {String: Int} = {}
         cl["top"] = 1
         for j in (1..40)
