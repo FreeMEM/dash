@@ -7,7 +7,7 @@
 Las marcadas **sin implementar** están declaradas pero no tienen código C:
 usarlas da el error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1142 funciones, 1142 implementadas, 0 sin implementar.
+Total: 1143 funciones, 1143 implementadas, 0 sin implementar.
 
 <a id="indice"></a>
 
@@ -58,7 +58,7 @@ Total: 1142 funciones, 1142 implementadas, 0 sin implementar.
   - [Depurador (el programa depurado, con dash --debug)](#debugger_functions) (32 funciones)
   - [Sistema y memoria](#system_functions) (32 funciones)
   - [Sistema y programa](#sysprog_functions) (49 funciones)
-  - [Tareas, reloj, traducciones y escritorio](#task_functions) (93 funciones)
+  - [Tareas, reloj, traducciones y escritorio](#task_functions) (94 funciones)
 - **[Sonido](#tema_sonido)**
   - [Audio](#audio_functions) (27 funciones)
 - **[Texto](#tema_texto)**
@@ -12895,6 +12895,7 @@ end
 | [`usb_hid_product(i)`](#usb_hid_product) | Int | El ProductID del dispositivo USB i |  |
 | [`usb_hid_read()`](#usb_hid_read) | Int | Lee los dispositivos USB (cada interfaz) que lleva la hid.class de Poseidon: cuántos; -1 sin poseidon.library 4 |  |
 | [`usb_hid_vendor(i)`](#usb_hid_vendor) | Int | El VendorID del dispositivo USB i |  |
+| [`wb_let_close()`](#wb_let_close) | Bool | Cuando otro programa cierra la pantalla del Workbench (VisualPrefs, Plumage: para aplicar sus cambios), este recibe un Ctrl-C y, cuando ha acabado, sin ventanas ni bloqueos allí, la pantalla se cierra; cuando vuelve a estar abierta, el programa empieza otra vez como con program_relaunch. false sin screennotify.library: entonces la pantalla no se cierra mientras el programa tenga una ventana |  |
 | [`wifi_noise()`](#wifi_noise) | Int | El nivel de ruido del último wifi_read que dio 0, en dBm |  |
 | [`wifi_read(interface, ms)`](#wifi_read) | Int | Pide al driver SANA-II de una interfaz de Roadshow su señal WiFi, esperando como mucho ms milisegundos: 0 leída (wifi_signal, wifi_noise), 1 no contestó a tiempo, 2 el driver no lo dice, 3 no hay esa interfaz, 4 el driver da un error (desconectado), 5 la pila tiene el driver solo para ella, -1 sin Roadshow |  |
 | [`wifi_read_device(driver, unit, ms)`](#wifi_read_device) | Int | Como wifi_read, preguntando directamente a un driver SANA-II en uso ("wifipi.device", unidad 0), con cualquier pila TCP/IP: 0 leída, 1 no contestó a tiempo, 2 el driver no lo dice, 3 no hay ese driver en uso, 4 desconectado, 5 la pila lo tiene solo para ella |  |
@@ -13741,6 +13742,25 @@ Ver también: [`usb_hid_name`](#usb_hid_name), [`usb_hid_kind`](#usb_hid_kind).
 Devuelve su VendorID.
 
 Ver también: [`usb_hid_product`](#usb_hid_product).
+
+<a id="wb_let_close"></a>
+
+#### [`wb_let_close()`](#task_functions_table) → `Bool` · [índice](#indice)
+
+Para un programa que siempre tiene una ventana en el Workbench (un dock, una barra, un reloj). VisualPrefs, Plumage y
+otros aplican sus cambios cerrando y abriendo la pantalla del Workbench, y AmigaOS no la cierra mientras un programa
+tenga allí una ventana. Con esta llamada, una vez al empezar:
+
+- cuando otro programa va a cerrarla, este recibe un Ctrl-C (`break_check`, o el bucle de eventos acaba), como el que
+  manda `single_instance`, y acaba como siempre;
+- cuando ya no le queda nada en la pantalla, se cierra;
+- cuando vuelve a estar abierta, el programa empieza otra vez, como con `program_relaunch`. Un Ctrl-C mientras espera
+  lo acaba del todo.
+
+El aviso lo da `screennotify.library` (la llevan CoffinOS y otros). Sin ella devuelve `false` y todo sigue
+como antes.
+
+Ver también: [`program_relaunch`](#program_relaunch), [`single_instance`](#single_instance), [`break_check`](#break_check).
 
 <a id="wifi_noise"></a>
 

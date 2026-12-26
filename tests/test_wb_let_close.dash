@@ -1,0 +1,78 @@
+# wb_let_close: another program closes the Workbench screen (CloseWorkBench, as VisualPrefs does to apply its
+# changes). The test runs itself with "ventana": that copy has a window there and calls wb_let_close; CloseWorkBench
+# must find the screen without it, and with the screen open again the copy starts again. A Ctrl-C ends it for good.
+# Only with screennotify.library (--emu-coffin; there the disk's own programs may keep the screen open: closed or
+# not, the copy leaves and comes back).
+# emu-needs: screennotify.library
+# expect-out: con ventana: true
+# expect-out: al cerrar, sin ventana: true
+# expect-out: ha vuelto, con ventana: true
+# expect-out: otra vez, sin ventana: true
+# expect-out: otra vez ha vuelto: true
+# expect-out: parada del todo: true
+# expect-out: fin
+
+# CloseWorkBench from this program: was the window of the other copy gone when it returned?
+@native func cerrar_workbench() -> Bool
+"""
+    BOOL cerrado = CloseWorkBench();
+    struct Screen *s = cerrado ? NULL : LockPubScreen((CONST_STRPTR)"Workbench");
+    struct Window *w;
+    BOOL sin = TRUE;
+    if (s) {
+        Forbid();
+        for (w = s->FirstWindow; w; w = w->NextWindow)
+            if (w->Title && !strcmp((char *)w->Title, "DashDejaCerrar")) sin = FALSE;
+        Permit();
+        UnlockPubScreen(NULL, s);
+    }
+    Delay(10);
+    OpenWorkBench();
+    return sin;
+"""
+end
+
+func ventana_en(si: Bool) -> Bool
+    for i in (0..150)
+        if (window_find("DashDejaCerrar") != 0) == si
+            return true
+        end
+        time_delay(5)
+    end
+    return false
+end
+
+func en_marcha() -> Bool
+    n = ports_read()
+    for i in (0..n - 1)
+        if port_name(i) == "DashDejaCerrar"
+            return true
+        end
+    end
+    return false
+end
+
+Main
+    if arg_count() > 0
+        if single_instance("DashDejaCerrar")
+            ok = wb_let_close()
+            w = window_create("DashDejaCerrar", 60, 60, 200, 60, 1)
+            while not break_check()
+                time_delay(2)
+            end
+            window_close(w)
+        end
+    else
+        yo = "\"" + program_path() + "\" ventana"
+        ok = run_program(yo)
+        Print "con ventana: #{ventana_en(true)}"
+        Print "al cerrar, sin ventana: #{cerrar_workbench()}"
+        Print "ha vuelto, con ventana: #{ventana_en(true)}"
+        Print "otra vez, sin ventana: #{cerrar_workbench()}"
+        Print "otra vez ha vuelto: #{ventana_en(true)}"
+        ok = run_program(yo)
+        time_delay(100)
+        Print "parada del todo: #{ventana_en(false) and not en_marcha()}"
+        Print "fin"
+    end
+end

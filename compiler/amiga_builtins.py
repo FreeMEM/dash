@@ -5850,6 +5850,13 @@ TASK_FUNCTIONS = {
         description="When the program ends, start it again (after everything of its end, single_instance's port "
                     "too), as it started: from the Workbench (3.5+: with its icon) or from a Shell with its "
                     "arguments. For updating itself"),
+    # Trasfondo (lo contó Oskis R.P: VisualPrefs y Plumage no podían aplicar sus cambios con él en marcha)
+    "wb_let_close": BuiltinFunc(
+        name="wb_let_close", params=[], return_type="BOOL", c_template="_dash_wb_let_close()",
+        description="When another program closes the Workbench screen (VisualPrefs, Plumage: to apply their changes), "
+                    "this one gets Ctrl-C, and once it has ended, with no window or lock left there, the screen "
+                    "closes; when it is open again, the program starts again as program_relaunch does. false "
+                    "without screennotify.library: the screen then does not close while the program has a window"),
     # Dash 2.0: what programs did with @native (docs/DASHC_NATIVE.md)
     "time_unix": BuiltinFunc(
         name="time_unix", params=[], return_type="LONG", c_template="_dash_time_unix()",
