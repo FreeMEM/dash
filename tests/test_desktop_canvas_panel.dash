@@ -1,0 +1,107 @@
+# desktop_canvas with a program's panel on the desktop (fxPaint's layers, on the Workbench): a backdrop window as
+# wide as the screen and down to its bottom, but that starts halfway. It is not the desktop: the canvas stays on
+# the window that also reaches the title bar, is seen there and nothing of it is drawn in the panel, whether the
+# panel opens after the canvas or before it.
+# expect-out: fondo abierto: true
+# expect-out: panel abierto: true
+# expect-out: sigue en el fondo: true
+# expect-out: se ve: true
+# expect-out: panel limpio: true
+# expect-out: nuevo, en el fondo: true
+# expect-out: nuevo, se ve: true
+# expect-out: nuevo, panel limpio: true
+# expect-out: fin
+
+@header "static struct Window *fondo, *panel;"
+
+# LoadWB comes back before the Workbench has its window (AmigaOS 3.2): opened after ours, it would be the desktop
+@native func esperar_workbench()
+"""
+    struct Screen *s = LockPubScreen((CONST_STRPTR)"Workbench");
+    LONG n;
+    for (n = 0; s && FindTask((CONST_STRPTR)"Workbench") && n < 100; n++) {
+        struct Window *w;
+        Forbid();
+        for (w = s->FirstWindow; w && !(w->Flags & WFLG_WBENCHWINDOW); w = w->NextWindow) ;
+        Permit();
+        if (w) break;
+        Delay(5);
+    }
+    Delay(10);
+    if (s) UnlockPubScreen(NULL, s);
+"""
+end
+
+@native func abrir(parte: Bool) -> Bool
+"""
+    struct Screen *s = LockPubScreen((CONST_STRPTR)"Workbench");
+    struct Window *w;
+    LONG y;
+    if (!s) return FALSE;
+    y = parte ? s->Height - 60 : s->BarHeight + 1;
+    w = OpenWindowTags(NULL, WA_CustomScreen, (ULONG)s, WA_Left, 0, WA_Top, y,
+        WA_Width, s->Width, WA_Height, s->Height - y, WA_Borderless, TRUE, WA_Backdrop, TRUE,
+        WA_SimpleRefresh, TRUE, WA_Activate, FALSE, WA_RMBTrap, TRUE, TAG_DONE);
+    UnlockPubScreen(NULL, s);
+    if (!w) return FALSE;
+    WindowToFront(w);               /* (in front of the Workbench's own, if it runs) */
+    Delay(10);
+    if (parte) panel = w; else fondo = w;
+    return TRUE;
+"""
+end
+
+@native func cerrar()
+"""
+    if (panel) CloseWindow(panel);
+    if (fondo) CloseWindow(fondo);
+"""
+end
+
+@native func en_el_fondo() -> Bool
+"""
+    return _dash_desk_win == fondo && fondo->WLayer->BackFill == &_dash_desk_hook &&
+           panel->WLayer->BackFill != &_dash_desk_hook;
+"""
+end
+
+# pixels of pen 1 in 100 x 30 from 10, 10 of the desktop or of the panel
+@native func vistos(parte: Bool) -> Int
+"""
+    struct Window *w = parte ? panel : fondo;
+    LONG x, y, n = 0;
+    WaitBlit();
+    for (y = 0; y < 30; y++)
+        for (x = 0; x < 100; x++)
+            if (ReadPixel(&w->WScreen->RastPort, w->LeftEdge + 10 + x, w->TopEdge + 10 + y) == 1) n++;
+    return n;
+"""
+end
+
+func pintar(x: Int, y: Int, w: Int, h: Int)
+    gfx_pen(1)
+    gfx_rect(0, 0, w - 1, h - 1)
+end
+
+Main
+    esperar_workbench()
+    Print "fondo abierto: #{abrir(false)}"
+    c = desktop_canvas(10, 10, 100, 30)
+    desktop_canvas_on_draw(c, pintar)
+    desktop_canvas_update(c)
+    Print "panel abierto: #{abrir(true)}"
+    desktop_canvas_update(c)
+    Print "sigue en el fondo: #{en_el_fondo()}"
+    Print "se ve: #{vistos(false) == 3000}"
+    Print "panel limpio: #{vistos(true) == 0}"
+    desktop_canvas_free(c)
+    c = desktop_canvas(10, 10, 100, 30)
+    desktop_canvas_on_draw(c, pintar)
+    desktop_canvas_update(c)
+    Print "nuevo, en el fondo: #{en_el_fondo()}"
+    Print "nuevo, se ve: #{vistos(false) == 3000}"
+    Print "nuevo, panel limpio: #{vistos(true) == 0}"
+    desktop_canvas_free(c)
+    cerrar()
+    Print "fin"
+end

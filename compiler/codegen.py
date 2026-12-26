@@ -6048,8 +6048,13 @@ static BOOL _dash_wm_hide(LONG id, BOOL show) {
     if (!_dash_wm_can_hide()) return FALSE;
     Forbid();
     if (!(w = _dash_wm_find(id))) { Permit(); return FALSE; }
-    if (show) ShowWindow(w, (struct Window *)1);   /* (WINDOW_FRONTMOST) */
-    else HideWindow(w);
+    if (show) {
+        /* WINDOW_FRONTMOST puts it in front of every layer. PowerWindows (CoffinOS, CaffeineOS) keeps four without
+           a window there and makes Intuition open and bring windows behind them, but not ShowWindow: no other window
+           (a new one, a menu, one clicked to the front) could cover it. WindowToFront puts it with the others */
+        ShowWindow(w, (struct Window *)1);
+        WindowToFront(w);
+    } else HideWindow(w);
     Permit();
     return TRUE;
 }
@@ -8294,11 +8299,116 @@ static BOOL _dash_run_program(STRPTR command) {
 
 static void _dash_program_relaunch(void) { _dash_relaunch = TRUE; }
 
+/* wb_let_close (Trasfondo): VisualPrefs, Plumage and others apply their changes closing the Workbench screen and
+   opening it again, and CloseWorkBench fails while a program has a window or a lock there. Intuition tells nobody;
+   screennotify.library (Stefan Becker, 1995; CoffinOS has it) does: it patches CloseWorkBench, which sends
+   each client a message and waits for its reply, and tells them again when the screen is open (or could not close).
+   Its message ends the program with a Ctrl-C, as another copy of it would (single_instance); at the very end,
+   without windows or locks, the reply lets the screen close; the program starts again when it is open.
+   The port is a software interrupt: the "open" ones are answered at once and do not break a running program. */
+struct _DashWbNote { struct Message msg; ULONG type; APTR open; };
+static struct Library *_dash_wbn_base = NULL;
+static struct MsgPort _dash_wbn_port;
+static struct Interrupt _dash_wbn_int;
+static struct Task *_dash_wbn_task;
+static struct Message *volatile _dash_wbn_msg = NULL;   /* a CloseWorkBench that waits for this program */
+static volatile BOOL _dash_wbn_closed = FALSE, _dash_wbn_ended = FALSE;
+static APTR _dash_wbn_client;
+static BYTE _dash_wbn_bit = -1;
+
+static LONG _dash_wbn_server(void) {
+    struct _DashWbNote *m;
+    while ((m = (struct _DashWbNote *)GetMsg(&_dash_wbn_port))) {
+        if (m->open) _dash_wbn_closed = FALSE;
+        else {
+            _dash_wbn_closed = TRUE;
+            if (!_dash_wbn_ended) {
+                _dash_wbn_msg = &m->msg;
+                Signal(_dash_wbn_task, SIGBREAKF_CTRL_C);
+                continue;
+            }
+        }
+        ReplyMsg(&m->msg);
+        Signal(_dash_wbn_task, 1UL << _dash_wbn_bit);
+    }
+    return 0;
+}
+
+static APTR _dash_wbn_add(struct MsgPort *port) {           /* AddWorkbenchClient(port, priority) */
+    register struct MsgPort *a0 __asm("a0") = port;
+    register ULONG d0 __asm("d0") = 0;
+    register struct Library *a6 __asm("a6") = _dash_wbn_base;
+    __asm volatile ("jsr a6@(-54:W)" : "+r"(a0), "+r"(d0) : "r"(a6) : "d1", "a1", "cc", "memory");
+    return (APTR)d0;
+}
+
+static BOOL _dash_wbn_remove(APTR client) {                 /* RemWorkbenchClient(client): FALSE, busy */
+    register APTR a0 __asm("a0") = client;
+    register ULONG d0 __asm("d0");
+    register struct Library *a6 __asm("a6") = _dash_wbn_base;
+    __asm volatile ("jsr a6@(-60:W)" : "=r"(d0), "+r"(a0) : "r"(a6) : "d1", "a1", "cc", "memory");
+    return (UWORD)d0 != 0;
+}
+
+/* The end of the program: the Workbench may close now; if it was closing, wait until it is open again. A Ctrl-C
+   meanwhile ends the program for good */
+static void _dash_wbn_end(void) {
+    ULONG bit;
+    BOOL closing;
+    if (!_dash_wbn_base) return;
+    bit = 1UL << _dash_wbn_bit;
+    Disable();
+    _dash_wbn_ended = TRUE;
+    closing = _dash_wbn_msg != NULL;
+    Enable();
+    if (closing) {
+        SetSignal(0, SIGBREAKF_CTRL_C | bit);
+        ReplyMsg(_dash_wbn_msg);
+        _dash_wbn_msg = NULL;
+        do {
+            while (_dash_wbn_closed && closing)
+                if (Wait(bit | SIGBREAKF_CTRL_C) & SIGBREAKF_CTRL_C) closing = FALSE;
+            /* (a second for the Workbench's own windows, and for a program that tries to close it several times) */
+            if (closing) Delay(50);
+        } while (_dash_wbn_closed && closing);
+        if (closing) _dash_relaunch = TRUE;
+    }
+    while (!_dash_wbn_remove(_dash_wbn_client)) Delay(5);   /* (it is telling the other clients) */
+    CloseLibrary(_dash_wbn_base);
+    _dash_wbn_base = NULL;
+    FreeSignal(_dash_wbn_bit);
+}
+
+static BOOL _dash_wb_let_close(void) {
+    if (_dash_wbn_base) return TRUE;
+    if (!(_dash_wbn_base = OpenLibrary((CONST_STRPTR)"screennotify.library", 1))) return FALSE;
+    if ((_dash_wbn_bit = AllocSignal(-1)) != -1) {
+        _dash_wbn_task = FindTask(NULL);
+        _dash_wbn_int.is_Node.ln_Type = NT_INTERRUPT;
+        _dash_wbn_int.is_Code = (void (*)())_dash_wbn_server;
+        _dash_wbn_port.mp_Node.ln_Type = NT_MSGPORT;
+        _dash_wbn_port.mp_Flags = PA_SOFTINT;
+        _dash_wbn_port.mp_SigTask = (void *)&_dash_wbn_int;
+        _dash_wbn_port.mp_MsgList.lh_Head = (struct Node *)&_dash_wbn_port.mp_MsgList.lh_Tail;    /* (NewList) */
+        _dash_wbn_port.mp_MsgList.lh_Tail = NULL;
+        _dash_wbn_port.mp_MsgList.lh_TailPred = (struct Node *)&_dash_wbn_port.mp_MsgList.lh_Head;
+        if ((_dash_wbn_client = _dash_wbn_add(&_dash_wbn_port))) {
+            _dash_atexit(_dash_wbn_end);            /* (an end without the usual cleanup) */
+            return TRUE;
+        }
+        FreeSignal(_dash_wbn_bit);
+    }
+    CloseLibrary(_dash_wbn_base);
+    _dash_wbn_base = NULL;
+    return FALSE;
+}
+
 /* At the very end of the program (the last thing of its cleanup) */
 static void _dash_relaunch_now(void) {
     static char path[512], cmd[1100];
     STRPTR args;
     LONG n;
+    _dash_wbn_end();
     if (!_dash_relaunch) return;
     _dash_relaunch = FALSE;
     if (_WBenchMsg && _WBenchMsg->sm_NumArgs > 0) {
@@ -22223,8 +22333,9 @@ static ULONG _dash_desk_hook_fn(struct Hook *h __asm("a0"), struct RastPort *rp 
 
 /* The desktop's backdrop window, with the screen's LayerInfo locked (no window opens or closes meanwhile;
    LockIBase here could deadlock with Intuition opening one): the frontmost backdrop window as wide as the
-   screen and down to its bottom, the Workbench's or the one of a program in its place (Directory Opus 5,
-   Scalos: no WFLG_WBENCHWINDOW). NULL: the Workbench is a window, the desktop is the screen's background */
+   screen, from its title bar (or higher) down to its bottom, the Workbench's or the one of a program in its
+   place (Directory Opus 5, Scalos: no WFLG_WBENCHWINDOW). One that starts lower is a program's panel (fxPaint's
+   layers), not the desktop. NULL: the Workbench is a window, the desktop is the screen's background */
 static struct Window *_dash_desk_find(void) {
     struct Layer *l;
     struct Window *w = NULL;
@@ -22233,7 +22344,7 @@ static struct Window *_dash_desk_find(void) {
     for (l = s->LayerInfo.top_layer; l && !w; l = l->back) {
         struct Window *v = (struct Window *)l->Window;
         if (v && (v->Flags & WFLG_BACKDROP) && v->LeftEdge <= 0 && v->LeftEdge + v->Width >= s->Width &&
-            v->TopEdge + v->Height >= s->Height)
+            v->TopEdge <= s->BarHeight + 1 && v->TopEdge + v->Height >= s->Height)
             w = v;
     }
     Permit();
@@ -34871,6 +34982,7 @@ static BOOL _dash_run_program(STRPTR command) {
     return _dash_spawn((const char *)command, NULL, TRUE) != 0;
 }
 static void _dash_program_relaunch(void) { _dash_relaunch = TRUE; }
+static BOOL _dash_wb_let_close(void) { return FALSE; }
 /* (at the very end: the program again, without its arguments) */
 static void _dash_relaunch_now(void) {
     char p[4096], cmd[4200];

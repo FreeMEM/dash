@@ -1053,6 +1053,11 @@ DESC_ES = {
     "program_relaunch": "Al acabar el programa, lo vuelve a empezar (después de todo lo de su final, también el puerto "
                         "de single_instance) como empezó: desde el Workbench (3.5+: con su icono) o desde un Shell con "
                         "sus argumentos. Para actualizarse",
+    "wb_let_close": "Cuando otro programa cierra la pantalla del Workbench (VisualPrefs, Plumage: para aplicar sus "
+                    "cambios), este recibe un Ctrl-C y, cuando ha acabado, sin ventanas ni bloqueos allí, la pantalla "
+                    "se cierra; cuando vuelve a estar abierta, el programa empieza otra vez como con program_relaunch. "
+                    "false sin screennotify.library: entonces la pantalla no se cierra mientras el programa tenga una "
+                    "ventana",
     "dos_requesters": "false: sin requesters de \"Inserta el volumen\" ni de errores de disco para este programa (la "
                       "llamada falla en su lugar); true: como antes. Al acabar el programa vuelven",
     "base64_to_file": "Escribe en un fichero los bytes de un texto en base64 (sin mirar espacios ni saltos de línea, "
