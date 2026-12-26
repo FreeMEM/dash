@@ -20,8 +20,8 @@ enum { T_PROGBITS = 1, T_SYMTAB = 2, T_RELA = 4, T_NOBITS = 8 };
 enum { F_WRITE = 1, F_ALLOC = 2, F_EXEC = 4 };
 
 /* las secciones del ejecutable, en su orden */
-enum { O_TEXT, O_RODATA, O_NEWLIB, O_CTORS, O_DTORS, O_DATA, O_BSS, O_N };
-static const char *const o_name[O_N] = {".text", ".rodata", ".__newlib_version", ".ctors", ".dtors", ".data", ".bss"};
+enum { O_TEXT, O_RODATA, O_CTORS, O_DTORS, O_DATA, O_BSS, O_N };
+static const char *const o_name[O_N] = {".text", ".rodata", ".ctors", ".dtors", ".data", ".bss"};
 
 typedef struct {
     const uint8_t *p;      /* su contenido (bss: NULL) */
@@ -65,7 +65,6 @@ static int out_of(const char *name, uint32_t type, uint32_t flags)
     if (!(flags & F_ALLOC) || starts(name, ".eh_frame") || starts(name, ".gcc_except_table")) return -1;
     if (type == T_NOBITS) return O_BSS;
     if (flags & F_EXEC) return O_TEXT;
-    if (!strcmp(name, ".__newlib_version")) return O_NEWLIB;
     if (starts(name, ".ctors")) return O_CTORS;
     if (starts(name, ".dtors")) return O_DTORS;
     return flags & F_WRITE ? O_DATA : O_RODATA;
@@ -183,7 +182,7 @@ static void mark(void)
     live_name("_start");
     live_name("dash_stack_cookie");
     for (i = 0; i < secs.n; i++)
-        if (secs.v[i].out == O_CTORS || secs.v[i].out == O_DTORS || secs.v[i].out == O_NEWLIB) live(i);
+        if (secs.v[i].out == O_CTORS || secs.v[i].out == O_DTORS) live(i);
     while (pend.n) {
         LSec s = secs.v[pend.v[--pend.n]];
         uint32_t k;
@@ -316,7 +315,7 @@ void link_ppc(const uint8_t *prog, size_t proglen, const char *out)
         buf_long(&h, 1); buf_long(&h, a_ - 0x01000000); buf_long(&h, a_); buf_long(&h, a_); \
         buf_long(&h, (fsize) - a_); buf_long(&h, (msize) - a_); buf_long(&h, fl); buf_long(&h, 0x10000); } while (0)
     SEG(O_TEXT, O_TEXT, base[O_TEXT] + size[O_TEXT], base[O_TEXT] + size[O_TEXT], 5);
-    SEG(O_RODATA, O_NEWLIB, base[O_NEWLIB] + size[O_NEWLIB], base[O_NEWLIB] + size[O_NEWLIB], 4);
+    SEG(O_RODATA, O_RODATA, base[O_RODATA] + size[O_RODATA], base[O_RODATA] + size[O_RODATA], 4);
     SEG(O_CTORS, O_BSS, base[O_DATA] + size[O_DATA], base[O_BSS] + size[O_BSS], 6);
 
     f = fopen(out, "wb");
