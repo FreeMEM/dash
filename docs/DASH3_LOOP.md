@@ -176,9 +176,8 @@ desarrollar y probar en el PC sin emulador.
   PPC", para generar programas de MorphOS y AmigaOS 4). Es parte de Dash 3.0, no algo de después. Según
   `docs/PPC_PLAN.md`: por C con los gcc cruzados (`ppc-morphos-gcc`, `ppc-amigaos-gcc`) y directo, con un
   generador PPC en el compilador directo. La API de Amiga se queda (las mismas librerías en los dos, con sus
-  diferencias: interfaces de OS4, MUI 4/5 de MorphOS), y los mui_* van a la MUI de verdad. Pruebas: AmigaOS 4 en
-  QEMU pegasos2 (`~/.cache/dashos-ppc`) y MorphOS en QEMU cuando esté instalado (falta su disco). WarpOS/PowerUP,
-  detrás.
+  diferencias: interfaces de OS4, MUI 4/5 de MorphOS), y los mui_* van a la MUI de verdad. El diseño, en
+  `docs/PPC_LOOP.md`. WarpOS/PowerUP, detrás.
 
 ## Lo que no se puede imitar
 
@@ -204,8 +203,6 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
 - **macOS:** un colega del usuario tiene un Mac con M2 (2026-12-04). Prueba el ARM64 nativo y el x86-64 por
   Rosetta, así que no hace falta emular macOS. Las pruebas de E7 se juntan en tandas: un guion que compila nada,
   solo ejecuta los binarios ya hechos y devuelve la salida. Falta saber si da acceso por SSH o lo ejecuta él.
-- **AmigaOS 4:** `~/.cache/dashos-ppc` (QEMU pegasos2, `arrancar_os4.py`, de Jaime Cagigal) y
-  `~/Amiberry/HardDrives/AmigaOS4P2_HD.img`.
 - **MorphOS:** `~/Documentos/Documentos_freemem/morphos-3.14.iso`. Falta instalarlo en un disco de QEMU.
 
 ## Preguntas abiertas

@@ -1,6 +1,6 @@
 # Dash para PPC: MorphOS, AmigaOS 4 y WarpOS (notas para el plan)
 
-Sin empezar. **Decisión del usuario (2026-11-20): sin pasar por C.** El compilador directo (`dashc`) genera PowerPC él
+El diseño: `docs/PPC_LOOP.md`. **Decisión del usuario (2026-11-20): sin pasar por C.** El compilador directo (`dashc`) genera PowerPC él
 mismo, como ya hace con el 68k (`gen68k.c`, `t68k_*`) y con AArch64 (`ta64_*`): un `tppc_*` nuevo y los formatos de
 ejecutable de cada sistema. Opciones: `--ppc` con `--mos` (MorphOS, ELF), `--aos4` (AmigaOS 4, ELF) y WarpOS/PowerUP
 en el Amiga clásico (lo pidió Javier R. Santurde Tolkien en Dash Amiga: WarpOS, PowerUP o lo que soporte el emulador
