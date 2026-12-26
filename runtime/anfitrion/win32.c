@@ -374,7 +374,12 @@ int dash_win_verify(const unsigned char *const *ders, const long *lens, int n, c
         pp.pvExtraPolicyPara = &ex;
         memset(&st, 0, sizeof st);
         st.cbSize = sizeof st;
-        ok = CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, chain, &pp, &st) && st.dwError == 0;
+        /* (el estado de la cadena, además de la política: la de wine da por buena una que no llega a una raíz) */
+        ok = CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, chain, &pp, &st) && st.dwError == 0 &&
+             !(chain->TrustStatus.dwErrorStatus &
+               (CERT_TRUST_IS_PARTIAL_CHAIN | CERT_TRUST_IS_UNTRUSTED_ROOT | CERT_TRUST_IS_NOT_SIGNATURE_VALID |
+                CERT_TRUST_IS_NOT_TIME_VALID | CERT_TRUST_IS_NOT_VALID_FOR_USAGE | CERT_TRUST_IS_REVOKED |
+                CERT_TRUST_IS_CYCLIC));
         CertFreeCertificateChain(chain);
     }
     if (leaf) CertFreeCertificateContext(leaf);
