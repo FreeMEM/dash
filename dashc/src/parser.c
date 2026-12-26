@@ -821,6 +821,41 @@ static char *normalize(const char *path)
     return out;
 }
 
+/* El nombre de un fichero para lo que se queda dentro del programa (los avisos de error y --memcheck). Con una ruta del
+   PC entera ("/home/...", la que dan los empaquetadores), se vería en el ordenador de quien usa el programa: va desde
+   la carpeta de Dash ("lib/json.dash") o desde la del programa ("tema.dash", "../lib/x.dash"). En ./dash --gcc,
+   compiler/rutas.py. En el Amiga, "/x" es otra cosa y la ruta se queda como se dio. */
+const char *visible_name(const char *f)
+{
+#ifndef __amigaos__
+    char *home, *base, *out;
+    const char *p, *q;
+    size_t k;
+    int up = 0;
+    if (f[0] != '/') return f;
+    home = normalize(dash_home);
+    k = strlen(home);
+    if (k > 1 && home[0] == '/' && !strncmp(f, home, k) && f[k] == '/') return f + k + 1;
+    base = normalize(src_files.v[0]);
+    if (base[0] != '/') return strrchr(f, '/') + 1;
+    p = base + 1;                                      /* lo que tienen en común, por carpetas enteras */
+    q = f + 1;
+    for (;;) {
+        const char *a = strchr(p, '/'), *b = strchr(q, '/');
+        if (!a || !b || a - p != b - q || strncmp(p, q, a - p)) break;
+        p = a + 1;
+        q = b + 1;
+    }
+    for (; (p = strchr(p, '/')) != NULL; p++) up++;
+    out = xmalloc(up * 3 + strlen(q) + 1);
+    out[0] = 0;
+    while (up--) strcat(out, "../");
+    return strcat(out, q);
+#else
+    return f;
+#endif
+}
+
 /* import "x.dash": como ./dash, relativo al fichero que importa y si no, a sus carpetas de más arriba
    (la raíz de Dash, con lib/amiga), a la carpeta actual y a la de Dash (dash_home) */
 static void parse_into(Program *p);

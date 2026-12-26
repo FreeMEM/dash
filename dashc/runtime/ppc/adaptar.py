@@ -174,12 +174,24 @@ def adaptar(text, sistema="aos4"):
                     "{ GetAttr(MUIA_Window_RootObject, o, (IPTR *)&o); o = _dash_mui_dentro(o); }")
         text = once(text, "static APTR _dash_mui_window_begin(STRPTR title, LONG id) {", MUI_ANCHO +
                     "static APTR _dash_mui_window_begin(STRPTR title, LONG id) {")
+        # los botones de opción de ReAction: con su lista de nodos (RADIOBUTTON_Labels), la ventana no acaba de abrirse;
+        # con el array de textos que añadió AmigaOS 4, sí
+        text = once(text, "RADIOBUTTON_Labels, (ULONG)&_ra_node_lists[id],", "RADIOBUTTON_LabelArray, (ULONG)_dash_ppc_opciones(id),")
+        text = once(text, "static LONG ra_add_radio(LONG id, STRPTR options) {",
+                    "static STRPTR *_dash_ppc_opciones(LONG id) {\n"
+                    "    static STRPTR t[RA_MAX_GADGETS][33];\n    struct Node *n;\n    LONG i = 0;\n"
+                    "    for (n = _ra_node_lists[id].lh_Head; n->ln_Succ && i < 32; n = n->ln_Succ)\n"
+                    "        GetRadioButtonNodeAttrs(n, RBNA_Label, (ULONG)&t[id][i++], TAG_DONE);\n"
+                    "    t[id][i] = NULL;\n    return t[id];\n}\n\nstatic LONG ra_add_radio(LONG id, STRPTR options) {")
     # la memoria: aquí no hay chip y AvailMem da la misma cuenta por chip que por fast. Se reparte: 2 MB de chip, como en
     # un Amiga que no la tiene escasa, y el resto fast; la suma, la de verdad
     for n, chip, flags in (("chip_free", 1, "0"), ("chip_total", 1, "MEMF_TOTAL"), ("fast_free", 0, "0"), ("fast_total", 0, "MEMF_TOTAL")):
         q = "MEMF_CHIP" if chip else "MEMF_FAST"
         text = once(text, f"LONG db_mem_{n}(void) {{ return (LONG)((LONG)AvailMem({q}{'' if flags == '0' else ' | ' + flags})); }}",
                     f"LONG db_mem_{n}(void) {{ return _dash_ppc_mem({chip}, {flags}); }}")
+    text = once(text, "LONG db_mem_fast_largest(void) { return (LONG)((LONG)AvailMem(MEMF_FAST | MEMF_LARGEST)); }",
+                "LONG db_mem_fast_largest(void) { LONG n = _dash_ppc_mem(0, 0), m = AvailMem(MEMF_ANY | MEMF_LARGEST); "
+                "return m < 0 || m > n ? n : m; }")
     # la pantalla de los juegos (ppc_rt.c): wait_vblank la enseña, y un bitmap "como la pantalla" es como donde dibuja
     text = once(text, "LONG db_wait_vblank(void) { WaitTOF(); return 0; }", "LONG db_wait_vblank(void) { return _dash_ppc_wait_vblank(); }")
     text = once(text, "        friend = scr->RastPort.BitMap;\n        depth = GetBitMapAttr(friend, BMA_DEPTH);",

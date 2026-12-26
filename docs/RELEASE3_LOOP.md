@@ -65,6 +65,11 @@ programa.
 Amiga: el paquete de siempre (`tools/paquete_amiga.py`): `dash` de 68k, runtimes, `lib/`, ejemplos, Forja,
 Inferencia, dashgit. En el PC, `make -C dashc` y Python 3.
 
+AmigaOS 4: `python3 tools/paquete_amiga.py --aos4` deja en `build/` `dash-X.Y.Z-os4.lha`, su `.readme` y
+`dash-X.Y.Z-os4.tar`. **Los tres van en cada versión, a partir de la primera que se publique para AmigaOS 4**: el
+`.tar` es lo que baja Forja en ese sistema para ponerse al día, como `dash-X.Y.Z-amiga.tar` en el Amiga de 68000. Sin
+él, Forja avisa de la versión nueva y manda a su página.
+
 ## 2. Propuesta: qué entra en 3.0 y qué queda para 3.1
 
 **Aprobada por el usuario el 2026-12-08** (en la sesión release3): PowerPC pasa a 3.1; el compilador corre en Windows

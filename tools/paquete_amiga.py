@@ -7,6 +7,9 @@ runtimes, la carpeta lib/ de los import, los ejemplos que compila y el instalado
 
 El .readme (el de Aminet) sale de paquete/paquete.txt.
 
+Con --aos4, el de AmigaOS 4 (PowerPC): build/dash-<versión>-os4.lha y .tar, con la orden dash, Forja, Inferencia y
+dashgit compilados con ./dash --aos4, paquete/paquete_os4.txt y paquete/LEEME_OS4.txt (y README_OS4.txt).
+
 Construye dashc para el Amiga (make -C dashc amiga, con el gcc de bebbo) y prueba qué ejemplos compila dashc (los
 que llevan C no van). Necesita el lha de 68k (/opt/amiga/bin/lha) para que el archivo guarde bien los atributos.
 """
@@ -36,27 +39,55 @@ def situar(icono, x, y):
     return bytes(b)
 
 
+def programas_os4(caj):
+    """La orden dash de AmigaOS 4 con sus runtimes, y los avisos de la libc que lleva ella (los programas, no)"""
+    import ppc_kit
+    ok, msg = ppc_kit.dash_nativo("aos4", caj / "dash")
+    if not ok:
+        sys.exit(msg)
+    lib, msg = ppc_kit.runtime("aos4", True)
+    if not lib:
+        sys.exit(msg)
+    shutil.copy(lib.parent / "rt_mc.o", caj / "dash_mc.drt")
+    (caj / "COPYING.NEWLIB").write_bytes(ppc_kit.licencia_libc("aos4"))
+
+
+def ejemplos_os4():
+    """Los ejemplos que no compilan para AmigaOS 4 (llevan C o ensamblador del 68000)"""
+    import ppc_kit
+    with __import__("tempfile").TemporaryDirectory() as tmp:
+        fs = sorted((raiz / "examples").glob("*.dash"))
+        return {Path(f).name for f in ppc_kit.build_many([(f, Path(tmp) / f.stem) for f in fs], "aos4")}
+
+
 def main():
-    subprocess.run(["make", "-C", str(raiz / "dashc"), "amiga"], check=True, stdout=subprocess.DEVNULL)
+    os4 = "--aos4" in sys.argv
+    compila = [str(raiz / "dash"), *(["--aos4"] if os4 else [])]
+    if not os4:
+        subprocess.run(["make", "-C", str(raiz / "dashc"), "amiga"], check=True, stdout=subprocess.DEVNULL)
     version = re.search(r"Dash (\S+)", subprocess.run([str(raiz / "dash"), "--version"], capture_output=True,
                                                       text=True).stdout).group(1)
-    dest = raiz / "build/paquete_amiga"
+    dest = raiz / ("build/paquete_os4" if os4 else "build/paquete_amiga")
     shutil.rmtree(dest, ignore_errors=True)
     caj = dest / "Dash"
     caj.mkdir(parents=True)
     # la ventana del cajón, con sitio para dos filas de iconos (cada uno en el suyo: si no, el Workbench pone
     # Forja e Inferencia uno encima de otro)
-    (dest / "Dash.info").write_bytes(situar(info(cajon(), WBDRAWER, ventana=(60, 40, 440, 190)), 10, 6))
+    (dest / "Dash.info").write_bytes(situar(info(cajon(), WBDRAWER, ventana=(60, 40, 580 if os4 else 440, 190)), 10, 6))
     b = raiz / "dashc/build"
     # (en el Amiga la orden se llama dash, como en el PC; sus runtimes, dash_*.drt)
-    shutil.copy(b / "dashc.amiga", caj / "dash")
+    if os4:
+        programas_os4(caj)
+    else:
+        shutil.copy(b / "dashc.amiga", caj / "dash")
+        for drt in ("mc", "fpu", "fpu_mc"):
+            shutil.copy(b / f"dashc_{drt}.drt", caj / f"dash_{drt}.drt")
     (caj / "dash").chmod(0o755)
-    for drt in ("mc", "fpu", "fpu_mc"):
-        shutil.copy(b / f"dashc_{drt}.drt", caj / f"dash_{drt}.drt")
     shutil.copytree(raiz / "lib", caj / "lib", ignore=shutil.ignore_patterns("__pycache__"))
     # los ejemplos que compila dashc (en el PC, con el mismo dashc)
     (caj / "examples").mkdir()
     fuera = []
+    malos = ejemplos_os4() if os4 else set()
     with __import__("tempfile").TemporaryDirectory() as tmp:
         for f in sorted((raiz / "examples").iterdir()):
             if f.suffix == ".dashui":            # no se compila: lo importa su .dash (mui_navegador_editor)
@@ -64,9 +95,8 @@ def main():
                 continue
             if f.suffix != ".dash":
                 continue
-            r = subprocess.run([str(raiz / "dashc/dashc"), str(f), "-o", os.path.join(tmp, "x")],
-                               cwd=raiz, capture_output=True, text=True)
-            if r.returncode == 0:
+            if f.name not in malos and (os4 or subprocess.run([str(raiz / "dashc/dashc"), str(f), "-o", os.path.join(tmp, "x")],
+                                                              cwd=raiz, capture_output=True).returncode == 0):
                 shutil.copy(f, caj / "examples" / f.name)
             else:
                 fuera.append(f.name)
@@ -77,10 +107,10 @@ def main():
     # instalador los copia con él. Si falta alguna, el paquete sale sin ella.
     for nombre, var in (("Forja", "FORJA"), ("Inferencia", "INFERENCIA")):
         proy = Path(os.environ.get(var) or Path.home() / "Projects" / nombre.lower())
-        pq = proy / "build/paquete"
+        pq = proy / ("build/paquete-os4" if os4 else "build/paquete")
         if (proy / "tools/paquete.py").exists() and (proy / "src/main.dash").exists():
             v = re.search(r'^@version "\S+ (\S+)"', (proy / "src/main.dash").read_text(), re.M)
-            r = subprocess.run([sys.executable, str(proy / "tools/paquete.py"), v.group(1) if v else "0.0", str(raiz)],
+            r = subprocess.run([sys.executable, str(proy / "tools/paquete.py"), v.group(1) if v else "0.0", str(raiz), *compila[1:]],
                                cwd=proy, capture_output=True, text=True)
             if r.returncode:
                 sys.exit(f"{nombre} no se empaqueta:\n{r.stdout}{r.stderr}")
@@ -95,7 +125,7 @@ def main():
     # orden DASH:dashgit y su licencia al lado; sus fuentes, en su repositorio (lo dice el LEEME)
     dg = Path(os.environ.get("DASHGIT") or Path.home() / "Projects/dashgit")
     if (dg / "src/main.dash").exists():
-        r = subprocess.run([str(raiz / "dash"), "src/main.dash", "-o", str(caj / "dashgit")], cwd=dg,
+        r = subprocess.run([*compila, "src/main.dash", "-o", str(caj / "dashgit")], cwd=dg,
                            capture_output=True, text=True)
         if r.returncode:
             sys.exit(f"dashgit no compila:\n{r.stdout}{r.stderr}")
@@ -104,8 +134,17 @@ def main():
     else:
         print(f"sin dashgit: falta {dg / 'src/main.dash'}")
     # el Amiga lee ISO-8859-1: el script (con el número de la versión) y los textos, de UTF-8 a Latin-1
-    (caj / "Instalar").write_bytes((raiz / "paquete/Instalar").read_text().replace("@VERSION@", version)
-                                   .encode("latin-1"))
+    guion = (raiz / "paquete/Instalar").read_text().replace("@VERSION@", version)
+    if os4:                                  # (sin --fpu ni --stack, que son del 68000; el LEEME, el suyo)
+        # (la frase del final, en los ocho idiomas)
+        guion, n = re.subn(r"--fpu \(68020 \S+ FPU\), --memcheck (\S+) --stack\.(.*?) DASH:(LEEME|README)\.",
+                           r"--memcheck \1 --debug.\2 DASH:\3_OS4.", guion)
+        if n != 8 or "--fpu" in guion or "--stack" in guion:
+            sys.exit(f"paquete/Instalar ha cambiado: {n} frases de --fpu, no 8 (tools/paquete_amiga.py)")
+        for n, x in (("LEEME_OS4", 410), ("README_OS4", 490)):
+            (caj / n).write_bytes((raiz / f"paquete/{n}.txt").read_text().replace("@VERSION@", version).encode("latin-1"))
+            (caj / f"{n}.info").write_bytes(situar(info(documento(), WBPROJECT, herramienta="SYS:Utilities/MultiView"), x, 6))
+    (caj / "Instalar").write_bytes(guion.encode("latin-1"))
     (caj / "Instalar.info").write_bytes(
         situar(info(instalador(), WBPROJECT, herramienta="Installer",
                     tooltypes=["APPNAME=Dash", "MINUSER=AVERAGE", "DEFUSER=AVERAGE"]), 10, 6))
@@ -142,20 +181,20 @@ def main():
     (caj / "README.info").write_bytes(situar(info(documento(), WBPROJECT, herramienta="SYS:Utilities/MultiView"), 170, 6))
     shutil.copy(raiz / "LICENSE", caj / "LICENSE")
     # el .readme de Aminet en la raíz del .lha y al lado (tools/paquete_aminet.py)
-    campos, desc = leer_paquete((raiz / "paquete/paquete.txt").read_text().replace("@VERSION@", version))
+    campos, desc = leer_paquete((raiz / ("paquete/paquete_os4.txt" if os4 else "paquete/paquete.txt")).read_text().replace("@VERSION@", version))
     faltas = comprobar(campos)
     if faltas:
-        sys.exit("paquete/paquete.txt: " + "; ".join(faltas))
+        sys.exit("el .readme: " + "; ".join(faltas))
     leeme = readme(campos, desc).encode("latin-1")
     (dest / "Dash.readme").write_bytes(leeme)
-    lha = raiz / f"build/dash-{version}-amiga.lha"
+    lha = raiz / f"build/dash-{version}-{'os4' if os4 else 'amiga'}.lha"
     lha.unlink(missing_ok=True)
     lha.with_suffix(".readme").write_bytes(leeme)
     ficheros = sorted(os.path.relpath(os.path.join(d, f), dest) for d, _, fs in os.walk(caj) for f in fs)
     subprocess.run(["/opt/amiga/bin/lha", "ao5q", str(lha), "Dash", "Dash.info", "Dash.readme"] + ficheros, cwd=dest,
                    check=True)
     print(lha)
-    print(tar_actualizar(caj, raiz / f"build/dash-{version}-amiga.tar"))
+    print(tar_actualizar(caj, lha.with_suffix(".tar")))
     if fuera:
         print("ejemplos fuera (llevan C):", " ".join(fuera))
 

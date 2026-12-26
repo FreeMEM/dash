@@ -2,6 +2,7 @@
 Dash Language Code Generator
 Generates C code from the analyzed AST using templates.
 """
+from compiler.rutas import visible
 from compiler.tmp_marks import strip_unused_marks
 import os
 import re
@@ -33487,7 +33488,7 @@ class CodeGenerator(ASTVisitor):
                 if self.debug_lines:     # ./dash --debug: this statement's line of Dash (compiler/debuglines.py)
                     self.emit(debuglines.mark(location.line, os.path.abspath(location.filename)))
                 if self.memcheck:
-                    where = f"{location.filename}:{location.line}".replace("\\", "\\\\").replace('"', '\\"')
+                    where = f"{visible(location.filename, self.main_file)}:{location.line}".replace("\\", "\\\\").replace('"', '\\"')
                     self.emit(f'{self.context.indent}_DASH_MC_WHERE("{where}");\n')
         return super().visit(node)
 
@@ -33523,6 +33524,7 @@ class CodeGenerator(ASTVisitor):
         self.auto_break = False      # Ctrl-C in loops (BREAK_RUNTIME): decided in generate()
         self.cur_where = 0       # file << 16 | line of the statement being generated (for _DASH_NN)
         self.src_files: List[str] = []   # the files of cur_where (_dash_srcfiles)
+        self.main_file = ""              # the program's own file (compiler/main.py): the others are named from it
         self.globals: List[str] = []
         self.prototypes: List[str] = []
         self.functions: List[str] = []
@@ -34315,7 +34317,7 @@ static LONG _dash_event_window_handle(void) {{
 
         program = "\n".join(parts)
         # the files of the lines in runtime errors (_dash_fail_at), before main
-        files = ", ".join('"' + f.replace("\\", "\\\\").replace('"', '\\"') + '"' for f in self.src_files) or "0"
+        files = ", ".join('"' + f.replace("\\", "\\\\").replace('"', '\\"') + '"' for f in (visible(x, self.main_file) for x in self.src_files)) or "0"
         program = program.replace("int main(", CTemplates.FAIL_AT.replace("$files", files) + "\n" +
                                   CTemplates.TRAP_RUNTIME + "\nint main(", 1)
         brace = program.index("{\n", program.index("\nint main(")) + 2

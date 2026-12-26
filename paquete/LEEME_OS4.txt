@@ -1,0 +1,40 @@
+DASH @VERSION@ PARA AMIGAOS 4: VERSIÓN DE PRUEBAS
+==============================================
+
+Es el primer Dash para AmigaOS 4. Aún no se ha probado en un ordenador de
+verdad. Haz antes una copia de lo que te importe.
+
+QUÉ HACE FALTA
+  AmigaOS 4.1 Final Edition Update 2, con MUI.
+  Para https (dashgit, Inferencia y los programas que lo usen), AmiSSL 6.1 o
+  posterior: http://os4depot.net o https://github.com/jens-maus/amissl
+
+INSTALAR
+  Doble clic en Instalar. Copia el cajón y pone DASH: en S:User-Startup.
+  Reinicia, o abre un Shell nuevo.
+
+QUÉ PROBAR
+  1. En un Shell:  dash DASH:examples/hola.dash -o RAM:hola
+                   RAM:hola
+  2. Abre Forja, en DASH:Forja. Escribe un programa, compílalo (Amiga-K)
+     y ejecútalo (Amiga-E). Pon un punto de parada (F9) y depúralo (F5).
+  3. Las extensiones, en el menú de Forja: Sprites, Mapas, Escenas, Demos,
+     Taller 3D, Git e Inferencia.
+  4. Los juegos y programas de DASH:examples.
+  5. El sonido y el joystick: están poco probados.
+
+QUÉ NO VA TODAVÍA
+  - Lo que usa los chips del Amiga clásico: copper, blitter, sprites de
+    hardware y ensamblador del 68000.
+  - La carga de CPU por tarea (cpu_start devuelve false).
+  - Un acceso a memoria mala lo recoge el sistema, no Dash.
+  - Los sistemas de ficheros escritos en Dash (--handler).
+  - El 3D con OpenGL (gl_*) no se ha probado.
+
+SI ALGO FALLA
+  Cuéntanos qué ordenador tienes, qué hiciste y qué salió, con el texto de la
+  ventana de error si la hay: https://github.com/FreeMEM/dash/issues
+
+LICENCIA
+  Dash es MIT (LICENSE). La orden dash está hecha con newlib (sus avisos, en
+  COPYING.NEWLIB). Los programas que compiles con ella no la llevan.
