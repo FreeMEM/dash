@@ -15,6 +15,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 
+mod contexto;
 mod ventanas;
 
 unsafe extern "C" {
@@ -121,6 +122,7 @@ pub fn canal_escribir(llave: u32, datos: &[u8], llaves: &[u32]) -> i64 {
 pub fn canal_leer_plazo(llave: u32, bufer: &mut [u8], llaves: &mut [u32], plazo_us: u64) -> (i64, usize, u64) {
     let Some(Cosa::Extremo(c, lado)) = cosa(llave) else { return (E_CERRADO, 0, 0) };
     let fin = if plazo_us == u64::MAX { u64::MAX } else { unsafe { dash_kit_ms() }.saturating_add(plazo_us / 1000) };
+    let mut sin_mirar = plazo_us < 1000;
     loop {
         if let Some((d, ll)) = sis().canales[c].entrada[lado].pop_front() {
             let n = d.len().min(bufer.len());
@@ -135,11 +137,21 @@ pub fn canal_leer_plazo(llave: u32, bufer: &mut [u8], llaves: &mut [u32], plazo_
         }
         let ahora = unsafe { dash_kit_ms() };
         if ahora >= fin {
+            // (sin plazo, `mui_poll_event`: los eventos de las ventanas se miran una vez, sin esperar; sin esto, un
+            // programa que solo sondea no veía ninguno)
+            if core::mem::take(&mut sin_mirar) && ventanas::es_respuesta(llave_de(c, lado)) {
+                ventanas::bombear(0);
+                continue;
+            }
             return (E_PLAZO, 0, 0);
         }
         if ventanas::es_respuesta(llave_de(c, lado)) {
             // (lo del compositor: los eventos de las ventanas, esperando como mucho lo que queda; con plazo, se corta si
-            // otro hilo despierta al programa: `dash_ui_wait_event_until`)
+            // otro hilo despierta al programa: `dash_ui_wait_event_until`. También antes de esperar: el aviso pudo
+            // llegar con eventos de las ventanas, que se leyeron primero)
+            if fin != u64::MAX && unsafe { dash_kit_despierto() } != 0 {
+                return (E_PLAZO, 0, 0);
+            }
             ventanas::bombear(if fin == u64::MAX { 100_000 } else { (fin - ahora) * 1000 });
             if fin != u64::MAX && sis().canales[c].entrada[lado].is_empty() && unsafe { dash_kit_despierto() } != 0 {
                 return (E_PLAZO, 0, 0);

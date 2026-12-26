@@ -750,3 +750,13 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   D-Bus, esperar su señal y un "backend" con selector; zenity 4 ya pasa por él si lo hay. Sin ninguno, un aviso. Mientras
   está abierto se atienden las ventanas de SDL (`dialogo_sdl.h`). Un texto que no es UTF-8 se toma por Latin-1.
   `tests/unit/test_dialogos_escritorio.py`: zenity y kdialog falsos, y el diálogo de verdad con wine.
+- 2026-12-26, el menú del botón derecho en el escritorio (lo encontró la sesión de Tachyon). `mui_set_context_menu` y
+  los "context_menus" de un `.dashui` no abrían nada: el runtime de MUI del escritorio tiraba las opciones, porque
+  kit-c no tiene menús contextuales. Se arregla en Dash, sin tocar el kit: `kit/dashos/contexto.rs` abre un menú de
+  `kit::menus` donde se pulsó, `kit_ventanas.c` lo enseña encima de su ventana y le da el ratón y el teclado mientras
+  está abierto, y `_dash_ctx_*` (`compiler/codegen.py`, solo con `_DASH_HOST`) guarda los menús del programa y busca el
+  objeto más pequeño bajo el ratón (`dash_ui_get_size`). En una zona, `mui_canvas_button` da 2 y `mui_canvas_mouse_x`/
+  `_y` dónde se pulsó, como en el Amiga. El menú no sale de la ventana: si no cabe, se desplaza. En DashOS sigue sin
+  abrirse. De paso: `mui_poll_event` no veía los eventos de las ventanas si el programa solo sondeaba, y el aviso de
+  otra tarea podía tardar un segundo si llegaba junto a un movimiento del ratón. En `DASH_EVENTS`, `rdown` y `rup`.
+  Tests: `test_anfitrion_menu_contextual` y `test_anfitrion_menu_dashui`.

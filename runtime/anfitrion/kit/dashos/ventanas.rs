@@ -24,6 +24,8 @@ unsafe extern "C" {
     /// Enseña el búfer `px` de la ventana; si `n` > 0, solo cambiaron esos `n` rectángulos (x, y, ancho, alto).
     fn dash_kit_ventana_pinta(id: u32, px: *const u32, w: i32, h: i32, paso: i32, rects: *const i32, n: i32);
     fn dash_kit_ventana_cierra(id: u32);
+    /// Una ventana nueva, aún sin enseñar: se llama mientras el programa la abre (`dash_kit_abre_de`).
+    fn dash_kit_ventana_nueva(id: u32);
     /// El siguiente evento de las ventanas, esperando como mucho `espera_us`: 0 si no hay. `ev`: tipo, ventana y datos
     /// (`EV_*`), y en `ev[5]` los ms.
     fn dash_kit_evento(espera_us: u64, ev: *mut i32) -> i32;
@@ -219,6 +221,7 @@ impl Servicio for Estado {
                 if let Some(&s) = self.de.get(&o) {
                     self.sups.get_mut(&s).unwrap().top = t;
                     self.de.insert(t, s);
+                    unsafe { dash_kit_ventana_nueva(s) };
                 }
             }
             ("xdg_toplevel", xdg_toplevel::req::SET_TITLE) => {

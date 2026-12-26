@@ -1107,11 +1107,17 @@ Starts a context menu, anywhere in the program; its items as in a menu, up to `m
 
 El botón derecho sobre el objeto abre ese menú, y sus opciones dan sus eventos. En una zona de dibujo,
 `mui_canvas_mouse_x` y `_y` dicen dónde se pulsó.
+
+En Linux y Windows el menú sale dentro de la ventana. Si no cabe entero, la rueda y las flechas lo desplazan. En DashOS
+todavía no se abre.
 """, """\
 - `object`: the object.
 - `menu`: the menu from `mui_context_menu_begin`; 0 = none.
 
 The right button over the object opens that menu, and its items give their events. On a drawing area,
 `mui_canvas_mouse_x` and `_y` say where it was pressed.
+
+On Linux and Windows the menu opens inside the window. If it does not fit, the wheel and the arrow keys scroll it. On
+DashOS it does not open yet.
 """, ["mui_context_menu_begin"]),
 }

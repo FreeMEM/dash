@@ -13020,6 +13020,9 @@ See also: [`mui_set_text_pen`](#mui_set_text_pen).
 The right button over the object opens that menu, and its items give their events. On a drawing area,
 `mui_canvas_mouse_x` and `_y` say where it was pressed.
 
+On Linux and Windows the menu opens inside the window. If it does not fit, the wheel and the arrow keys scroll it. On
+DashOS it does not open yet.
+
 See also: [`mui_context_menu_begin`](#mui_context_menu_begin).
 
 <a id="mui_set_enabled"></a>

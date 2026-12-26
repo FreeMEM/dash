@@ -1,0 +1,56 @@
+# El menú del botón derecho en el escritorio (mui_set_context_menu; lo encontró la sesión de Tachyon: no se abría). Se
+# elige con el ratón, con el teclado en un submenú, y apretando el derecho, arrastrando y soltando; uno apagado no se
+# elige, un clic fuera lo cierra sin dar nada (ni a la zona) y cada objeto abre el suyo.
+# anfitrion-only: ventanas de SDL3, solo en el escritorio
+# anfitrion-env: DASH_EVENTS=rclick@400:120,140,click@600:150,165,rclick@800:480,320,raw@1000:108,raw@1050:108,raw@1100:108,raw@1150:106,raw@1200:108,raw@1250:28,rclick@1450:100,60,click@1650:150,190,click@1750:480,60,rdown@1900:100,60,move@2100:150,145,rup@2150:150,145,rclick@2350:100,365,click@2550:130,365,click@2750:200,100,close@3000
+# expect-out: Abrir el enlace
+# expect-out: evento 41 en 108,102 botón 2 marca 1 tamaño 10
+# expect-out: evento 52 en 468,282 botón 2 marca 1 tamaño 01
+# expect-out: evento 42 en 88,22 botón 2 marca 0 tamaño 01
+# expect-out: evento 61 en 88,22 botón 2 marca 0 tamaño 01
+# expect-out: evento 9 en 188,62 botón 1 marca 0 tamaño 01
+# expect-out: fin
+
+const ID_HOJA = 9
+
+func dibuja(x: Int, y: Int, w: Int, h: Int)
+    gfx_pen(3)
+    gfx_rect(x, y, w, h)
+end
+
+Main
+    mui_app_begin("Contexto", "CTX")
+    win = mui_window_begin("Menú contextual", 0)
+        mui_text("Encima")
+        hoja = mui_canvas(500, 300)
+        campo = mui_string("texto", 80)
+    mui_window_end()
+    m = mui_context_menu_begin("Página")
+        abrir = mui_menu_item("Abrir en otra pestaña", "T", 41)
+        mui_menu_separator()
+        marca = mui_menu_check("Con imágenes", "", 42, 1)
+        apagada = mui_menu_item("Apagada", "", 43)
+        mui_submenu_begin("Tamaño")
+            chico = mui_menu_radio("Pequeño", "", 51, 1)
+            grande = mui_menu_radio("Grande", "", 52, 0)
+        mui_submenu_end()
+    mui_menu_end()
+    n = mui_context_menu_begin("Campo")
+        mui_menu_item("Borrar", "", 61)
+    mui_menu_end()
+    mui_set_context_menu(hoja, m)
+    mui_set_context_menu(campo, n)
+    mui_set_enabled(apagada, 0)
+    mui_set_text(abrir, "Abrir el enlace")
+    Print mui_get_text(abrir)
+    mui_canvas_on_draw(hoja, dibuja)
+    mui_canvas_on_input(hoja, ID_HOJA)
+    mui_window_open(win)
+    ev = mui_wait_event()
+    while ev != -1
+        Print "evento #{ev} en #{mui_canvas_mouse_x(hoja)},#{mui_canvas_mouse_y(hoja)} botón #{mui_canvas_button(hoja)} marca #{mui_get_value(marca)} tamaño #{mui_get_value(chico)}#{mui_get_value(grande)}"
+        ev = mui_wait_event()
+    end
+    mui_app_end()
+    Print "fin"
+end

@@ -5684,7 +5684,7 @@ Qué hay:
   del monitor (Alt+Intro la pasa a ventana). En Linux, `kill` o Ctrl+C en la terminal acaban el programa como cerrar
   sus ventanas (llega `On Close`); si en 2 segundos no mira sus eventos, o con una segunda vez, acaba ya.
 - GadTools y MUI: se dibujan con el kit de DashOS, igual en todos los sistemas. Las ventanas de `.dashui` valen tal
-  cual.
+  cual. Los menús del botón derecho (`mui_set_context_menu`) salen dentro de la ventana, en Linux y en Windows.
 - Diálogos de ficheros: `dialog_file`, `dialog_file_at`, `dialog_drawer`, `file_open_dialog` y `file_save_dialog` abren
   el de Windows o, en Linux, el de `zenity` o `kdialog` (en KDE, antes `kdialog`). En Linux hace falta uno de los dos
   instalado. Si no lo hay, el programa saca un aviso y el diálogo devuelve `""`. Las rutas salen como las del sistema

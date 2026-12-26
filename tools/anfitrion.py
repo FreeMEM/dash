@@ -474,6 +474,7 @@ def kit_c(sistema="linux", cpu="x64"):
                           'opt-level = "s"\n[profile.release.package."*"]\nopt-level = 3\n[profile.dev]\npanic = "abort"\n',
             "dashos/Cargo.toml": f'[package]\nname = "dash-dashos-anfitrion"\nversion = "0.0.1"\nedition = "2024"\n\n'
                                  f'[lib]\nname = "dashos"\npath = "{mio}/lib.rs"\n\n[dependencies]\n'
+                                 f'kit = {{ package = "dashos-kit", path = "{dashos}/kit" }}\n'
                                  f'wayland = {{ package = "dashos-wayland", path = "{dashos}/wayland" }}\n',
             "kitc/Cargo.toml": f'[package]\nname = "dash-kit-c-anfitrion"\nversion = "0.0.1"\nedition = "2024"\n\n'
                                f'[lib]\nname = "kit_c"\npath = "{dashos}/kit-c/src/lib.rs"\ncrate-type = ["staticlib"]\n\n'

@@ -5,7 +5,8 @@
 
    Para las pruebas, como las ventanas de amiga_gui.c:
    - DASH_EVENTS="click@500:120,40,move@600:10,10,key@700:a,text@800:hola,close@900": eventos en la primera ventana,
-     en ms desde que se abrió (coordenadas del interior); size@1000:2560,1440 la agranda;
+     en ms desde que se abrió (coordenadas del interior); size@1000:2560,1440 la agranda; rclick, rdown y rup, el
+     botón derecho;
    - DASH_SHOT=fichero.png: lo que enseña la primera ventana, en PNG, al cerrarla (o con DASH_SHOT_MS=n, la primera vez
      que se pinta pasados n ms);
    - DASH_TEMA=color[,oscuro|,claro]: el tema, en vez del del escritorio (color en hex: 6750a4 es el de Material 3).
@@ -43,6 +44,7 @@ typedef struct Kv {
     int w, h, tw, th;
     int crece;                    /* pidió otro tamaño al abrirse (mui_window_size): la ventana, al primer pintado con él */
     unsigned *copia;              /* lo último enseñado (para DASH_SHOT) */
+    int programa;                 /* su número en el programa (mui_window_begin); 0: una pregunta del kit */
     struct Kv *sig;
 } Kv;
 
@@ -68,9 +70,42 @@ static int c_ini, c_fin;
 
 static unsigned long ahora_ms(void) { return (unsigned long)(SDL_GetTicks() - t0); }
 
+/* ---- el menú del botón derecho (mui_set_context_menu) ----
+   Lo lleva y lo pinta kit/dashos/contexto.rs con los menús del kit; aquí va encima de su ventana, y mientras está
+   abierto se queda con el ratón y el teclado de ella. El programa (_dash_ctx_* del runtime de MUI) dice qué menú toca:
+   una pulsación del botón derecho se apunta y lo despierta, y él abre el menú del objeto que haya debajo. */
+int dash_ctx_abre(int w, int h, int x, int y, unsigned color, int oscuro);
+int dash_ctx_abierto(void);
+void dash_ctx_cierra(void);
+int dash_ctx_raton(int x, int y, int pulsado);
+int dash_ctx_rueda(int x, int y, int pasos);
+int dash_ctx_tecla(int codigo, int pulsada);
+void dash_ctx_pinta(unsigned *px, int w, int h);
+void dash_kit_tema(unsigned *color, int *oscuro);
+
+static struct {
+    int activo;                   /* el programa tiene algún menú contextual */
+    int hay, suelto, px, py;      /* la pulsación por atender: dónde, y si ya se soltó el botón */
+    unsigned en;                  /* su ventana */
+    Uint64 cuando;
+    unsigned id;                  /* la ventana con el menú abierto (0: ninguno) */
+    int x, y, izquierdo;          /* el ratón en ella */
+    int sujeto;                   /* 1: el botón que lo abrió sigue pulsado; 2: y el ratón ya se movió */
+    int traga;                    /* botones pulsados en el menú: soltarlos tampoco es de la ventana */
+    unsigned char teclas[32];     /* y las teclas */
+    int elegido;
+    unsigned *pix;
+    int pw, ph;
+    SDL_Texture *tex;
+} ctx;
+
+static int despierto;             /* (dash_kit_despierto) */
+static int ctx_filtra(int tipo, unsigned id, int a, int b);
+
 static void meter(int tipo, unsigned id, int a, int b, int c)
 {
     int *e = cola[c_fin];
+    if (ctx.activo && ctx_filtra(tipo, id, a, b)) return;
     if ((c_fin + 1) % MAX_COLA == c_ini) return;
     e[0] = tipo; e[1] = (int)id; e[2] = a; e[3] = b; e[4] = c; e[5] = (int)ahora_ms();
     c_fin = (c_fin + 1) % MAX_COLA;
@@ -200,6 +235,7 @@ static void guion_leer(const char *s)
         guion[n_guion].b = b;
         guion[n_guion].tipo = !strcmp(tipo, "close") ? 'c' : !strcmp(tipo, "click") ? 'p' : !strcmp(tipo, "rclick") ? 'd' :
                               !strcmp(tipo, "move") ? 'm' : !strcmp(tipo, "down") ? '1' : !strcmp(tipo, "up") ? '2' :
+                              !strcmp(tipo, "rdown") ? '3' : !strcmp(tipo, "rup") ? '4' :
                               !strcmp(tipo, "raw") ? 'r' : !strcmp(tipo, "wheel") ? 'w' : !strcmp(tipo, "size") ? 's' : '?';
         n_guion++;
     }
@@ -224,6 +260,7 @@ static void guion_mirar(void)
             break;
         case '1': meter(EV_MUEVE, v->id, p->a, p->b, 0); meter(EV_BOTON, v->id, 1, 1, 0); break;
         case '2': meter(EV_MUEVE, v->id, p->a, p->b, 0); meter(EV_BOTON, v->id, 1, 0, 0); break;
+        case '3': case '4': meter(EV_MUEVE, v->id, p->a, p->b, 0); meter(EV_BOTON, v->id, 3, p->tipo == '3', 0); break;
         case 'w': meter(EV_RUEDA, v->id, p->a, 0, 0); break;
         case 's':                                  /* (size@ms:ancho,alto: como si se agrandara la ventana) */
             if (v->sdl) SDL_SetWindowSize(v->sdl, p->a, p->b);
@@ -313,6 +350,13 @@ static void png(const char *nombre, const unsigned *px, int w, int h)
 static void hacer_foto(Kv *v)
 {
     if (foto && !foto_hecha && v->copia) {
+        int k;
+        if (ctx.id == v->id && ctx.pix && ctx.pw == v->w && ctx.ph == v->h)      /* (con el menú abierto encima) */
+            for (k = 0; k < v->w * v->h; k++) {
+                unsigned p = ctx.pix[k], f = v->copia[k], q = 255 - (p >> 24);
+                v->copia[k] = p + (((f >> 16 & 0xff) * q / 255) << 16 | ((f >> 8 & 0xff) * q / 255) << 8 | (f & 0xff) * q / 255)
+                              + ((f >> 24) * q / 255 << 24);
+            }
         png(foto, v->copia, v->w, v->h);
         foto_hecha = 1;
     }
@@ -566,6 +610,196 @@ static Kv *de(unsigned id)
     return NULL;
 }
 
+/* De qué ventana del programa es cada una del compositor: la que se estaba abriendo cuando la pidió */
+static struct Nueva { unsigned id; int programa; struct Nueva *sig; } *nuevas;
+static int abriendo;
+
+void dash_kit_abre_de(int programa) { abriendo = programa; }
+
+void dash_kit_ventana_nueva(unsigned id)
+{
+    struct Nueva *n = abriendo ? malloc(sizeof *n) : NULL;
+    if (!n) return;
+    n->id = id;
+    n->programa = abriendo;
+    n->sig = nuevas;
+    nuevas = n;
+}
+
+static int nueva_de(unsigned id)
+{
+    struct Nueva **p, *n;
+    int programa = 0;
+    for (p = &nuevas; (n = *p); p = &n->sig)
+        if (n->id == id) {
+            programa = n->programa;
+            *p = n->sig;
+            free(n);
+            break;
+        }
+    return programa;
+}
+
+static void presenta(Kv *v)
+{
+    SDL_FRect d = { 0, 0, (float)v->w, (float)v->h };
+    if (!v->ren || !v->tex) return;
+    SDL_RenderClear(v->ren);
+    /* (a su tamaño, sin estirar: si la ventana aún no tiene el del kit, se recorta o sobra, no se deforma) */
+    SDL_RenderTexture(v->ren, v->tex, NULL, &d);
+    if (ctx.id == v->id && ctx.tex) SDL_RenderTexture(v->ren, ctx.tex, NULL, &d);
+    SDL_RenderPresent(v->ren);
+}
+
+static void ctx_fin(void)
+{
+    Kv *v = de(ctx.id);
+    ctx.id = 0;
+    ctx.izquierdo = ctx.sujeto = 0;
+    if (ctx.tex) SDL_DestroyTexture(ctx.tex);
+    ctx.tex = NULL;
+    free(ctx.pix);
+    ctx.pix = NULL;
+    dash_ctx_cierra();
+    if (v) presenta(v);
+}
+
+static void ctx_pinta(void)
+{
+    Kv *v = de(ctx.id);
+    if (!v || !ctx.pix) return;
+    dash_ctx_pinta(ctx.pix, ctx.pw, ctx.ph);
+    if (v->ren && !ctx.tex) {
+        ctx.tex = SDL_CreateTexture(v->ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, ctx.pw, ctx.ph);
+        if (ctx.tex) SDL_SetTextureBlendMode(ctx.tex, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
+    }
+    if (ctx.tex) SDL_UpdateTexture(ctx.tex, NULL, ctx.pix, ctx.pw * 4);
+    presenta(v);
+    if (foto && foto_ms >= 0 && t_primera && (long)(SDL_GetTicks() - t_primera) >= foto_ms) hacer_foto(v);
+}
+
+/* Lo que dijo el menú de un evento: el número de lo elegido, -1 si hay que repintarlo */
+static void ctx_hecho(int r)
+{
+    if (r > 0) {
+        ctx.elegido = r;
+        __atomic_store_n(&despierto, 1, __ATOMIC_SEQ_CST);
+    }
+    if (!dash_ctx_abierto()) ctx_fin();
+    else if (r) ctx_pinta();
+}
+
+/* Un evento de la ventana `id` antes de ir al kit: 1 si es del menú abierto */
+static int ctx_filtra(int tipo, unsigned id, int a, int b)
+{
+    static int x, y;              /* el ratón, donde sea */
+    if (tipo == EV_MUEVE) { x = a; y = b; }
+    if (tipo == EV_BOTON && !b && (ctx.traga & 1 << a)) {
+        ctx.traga &= ~(1 << a);
+        if (ctx.id == id) {
+            ctx.izquierdo = 0;
+            ctx_hecho(dash_ctx_raton(x, y, 0));
+        }
+        return 1;
+    }
+    if (tipo == EV_TECLA && !b && a >= 0 && a < 256 && (ctx.teclas[a >> 3] & 1 << (a & 7))) {
+        ctx.teclas[a >> 3] &= ~(1 << (a & 7));
+        if (ctx.id == id) dash_ctx_tecla(a, 0);
+        return 1;
+    }
+    if (ctx.id && ctx.id != id) {
+        if (tipo == EV_BOTON && b) ctx_fin();                    /* (un clic en otra ventana lo cierra) */
+    } else if (ctx.id) switch (tipo) {
+        case EV_MUEVE:
+            if (ctx.sujeto == 1 && (abs(a - ctx.x) > 4 || abs(b - ctx.y) > 4)) ctx.sujeto = 2;
+            ctx_hecho(dash_ctx_raton(a, b, ctx.izquierdo));
+            return 1;
+        case EV_BOTON:
+            if (a == 3 && !b) {
+                /* soltar el botón que lo abrió: sin moverse, se queda abierto; si no, elige lo que haya debajo */
+                int s = ctx.sujeto;
+                ctx.sujeto = 0;
+                if (s != 2) return 0;
+                ctx_hecho(dash_ctx_raton(x, y, 1));
+                if (ctx.id) ctx_hecho(dash_ctx_raton(x, y, 0));
+                return 0;
+            }
+            ctx.izquierdo = 1;
+            ctx_hecho(dash_ctx_raton(x, y, 1));
+            /* (el derecho fuera del menú lo cierra y sigue abajo como la primera vez: abre otro ahí) */
+            if (a == 3 && !ctx.id) break;
+            ctx.traga |= 1 << a;
+            return 1;
+        case EV_RUEDA:
+            ctx_hecho(dash_ctx_rueda(x, y, -a));
+            return 1;
+        case EV_TECLA:
+            if (!b) { dash_ctx_tecla(a, 0); return 0; }
+            if (a >= 0 && a < 256) ctx.teclas[a >> 3] |= 1 << (a & 7);
+            ctx_hecho(dash_ctx_tecla(a, 1));
+            return 1;
+        case EV_SALE:
+            ctx_hecho(dash_ctx_raton(-1, -1, ctx.izquierdo));
+            return 0;
+        case EV_FOCO:
+            if (!a) ctx_fin();
+            return 0;
+        case EV_CERRAR: case EV_TAMANO:
+            ctx_fin();
+            return 0;
+        }
+    if (tipo == EV_BOTON && a == 3) {
+        if (b) {
+            ctx.hay = 1; ctx.suelto = 0;
+            ctx.px = x; ctx.py = y; ctx.en = id;
+            ctx.cuando = SDL_GetTicks();
+            __atomic_store_n(&despierto, 1, __ATOMIC_SEQ_CST);
+        } else ctx.suelto = 1;
+    }
+    return 0;
+}
+
+/* Para el programa: hay menús contextuales; la pulsación por atender (la ventana del programa, o 0), y sin atender en
+   medio segundo se olvida (llegó durante una pregunta); abre ahí el menú llenado con dash_ctx_*; y lo elegido */
+void dash_kit_menu_activa(void) { ctx.activo = 1; }
+
+int dash_kit_menu_pide(int *px, int *py)
+{
+    Kv *v = ctx.hay ? de(ctx.en) : NULL;
+    ctx.hay = 0;
+    if (!v || SDL_GetTicks() - ctx.cuando > 500) return 0;
+    *px = ctx.px;
+    *py = ctx.py;
+    return v->programa;
+}
+
+int dash_kit_menu_abre(void)
+{
+    Kv *v = de(ctx.en);
+    unsigned color;
+    int oscuro;
+    if (ctx.id) ctx_fin();
+    if (!v) return 0;
+    dash_kit_tema(&color, &oscuro);
+    if (!dash_ctx_abre(v->w, v->h, ctx.px, ctx.py, color, oscuro)) return 0;
+    if (!(ctx.pix = malloc((size_t)v->w * v->h * 4))) { dash_ctx_cierra(); return 0; }
+    ctx.pw = v->w;
+    ctx.ph = v->h;
+    ctx.id = v->id;
+    ctx.x = ctx.px;
+    ctx.y = ctx.py;
+    ctx.sujeto = !ctx.suelto;
+    ctx_pinta();
+    return 1;
+}
+
+int dash_kit_menu_elegido(void)
+{
+    int n = ctx.elegido;
+    ctx.elegido = 0;
+    return n;
+}
+
 static Kv *de_sdl(SDL_WindowID w)
 {
     Kv *v;
@@ -593,6 +827,7 @@ int dash_kit_ventana_abre(unsigned id, int w, int h, const char *titulo, size_t 
     memcpy(t, titulo, n);
     t[n] = 0;
     v->id = id;
+    v->programa = nueva_de(id);
     v->w = w;
     v->h = h;
     if (con_sdl && tam_pw > 0) {
@@ -697,17 +932,14 @@ void dash_kit_ventana_pinta(unsigned id, const unsigned *px, int w, int h, int p
         if (r.w > 0 && r.h > 0)
             SDL_UpdateTexture(v->tex, &r, (const char *)px + (size_t)r.y * paso + (size_t)r.x * 4, paso);
     }
-    SDL_RenderClear(v->ren);
-    {   /* (a su tamaño, sin estirar: si la ventana aún no tiene el del kit, se recorta o sobra, no se deforma) */
-        SDL_FRect d = { 0, 0, (float)w, (float)h };
-        SDL_RenderTexture(v->ren, v->tex, NULL, &d);
-    }
-    SDL_RenderPresent(v->ren);
+    presenta(v);
 }
 
 void dash_kit_ventana_cierra(unsigned id)
 {
     Kv **p, *v;
+    if (ctx.id == id) ctx_fin();
+    nueva_de(id);
     for (p = &ventanas; (v = *p); p = &v->sig)
         if (v->id == id) {
             if (!v->sig) hacer_foto(v);                 /* (la primera) */
@@ -722,9 +954,8 @@ void dash_kit_ventana_cierra(unsigned id)
 }
 
 /* Otro hilo despertó al programa (Signal de amiga_gui.c, con un SDL_EVENT_USER): la espera con plazo del kit
-   (dash_ui_wait_event_until) vuelve para que el programa mire sus señales */
-static int despierto;
-
+   (dash_ui_wait_event_until) vuelve para que el programa mire sus señales. También lo despiertan el botón derecho y
+   lo elegido en un menú contextual */
 int dash_kit_despierto(void)
 {
     return __atomic_exchange_n(&despierto, 0, __ATOMIC_SEQ_CST);

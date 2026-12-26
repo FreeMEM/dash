@@ -8355,6 +8355,9 @@ Ver también: [`mui_set_text_pen`](#mui_set_text_pen).
 El botón derecho sobre el objeto abre ese menú, y sus opciones dan sus eventos. En una zona de dibujo,
 `mui_canvas_mouse_x` y `_y` dicen dónde se pulsó.
 
+En Linux y Windows el menú sale dentro de la ventana. Si no cabe entero, la rueda y las flechas lo desplazan. En DashOS
+todavía no se abre.
+
 Ver también: [`mui_context_menu_begin`](#mui_context_menu_begin).
 
 <a id="mui_set_enabled"></a>
