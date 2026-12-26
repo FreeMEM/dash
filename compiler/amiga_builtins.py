@@ -5108,6 +5108,10 @@ NET_FUNCTIONS = {
     "net_bg_pending": BuiltinFunc(
         name="net_bg_pending", params=["c"], return_type="LONG", c_template="_dash_net_bg_pending(${c})",
         description="How many bytes have come and are not read yet"),
+    "net_bg_wait": BuiltinFunc(
+        name="net_bg_wait", params=["ms"], return_type="BOOL", c_template="_dash_net_bg_wait(${ms})",
+        description="Wait until the network task moves something (a connection opens, fails or closes, something was "
+                    "sent or came), ms at most: true if it did, also if it was since the last net_bg_wait"),
     "net_bg_close": BuiltinFunc(
         name="net_bg_close", params=["c"], return_type="void", c_template="_dash_net_bg_close(${c})",
         description="Close a connection and free its number"),

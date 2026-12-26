@@ -766,4 +766,14 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   dirección IP, Windows no tiene nombre que mirar); las CA de una cadena que solo aceptó Windows no se apuntan como
   verificadas; y `dash_win_verify` mira también el estado de la cadena (la política SSL de wine da por buena una que no
   llega a una raíz). Test: `tests/unit/test_tls_windows.py`, con wine y por los dos caminos. Wine no baja raíces: eso se
-  prueba en un Windows de verdad.
+  prueba en un Windows de verdad. Para repetirlo desde cero no basta con quitar las raíces: Dash apunta lo verificado en
+  `%APPDATA%\dash\ENVARC\Dash\tls_verificados` y en `%TEMP%\dash\ENV\Dash` (`tls_verificados` y `tls_sesiones`).
+  Confirmado en un Windows 11 limpio: entran github.com, githubassets y python.org; se rechazan los de badssl.com y una
+  web por su dirección IP.
+- 2026-12-26, la red de fondo sin siestas (lo pidió la sesión de Tachyon). En Linux y Windows, la tarea de `net_bg_*`
+  dormía 20 ms en cada paso de una conexión, y el programa, otros 20 para mirar si había algo. Ahora la tarea espera en
+  sus sockets (`dash_red_vigilar` en `red.c`: `poll`; en Windows, `select`) y la despiertan el programa, al dejarle
+  algo, y el hilo que busca un nombre (`dash_red_avisar`: una tubería; en Windows, un socket UDP consigo mismo). Nuevo
+  builtin `net_bg_wait(ms)`: el programa espera a que la tarea mueva algo, con una cuenta para no perder lo que pasó
+  entre mirar y esperar; en el Amiga mira cada tic, como antes. 50 preguntas seguidas por una conexión local: de 1.150 ms
+  a menos de 10, con el mismo gasto de procesador. Tests: `test_anfitrion_net_bg_wait` y `test_net_bg_wait`.

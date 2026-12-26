@@ -218,6 +218,11 @@ void *dash_plat_cond_new(void)
     return c;
 }
 void dash_plat_cond_wait(void *c, void *l) { SleepConditionVariableSRW((CONDITION_VARIABLE *)c, (SRWLOCK *)l, INFINITE, 0); }
+/* lo mismo, como mucho ms milisegundos */
+void dash_plat_cond_wait_ms(void *c, void *l, long ms)
+{
+    SleepConditionVariableSRW((CONDITION_VARIABLE *)c, (SRWLOCK *)l, ms > 0 ? (DWORD)ms : 0, 0);
+}
 void dash_plat_cond_wake(void *c) { WakeAllConditionVariable((CONDITION_VARIABLE *)c); }
 void dash_plat_cond_free(void *c) { HeapFree(GetProcessHeap(), 0, c); }
 long dash_plat_cpu_cores(void)
