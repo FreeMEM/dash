@@ -17097,8 +17097,13 @@ static LONG _dash_tls_from_now(const ASN1_TIME *t) {
 static BYTE _dash_tls_rsa[_DASH_TLS_MAX];   /* 1 first try on a slow CPU (RSA, ChaCha20), 2 again with the defaults */
 static struct sockaddr_in _dash_tls_addr[_DASH_TLS_MAX];  /* the server's address, to connect again */
 
+/* AmigaOS 4 and MorphOS: AmiSSL is PowerPC code there, whatever 68k CPU they say they emulate */
+static BOOL _dash_tls_ppc(void) {
+    return FindResident((CONST_STRPTR)"MorphOS") || FindResident((CONST_STRPTR)"elf.library");
+}
+
 static BOOL _dash_tls_slow(void) {
-    return !(SysBase->AttnFlags & AFF_68040);
+    return !(SysBase->AttnFlags & AFF_68040) && !_dash_tls_ppc();
 }
 
 static BOOL _dash_tls_rsa_first(STRPTR host) {
@@ -17637,13 +17642,15 @@ static int _dash_ec_init(const OSSL_CORE_HANDLE *h, const OSSL_DISPATCH *in, con
 
 /* On a 68020 or 68030 (with AmiSSL's own arithmetic), unless ENV:Dash/tls_rapido says "0". Of two implementations
    equally good for a query, OpenSSL takes the one of the provider whose name comes first: "zdash" goes after
-   "default", so that the EC keys to make (ECDH with P-256) stay with the default provider. Checked: if not, out. */
+   "default", so that the EC keys to make (ECDH with P-256) stay with the default provider. Checked: if not, out.
+   Not on AmigaOS 4 nor MorphOS: slower there than AmiSSL's own, and the 68k emulator of AmigaOS 4 gets the squares
+   wrong (mulu.l dN,dH:dN): no server's handshake worked. */
 static void _dash_ec_load(void) {
     OSSL_PROVIDER *mine;
     EVP_KEYMGMT *km;
     BOOL ok;
     char v[4];
-    if (!(SysBase->AttnFlags & AFF_68020) || (SysBase->AttnFlags & AFF_68040)) return;
+    if (!(SysBase->AttnFlags & AFF_68020) || (SysBase->AttnFlags & AFF_68040) || _dash_tls_ppc()) return;
     if (GetVar((CONST_STRPTR)"Dash/tls_rapido", (STRPTR)v, sizeof(v), 0) > 0 && v[0] == '0') return;
     if (!OSSL_PROVIDER_add_builtin(NULL, "zdash", _dash_ec_init)) return;
     if (!OSSL_PROVIDER_load(NULL, "default") || !(mine = OSSL_PROVIDER_load(NULL, "zdash"))) return;

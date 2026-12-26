@@ -9,9 +9,12 @@ del JIT. La 1.0.7 y la 1.1.0-alpha.1 no lo tienen. El rodeo: tras cada muls.l/mu
 registro en sí mismo, que Emu68 traduce como una escritura de 32 bits (limpia la mitad alta). Las banderas quedan
 como tras tst.l: N y Z del resultado, como las deja la multiplicación (V a 0).
 
-Y otro para AmigaOS 4: su emulador de 68k calcula mal bfffo cuando lee de un registro (de memoria, bien). gcc lo pone
-en cada __builtin_clz: el JavaScript de Tachyon se caía allí. El rodeo: el registro a la pila y bfffo de la pila (el
-addq de sp no toca las banderas).
+Y dos para AmigaOS 4, cuyo emulador de 68k calcula mal dos instrucciones. Valen también en el asm en línea, porque hacen
+lo mismo y no tocan más registros:
+  - bfffo cuando lee de un registro (de memoria, bien). gcc lo pone en cada __builtin_clz: el JavaScript de Tachyon se
+    caía allí. El rodeo: el registro a la pila y bfffo de la pila (el addq de sp no toca las banderas).
+  - muls.l/mulu.l de 64 bits de un registro por sí mismo (dN,dH:dN): da mal la mitad alta. El rodeo: antes, un move.l
+    a dH, y se multiplica por dH.
 
 Lee el .s que le da gcc (o la entrada, con -pipe), lo arregla y llama al as de verdad con los mismos argumentos.
     compiler/emu68/as --filtro < x.s        (solo el arreglo, a la salida)
@@ -28,16 +31,23 @@ MUL32 = re.compile(r"^(?:\s*[\w.$]+:)?(\s+)mul[su]\.?l\s+([^;|]*?),\s*(%?[dD][0-
 # bfffo de un registro de datos, con el campo fijo que pone gcc (el registro entero, {#0:#0} o {#0:#32})
 BFFFO = re.compile(r"^(\s*[\w.$]+:)?\s+bfffo\s+(%?[dD][0-7])\s*(\{\s*#0\s*:\s*#(?:0|32)\s*\})\s*,\s*(%?[dD][0-7])\s*(?:[;|].*)?$", re.I)
 
+CUADRADO = re.compile(r"^(\s*[\w.$]+:)?\s+(mul[su]\.?l)\s+(%?[dD][0-7])\s*,\s*(%?[dD][0-7])\s*:\s*(%?[dD][0-7])\s*(?:[;|].*)?$", re.I)
+
 
 def arreglar(texto: str) -> str:
     out = []
     en_linea = False      # entre #APP y #NO_APP: asm en línea del programa, que se deja tal cual
     for linea in texto.splitlines(keepends=True):
-        b = None if en_linea else BFFFO.match(linea.rstrip("\r\n"))
+        b = BFFFO.match(linea.rstrip("\r\n"))
         if b:
             sp = "%sp" if b.group(2).startswith("%") else "sp"
             out.append(f"{b.group(1) or ''}\tmove.l {b.group(2)},-({sp})\n\tbfffo ({sp}){b.group(3)},{b.group(4)}\n"
                        f"\taddq.l #4,{sp}\n")
+            continue
+        q = CUADRADO.match(linea.rstrip("\r\n"))
+        if q and q.group(3).lower() == q.group(5).lower() != q.group(4).lower():
+            out.append(f"{q.group(1) or ''}\tmove.l {q.group(3)},{q.group(4)}\n"
+                       f"\t{q.group(2)} {q.group(4)},{q.group(4)}:{q.group(5)}\n")
             continue
         out.append(linea)
         t = linea.strip()

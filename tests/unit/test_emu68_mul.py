@@ -40,6 +40,12 @@ class Filtro(unittest.TestCase):
                             "x:\tmove.l %d1,-(%sp)\n\tbfffo (%sp){#0:#32},%d1\n\taddq.l #4,%sp\n"
                             "\tbfffo (8,a5){#0:#0},d0\n")
 
+    def test_el_cuadrado_de_64_bits(self):
+        # y mal también la mitad alta de un registro por sí mismo
+        r = filtro("\tmulu.l d0,d1:d0\n#APP\n\tmuls.l %d2,%d3:%d2\n#NO_APP\n\tmulu.l d1,d1:d0\n")
+        self.assertEqual(r, "\tmove.l d0,d1\n\tmulu.l d1,d1:d0\n#APP\n\tmove.l %d2,%d3\n\tmuls.l %d3,%d3:%d2\n"
+                            "#NO_APP\n\tmulu.l d1,d1:d0\n")
+
     def test_la_de_64_bits_y_el_asm_en_linea_igual(self):
         t = "\tmuls.l d1,d2:d3\n#APP\n\tmuls.l d2,d3\n#NO_APP\n\tmuls.w d1,d0\n"
         self.assertEqual(filtro(t), t)
@@ -68,7 +74,7 @@ class PorC(unittest.TestCase):
     def test_sin_bfffo_de_registro(self):
         with tempfile.TemporaryDirectory() as d:
             for nombre, fuente in (("clz", "unsigned f(unsigned a) { return __builtin_clz(a * 3) + 1; }\n"),
-                                   ("div64", open(os.path.join(ROOT, "runtime", "fpu", "div64.c")).read())):
+                                   ("div64", "#include \"" + os.path.join(ROOT, "runtime", "fpu", "div64.c") + "\"\n")):
                 c, o = os.path.join(d, nombre + ".c"), os.path.join(d, nombre + ".o")
                 with open(c, "w") as f:
                     f.write(fuente)
