@@ -9,6 +9,10 @@ del JIT. La 1.0.7 y la 1.1.0-alpha.1 no lo tienen. El rodeo: tras cada muls.l/mu
 registro en sí mismo, que Emu68 traduce como una escritura de 32 bits (limpia la mitad alta). Las banderas quedan
 como tras tst.l: N y Z del resultado, como las deja la multiplicación (V a 0).
 
+Y otro para AmigaOS 4: su emulador de 68k calcula mal bfffo cuando lee de un registro (de memoria, bien). gcc lo pone
+en cada __builtin_clz: el JavaScript de Tachyon se caía allí. El rodeo: el registro a la pila y bfffo de la pila (el
+addq de sp no toca las banderas).
+
 Lee el .s que le da gcc (o la entrada, con -pipe), lo arregla y llama al as de verdad con los mismos argumentos.
     compiler/emu68/as --filtro < x.s        (solo el arreglo, a la salida)
 """
@@ -21,11 +25,20 @@ import tempfile
 # muls.l/mulu.l (o mulsl/mulul) con un solo registro de destino; la forma de 64 bits lleva "dh:dl"
 MUL32 = re.compile(r"^(?:\s*[\w.$]+:)?(\s+)mul[su]\.?l\s+([^;|]*?),\s*(%?[dD][0-7])\s*(?:[;|].*)?$", re.I)
 
+# bfffo de un registro de datos, con el campo fijo que pone gcc (el registro entero, {#0:#0} o {#0:#32})
+BFFFO = re.compile(r"^(\s*[\w.$]+:)?\s+bfffo\s+(%?[dD][0-7])\s*(\{\s*#0\s*:\s*#(?:0|32)\s*\})\s*,\s*(%?[dD][0-7])\s*(?:[;|].*)?$", re.I)
+
 
 def arreglar(texto: str) -> str:
     out = []
     en_linea = False      # entre #APP y #NO_APP: asm en línea del programa, que se deja tal cual
     for linea in texto.splitlines(keepends=True):
+        b = None if en_linea else BFFFO.match(linea.rstrip("\r\n"))
+        if b:
+            sp = "%sp" if b.group(2).startswith("%") else "sp"
+            out.append(f"{b.group(1) or ''}\tmove.l {b.group(2)},-({sp})\n\tbfffo ({sp}){b.group(3)},{b.group(4)}\n"
+                       f"\taddq.l #4,{sp}\n")
+            continue
         out.append(linea)
         t = linea.strip()
         if t == "#APP":
