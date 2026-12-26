@@ -58,7 +58,7 @@ Dash es un lenguaje de programacion de alto nivel disenado para crear aplicacion
 - Sintaxis clara y moderna inspirada en Ruby y Python
 - Integracion nativa con AmigaOS (Intuition, Graphics, DOS, Exec, Commodities, Locale...)
 - Sistema de ventanas y graficos simplificado
-- 1152 funciones built-in (cada una explicada en [BUILTINS.md](BUILTINS.md)) para graficos, audio, archivos, red (TCP, UDP,
+- 1154 funciones built-in (cada una explicada en [BUILTINS.md](BUILTINS.md)) para graficos, audio, archivos, red (TCP, UDP,
   TLS), GUI (GadTools, ReAction, MUI), commodities, catalogos, fecha y hora, discos y WiFi, y mas
 - Structs con metodos (programacion orientada a objetos ligera)
 - Gestion automatica de memoria con Reference Counting
@@ -4471,6 +4471,10 @@ end
   puerto de `single_instance`, así que la copia nueva no encuentra a la vieja) y como arrancó: desde el Workbench
   con `OpenWorkbenchObject` (3.5 o posterior: lee los tooltypes de su icono) o desde una Shell con los mismos
   argumentos. Sirve para actualizarse: cambiar el ejecutable, `program_relaunch()` y acabar.
+- `wb_let_close()`: para un programa que siempre tiene una ventana en el Workbench (un dock, una barra). Cuando otro
+  programa va a cerrar esa pantalla (VisualPrefs, Plumage), este recibe un Ctrl-C, acaba como siempre y, cuando la
+  pantalla vuelve a estar abierta, empieza otra vez. Necesita `screennotify.library`; sin ella da `false` (lo contó
+  Oskis R.P).
 
 ### Simular teclado y ratón: input_*
 

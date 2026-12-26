@@ -1281,6 +1281,11 @@ Lorraine (suite ofimática en Dash, `~/Projects/lorraine`) encarga lo que le fal
       `mem_fast_largest()`. Pendiente: las librerías de C aparte (imágenes, fuentes, el estado de zlib) y el `malloc`
       de libnix en `--gcc` siguen con `MEMF_ANY`. `tests/test_mem_fast.dash`, `test_mem_fast_directo.dash`,
       `test_mem_fast_largest.dash`
+- [x] Tres arreglos para Trasfondo (2026-12-26). `desktop_canvas` ya no toma por el escritorio el panel de un programa
+      (fxPaint): solo la ventana de fondo que empieza en la barra de título (lo contó Ferrán García). `wm_show`, con
+      PowerWindows en marcha, dejaba la ventana por encima de todas para siempre (lo contó Ferrán García). Y
+      `wb_let_close()`, para que VisualPrefs y Plumage puedan cerrar el Workbench con el programa en marcha (lo contó
+      Oskis R.P). `tests/test_desktop_canvas_panel.dash`, `test_wm_show_delante.dash`, `test_wb_let_close.dash`
 
 ## Notas y Decisiones
 
