@@ -205,8 +205,9 @@ pequeños. Los píxeles, en búferes, que viajan como número.
 - **Con `cpu_start` (Trasfondo):** la medida de CPU usa los mismos ganchos. Los del montón acaban saltando por una
   celda que `cpu_start` apunta a los suyos, sea del mismo programa o de otro que mida. Al acabar, el programa no
   devuelve los ganchos que tenía: quien los puso pudo irse ya, y el siguiente `cpu_sample` lo engancha otra vez.
-- **En AmigaOS 4 y MorphOS (un programa de 68000):** el planificador es código PowerPC y llama a `tc_Switch` y
-  `tc_Launch` como tal: un gancho de 68000 congela la máquina entera (lo encontró Hangar, 2026-12-26). Allí
+- **En AmigaOS 4 y MorphOS (un programa de 68000):** el planificador es código PowerPC. AmigaOS 4 llama a
+  `tc_Switch` y `tc_Launch` como tal, y un gancho de 68000 congela la máquina entera (lo encontró Hangar, 2026-12-26);
+  MorphOS no los llama, y las tareas se mezclan la memoria (visto con `--memcheck`). Allí
   (`FindResident`: "MorphOS" o "elf.library") no se tocan. Las tareas van por turnos (TURN_RUNTIME): solo la que tiene
   el turno, un semáforo, ejecuta código del programa, y quien lo coge pone su montón en `_dash_hh`. Lo suelta en cada
   espera del runtime (`Wait`, `WaitPort`, `DoIO`, `Delay`, semáforos, `SystemTags`, sockets, AmiSSL) y al preguntar

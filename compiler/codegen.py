@@ -1752,8 +1752,8 @@ static _DashHeap *_dash_heap_new(void) {
     # every wait of the program's runtime goes through it)
     TURN_RUNTIME = """\
 /* Dash Turn Runtime: a 68k program with tasks on a PowerPC system (AmigaOS 4, MorphOS). There the scheduler is PowerPC
-   code and calls tc_Switch and tc_Launch as such: hooks of 68k code freeze the whole machine, so the heaps cannot be
-   swapped at the switches. Instead only one task of the program runs its code at a time: it has the turn (a semaphore)
+   code: AmigaOS 4 calls tc_Switch and tc_Launch as such, and hooks of 68k code freeze the whole machine; MorphOS does
+   not call them, and the tasks mix their memory. So the heaps cannot be swapped at the switches. Instead only one task of the program runs its code at a time: it has the turn (a semaphore)
    and gives it up while it waits for the system (Delay, Wait, the network, another program...). Who takes the turn
    finds its own heap in _dash_hh. On an Amiga _dash_turn_on stays FALSE and each wait costs a test.
    A task that calculates without waiting keeps the turn until it ends, or until it asks for the turn's sake
@@ -14546,7 +14546,7 @@ static BOOL _dash_cpu_start(void) {
     if (_dash_cpu_on) return TRUE;
     _dash_time_init();
     if (!_dash_time_freq || SysBase->LibNode.lib_Version < 37) return FALSE;
-    /* (AmigaOS 4, MorphOS: the scheduler is PowerPC code, and hooks of 68k code freeze the machine) */
+    /* (AmigaOS 4, MorphOS: the scheduler is PowerPC code; hooks of 68k code freeze the first, the second ignores them) */
     if (FindResident((CONST_STRPTR)"MorphOS") || FindResident((CONST_STRPTR)"elf.library")) return FALSE;
     if (!at_exit) at_exit = _dash_atexit(_dash_cpu_stop) == 0;
     _dash_cpu_n = _dash_cpu_sum = 0;
