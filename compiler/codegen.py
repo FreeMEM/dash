@@ -2148,6 +2148,57 @@ static ULONG _dash_dict_hash(STRPTR k) {
     return h;
 }
 
+/* The hash of n letters, going on from h: h * 33 + letter, for each. On a 64-bit computer, eight at a time (in pairs,
+   fours and eights: the same number), without waiting for the letter before */
+#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ == 8 && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define _DASH_DICT_BY8 1
+static __inline__ ULONG _dash_dict_hashn(ULONG h, const UBYTE *p, ULONG n) {
+    while (n >= 8) {
+        unsigned long long x;
+        __builtin_memcpy(&x, p, 8);
+        x = (x & 0x00FF00FF00FF00FFULL) * 33 + ((x >> 8) & 0x00FF00FF00FF00FFULL);
+        x = (x & 0x0000FFFF0000FFFFULL) * 1089 + ((x >> 16) & 0x0000FFFF0000FFFFULL);
+        h = h * 1954312449U + (ULONG)x * 1185921U + (ULONG)(x >> 32);     /* 33^8, 33^4 */
+        p += 8;
+        n -= 8;
+    }
+    if (n >= 4) {
+        h = h * 1185921U + p[0] * 35937U + p[1] * 1089U + p[2] * 33U + p[3];
+        p += 4;
+        n -= 4;
+    }
+    while (n--) h = h * 33U + *p++;
+    return h;
+}
+#else
+static __inline__ ULONG _dash_dict_hashn(ULONG h, const UBYTE *p, ULONG n) {
+    while (n--) h = (h << 5) + h + *p++;
+    return h;
+}
+#endif
+
+/* Are the n letters of a key the same? a is a text of Dash (at an even address) */
+static __inline__ BOOL _dash_dict_same(const UBYTE *a, const UBYTE *b, ULONG n) {
+#ifdef _DASH_DICT_BY8
+    while (n >= 8) {
+        unsigned long long x, y;
+        __builtin_memcpy(&x, a, 8);
+        __builtin_memcpy(&y, b, 8);
+        if (x != y) return FALSE;
+        a += 8; b += 8; n -= 8;
+    }
+#else
+    if (!((_DashUP)b & 1)) {
+        while (n >= 4) {
+            if (*(const ULONG *)a != *(const ULONG *)b) return FALSE;
+            a += 4; b += 4; n -= 4;
+        }
+    }
+#endif
+    while (n && *a == *b) { a++; b++; n--; }
+    return !n;
+}
+
 /* The hash and length of a key: the hash made by the compiler for a literal (_DASH_KEY), the length from the
    header of a text of Dash; else computed */
 static __inline__ ULONG _dash_dict_keyhash(STRPTR k, ULONG *len) {
@@ -2157,8 +2208,7 @@ static __inline__ ULONG _dash_dict_keyhash(STRPTR k, ULONG *len) {
         _DashStrHdr *hd = _DASH_STR_HDR(k);
         *len = n = hd->len;
         if (hd->size & _DASH_STR_HASHED) return (ULONG)((const _DashUP *)hd)[-1];
-        while (n--) h = (h << 5) + h + *p++;
-        return h;
+        return _dash_dict_hashn(h, p, n);
     }
     while (*p) h = (h << 5) + h + *p++;
     *len = (const UBYTE *)p - (const UBYTE *)k;
@@ -2217,12 +2267,7 @@ static LONG _dash_dict_slot(DashDict *d, STRPTR key) {
     ULONG len, mask = d->cap - 1, i = _dash_dict_keyhash(key, &len) & mask;
     STRPTR k;
     while ((k = d->keys[i])) {
-        if (_DASH_STR_HDR(k)->len == len) {
-            const UBYTE *a = (const UBYTE *)k, *b = (const UBYTE *)key;
-            ULONG n = len;
-            while (n && *a == *b) { a++; b++; n--; }
-            if (!n) break;
-        }
+        if (_DASH_STR_HDR(k)->len == len && _dash_dict_same((const UBYTE *)k, (const UBYTE *)key, len)) break;
         i = (i + 1) & mask;
     }
     return (LONG)i;
