@@ -1,8 +1,16 @@
+Format:       2
+Name:         dash-lang
 Short:        Lenguaje Dash: compilador e IDE para OS4
 Author:       FreeMEM
 Type:         dev/lang
 Version:      @VERSION@
 Architecture: ppc-amigaos >= 4.1.0
+Requires:     OS 4.1
+Install:      drawer Dash
+Run:          Dash/Forja/Forja
+Assigns:      DASH: Dash
+Startup:      Path DASH: DASH:Forja DASH:Inferencia ADD
+Permissions:  network, files
 License:      MIT
 URL:          https://dash.freemem.space
 

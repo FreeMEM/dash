@@ -28,6 +28,8 @@ WHAT DOES NOT WORK YET
     sprites and 68000 assembler.
   - CPU load per task (cpu_start returns false).
   - A bad memory access is caught by the system, not by Dash.
+  - File systems written in Dash (--handler).
+  - 3D with OpenGL (gl_*) has not been tested.
 
 IF SOMETHING FAILS
   Tell us which computer you have, what you did and what happened, with the
