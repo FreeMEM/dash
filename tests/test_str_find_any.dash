@@ -1,0 +1,66 @@
+# str_find_any(s, bytes, start): el primer carácter que es uno de los del juego (lo pidió la sesión de Tachyon para leer
+# hojas de estilo). Juegos fijos (con tabla guardada), más de los que caben, en una variable y en una tarea
+# expect-out: fijos 5 11 16 -1 0 17
+# expect-out: fuera -1 -1 5 -1 -1 -1
+# expect-out: muchos 0
+# expect-out: contra el bucle 0
+# expect-out: tarea 600 600
+
+func con_bucle(s: String, juego: String, desde: Int) -> Int
+    i = desde
+    while i < s.length
+        for j in (0..juego.length - 1)
+            if str_code(juego, j) == str_code(s, i)
+                return i
+            end
+        end
+        i = i + 1
+    end
+    return -1
+end
+
+func suma(s: String) -> Int
+    k = 0
+    for i in (1..100)
+        k = k + str_find_any(s, ";", 0) + str_find_any(s, "xyz", 0) + str_find_any(s, "ab", 1)
+    end
+    return k
+end
+
+Main
+    s = "color: var(--fg);" + "a"
+    f3 = str_find_any(s, "{};\"/", 0)
+    f4 = str_find_any(s, "{}\\\n", 0)
+    Print "fijos #{str_find_any(s, ":;", 0)} #{str_find_any(s, "-;", 6)} #{f3} #{f4} #{str_find_any(s, "xc", 0)} #{str_find_any(s, "a", 9)}"
+    vacio = ""
+    Print "fuera #{str_find_any(s, ":", 18)} #{str_find_any(s, ":", 9999)} #{str_find_any(s, ":", -3)} #{str_find_any(s, "", 0)} #{str_find_any(vacio, "a", 0)} #{str_find_any(s, vacio, 0)}"
+    # más de 16 juegos fijos, dos veces: cada uno con lo suyo
+    m = "abcdefghijklmnopqrst"
+    malos = 0
+    for v in (1..2)
+        for d in (0..1)
+            r = [str_find_any(m, "a", 0), str_find_any(m, "b", 0), str_find_any(m, "c", 0), str_find_any(m, "d", 0), str_find_any(m, "e", 0), str_find_any(m, "f", 0), str_find_any(m, "g", 0), str_find_any(m, "h", 0), str_find_any(m, "i", 0), str_find_any(m, "j", 0), str_find_any(m, "k", 0), str_find_any(m, "l", 0), str_find_any(m, "m", 0), str_find_any(m, "n", 0), str_find_any(m, "o", 0), str_find_any(m, "p", 0), str_find_any(m, "q", 0), str_find_any(m, "r", 0), str_find_any(m, "s", 0), str_find_any(m, "t", 0)]
+            for i in (0..19)
+                if r[i] != i
+                    malos = malos + 1
+                end
+            end
+        end
+    end
+    Print "muchos #{malos}"
+    # contra un bucle en Dash, con el juego en una variable: todos los principios y varios juegos
+    malos = 0
+    for j in ["a", "q;", "{};", "tsr", " ,.-_:;?*", "fedcba"]
+        for i in (0..m.length)
+            if str_find_any(m, j, i) != con_bucle(m, j, i)
+                malos = malos + 1
+            end
+        end
+    end
+    Print "contra el bucle #{malos}"
+    # en una tarea, con su propia memoria y sus propias tablas, a la vez que aquí
+    t = task_start(suma, "hola;a")
+    k = suma("hola;a")
+    Print "tarea #{task_result(t)} #{k}"
+    task_free(t)
+end
