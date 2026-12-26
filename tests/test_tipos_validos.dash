@@ -2,7 +2,7 @@
 # que nacen vacíos, y los números entre sí
 # expect-out: 7 7 nada
 # expect-out: 1 0 0 1 0 0
-# expect-out: 3 2.5 1
+# expect-out: 3.0 2.5 1
 
 interface Habla
     func di() -> Int
