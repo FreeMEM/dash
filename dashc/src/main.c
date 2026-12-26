@@ -394,7 +394,9 @@ int main(int argc, char **argv)
     else
 #endif
 #ifdef DASH_PPC
-    if (ppc_has("_start") > 0) {                       /* con --runtime rt.o: el ejecutable, sin gcc (enlaza_ppc.c) */
+    /* con --runtime rt.o: el ejecutable, sin gcc (enlaza_ppc.c). Con C propio (@link), y si quien llama sabe enlazarlo
+       (--enlaces), sale el objeto: ese C pide su biblioteca de C entera */
+    if (ppc_has("_start") > 0 && !(links_out && links_any())) {
         Buf o;
         elf_obj(&obj, &o);
         link_ppc((const uint8_t *)o.p, o.n, out);

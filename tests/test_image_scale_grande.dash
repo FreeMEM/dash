@@ -1,0 +1,89 @@
+# Test: image_scale de fondos más grandes que la pantalla, hasta que no caben todos en la memoria de la tarjeta: cada
+# uno sale con sus colores, ampliado y reducido (AmigaOS 4 reserva mal los de más de 2048 puntos de ancho)
+# rtg
+# expect-out: malas: 0
+# expect-out: fin
+
+Window W
+    title "Fondos"
+    width 640
+    height 400
+end
+
+func cerca(c: Int, r: Int, g: Int, b: Int) -> Bool
+    return (((c >> 16) & 255) - r).abs() <= 10 and (((c >> 8) & 255) - g).abs() <= 10 and ((c & 255) - b).abs() <= 10
+end
+
+func rojo(q: Int) -> Int
+    if q == 0 or q == 3
+        return 240
+    end
+    return 0
+end
+
+func azul(q: Int, k: Int) -> Int
+    if q == 2
+        return 240
+    end
+    return k
+end
+
+# Los cuatro cuartos de la imagen, de w x h, en su sitio y con su color
+func bien(img: Int, w: Int, h: Int, k: Int) -> Bool
+    image_draw_part(img, 0, 0, 0, 0, 8, 8)
+    image_draw_part(img, w - 8, 0, 8, 0, 8, 8)
+    image_draw_part(img, 0, h - 8, 0, 8, 8, 8)
+    image_draw_part(img, w - 8, h - 8, 8, 8, 8, 8)
+    return cerca(gfx_pixel_rgb(3, 3), 240, 0, k) and cerca(gfx_pixel_rgb(12, 3), 0, 240, k) and cerca(gfx_pixel_rgb(3, 12), 0, 0, 240) and cerca(gfx_pixel_rgb(12, 12), 240, 240, k)
+end
+
+Main
+    W.open
+    w = 1280
+    h = 800
+    v = buffer_alloc(w * h * 3)
+    malas = 0
+    imgs = buffer_alloc(24 * 4)
+    n = 0
+    for i in (1..12)
+        k = i * 16
+        for q in (0..3)                  # los cuatro cuartos: una fila de cada mitad, y las demás, copiadas
+            for x in (0..w / 2 - 1)
+                o = (q / 2 * (h / 2) * w + q % 2 * (w / 2) + x) * 3
+                buffer_set_byte(v, o, rojo(q))
+                buffer_set_byte(v, o + 1, q % 2 * 240)
+                buffer_set_byte(v, o + 2, azul(q, k))
+            end
+        end
+        for y in (1..h / 2 - 1)
+            buffer_copy(v, y * w * 3, v, 0, w * 3)
+            buffer_copy(v, (h / 2 + y) * w * 3, v, h / 2 * w * 3, w * 3)
+        end
+        img = image_from_rgb(v, w, h, false)
+        if img == 0
+            break                        # (sin memoria: hasta aquí)
+        end
+        grande = image_scale(img, 2560, 1600)
+        image_free(img)
+        chica = image_scale(grande, 1342, 839)
+        if grande == 0 or chica == 0
+            break
+        end
+        if not bien(grande, 2560, 1600, k) or not bien(chica, 1342, 839, k)
+            malas = malas + 1
+        end
+        buffer_set_long(imgs, n * 4, grande)
+        n = n + 1
+    end
+    # y otra vez las primeras, que habrán salido de la memoria de la tarjeta
+    for i in (0..n - 1)
+        chica = image_scale(buffer_get_long(imgs, i * 4), 700, 500)
+        if chica != 0 and not bien(chica, 700, 500, (i + 1) * 16)
+            malas = malas + 1
+        end
+        image_free(chica)
+    end
+    Print "malas: #{malas}"
+    Print "fin"
+    W.close
+end

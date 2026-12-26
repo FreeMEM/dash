@@ -486,6 +486,7 @@ extern int a64_escritorio;   /* dashc-a64 --escritorio (Dash 3.0, E12d): Linux A
 extern int x64_win;     /* dashc-x64 --windows (Dash 3.0, E6): la convención de Microsoft y el objeto COFF (coff.c) */
 void write_coff_obj(Obj *obj, const char *out);   /* dashc para DashOS (-DDASH_A64): el objeto ELF (elf.c) */
 void link_add(const char *path);
+int links_any(void);                  /* hunk.c: ¿pide el programa algo con @link? */
 void links_write(const char *path);   /* hunk.c: las rutas de @link, a un fichero (el escritorio) */
 void prepare_runtime(const uint8_t *rt, size_t len, const char *out);   /* dashc --preparar: hunk.c */     /* @link: un objeto o una biblioteca más que enlazar */
 

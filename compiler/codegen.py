@@ -644,6 +644,8 @@ typedef struct _DashHeap {
     struct _DashSlab **trim_tab;            /* (while mem_trim runs) */
     ULONG trim_mask;
     BOOL str_quiet;
+    STRPTR code_s;                          /* the text of C read last with str_code, and how much of it is known */
+    LONG code_n;
     APTR chan_got;                          /* for m in c: the message taken (CHAN_RUNTIME, T3) */
 #ifdef _DASH_HEAP_GLOBAL
     struct _DashConv *conv;                 /* its texts of str(n)...: after it (_dash_heap_new); NULL, the program's */
@@ -16149,6 +16151,7 @@ struct _DashDns {
     volatile LONG done, ok, abandoned;
     struct in_addr addr;
     struct Task *owner;            /* signalled (net_signal) when the lookup ends */
+    struct _DashDns *next;
     BYTE pri;
     char host[1];
 };
@@ -16160,7 +16163,7 @@ static struct {
     struct _DashDns *dns;
 } _dash_net_pend[_DASH_NET_PENDING];
 static UBYTE _dash_net_npend = 0;
-static struct _DashDns *volatile _dash_net_dns_next;
+static struct _DashDns *volatile _dash_net_dns_next = NULL;   /* the lookups no helper has taken yet */
 static volatile LONG _dash_net_dns_live = 0;
 
 /* A small cache of names already found (a page asks the same server many times) */
@@ -16196,43 +16199,71 @@ static void _dash_net_remember(STRPTR host, struct in_addr addr) {
     _dash_net_cache_next = (_dash_net_cache_next + 1) % _DASH_NET_CACHE;
 }
 
-/* The helper process: starts above the program's priority, so it takes its job before the
-   program goes on, and drops to the program's priority to wait for the name server */
+/* The first lookup nobody has taken, out of the queue; the ones given up before that go away here */
+static struct _DashDns *_dash_net_dns_take(void) {
+    struct _DashDns *d;
+    Forbid();
+    while ((d = _dash_net_dns_next)) {
+        _dash_net_dns_next = d->next;
+        if (!d->abandoned) break;
+        FreeVec(d);
+    }
+    Permit();
+    return d;
+}
+
+/* The helper process: starts above the program's priority and drops to it to wait for the name server. It takes
+   its job from a queue: on AmigaOS 4 the program may go on, and ask for another one, before this has begun */
 static void _dash_net_dns_proc(void) {
-    struct _DashDns *d = _dash_net_dns_next;
+    struct _DashDns *d = _dash_net_dns_take();
     struct Library *SocketBase;
     struct hostent *he;
-    SetTaskPri(FindTask(NULL), d->pri);
-    if ((SocketBase = OpenLibrary((CONST_STRPTR)"bsdsocket.library", 4))) {
-        he = gethostbyname((STRPTR)d->host);
-        if (he && he->h_length == 4) {
-            memcpy(&d->addr, he->h_addr, 4);
-            d->ok = 1;
+    if (d) {
+        SetTaskPri(FindTask(NULL), d->pri);
+        if ((SocketBase = OpenLibrary((CONST_STRPTR)"bsdsocket.library", 4))) {
+            he = gethostbyname((STRPTR)d->host);
+            if (he && he->h_length == 4) {
+                memcpy(&d->addr, he->h_addr, 4);
+                d->ok = 1;
+            }
+            CloseLibrary(SocketBase);
         }
-        CloseLibrary(SocketBase);
     }
     Forbid();                      /* the program may only end once this process has gone */
-    d->done = 1;
-    if (_dash_net_sigmask) Signal(d->owner, _dash_net_sigmask);
-    if (d->abandoned) FreeVec(d);
+    if (d) {
+        d->done = 1;
+        if (d->abandoned) FreeVec(d);     /* (whoever asked may have gone: no signal) */
+        else if (_dash_net_sigmask) Signal(d->owner, _dash_net_sigmask);
+    }
     _dash_net_dns_live--;
 }
 
 static struct _DashDns *_dash_net_dns_start(STRPTR host) {
     struct Task *me = FindTask(NULL);
     LONG n = strlen((char *)host);
+    struct _DashDns *volatile *p;
     struct _DashDns *d = (struct _DashDns *)AllocVec(sizeof(struct _DashDns) + n, MEMF_PUBLIC | MEMF_CLEAR);
+    BYTE pri = me->tc_Node.ln_Pri;
     if (!d) return NULL;
     CopyMem(host, d->host, n + 1);
-    d->pri = me->tc_Node.ln_Pri;
+    d->pri = pri;
     d->owner = me;
-    _dash_net_dns_next = d;
+    Forbid();
+    for (p = &_dash_net_dns_next; *p; p = (struct _DashDns *volatile *)&(*p)->next) ;
+    *p = d;
     _dash_net_dns_live++;
+    Permit();
     if (!CreateNewProcTags(NP_Entry, (ULONG)_dash_net_dns_proc, NP_Name, (ULONG)"dash_dns",
-                           NP_Priority, d->pri + 1, NP_StackSize, 16384, TAG_DONE)) {
+                           NP_Priority, pri + 1, NP_StackSize, 16384, TAG_DONE)) {
+        Forbid();
         _dash_net_dns_live--;
-        FreeVec(d);
-        return NULL;
+        for (p = &_dash_net_dns_next; *p && *p != d; p = (struct _DashDns *volatile *)&(*p)->next) ;
+        if (*p) {                  /* (if not, an earlier helper took it: it goes on) */
+            *p = d->next;
+            FreeVec(d);
+            d = NULL;
+        }
+        Permit();
     }
     return d;
 }
@@ -18113,10 +18144,23 @@ static void _dash_str_append(STRPTR *var, STRPTR add) {
     *var = r;
 }
 
-/* s[i]: the byte (0 outside the text) */
+/* s[i]: the byte (0 outside the text). Of a text of C (no length in a header), measured only up to i, and going on from
+   there if the next ones are read in order: a loop over one of 600 KB (a page that Tachyon puts with innerHTML)
+   measured it whole for each letter. The first _DASH_CODE_NEAR, always from the start: C may have written another
+   text there, shorter (a static char of a @native function), and what is after its end is still the old one. Further
+   on, from the start too if it goes back more than a little or the end known changed */
+#define _DASH_CODE_BACK 64
+#define _DASH_CODE_NEAR 256
 static LONG _dash_str_code_f(STRPTR s, LONG i) {
-    if (!s || i < 0 || i >= _dash_str_len(s)) return 0;
-    return ((UBYTE *)s)[i];
+    LONG n;
+    if (!s || i < 0) return 0;
+    if (_DASH_STR_OURS(s)) return i < _dash_str_len(s) ? ((UBYTE *)s)[i] : 0;
+    n = _dash_hh.code_n;
+    if (s != _dash_hh.code_s || i < _DASH_CODE_NEAR || n < 1 || i + _DASH_CODE_BACK < n || !s[n - 1]) n = 0;
+    while (n <= i && s[n]) n++;
+    _dash_hh.code_s = s;
+    _dash_hh.code_n = n;
+    return i < n ? ((UBYTE *)s)[i] : 0;
 }
 
 /* In line when s is a text of Dash (its length in the header) */

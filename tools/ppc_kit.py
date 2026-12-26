@@ -72,6 +72,8 @@ def ejecuta(sistema, ordenes):
     # (de los avisos, solo los errores, si los hay)
     msg = r.stdout + r.stderr
     malo = [x for x in msg.splitlines() if re.search(r"error:|undefined reference|cannot find|Error:", x)]
+    if all("collect2" in x for x in malo):          # (el ld no pone "error:" en todos los suyos)
+        malo = []
     return r.returncode == 0, "\n".join(malo) + "\n" if malo else msg
 
 
@@ -177,6 +179,39 @@ def objeto(src, o, sistema, memcheck=False, extra=()):
     return r.returncode == 0, r.stdout + r.stderr
 
 
+def enlaza_con_c(exe, links, lib, sistema):
+    """Un programa con C propio (@link): el objeto que dashc ha dejado en exe, con ese C, el runtime y la biblioteca de C
+    del SDK, por gcc. Un .o o un .a es el del Amiga de 68000: se coge el de este sistema, en su cajón ("lib/libx.a" es
+    "lib/aos4/libx.a"), como en el escritorio (tools/anfitrion.py); un .c se compila"""
+    s = SISTEMAS[sistema]
+    with tempfile.TemporaryDirectory(dir=build_dir(sistema)) as tmp:
+        ordenes, objs = [], []
+        for i, f in enumerate(map(Path, links)):
+            if f.suffix != ".c":
+                propio = f.parent / sistema / f.name
+                if not propio.is_file() and f.with_suffix(".c").is_file():
+                    propio = f.with_suffix(".c")
+                if not propio.is_file():
+                    return False, f"@link: falta {propio}: el de {f.name} para este sistema\n"
+                f = propio
+            if not f.is_file():
+                return False, f"@link: no existe {f}\n"
+            if f.suffix == ".c":
+                o = Path(tmp) / f"{i}.o"
+                ordenes.append(["gcc", *CFLAGS, *s["cflags"], *s["lib_cflags"], f"-I{f.parent}", "-c", f, "-o", o])
+                f = o
+            objs.append(f)
+        if ordenes:
+            ok, msg = ejecuta(sistema, ordenes)
+            if not ok:
+                return False, msg
+        prog = Path(tmp) / "prog.o"
+        shutil.move(exe, prog)
+        return ejecuta(sistema, [["gcc", *s["ldflags"], "-Wl,--gc-sections", "-Wl,-S", "-Wl,-z,muldefs",
+                                  prog, "-Wl,--start-group", *objs, lib, "-Wl,--end-group", "-lm",
+                                  "-o", Path(exe).resolve()]])
+
+
 def build_many(pares, sistema, memcheck=False, debug=False):
     """Compila varios programas, [(fuente, ejecutable)], enlazados a la vez; {fuente: mensajes} de los que fallan"""
     from concurrent.futures import ThreadPoolExecutor
@@ -187,13 +222,20 @@ def build_many(pares, sistema, memcheck=False, debug=False):
     s = SISTEMAS[sistema]
     if sistema == "aos4" and not os.environ.get("DASH_PPC_LD"):      # (dashc enlaza; DASH_PPC_LD=1: el ld del gcc)
         rt = lib.parent / f"rt{'_mc' if memcheck else ''}.o"
-        with ThreadPoolExecutor() as ex:
-            res = list(ex.map(lambda p: objeto(p[0], p[1], sistema, memcheck, ["--runtime", str(rt), *(["--debug"] if debug else [])]), pares))
-        for (src, exe), (ok, msg) in zip(pares, res):
-            if ok:
-                os.chmod(exe, 0o755)
-            else:
-                mal[src] = msg
+        with tempfile.TemporaryDirectory(dir=build_dir(sistema)) as tmp:
+            enl = [Path(tmp) / f"{i}.txt" for i in range(len(pares))]
+            with ThreadPoolExecutor() as ex:
+                res = list(ex.map(lambda p: objeto(p[0][0], p[0][1], sistema, memcheck, ["--runtime", str(rt), "--enlaces", str(p[1]),
+                                                                                       *(["--debug"] if debug else [])]), zip(pares, enl)))
+            for (src, exe), (ok, msg), e in zip(pares, res, enl):
+                links = [str(REPO / x) for x in e.read_text().splitlines()] if e.exists() else []
+                if ok and links:                         # (con C propio: dashc ha dejado el objeto)
+                    ok, msg = enlaza_con_c(exe, links, lib, sistema)
+                if ok:
+                    os.chmod(exe, 0o755)
+                else:
+                    Path(exe).unlink(missing_ok=True)
+                    mal[src] = msg
         return mal
     with tempfile.TemporaryDirectory(dir=build_dir(sistema)) as tmp:
         with ThreadPoolExecutor() as ex:

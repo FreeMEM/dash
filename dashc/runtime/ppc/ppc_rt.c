@@ -243,6 +243,26 @@ static BOOL _dash_wbn_remove(APTR client) { (void)client; return TRUE; }
    real, centrada y ampliada un número entero de veces. En esa pasada van el scroll, las franjas, el campo de detrás,
    los cambios de color por línea, el destello, el temblor, el marcador y los sprites de sprite_put. ---- */
 
+/* AllocBitMap: si las filas salen más cortas que lo que ocupan sus puntos, otro igual en memoria normal, donde salen
+   enteras (dash_ppc.h) */
+static struct BitMap *_dash_ppc_alloc_bitmap(ULONG w, ULONG h, ULONG depth, ULONG flags, struct BitMap *friend) {
+#ifdef __amigaos4__
+    struct BitMap *bm = (IGraphics->AllocBitMap)(w, h, depth, flags, friend);
+    ULONG bpp, bpr = 0, fmt;
+    UBYTE *base;
+    APTR lock;
+    if (!bm || !friend || !GetBitMapAttr(bm, BMA_ISRTG) || (bpp = GetBitMapAttr(bm, BMA_BYTESPERPIXEL)) * w <= 4096) return bm;
+    if (_dash_ppc_lock(bm, &lock, &base, &bpr, &fmt)) _dash_ppc_unlock(bm, lock);
+    if (bpr >= bpp * w) return bm;
+    fmt = GetBitMapAttr(bm, BMA_PIXELFORMAT);
+    FreeBitMap(bm);
+    return AllocBitMapTags(w, h, depth, BMATags_PixelFormat, fmt, BMATags_Clear, (flags & BMF_CLEAR) != 0,
+                           BMATags_UserPrivate, TRUE, TAG_DONE);
+#else
+    return AllocBitMap(w, h, depth, flags, friend);
+#endif
+}
+
 /* Un bitmap de 8 bits para dibujar en él, siempre en memoria normal (se lee entero en cada imagen) */
 static struct BitMap *_dash_ppc_bm(LONG w, LONG h) {
 #ifdef __amigaos4__
