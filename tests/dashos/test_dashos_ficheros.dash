@@ -2,6 +2,9 @@
 # por líneas, mover a un cajón nuevo, listarlo, copiar, la protección, el comentario y la fecha, y borrar. En qemu, sobre Linux
 # (RAM: es $DASH_RAM_DIR, que pone el runner); en DashOS, lo mismo va por el servicio de archivos. Sin selector, el
 # diálogo de abrir da false.
+# En el escritorio, sin sesión gráfica: con ella abriría el diálogo del sistema de verdad y se quedaría esperando.
+# anfitrion-env: DISPLAY=
+# anfitrion-env: WAYLAND_DISPLAY=
 # expect-out: escrito true, 16 bytes, existe true
 # expect-out: leído igual true
 # expect-out: cajón true, movido true, en RAM: false
