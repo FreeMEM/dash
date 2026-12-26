@@ -18146,15 +18146,17 @@ static void _dash_str_append(STRPTR *var, STRPTR add) {
 
 /* s[i]: the byte (0 outside the text). Of a text of C (no length in a header), measured only up to i, and going on from
    there if the next ones are read in order: a loop over one of 600 KB (a page that Tachyon puts with innerHTML)
-   measured it whole for each letter. If it goes back more than a little, or the end known changed, from the start
-   again (C may have written another text there) */
+   measured it whole for each letter. The first _DASH_CODE_NEAR, always from the start: C may have written another
+   text there, shorter (a static char of a @native function), and what is after its end is still the old one. Further
+   on, from the start too if it goes back more than a little or the end known changed */
 #define _DASH_CODE_BACK 64
+#define _DASH_CODE_NEAR 256
 static LONG _dash_str_code_f(STRPTR s, LONG i) {
     LONG n;
     if (!s || i < 0) return 0;
     if (_DASH_STR_OURS(s)) return i < _dash_str_len(s) ? ((UBYTE *)s)[i] : 0;
     n = _dash_hh.code_n;
-    if (s != _dash_hh.code_s || !i || n < 1 || i + _DASH_CODE_BACK < n || !s[n - 1]) n = 0;
+    if (s != _dash_hh.code_s || i < _DASH_CODE_NEAR || n < 1 || i + _DASH_CODE_BACK < n || !s[n - 1]) n = 0;
     while (n <= i && s[n]) n++;
     _dash_hh.code_s = s;
     _dash_hh.code_n = n;

@@ -4,6 +4,7 @@
 # expect-out: atrás 97 97 0
 # expect-out: otro 104 111 108 97 0 0 0
 # expect-out: lejos 0 0 0
+# expect-out: encima 100 0 98
 # expect-out: deprisa true
 
 @native func texto_c(caso: Int) -> String
@@ -12,6 +13,8 @@
     long i;
     if (caso == 0) { for (i = 0; i < 400000; i++) b[i] = 'a'; b[400000] = 0; }
     if (caso == 1) strcpy(b, "hola");
+    if (caso == 2) strcpy(b, "abcd");
+    if (caso == 3) strcpy(b, "ab");
     return (STRPTR)b;
 """
 end
@@ -31,5 +34,10 @@ Main
     s = texto_c(1)
     Print "otro #{str_code(s, 0)} #{str_code(s, 1)} #{str_code(s, 2)} #{str_code(s, 3)} #{str_code(s, 4)} #{str_code(s, 5)} #{str_code(s, 40)}"
     Print "lejos #{str_code(s, 399999)} #{str_code(s, -1)} #{str_code(s, 9)}"
+    # uno más corto encima del que se acaba de leer, y se pide la misma letra (sin pasar antes por la primera)
+    s = texto_c(2)
+    d = str_code(s, 3)
+    s = texto_c(3)
+    Print "encima #{d} #{str_code(s, 3)} #{str_code(s, 1)}"
     Print "deprisa #{t < 15000}"
 end
