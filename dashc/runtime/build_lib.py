@@ -35,7 +35,7 @@ LIBGCC = ["_udivdi3.o", "_umoddi3.o", "_divdi3.o", "_moddi3.o", "_muldi3.o", "_u
           "_fixunsdfdi.o", "_floatdidf.o", "_floatundidf.o", "_fixunsdfsi.o", "_ctzsi2.o", "_ctzdi2.o",
           "_popcountsi2.o", "_popcountdi2.o", "_popcount_tab.o", "_bswapsi2.o", "_bswapdi2.o", "_ffssi2.o", "_ffsdi2.o"]
 
-# (las que da runtime/fpu/div64.c)
+# (las que dan runtime/fpu/div64.s y bits64.c)
 DIV64 = ["_udivdi3.o", "_umoddi3.o", "_divdi3.o", "_moddi3.o", "_udivmoddi4.o", "_clzdi2.o", "_ctzsi2.o", "_ctzdi2.o",
          "_ffssi2.o", "_ffsdi2.o"]
 
@@ -110,9 +110,10 @@ def objects(build, flags, sfx, *cpu):
         common.append(build / "rt_fpu.o")
         run([GCC, *cpu, "-c", str(REPO / "runtime" / "fpu" / "fixuns.s"), "-o", str(build / "fpu_fixuns.o")])
         common.append(build / "fpu_fixuns.o")
-        # la división de 64 bits de 68020, en vez de la de libgcc (runtime/fpu/div64.c dice por qué)
-        run([GCC, *flags, "-fno-builtin", "-c", str(REPO / "runtime" / "fpu" / "div64.c"), "-o", str(build / "div64.o")])
-        common.append(build / "div64.o")
+        # la división de 64 bits de 68020, en vez de la de libgcc (runtime/fpu/div64.s dice por qué)
+        for f in ("div64.s", "bits64.c"):
+            run([GCC, *flags, "-fno-builtin", "-c", str(REPO / "runtime" / "fpu" / f), "-o", str(build / (f[:-2] + ".o"))])
+            common.append(build / (f[:-2] + ".o"))
     else:
         # Float por software, como compiler/softfloat.py (fp-bit.c en simple precisión, con su suma, resta y
         # producto renombrados, y fastfp.c, que los usa de respaldo), una sección por función

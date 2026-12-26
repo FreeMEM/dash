@@ -59,7 +59,7 @@ def _stale(obj: Path, *sources: Path) -> bool:
     return not obj.exists() or any(obj.stat().st_mtime < s.stat().st_mtime for s in sources)
 
 
-DIV64 = ROOT / "runtime" / "fpu" / "div64.c"
+DIV64 = [ROOT / "runtime" / "fpu" / f for f in ("div64.s", "bits64.c")]
 
 
 def cpu020_objects(gcc: str, build_dir: Path = ROOT / "build") -> list:
@@ -68,12 +68,14 @@ def cpu020_objects(gcc: str, build_dir: Path = ROOT / "build") -> list:
     build_dir = Path(build_dir)
     build_dir.mkdir(parents=True, exist_ok=True)
     lib = build_dir / "libdash_div64.a"          # (an archive: only in the programs that divide 64 bits)
-    if _stale(lib, DIV64, ROOT / "compiler" / "emu68" / "as"):
-        obj, tmp = build_dir / f"dash_div64.{os.getpid()}.o", build_dir / f"libdash_div64.{os.getpid()}.a"
-        subprocess.run([gcc, *opt_flags(), "-fno-builtin", *cpu_flags("68020"), "-c", str(DIV64), "-o", str(obj)],
-                       check=True, capture_output=True, text=True)
-        subprocess.run([gcc[:-3] + "ar", "rcs", str(tmp), str(obj)], check=True, capture_output=True, text=True)
-        obj.unlink()
+    if _stale(lib, *DIV64, ROOT / "compiler" / "emu68" / "as"):
+        tmp = build_dir / f"libdash_div64.{os.getpid()}.a"
+        for src in DIV64:
+            obj = build_dir / f"dash_{src.stem}.{os.getpid()}.o"
+            subprocess.run([gcc, *opt_flags(), "-fno-builtin", *cpu_flags("68020"), "-c", str(src), "-o", str(obj)],
+                           check=True, capture_output=True, text=True)
+            subprocess.run([gcc[:-3] + "ar", "rcs", str(tmp), str(obj)], check=True, capture_output=True, text=True)
+            obj.unlink()
         tmp.replace(lib)
     return [str(lib)]
 

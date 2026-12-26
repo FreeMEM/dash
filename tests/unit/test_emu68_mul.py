@@ -74,7 +74,7 @@ class PorC(unittest.TestCase):
     def test_sin_bfffo_de_registro(self):
         with tempfile.TemporaryDirectory() as d:
             for nombre, fuente in (("clz", "unsigned f(unsigned a) { return __builtin_clz(a * 3) + 1; }\n"),
-                                   ("div64", "#include \"" + os.path.join(ROOT, "runtime", "fpu", "div64.c") + "\"\n")):
+                                   ("bits64", "#include \"" + os.path.join(ROOT, "runtime", "fpu", "bits64.c") + "\"\n")):
                 c, o = os.path.join(d, nombre + ".c"), os.path.join(d, nombre + ".o")
                 with open(c, "w") as f:
                     f.write(fuente)
