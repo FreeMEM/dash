@@ -33,6 +33,19 @@ class Filtro(unittest.TestCase):
         self.assertEqual(r, "\tmuls.l d1,d0\n\tmove.l d0,d0\n\tmulu.l #5,d4\n\tmove.l d4,d4\n"
                             "x:\tmulsl %d1,%d7 | c\n\tmove.l %d7,%d7\n")
 
+    def test_bfffo_de_registro_por_la_pila(self):
+        # el emulador de 68k de AmigaOS 4 calcula mal bfffo cuando lee de un registro
+        r = filtro("\tbfffo d1{#0:#0},d0\nx:\tbfffo %d1{#0:#32},%d1\n\tbfffo (8,a5){#0:#0},d0\n")
+        self.assertEqual(r, "\tmove.l d1,-(sp)\n\tbfffo (sp){#0:#0},d0\n\taddq.l #4,sp\n"
+                            "x:\tmove.l %d1,-(%sp)\n\tbfffo (%sp){#0:#32},%d1\n\taddq.l #4,%sp\n"
+                            "\tbfffo (8,a5){#0:#0},d0\n")
+
+    def test_el_cuadrado_de_64_bits(self):
+        # y mal también la mitad alta de un registro por sí mismo
+        r = filtro("\tmulu.l d0,d1:d0\n#APP\n\tmuls.l %d2,%d3:%d2\n#NO_APP\n\tmulu.l d1,d1:d0\n")
+        self.assertEqual(r, "\tmove.l d0,d1\n\tmulu.l d1,d1:d0\n#APP\n\tmove.l %d2,%d3\n\tmuls.l %d3,%d3:%d2\n"
+                            "#NO_APP\n\tmulu.l d1,d1:d0\n")
+
     def test_la_de_64_bits_y_el_asm_en_linea_igual(self):
         t = "\tmuls.l d1,d2:d3\n#APP\n\tmuls.l d2,d3\n#NO_APP\n\tmuls.w d1,d0\n"
         self.assertEqual(filtro(t), t)
@@ -57,6 +70,19 @@ class PorC(unittest.TestCase):
         r = lineas[i].split(",")[-1]
         self.assertEqual(lineas[i + 1], f"movel {r},{r}")
         self.assertIn("lsrl", d)
+
+    def test_sin_bfffo_de_registro(self):
+        with tempfile.TemporaryDirectory() as d:
+            for nombre, fuente in (("clz", "unsigned f(unsigned a) { return __builtin_clz(a * 3) + 1; }\n"),
+                                   ("bits64", "#include \"" + os.path.join(ROOT, "runtime", "fpu", "bits64.c") + "\"\n")):
+                c, o = os.path.join(d, nombre + ".c"), os.path.join(d, nombre + ".o")
+                with open(c, "w") as f:
+                    f.write(fuente)
+                subprocess.run([GCC, "-noixemul", *opt_flags(), "-fno-builtin", *cpu_flags("68020"), "-c", c, "-o", o],
+                               check=True)
+                s = subprocess.run([OBJDUMP, "-d", "-m68020", o], capture_output=True, text=True).stdout
+                self.assertIn("bfffo", s)
+                self.assertNotRegex(s, r"bfffo %?d")
 
     def test_68000_sin_as_propio(self):
         self.assertEqual([f for f in cpu_flags(None, False) if f.startswith("-B")], [])

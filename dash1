@@ -282,6 +282,9 @@ def main():
     compile_command.extend(libraries_for((open(f).read() for f in c_files),
                                          os.path.join(amiga_toolchain_bin, "m68k-amigaos-gcc"),
                                          cpu_flags(args.cpu, args.fpu), build_dir))
+    if "-m68020" in cpu_flags(args.cpu, args.fpu):   # la división de 64 bits: la de libgcc falla en AmigaOS 4
+        from compiler.softfloat import cpu020_objects
+        compile_command.extend(cpu020_objects(os.path.join(amiga_toolchain_bin, "m68k-amigaos-gcc"), build_dir))
     compile_command.extend([
         "-o",
         output_filename if args.no_hunk else elf_output_file,
