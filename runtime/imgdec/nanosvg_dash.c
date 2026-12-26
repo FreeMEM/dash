@@ -31,6 +31,7 @@ float acosf(float x);
 double sqrt(double x);
 double pow(double x, double y);
 double fabs(double x);
+#define NANOSVG_ALL_COLOR_KEYWORDS      /* orange, teal, navy...: without it, an unknown name is painted grey */
 #define NANOSVG_IMPLEMENTATION
 #include "nanosvg.h"
 #define NANOSVGRAST_IMPLEMENTATION
