@@ -3,6 +3,13 @@
 #if defined(__mc68000__) && !defined(RYU_32_BIT_PLATFORM)
 #define RYU_32_BIT_PLATFORM
 #endif
+/* (Ryu's own names, Dash's: a C of @link may bring its Ryu, as QuickJS in Tachyon, and both have to link; the desktop
+   already had them: HOST_DEFINES in tools/anfitrion.py) */
+#define d2s _dash_ryu_d2s
+#define d2s_buffered _dash_ryu_d2s_buffered
+#define d2s_buffered_n _dash_ryu_d2s_buffered_n
+#define s2d _dash_ryu_s2d
+#define s2d_n _dash_ryu_s2d_n
 #include "ryu/d2s.c"
 #include "ryu/s2d.c"
 
