@@ -1,0 +1,63 @@
+# Test: dash_fontweb_ready y dash_fontweb_ready_all, para el C que lee por su cuenta las letras de font_from_ttf
+# (tf_CharData): dibujan las que faltan de un texto, o todas. El programa que las conoce no las lleva dibujadas de antes.
+# expect-no-c: #define _DASH_FONTWEB_ALL 1
+# expect-out: 0
+# expect-out: 138 138
+# expect-out: 1
+# expect-out: todas 588
+
+@native func puntos(f: Int) -> Int
+"""
+    /* los puntos encendidos en el plano de la fuente */
+    const struct TextFont *t = (const struct TextFont *)f;
+    const UBYTE *p = (const UBYTE *)t->tf_CharData;
+    LONG i, n = (LONG)t->tf_Modulo * t->tf_YSize, s = 0;
+    for (i = 0; i < n; i++) { UBYTE b = p[i]; while (b) { s += b & 1; b >>= 1; } }
+    return s;
+"""
+end
+
+# las letras del texto, antes de leerlas
+@native func pide(f: Int, s: String)
+"""
+    if (s) dash_fontweb_ready((void *)f, (const char *)s, strlen((const char *)s));
+    else dash_fontweb_ready_all((void *)f);
+"""
+end
+
+# una fuente que no es de font_from_ttf: ni se toca ni falla
+@native func ajena() -> Int
+"""
+    dash_fontweb_ready((void *)GfxBase->DefaultFont, "abc", 3);
+    dash_fontweb_ready_all((void *)GfxBase->DefaultFont);
+    dash_fontweb_ready(NULL, "abc", 3);
+    return 1;
+"""
+end
+
+func escribir(nombre: String, datos: Array) -> Bool
+    b = buffer_alloc(datos.length)
+    i = 0
+    for x in datos
+        buffer_set_byte(b, i, x)
+        i = i + 1
+    end
+    ok = file_save(nombre, b, datos.length)
+    buffer_free(b)
+    return ok
+end
+
+Main
+    escribir("RAM:n.ttf", [0, 1, 0, 0, 0, 7, 0, 64, 0, 2, 0, 48, 99, 109, 97, 112, 0, 128, 0, 168, 0, 0, 1, 12, 0, 0, 0, 68, 103, 108, 121, 102, 43, 195, 253, 23, 0, 0, 1, 92, 0, 0, 0, 128, 104, 101, 97, 100, 48, 127, 80, 4, 0, 0, 0, 124, 0, 0, 0, 54, 104, 104, 101, 97, 5, 222, 2, 14, 0, 0, 0, 180, 0, 0, 0, 36, 104, 109, 116, 120, 10, 220, 0, 180, 0, 0, 0, 248, 0, 0, 0, 20, 108, 111, 99, 97, 0, 57, 0, 103, 0, 0, 1, 80, 0, 0, 0, 12, 109, 97, 120, 112, 0, 8, 0, 10, 0, 0, 0, 216, 0, 0, 0, 32, 0, 1, 0, 0, 0, 1, 0, 0, 248, 68, 19, 100, 95, 15, 60, 245, 0, 3, 3, 232, 0, 0, 0, 0, 231, 86, 134, 22, 0, 0, 0, 0, 231, 86, 134, 22, 0, 20, 0, 0, 2, 168, 2, 248, 0, 0, 0, 3, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 3, 32, 255, 56, 0, 0, 2, 188, 0, 20, 0, 20, 2, 168, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 1, 0, 0, 0, 5, 0, 8, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 144, 0, 50, 1, 44, 0, 0, 2, 188, 0, 20, 2, 168, 0, 50, 2, 188, 0, 60, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 20, 0, 3, 0, 1, 0, 0, 0, 20, 0, 4, 0, 48, 0, 0, 0, 6, 0, 4, 0, 1, 0, 2, 0, 32, 0, 68, 255, 255, 0, 0, 0, 32, 0, 65, 255, 255, 255, 225, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 2, 0, 3, 0, 4, 0, 2, 0, 0, 0, 13, 0, 13, 0, 26, 0, 44, 0, 64, 0, 1, 0, 50, 0, 0, 1, 94, 1, 244, 0, 3, 0, 0, 51, 17, 33, 17, 50, 1, 44, 1, 244, 254, 12, 0, 0, 1, 0, 20, 0, 0, 2, 168, 2, 208, 0, 2, 0, 0, 51, 1, 1, 20, 1, 74, 1, 74, 2, 208, 253, 48, 0, 1, 0, 50, 0, 0, 2, 138, 2, 248, 0, 5, 0, 0, 51, 32, 3, 2, 5, 18, 50, 2, 88, 50, 40, 254, 2, 200, 1, 94, 1, 154, 60, 254, 162, 0, 0, 2, 0, 60, 0, 0, 2, 128, 2, 188, 0, 3, 0, 7, 0, 0, 51, 17, 33, 17, 37, 33, 17, 33, 60, 2, 68, 254, 72, 1, 44, 254, 212, 2, 188, 253, 68, 140, 1, 164])
+    f = font_from_ttf("RAM:n.ttf", 24, 0)
+    Print puntos(f)
+    pide(f, "AD")
+    a = puntos(f)
+    pide(f, "A")
+    Print "#{a} #{puntos(f)}"
+    Print ajena()
+    pide(f, nil)
+    Print "todas #{puntos(f)}"
+    font_ttf_free(f)
+    file_delete("RAM:n.ttf")
+end

@@ -13110,6 +13110,22 @@ static LONG _dash_net_bg_open_tls(STRPTR host, LONG port, LONG timeout_ms) {
 
 """
 
+    # Before the graphics runtime: its Text (and the one of @native) with the fonts of font_from_ttf
+    FONTWEB_TEXT_RUNTIME = """\
+/* Dash Web Font Text Runtime */
+/* The letters of these fonts are drawn the first time they are written: every Text from here on, that of gfx_text and
+   that of @native, asks for the ones that are missing. Through a pointer that the first font sets, so that a program
+   that writes without them does not carry stb_truetype and Brotli (./dash takes from its runtime what is called) */
+static void (*_dash_fontweb_text)(void *font, const char *text, long n) = NULL;
+static LONG _dash_text(struct RastPort *rp, CONST_STRPTR s, ULONG n) {
+    if (_dash_fontweb_text && rp) _dash_fontweb_text(rp->Font, (const char *)s, (long)n);
+    return (LONG)Text(rp, s, n);
+}
+#undef Text
+#define Text(rp, s, n) _dash_text((rp), (CONST_STRPTR)(s), (ULONG)(n))
+
+"""
+
     # Dash 2.0: font_from_ttf, compiled apart (compiler/clibs.py, runtime/fontweb)
     FONTWEB_RUNTIME = """\
 /* Dash Web Font Runtime */
@@ -13118,11 +13134,23 @@ void *dash_fontweb_icon(const char *file, long size, long code);
 void dash_fontweb_free(void *f);
 void dash_fontweb_forget(const char *file);
 void dash_fontweb_cleanup(void);
+void dash_fontweb_ready(void *font, const char *text, long n);
+void dash_fontweb_ready_all(void *font);
 
 /* (an Int: on a 64-bit desktop the font is below 2 GB, in the memory of Dash's buffers; through _DashUP, the size of
    a pointer) */
-static LONG _dash_font_from_ttf(STRPTR file, LONG size, LONG width) { return (LONG)(_DashUP)dash_fontweb_open((const char *)file, size, width); }
-static LONG _dash_font_ttf_icon(STRPTR file, LONG size, LONG code) { return (LONG)(_DashUP)dash_fontweb_icon((const char *)file, size, code); }
+static LONG _dash_font_from_ttf(STRPTR file, LONG size, LONG width) {
+    void *f = dash_fontweb_open((const char *)file, size, width);
+#ifdef _DASH_FONTWEB_ALL
+    dash_fontweb_ready_all(f);
+#endif
+    _dash_fontweb_text = dash_fontweb_ready;
+    return (LONG)(_DashUP)f;
+}
+static LONG _dash_font_ttf_icon(STRPTR file, LONG size, LONG code) {
+    _dash_fontweb_text = dash_fontweb_ready;
+    return (LONG)(_DashUP)dash_fontweb_icon((const char *)file, size, code);
+}
 static void _dash_font_ttf_free(LONG f) { dash_fontweb_free((void *)(_DashUP)(ULONG)f); }
 static void _dash_font_ttf_forget(STRPTR file) { dash_fontweb_forget((const char *)file); }
 static void _dash_fontweb_cleanup(void) { dash_fontweb_cleanup(); }
@@ -33490,6 +33518,7 @@ _RUNTIME_FLAGS = [
     ("HANDLER_RUNTIME", "uses_handler"),    # DOS handlers in Dash (docs/HANDLER_LOOP.md)
     ("SHOT_RUNTIME", "uses_shot"),          # screen_save_png (JaviTecH)
     ("IMGDEC_RUNTIME", "uses_imgdec"),      # Dash 2.0: image_decode
+    ("FONTWEB_TEXT_RUNTIME", "uses_fontweb"),
     ("FONTWEB_RUNTIME", "uses_fontweb"),    # Dash 2.0: font_from_ttf
     ("NETBG_RUNTIME", "uses_netbg"),        # Dash 2.0: net_bg_*
     ("NETBG_TLS_RUNTIME", "uses_netbg_tls"),  # Dash 2.0: net_bg_open_tls
@@ -34207,6 +34236,8 @@ class CodeGenerator(ASTVisitor):
             parts.append(CTemplates.KEY_RUNTIME)
 
         # Add graphics runtime if needed
+        if self.uses_fontweb:
+            parts.append(CTemplates.FONTWEB_TEXT_RUNTIME)
         if self.needs_gfx:
             parts.append(CTemplates.GRAPHICS_RUNTIME)
         if self.uses_fonts:
@@ -34294,6 +34325,12 @@ class CodeGenerator(ASTVisitor):
         if self.uses_imgdec:
             parts.append(CTemplates.IMGDEC_RUNTIME)
         if self.uses_fontweb:
+            # C of the program that takes fonts on its own (@native, @c) finds all the letters drawn, as always; the one
+            # that knows dash_fontweb_ready asks for its own
+            import re
+            own_c = "\n".join(list(self.c_blocks) + list(self.native_funcs))
+            if re.search(r"\b(TextFont|SetFont|MUIA_Font|tf_CharData)\b", own_c) and "dash_fontweb_ready" not in own_c:
+                parts.append("#define _DASH_FONTWEB_ALL 1\n")
             parts.append(CTemplates.FONTWEB_RUNTIME)
         if self.uses_netbg:
             parts.append(CTemplates.NETBG_RUNTIME)

@@ -4341,6 +4341,10 @@ Latin-1 characters. You write with them via `font_use` like any other. Tachyon u
 Returns a font with its Latin-1 characters at that size, for `font_use`, or 0 if it cannot. Free it with
 `font_ttf_free`.
 
+Making it is cheap: it only measures its letters. Each one is drawn the first time it is written with `gfx_text`, or with
+`Text` in `@native`. C of an `@link` that reads the letters itself (`tf_CharData`) asks for them first with
+`dash_fontweb_ready(font, text, n)`, or for all of them with `dash_fontweb_ready_all(font)`.
+
 See also: [`font_use`](#font_use), [`font_ttf_free`](#font_ttf_free).
 
 <a id="font_ttf_forget"></a>

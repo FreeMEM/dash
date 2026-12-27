@@ -1,0 +1,89 @@
+# El mismo test que test_font_ttf_letras.dash, por ./dash directo a hunk.
+# dash-direct:
+# Test: las letras de font_from_ttf se dibujan la primera vez que se escriben (lo pidió la sesión de Tachyon: una web abre
+# muchas fuentes y de cada una usa unas pocas letras). Tienen que salir punto por punto como cuando se dibujaban todas al
+# hacer la fuente: las sumas de abajo son las del Dash 3.2.2. La fuente, de tres formas, está hecha en el PC con fontTools.
+# expect-out: B: 166 60772 ancho 16
+# expect-out: ABC: 493 7097 ancho 50
+# expect-out: otra vez: 493 7097 ancho 50
+# expect-out: DA: 276 62533 ancho 34
+# expect-out: no están: 568 32478 ancho 54
+# expect-out: b2: 80 60834 ancho 16
+# expect-out: b4: 105 64049 ancho 20
+# expect-out: b6: 139 50302 ancho 22
+# expect-out: b8: 175 47140 ancho 25
+# expect-out: g: 189 6208 ancho 40
+# expect-out: h: 117 15551 ancho 22
+# expect-out: f: 355 38745 ancho 40
+
+func escribir(nombre: String, datos: Array) -> Bool
+    b = buffer_alloc(datos.length)
+    i = 0
+    for x in datos
+        buffer_set_byte(b, i, x)
+        i = i + 1
+    end
+    ok = file_save(nombre, b, datos.length)
+    buffer_free(b)
+    return ok
+end
+
+# pinta el texto con la fuente y da una suma de sus puntos, que cambia si cambia uno
+func pinta(que: String, f: Int, texto: String)
+    gfx_pen(0)
+    gfx_rect(0, 0, 95, 31)
+    gfx_pen(1)
+    font_use(f)
+    gfx_text_at(2, 24, texto)
+    suma = 7
+    puntos = 0
+    for y in (0..31)
+        for x in (0..95)
+            if gfx_pixel_read(x, y) != 0
+                puntos = puntos + 1
+                suma = (suma * 31 + y * 96 + x) % 65521
+            end
+        end
+    end
+    Print "#{que}: #{puntos} #{suma} ancho #{font_text_width(texto)}"
+end
+
+Main
+    ttf = [0, 1, 0, 0, 0, 7, 0, 64, 0, 2, 0, 48, 99, 109, 97, 112, 0, 128, 0, 168, 0, 0, 1, 12, 0, 0, 0, 68, 103, 108, 121, 102, 43, 195, 253, 23, 0, 0, 1, 92, 0, 0, 0, 128, 104, 101, 97, 100, 48, 127, 80, 4, 0, 0, 0, 124, 0, 0, 0, 54, 104, 104, 101, 97, 5, 222, 2, 14, 0, 0, 0, 180, 0, 0, 0, 36, 104, 109, 116, 120, 10, 220, 0, 180, 0, 0, 0, 248, 0, 0, 0, 20, 108, 111, 99, 97, 0, 57, 0, 103, 0, 0, 1, 80, 0, 0, 0, 12, 109, 97, 120, 112, 0, 8, 0, 10, 0, 0, 0, 216, 0, 0, 0, 32, 0, 1, 0, 0, 0, 1, 0, 0, 248, 68, 19, 100, 95, 15, 60, 245, 0, 3, 3, 232, 0, 0, 0, 0, 231, 86, 134, 22, 0, 0, 0, 0, 231, 86, 134, 22, 0, 20, 0, 0, 2, 168, 2, 248, 0, 0, 0, 3, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 3, 32, 255, 56, 0, 0, 2, 188, 0, 20, 0, 20, 2, 168, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 1, 0, 0, 0, 5, 0, 8, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 144, 0, 50, 1, 44, 0, 0, 2, 188, 0, 20, 2, 168, 0, 50, 2, 188, 0, 60, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 20, 0, 3, 0, 1, 0, 0, 0, 20, 0, 4, 0, 48, 0, 0, 0, 6, 0, 4, 0, 1, 0, 2, 0, 32, 0, 68, 255, 255, 0, 0, 0, 32, 0, 65, 255, 255, 255, 225, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 2, 0, 3, 0, 4, 0, 2, 0, 0, 0, 13, 0, 13, 0, 26, 0, 44, 0, 64, 0, 1, 0, 50, 0, 0, 1, 94, 1, 244, 0, 3, 0, 0, 51, 17, 33, 17, 50, 1, 44, 1, 244, 254, 12, 0, 0, 1, 0, 20, 0, 0, 2, 168, 2, 208, 0, 2, 0, 0, 51, 1, 1, 20, 1, 74, 1, 74, 2, 208, 253, 48, 0, 1, 0, 50, 0, 0, 2, 138, 2, 248, 0, 5, 0, 0, 51, 32, 3, 2, 5, 18, 50, 2, 88, 50, 40, 254, 2, 200, 1, 94, 1, 154, 60, 254, 162, 0, 0, 2, 0, 60, 0, 0, 2, 128, 2, 188, 0, 3, 0, 7, 0, 0, 51, 17, 33, 17, 37, 33, 17, 33, 60, 2, 68, 254, 72, 1, 44, 254, 212, 2, 188, 253, 68, 140, 1, 164]
+    escribir("RAM:a.ttf", ttf)
+    bitmap_create(0, 96, 32, 1)
+    bitmap_draw_to(0)
+    # olvidado el fichero antes de pintar nada: sus letras salen igual
+    f = font_from_ttf("RAM:a.ttf", 24, 0)
+    font_ttf_forget("RAM:a.ttf")
+    file_delete("RAM:a.ttf")
+    pinta("B", f, "B")
+    pinta("ABC", f, "ABC")
+    pinta("otra vez", f, "ABC")
+    # la D es el mismo glifo que la A; la é no está en la fuente, ni el tabulador
+    pinta("DA", f, "DA")
+    pinta("no están", f, "Cé\tC")
+    # nueve ficheros más: el de g deja de guardarse mientras le quedan letras por dibujar
+    escribir("RAM:a.ttf", ttf)
+    g = font_from_ttf("RAM:a.ttf", 13, 0)
+    h = font_from_ttf("RAM:a.ttf", 13, 60)
+    for i in (1..9)
+        escribir("RAM:b#{i}.ttf", ttf)
+        x = font_from_ttf("RAM:b#{i}.ttf", 10 + i, 0)
+        if i % 2 == 0
+            pinta("b#{i}", x, "AB")
+        end
+        font_ttf_free(x)
+        file_delete("RAM:b#{i}.ttf")
+    end
+    pinta("g", g, "ABC A")
+    font_ttf_free(g)
+    pinta("h", h, "ABC A")
+    pinta("f", f, "C B")
+    font_use(0)
+    bitmap_draw_screen()
+    font_ttf_free(f)
+    font_ttf_free(h)
+    bitmap_free(0)
+    file_delete("RAM:a.ttf")
+end
