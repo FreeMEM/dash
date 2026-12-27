@@ -42443,7 +42443,8 @@ static {ret_type} {method_name}({params_str}) {{
         if not node.keys:
             return f"DashDict_new({kind})"
         keys = ", ".join(self._generate_expression(k) for k in node.keys)
-        values = ", ".join(f"(_DashP)({self._generate_expression(v)})" for v in node.values)
+        # (a text of a parameter, copied: it may be a temporary of the caller, as in d["a"] = p)
+        values = ", ".join(f"(_DashP)({self._lent_str(v, self._generate_expression(v))})" for v in node.values)
         n = len(node.keys)
         if self._dict_int_keys(node):            # {1: "a"} (Lorraine D9)
             return f"DashDict_fromi({kind}, {n}, (LONG[]){{{keys}}}, (_DashP[]){{{values}}})"
@@ -42486,7 +42487,7 @@ static {ret_type} {method_name}({params_str}) {{
         for e in node.elements:
             code = self._generate_expression(e)
             if elem:
-                elements.append(f"(_DashP){code}")
+                elements.append(f"(_DashP){self._lent_str(e, code) if elem == 'string' else code}")
             else:
                 elements.append(f"(_DashP){self._escape_any(e, code)}"
                                 if self._is_string_expr(e) or self._is_obj_expr(e) else code)
