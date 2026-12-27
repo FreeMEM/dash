@@ -2035,8 +2035,10 @@ static int field_is_set(int st, const char *name)
     return 0;
 }
 
-/* d0 tiene el valor del argumento a: si hace falta, prestado */
-static void lend(Node *a)
+static int fx_keeps_arg(Node *a, Node *call, int pos, int idx);   /* (efectos.c) */
+
+/* d0 tiene el valor de a, el argumento pos de call, una llamada a la función idx: si hace falta, prestado */
+static void lend(Node *a, Node *call, int pos, int idx)
 {
     int t = expr_type(a), shared;
     if (!IS_STRLIKE(t) && !IS_OBJ(t)) return;
@@ -2047,6 +2049,7 @@ static void lend(Node *a)
         int ts = expr_type(a->a);
         if (IS_STRUCT(ts) && !field_is_set(ts - TY_STRUCT, a->name)) return;
     }
+    if (fx_keeps_arg(a, call, pos, idx)) return;
     push_d0();
     rt_call(IS_STRLIKE(t) ? "_dl_str_tmpcopy" : "_dl_obj_lend", 1, 1);
 }
@@ -3604,7 +3607,7 @@ static int gen_inline(Node *n, Func *f, int idx, int branch_to, int when_true)
                 else if (b->type == TY_DOUBLE && expr_type(a) != TY_DOUBLE) dbl_value(a);
                 else {
                     value(a);
-                    lend(a);
+                    lend(a, n, i, idx);
                 }
             }
             b->slot = new_slot(0);
@@ -4146,7 +4149,7 @@ static int gen_call(Node *n)
             push_d0();
         } else if (in->kind == E_FIELD || in->kind == E_INDEX || (in->kind == E_VAR && !find_local(in->name))) {
             value(a);
-            lend(in);
+            lend(in, n, i, idx);
             push_d0();
         } else {
             push_value(a);
@@ -5351,6 +5354,15 @@ static void gen_str_assign(Node *n, int ty)
         store_d0(&v);
         return;
     }
+    if ((lc || fresh) && is_lent(0, n->name)) {
+        /* toma prestado el texto (nil, un literal o algo que cuelga de donde nada cambia): ni copia ni free */
+        if (e->kind == E_NIL) load_imm(0, 0);
+        else if (ty == TY_DOUBLE) dbl_value(e);
+        else value(e);
+        v = fresh ? declare(n->name, ty) : lookup(n->name);
+        store_d0(&v);
+        return;
+    }
     if (fresh && e->kind == E_NIL) {
         v = declare(n->name, ty);
         locals.v[locals.n - 1].owned = 1;
@@ -5358,13 +5370,6 @@ static void gen_str_assign(Node *n, int ty)
         return;
     }
     if (ty == TY_STR && str_set_join(n, e, fresh)) return;
-    if (ty == TY_STR && e->kind != E_NIL && (lc || fresh) && is_lent(0, n->name)) {
-        /* toma prestado el texto (un literal, o de una lista o diccionario de un parámetro): ni copia ni free */
-        value(e);
-        v = fresh ? declare(n->name, ty) : lookup(n->name);
-        store_d0(&v);
-        return;
-    }
     if (e->kind == E_NIL) load_imm(0, 0);
     else if (ty == TY_DOUBLE) dbl_value(e);            /* (una caja; un número, convertido) */
     else str_value(e);
@@ -5427,8 +5432,8 @@ static void gen_obj_assign(Node *n, int tt)
     int fresh = n->kind == S_VAR || (!lc && !lookup_global(n->name)), lit = is_new_obj(e);
     Var v;
     if (lc && lc->slot < 0) fatal_node(n, "%s es una constante", n->name);
-    if ((e->kind == E_FIELD || e->kind == E_INDEX) && (lc || fresh) && is_lent(1, n->name)) {
-        /* toma prestado el objeto (de un campo o elemento de lo que sostiene otro): sin referencia propia */
+    if ((lc || fresh) && is_lent(1, n->name)) {
+        /* toma prestado el objeto (algo que cuelga de donde nada cambia, o nil): sin referencia propia */
         value(e);
         v = fresh ? declare(n->name, tt) : lookup(n->name);
         store_d0(&v);
@@ -5694,21 +5699,36 @@ static void compute_keeps(void)
     fixpoint(keeps_fn, keeps_eval);
 }
 
-/* ---- variables que toman prestado su valor, sin copia ni referencia propia (como ./dash: D66 los textos, Lorraine
-   D44 los objetos) ----
-   Una función "no libera" si nada de lo que hace, ni lo que llama, puede liberar algo que ya existía: ningún x[i] = y,
-   pop, remove ni clear; ningún campo que no sea un número asignado (de los objetos: tampoco un texto); ninguna global
-   ni parámetro que no sea un número reasignado; ni ventanas, ni EventLoop; solo builtins sin retrollamadas,
-   constructores y funciones como ella. En una así:
-   - un texto que solo recibe literales y elementos de una lista o diccionario de textos que cuelga de un parámetro
-     (d[k], l[i], d.get(k, literal o parámetro)) apunta al texto, sin copiarlo (y sin liberarlo al salir);
-   - un struct, lista o diccionario que solo recibe campos o elementos de un parámetro, global u otra variable así, y
-     que no sale de la función (return, a otra variable, campo, lista, literal, constructor o builtin), también. */
-typedef struct { char *name, *root; int kind; } LentAssign;   /* kind: 0 otro, 1 literal, 2 texto prestable, 3 objeto */
+/* ¿es name una variable de la función que se recorre (walk_types)? */
+static int in_tenv(const char *name)
+{
+    int i;
+    for (i = tenv.n - 1; i >= tenv_base; i--)
+        if (tenv.v[i].name[0] == name[0] && !strcmp(tenv.v[i].name, name)) return 1;
+    return 0;
+}
+
+#include "efectos.c"
+
+/* ---- variables que toman prestado su valor, sin copia ni referencia propia ----
+   Un texto u objeto que cuelga de algo que nada cambia mientras corre la función (efectos.c) no necesita copia ni
+   referencia. Una variable así:
+   - solo recibe nil, literales y cosas que cuelgan (a.b, l[i], d[k], d.get(k, x), o la cosa misma) de un parámetro que
+     la función no cambia, de una global, de la variable de un for o de otra variable así;
+   - y ninguno de los sitios por los que pasan está en W de la función (lo que puede escribir, ella o lo que llama).
+   Se usa como un parámetro: quien la guarda, la devuelve o la pasa hace con ella lo mismo que con uno.
+   (./dash tiene algo parecido, más corto: D66 y Lorraine D44)
+
+   Aparte, las funciones que "no liberan" (nofree): ningún x[i] = y, pop, remove ni clear; ningún campo que no sea un
+   número asignado (de los objetos: tampoco un texto); ninguna global ni parámetro que no sea un número reasignado; ni
+   ventanas, ni EventLoop; solo builtins sin retrollamadas, constructores y funciones como ella. */
+/* kind: 0 otro, 1 nil o un literal, 2 cuelga de root (NULL: de una global), 3 la variable de un for (de una lista que
+   cuelga de root); sus sitios, fx_pl.v[at] y siguientes */
+typedef struct { char *name, *root; unsigned hash; int kind, str, at, n, weak; } LentAssign;
 typedef struct { char **v; int n, cap; } NameVec;
 typedef struct {
     struct { LentAssign *v; int n, cap; } as;
-    NameVec others, escaped, lstr, lobj;
+    NameVec lstr, lobj;
     int frees;   /* 1: puede liberar un texto u objeto (campo, parámetro o global); 2: un objeto */
 } LentInfo;
 static LentInfo *lent_info;
@@ -5720,11 +5740,6 @@ static int name_in(NameVec *v, const char *name)
     for (i = 0; i < v->n; i++)
         if (!strcmp(v->v[i], name)) return 1;
     return 0;
-}
-
-static void name_add(NameVec *v, char *name)
-{
-    if (!name_in(v, name)) VEC_PUSH(*v, name);
 }
 
 static int harmless(int t, int objs)
@@ -5746,71 +5761,47 @@ static int field_harmless(int st, const char *name, int objs)
     return 1;
 }
 
-static int in_tenv(const char *name)
-{
-    int i;
-    for (i = tenv.n - 1; i >= tenv_base; i--)
-        if (tenv.v[i].name[0] == name[0] && !strcmp(tenv.v[i].name, name)) return 1;
-    return 0;
-}
-
-/* la variable de la que cuelga e (a.b.c, l[i].x...), o NULL */
-static char *lent_root(Node *e, int index_too)
-{
-    while (e->kind == E_FIELD || (index_too && e->kind == E_INDEX)) e = e->a;
-    return e->kind == E_VAR ? e->name : NULL;
-}
-
-static int lent_str_value(Func *f, Node *v)
-{
-    int tc;
-    char *r;
-    Node *c;
-    if (v->kind == E_INDEX) {
-        c = v->a;
-    } else if (v->kind == E_MCALL && !strcmp(v->name, "get") && v->args.n == 2) {
-        Node *d = v->args.v[1];
-        int pi;
-        c = v->a;
-        if (!(d->kind == E_STR || (d->kind == E_VAR && (pi = param_index(f, d->name)) >= 0 &&
-                                   f->params.v[pi].type == TY_STR))) return 0;
-        if (!IS_DICT(expr_type(c))) return 0;
-    } else {
-        return 0;
-    }
-    tc = expr_type(c);
-    if (!((IS_DICT(tc) && dict_types.v[tc - TY_DICT].val == TY_STR) || tc == TY_ARR + TY_STR)) return 0;
-    r = lent_root(c, 0);
-    return r && param_index(f, r) >= 0;
-}
-
-static void lent_escape(LentInfo *li, Node *e)
-{
-    if (e && e->kind == E_VAR) name_add(&li->escaped, e->name);
-}
-
-/* los objetos que salen dentro de una expresión: a una lista o diccionario literal, a push/insert, a un builtin o
-   constructor */
-static void lent_escapes_expr(LentInfo *li, Node *e)
-{
-    int i;
-    if (!e) return;
-    if (e->kind == E_LIST) for (i = 0; i < e->args.n; i++) lent_escape(li, e->args.v[i]);
-    if (e->kind == E_DICT) for (i = 1; i < e->args.n; i += 2) lent_escape(li, e->args.v[i]);
-    if (e->kind == E_MCALL && (!strcmp(e->name, "push") || !strcmp(e->name, "insert")))
-        for (i = 0; i < e->args.n; i++) lent_escape(li, e->args.v[i]);
-    if (e->kind == E_CALL && !find_func(e->name, NULL))
-        for (i = 0; i < e->args.n; i++) lent_escape(li, e->args.v[i]);
-    lent_escapes_expr(li, e->a);
-    lent_escapes_expr(li, e->b);
-    lent_escapes_expr(li, e->x->c);
-    for (i = 0; i < e->args.n; i++) lent_escapes_expr(li, e->args.v[i]);
-}
-
 static void lent_begin(void)
 {
     lent_info = xmalloc(sizeof(LentInfo) * (prog->funcs.n + 1));
     memset(lent_info, 0, sizeof(LentInfo) * (prog->funcs.n + 1));
+    fx_begin();
+}
+
+static void lent_add(LentInfo *li, char *name, int str, int kind, char *root, int at, int weak)
+{
+    LentAssign la;
+    la.name = name;
+    la.root = root;
+    la.hash = name_hash(name);
+    la.kind = kind;
+    la.str = str;
+    la.at = at;
+    la.n = fx_pl.n - at;
+    la.weak = weak;
+    VEC_PUSH(li->as, la);
+}
+
+/* la variable name, de tipo t, recibe e */
+static void lent_value(LentInfo *li, char *name, int t, Node *e)
+{
+    int et, at = fx_pl.n, weak, k;
+    char *root;
+    Node *def;
+    if (!IS_REF(t)) return;
+    if (e->kind == E_NIL || (t == TY_STR && e->kind == E_STR) || (t == TY_DOUBLE && dbl_const(e))) {
+        lent_add(li, name, IS_STRLIKE(t), 1, NULL, at, 0);
+        return;
+    }
+    et = expr_type(e);
+    k = (IS_OBJ(t) ? IS_OBJ(et) : t == et) ? fx_chain(e, &fx_pl, &root, &weak, &def) : 0;
+    if (k == 1 || k == 2) {
+        lent_add(li, name, IS_STRLIKE(t), 2, k == 1 ? root : NULL, at, weak);
+        if (def) lent_value(li, name, t, def);         /* d.get(k, def): o eso */
+    } else {
+        fx_pl.n = at;
+        lent_add(li, name, IS_STRLIKE(t), 0, NULL, at, 0);
+    }
 }
 
 /* walk_types (collect_set) con los tipos de las variables a mano: lo de cada sentencia de la función collect_fn */
@@ -5821,6 +5812,7 @@ static void collect_lent(Node *st)
     if (collect_fn < 0) return;
     li = &lent_info[collect_fn];
     f = &prog->funcs.v[collect_fn];
+    fx_stmt(&fx[collect_fn], st);
     switch (st->kind) {
     case S_STORE:
         if (st->b->kind == E_FIELD) {
@@ -5828,41 +5820,43 @@ static void collect_lent(Node *st)
             if (!field_harmless(s, st->b->name, 0)) li->frees |= 1;
             if (!field_harmless(s, st->b->name, 1)) li->frees |= 2;
         }
-        lent_escape(li, st->a);
         break;
     case S_ASSIGN: {
-        int pi = param_index(f, st->name);
-        LentAssign la;
+        int pi = param_index(f, st->name), t;
         if (pi >= 0) {
             if (!harmless(f->params.v[pi].type, 0)) li->frees |= 1;
             if (!harmless(f->params.v[pi].type, 1)) li->frees |= 2;
             break;
         }
-        if (!in_tenv(st->name) && var_type(st->name) != TY_VOID) {   /* una global */
+        t = var_type(st->name);
+        if (!in_tenv(st->name) && t != TY_VOID) {      /* una global */
             li->frees |= 1;
-            if (!harmless(var_type(st->name), 1)) li->frees |= 2;
+            if (!harmless(t, 1)) li->frees |= 2;
             break;
         }
-        la.name = st->name;
-        la.root = NULL;
-        la.kind = 0;
-        if (st->a->kind == E_STR) la.kind = 1;
-        else if (lent_str_value(f, st->a)) la.kind = 2;
-        else if ((st->a->kind == E_FIELD || st->a->kind == E_INDEX) && IS_OBJ(expr_type(st->a)) &&
-                 (la.root = lent_root(st->a, 1))) la.kind = 3;
-        VEC_PUSH(li->as, la);
-        lent_escape(li, st->a);
+        lent_value(li, st->name, t != TY_VOID ? t : expr_type(st->a), st->a);
         break;
     }
-    case S_VAR: case S_FOREACH: case S_FOR:
-        name_add(&li->others, st->name);
+    case S_VAR:
+        lent_value(li, st->name, st->x->type, st->a);
         break;
-    case S_RETURN:
-        lent_escape(li, st->a);
+    case S_FOREACH: {
+        int t = expr_type(st->a), at = fx_pl.n, weak, k = 0, p = IS_ARR(t) ? fx_elem(t) : -1;
+        char *root = NULL;
+        if (!IS_ARR(t) || !IS_REF(t - TY_ARR)) break;
+        if (p >= 0 && !list_assigns(&st->x->body, st->name)) {
+            VEC_PUSH(fx_pl, p);
+            k = fx_chain(st->a, &fx_pl, &root, &weak, NULL);
+        }
+        if (k == 1 || k == 2) {
+            lent_add(li, st->name, IS_STRLIKE(t - TY_ARR), 3, root, at, weak);
+        } else {
+            fx_pl.n = at;
+            lent_add(li, st->name, IS_STRLIKE(t - TY_ARR), 0, NULL, at, 0);
+        }
         break;
     }
-    lent_escapes_expr(li, st->a);
-    if (st->kind != S_ASSIGN && st->kind != S_VAR) lent_escapes_expr(li, st->b);
+    }
 }
 
 static int call_nofree(Node *e, char *nf)
@@ -5930,46 +5924,71 @@ static void nofree_fixpoint(char *nf, int bit)
     fixpoint(nf, nofree_eval);
 }
 
+/* las variables prestadas de la función i */
+static void lent_names(int i)
+{
+    LentInfo *li = &lent_info[i];
+    Func *f = &prog->funcs.v[i];
+    int j, k, n = li->as.n, nn = 0, changed, *var, *root;
+    struct { int first, kinds, str; } *names;          /* de cada nombre distinto: kinds, un bit por clase */
+    if (!n || fx[i].all) return;
+    var = xmalloc(sizeof(int) * n);
+    root = xmalloc(sizeof(int) * n);
+    names = xmalloc(sizeof(*names) * n);
+    for (j = 0; j < n; j++) {
+        LentAssign *a = &li->as.v[j];
+        for (k = 0; k < nn; k++)
+            if (li->as.v[names[k].first].hash == a->hash && !strcmp(li->as.v[names[k].first].name, a->name)) break;
+        if (k == nn) {
+            names[nn].first = j;
+            names[nn].kinds = 0;
+            names[nn++].str = a->str;
+        }
+        var[j] = k;
+        names[k].kinds |= 1 << (a->kind && (fx_hits(i, fx_pl.v + a->at, a->n, a->weak) || a->str != names[k].str) ? 0 : a->kind);
+    }
+    for (j = 0; j < n; j++) {                          /* de quién cuelga: -1 de nadie que se mueva, o su número */
+        LentAssign *a = &li->as.v[j];
+        int pi;
+        root[j] = -1;
+        if (!a->root) continue;
+        if ((pi = param_index(f, a->root)) >= 0) {
+            if (param_set[i][pi]) names[var[j]].kinds |= 1;
+            continue;
+        }
+        for (k = 0; k < nn; k++)
+            if (!strcmp(li->as.v[names[k].first].name, a->root)) break;
+        if (k == nn) names[var[j]].kinds |= 1;
+        else root[j] = k;
+    }
+    for (k = 0; k < nn; k++)                           /* (la de un for que también se asigna aparte, no) */
+        if ((names[k].kinds & 8) && (names[k].kinds & 6)) names[k].kinds |= 1;
+    do {
+        changed = 0;
+        for (j = 0; j < n; j++)
+            if (root[j] >= 0 && !(names[var[j]].kinds & 1) && (names[root[j]].kinds & 1 || !(names[root[j]].kinds & 12))) {
+                names[var[j]].kinds |= 1;
+                changed = 1;
+            }
+    } while (changed);
+    for (k = 0; k < nn; k++)
+        if (!(names[k].kinds & 1) && (names[k].kinds & 12)) {
+            char *name = li->as.v[names[k].first].name;
+            if (names[k].str) VEC_PUSH(li->lstr, name);
+            else VEC_PUSH(li->lobj, name);
+        }
+    xfree(var); xfree(root); xfree(names);
+}
+
 static void lent_end(void)
 {
-    int i, j, k, changed;
+    int i;
     nofree_txt = xmalloc(prog->funcs.n + 1);
     nofree_obj = xmalloc(prog->funcs.n + 1);
     nofree_fixpoint(nofree_txt, 1);
     nofree_fixpoint(nofree_obj, 2);
-    for (i = 0; i < prog->funcs.n; i++) {
-        LentInfo *li = &lent_info[i];
-        Func *f = &prog->funcs.v[i];
-        for (j = 0; j < li->as.n; j++) {
-            char *name = li->as.v[j].name;
-            int all_str = 1, any_str = 0, all_obj = 1;
-            if (name_in(&li->lstr, name) || name_in(&li->lobj, name) || name_in(&li->others, name)) continue;
-            for (k = 0; k < li->as.n; k++)
-                if (!strcmp(li->as.v[k].name, name)) {
-                    int kd = li->as.v[k].kind;
-                    if (kd != 1 && kd != 2) all_str = 0;
-                    if (kd == 2) any_str = 1;
-                    if (kd != 3) all_obj = 0;
-                }
-            if (nofree_txt[i] && all_str && any_str && !name_in(&li->escaped, name)) VEC_PUSH(li->lstr, name);
-            if (nofree_obj[i] && all_obj && !name_in(&li->escaped, name)) VEC_PUSH(li->lobj, name);
-        }
-        /* lo que cuelga de una variable con referencia propia puede irse cuando esa cambia */
-        cur_file_g = f->file;
-        for (changed = 1; changed; ) {
-            changed = 0;
-            for (j = 0; j < li->lobj.n; j++)
-                for (k = 0; k < li->as.n; k++) {
-                    char *r = li->as.v[k].root;
-                    if (strcmp(li->as.v[k].name, li->lobj.v[j])) continue;
-                    if (param_index(f, r) < 0 && !lookup_global(r) && !name_in(&li->lobj, r)) {
-                        li->lobj.v[j] = li->lobj.v[--li->lobj.n];
-                        changed = 1;
-                        break;
-                    }
-                }
-        }
-    }
+    fx_close();
+    for (i = 0; i < prog->funcs.n; i++) lent_names(i);
     cur_file_g = 0;
 }
 
@@ -6238,7 +6257,8 @@ static void gen_foreach(Node *n)
     store_d0(&va);
     push_d0();
     rt_call("_dl_hold", 1, 0);
-    keep = (IS_OBJ(et) && !loop_keeps_elements(n)) || (IS_STRLIKE(et) && list_assigns(&n->x->body, n->name));
+    keep = (IS_OBJ(et) && !is_lent(1, n->name) && !loop_keeps_elements(n)) ||
+           (IS_STRLIKE(et) && list_assigns(&n->x->body, n->name));
     if (!keep && !debug) {
         int frozen = 1, i;
         for (i = 0; i < n->x->body.n && frozen; i++) frozen = body_frozen(n->x->body.v[i]);
@@ -6271,7 +6291,7 @@ static void gen_foreach(Node *n)
     vi = slot_var(idx_slot, TY_INT);
     load_var(0, &vi);
     load_elem();
-    keep = IS_OBJ(et) && !loop_keeps_elements(n);
+    keep = IS_OBJ(et) && !is_lent(1, n->name) && !loop_keeps_elements(n);
     if (keep) {
         /* un objeto, con una referencia durante la vuelta: el cuerpo podría sacarlo de la lista */
         push_d0();
