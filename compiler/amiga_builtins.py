@@ -3859,7 +3859,7 @@ INTUITION_EXPANDED = {
         c_template="_dash_dialog_file_at(${title}, ${pattern}, ${save_mode}, ${drawer}, ${file})",
         needs_asl=True,
         reads_only=True,
-        description="dialog_file opening in that drawer with that file name (\"\": as dialog_file does)"
+        description="dialog_file opening in that drawer with that file name (\"\": an empty field)"
     ),
     "dialog_drawer": BuiltinFunc(
         name="dialog_drawer",
