@@ -685,7 +685,8 @@ static int fold(Node *n, nlong *v)
         Local *lc = find_local(n->name);
         int i;
         if (lc) {
-            if (lc->slot >= 0 || fold_literal) return 0;
+            /* (un Float fijo son sus bits: no es un entero con el que hacer cuentas. medio(5) con f / 2 daba 542113792) */
+            if (lc->slot >= 0 || fold_literal || lc->type == TY_FLOAT || lc->type == TY_DOUBLE) return 0;
             *v = lc->val;
             return 1;
         }
