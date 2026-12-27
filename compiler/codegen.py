@@ -39093,7 +39093,8 @@ static {ret_type} {method_name}({params_str}) {{
                 self.context.own(node.name, "str")
                 self.emit(f"{indent}STRPTR {node.name} = NULL;\n")
                 if init is not None:
-                    self.emit(f"{indent}_dash_str_set(&{node.name}, {self._generate_expression(init)});\n")
+                    # (the text of a parameter, copied, as in v = p: see _lent_str)
+                    self.emit(self._str_set_code(indent, f"&{node.name}", init, self._generate_expression(init)))
             else:
                 if c_type == "float":
                     self.var_types[node.name] = "float"
