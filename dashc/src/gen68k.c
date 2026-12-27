@@ -7723,9 +7723,15 @@ static NodeList *resolving_body;
 static Func *resolving_func;
 static int list_assigns(NodeList *l, const char *name);
 
+/* las de los for x in lista en los que está lo que se resuelve: fuera del bucle, ese nombre es el de la función */
+static struct EachName { const char *name; struct EachName *up; } *each_names;
+
 static int is_local_name(const char *name)
 {
     int i;
+    struct EachName *en;
+    for (en = each_names; en; en = en->up)
+        if (!strcmp(en->name, name)) return 1;
     for (i = 0; resolving_func && i < resolving_func->params.n; i++)
         if (!strcmp(resolving_func->params.v[i].name, name)) return 1;
     return resolving_body && list_assigns(resolving_body, name);
@@ -7772,7 +7778,14 @@ static void resolve_list(NodeList *l)
         subst_consts(&n->x->c);
         for (int j = 0; j < n->args.n; j++) subst_consts(&n->args.v[j]);
         if (n->kind == S_VAR) node_ext(n)->type = resolve_type(n->x->type, n->line, n->col);
-        resolve_list(&n->x->body);
+        if (n->kind == S_FOREACH) {
+            struct EachName en;
+            en.name = n->name;
+            en.up = each_names;
+            each_names = &en;
+            resolve_list(&n->x->body);
+            each_names = en.up;
+        } else resolve_list(&n->x->body);
         resolve_list(&n->x->els);
     }
 }
