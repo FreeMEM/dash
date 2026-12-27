@@ -44,6 +44,12 @@ DEBUG = ["-O0"]
 CPUS = ("68000", "68020", "68030", "68040", "68060")
 
 
+# -mnobitfield, for 68020 or more: no bfextu, bfins, bftst... The JIT of UAE (FS-UAE, Amiberry) does not translate
+# them: it leaves its code and interprets each one (measured in Tachyon, 2026-12-27: they were among the hottest
+# addresses of a page load). Shifts and masks do the same work.
+NO_BITFIELD = "-mnobitfield"
+
+
 def cpu_flags(cpu: str = None, fpu: bool = False) -> list:
     """gcc options for ./dash --cpu and --fpu (--fpu alone: 68020 + 68881, as before)."""
     flags = []
@@ -53,6 +59,8 @@ def cpu_flags(cpu: str = None, fpu: bool = False) -> list:
         flags = ["-m68020"]
     if fpu:
         flags.append("-m68881")
+    if "-m68020" in flags:
+        flags.append(NO_BITFIELD)
     return flags + emu68_flags(flags)
 
 

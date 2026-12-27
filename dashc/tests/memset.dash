@@ -1,0 +1,10 @@
+# memset (runtime/rt_asm.s): cambia solo los bytes pedidos, con cualquier dirección y cualquier largo
+@link "c/memset.o"
+
+@extern("memset", leaf) func ext_memset_mal(valor: Int) -> Int
+@extern("memset", leaf) func ext_memset_largo() -> Int
+
+Main
+    Print "mal: #{ext_memset_mal(0)} #{ext_memset_mal(90)} #{ext_memset_mal(511)}"
+    Print "largo: #{ext_memset_largo()}"
+end

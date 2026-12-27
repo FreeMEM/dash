@@ -293,8 +293,9 @@ def run_test(test_file: Path, verbose: bool = False, memcheck: bool = False) -> 
     # '# memcheck' (or run_tests.py --memcheck): built as ./dash --memcheck
     if memcheck or wants_memcheck(test_file):
         compile_cmd.insert(1, "-DDASH_MEMCHECK")
+    from compiler.cflags import cpu_flags
     if wants_fpu(test_file):   # as ./dash --fpu
-        compile_cmd[1:1] = ["-m68020", "-m68881"]
+        compile_cmd[1:1] = cpu_flags("68020", True)
     from compiler.cflags import mui_flags
     try:   # MUI SDK headers (tools/get_mui_sdk.sh), same as ./dash
         compile_cmd[1:1] = mui_flags([c_file.read_text()])
@@ -316,7 +317,7 @@ def run_test(test_file: Path, verbose: bool = False, memcheck: bool = False) -> 
         compile_cmd[-3:-3] = [o for o in softfloat_double_objects(gcc_path) if o not in compile_cmd]
     from compiler.clibs import libraries_for    # zlib, Ryu (Lorraine D6, D1), as ./dash
     compile_cmd[-3:-3] = libraries_for([c_file.read_text()], gcc_path,
-                                       ["-m68020", "-m68881"] if wants_fpu(test_file) else [])
+                                       cpu_flags("68020", True) if wants_fpu(test_file) else [])
 
     try:
         result = subprocess.run(

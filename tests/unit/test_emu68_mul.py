@@ -78,8 +78,8 @@ class PorC(unittest.TestCase):
                 c, o = os.path.join(d, nombre + ".c"), os.path.join(d, nombre + ".o")
                 with open(c, "w") as f:
                     f.write(fuente)
-                subprocess.run([GCC, "-noixemul", *opt_flags(), "-fno-builtin", *cpu_flags("68020"), "-c", c, "-o", o],
-                               check=True)
+                subprocess.run([GCC, "-noixemul", *opt_flags(), "-fno-builtin", *cpu_flags("68020"), "-mbitfield", "-c", c,
+                                "-o", o], check=True)   # (-mbitfield: Dash no los usa, el C de @link compilado aparte sí puede)
                 s = subprocess.run([OBJDUMP, "-d", "-m68020", o], capture_output=True, text=True).stdout
                 self.assertIn("bfffo", s)
                 self.assertNotRegex(s, r"bfffo %?d")
