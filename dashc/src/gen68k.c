@@ -555,6 +555,13 @@ static int32_t arith(int op, int32_t a, int32_t b, Node *at)
     return 0;
 }
 
+/* las partes de la expresión que ya están en una variable oculta: dónde iban y qué eran (orden.c) */
+typedef struct { Node **at, *was; } Hoist;
+static struct { Hoist *v; int n, cap; } hoists;
+static int ord_kind(Node *e);
+static void ord_begin(Node *n);
+static void ord_end(int h);
+static int ord_value_first(Node *v, Node *l, Node *i);
 static int expr_type(Node *n);
 static Local *find_local(const char *name);
 static int lookup_global(const char *name);
@@ -1550,6 +1557,9 @@ static int has_float_lit(Node *n)
 }
 
 static int args_to_stack_dbl(Node *n);
+static void dbl_op_args(Node *n, int slot);
+static void dbl_in_slot(Node *e);
+static int is_dbl_op(Node *n);
 
 /* el valor de n como Double; un literal o un número fijo, con todas sus cifras, al compilar */
 static void dbl_value(Node *n)
@@ -1588,6 +1598,10 @@ static int args_pushed(Node **a, int n, const char *str);
 /* (5: un texto que se va a guardar y es de otro, una copia; 6: un Double) */
 static void kept_value(Node *n, int how)
 {
+    if (how == 7) {
+        dbl_in_slot(n);                                /* (7: un Double a medias, en un hueco) */
+        return;
+    }
     if (how == 6) dbl_value(n);
     else value(n);
     push_d0();
@@ -1642,16 +1656,93 @@ static void args_to_stack(Node **a, int n, const char *str)
 /* dbl_value de un + - * / Float con un literal: los dos lados como Double y dl_d_op; 0 si no es de esos */
 static int args_to_stack_dbl(Node *n)
 {
-    Node *a[2];
-    static const char conv[2] = {3, 3};
     if (n->op != P_PLUS && n->op != P_MINUS && n->op != P_STAR && n->op != P_SLASH) return 0;
-    load_imm(0, n->op == P_PLUS ? 0 : n->op == P_MINUS ? 1 : n->op == P_STAR ? 2 : 3);
-    push_d0();
-    a[0] = n->a;
-    a[1] = n->b;
-    args_to_stack(a, 2, conv);
+    dbl_op_args(n, 0);
     rt_call("_dl_d_op", 3, 1);
     return 1;
+}
+
+/* ¿Es n una cuenta que dbl_value hace con dl_d_op? */
+static int is_dbl_op(Node *n)
+{
+    int t;
+    if (n->kind != E_BIN || (n->op != P_PLUS && n->op != P_MINUS && n->op != P_STAR && n->op != P_SLASH)) return 0;
+    t = expr_type(n);
+    return t == TY_DOUBLE || (t == TY_FLOAT && has_float_lit(n));
+}
+
+/* ¿Deja dbl_value(e) una caja nueva, que solo ve quien la pide? (dl_d_op mira además que sea un temporal) */
+static int dbl_fresh(Node *e)
+{
+    while (e->kind == E_NN) e = e->a;
+    if (dbl_const(e)) return 0;
+    if (is_dbl_op(e) || expr_type(e) != TY_DOUBLE) return 1;
+    return e->kind == E_NEG || (e->kind == E_CALL && may_be_tmp(e));
+}
+
+/* Los resultados a medias (x * y en x * y + z), en uno de los DBL_SLOTS huecos de dl_d_op, sin pedir memoria: el de la
+   izquierda sigue vivo mientras se calcula la derecha, así que solo si ella no llama al programa (que los usaría) */
+#define DBL_SLOTS 4
+static int dbl_top;                                    /* los huecos ocupados ahora */
+
+static int dbl_slotted(Node *e, int top)
+{
+    int t = expr_type(e);
+    return top < DBL_SLOTS && !dbl_const(e) &&
+           (is_dbl_op(e) || t == TY_INT || t == TY_CHAR || t == TY_BOOL || t == TY_FLOAT);
+}
+
+/* e, en el siguiente hueco, que queda ocupado */
+static void dbl_in_slot(Node *e)
+{
+    int k = dbl_top + 1, t;
+    if (is_dbl_op(e)) {
+        int h = hoists.n, l = locals.n;
+        ord_begin(e);
+        dbl_op_args(e, k);
+        rt_call("_dl_d_op", 3, 0);
+        if (hoists.n > h) {
+            ord_end(h);
+            locals_cut(l);
+        }
+    } else {
+        push_word(k);
+        t = gen_expr(e);
+        need_value(e, t);
+        push_d0();
+        rt_call(t == TY_FLOAT ? "_dl_d_float_in" : "_dl_d_int_in", 2, 0);
+    }
+    dbl_top = k;
+}
+
+/* los dos lados de una cuenta o una comparación de Double, en la pila */
+static void dbl_pair(Node *n)
+{
+    Node *a[2];
+    char conv[2];
+    int top = dbl_top, i, s = 0;
+    a[0] = n->a;
+    a[1] = n->b;
+    for (i = 0; i < 2; i++) {
+        if (dbl_slotted(a[i], top + s) && (i || ord_kind(a[1]) != 2)) {
+            conv[i] = 7;
+            s++;
+        } else {
+            conv[i] = expr_type(a[i]) == TY_DOUBLE && !dbl_const(a[i]) ? 0 : 3;
+        }
+    }
+    args_to_stack(a, 2, conv[0] || conv[1] ? conv : NULL);
+    dbl_top = top;
+}
+
+/* a, b y el número de la operación, en la pila, para dl_d_op y dl_d_assign_op. slot: el hueco del resultado, o 0. Sin
+   hueco, una cuenta de dentro da su caja para el resultado: f(x) * y + z pide una, no dos */
+static void dbl_op_args(Node *n, int slot)
+{
+    int op = n->op == P_PLUS ? 0 : n->op == P_MINUS ? 1 : n->op == P_STAR ? 2 : 3;
+    load_imm(0, op | (slot ? slot << 4 : (dbl_fresh(n->a) ? 4 : 0) | (dbl_fresh(n->b) ? 8 : 0)));
+    push_d0();
+    dbl_pair(n);
 }
 
 /* "a#{x}b": DashString_join(n, trozos), con los trozos en un array en la pila. Con muchos trozos, los primeros se
@@ -2097,6 +2188,26 @@ static int gen_field_store(Node *target, Node *v)
     ft = expr_type(target);
     check_value_type(v, ft, "el campo %s", target->name, 0);
     list_hint(v, ft);
+    if (ft == TY_DOUBLE && v->kind != E_NIL && !field_weak(target)) {
+        /* en la caja del campo, si tiene */
+        int op = is_dbl_op(v), h = hoists.n, l = locals.n;
+        if (op) {
+            ord_begin(v);
+            dbl_op_args(v, 0);
+            if (hoists.n > h) {
+                ord_end(h);
+                locals_cut(l);
+            }
+        } else {
+            dbl_value(v);
+            push_d0();
+        }
+        if (!struct_ptr(target->a, target->name, &off, &ft))
+            fatal_node(target, "%s no es un campo", target->name);
+        push_base_addr(ptr_base, off);
+        rt_call(op ? "_dl_d_set_op" : "_dl_d_set", op ? 4 : 2, 0);
+        return 1;
+    }
     if (ft == TY_DOUBLE) dbl_value(v);                 /* (un Int o un Float, convertido) */
     else if (ft == TY_FLOAT) float_value(v);
     else if (ft == TY_FIXED) fix_value(v);
@@ -2393,7 +2504,7 @@ static void value_first(Node **a, int na, int et, int kind);
 /* lista.metodo(args): push, insert, pop, remove, clear */
 static int gen_list_method(Node *n)
 {
-    int t = expr_type(n->a), et, kind;
+    int t = expr_type(n->a), et, kind, first;
     Node *a[3];
     if (!strcmp(n->name, "push") || !strcmp(n->name, "insert")) {
         int na = !strcmp(n->name, "push") ? 1 : 2;
@@ -2403,7 +2514,8 @@ static int gen_list_method(Node *n)
         a[0] = n->a;
         a[1] = n->args.v[0];
         if (na == 2) a[2] = n->args.v[1];
-        if (n->op) {
+        first = n->op || ord_value_first(a[na], a[0], na == 2 ? a[1] : NULL);
+        if (first) {
             value_first(a, na + 1, et, kind);
         } else if (kind == 2) {
             /* el último, como temporal */
@@ -2427,7 +2539,7 @@ static int gen_list_method(Node *n)
             static const char *const insert_sym[] = {"_dl_arr_insert", "_dl_arr_insert_obj", "_dl_arr_insert_str"};
             rt_call((na == 1 ? push_sym : insert_sym)[kind], na + 1, 0);
         }
-        if (n->op) pop_args(1);
+        if (first) pop_args(1);
         return TY_VOID;
     }
     if (!strcmp(n->name, "sort")) {
@@ -2664,7 +2776,7 @@ static void gen_dict_set(Node *target, Node *v, int first)
     a[0] = target->a;
     a[1] = target->b;
     a[2] = v;
-    if (first) {
+    if (first || ord_value_first(v, a[0], a[1])) {
         value_first(a, 3, vt, kind);
         rt_call(sym[ik][kind], 3, 0);
         pop_args(1);
@@ -2736,8 +2848,8 @@ static int gen_dict_method(Node *n)
 }
 
 /* a[i] = v */
-/* l[i] = f(), d[k] = f(), l.push(f()), con una f que puede cambiar dónde va (op, de fx_risks): primero el valor, y luego
-   se busca la lista. Quedan en la pila los na argumentos (el último, el valor) y, detrás, el hueco del valor */
+/* l[i] = f(), d[k] = f(), l.push(f()), con una f que puede cambiar dónde va (op, de fx_risks; ord_value_first): primero
+   el valor, y luego se busca la lista. Quedan en la pila los na argumentos (el último, el valor) y, detrás, el hueco del valor */
 static void value_first(Node **a, int na, int et, int kind)
 {
     int i;
@@ -2761,7 +2873,7 @@ static void gen_arr_store(Node *target, Node *v, int first)
     a[0] = target->a;
     a[1] = target->b;
     a[2] = v;
-    if (first) {
+    if (first || ord_value_first(v, a[0], a[1])) {
         value_first(a, 3, et, kind);
         rt_call(kind == 2 ? "_dl_arr_set_str" : kind == 1 ? "_dl_arr_set_obj" : "_dl_arr_set", 3, 0);
         pop_args(1);
@@ -3048,7 +3160,21 @@ static int swap_cc(int cc)
 
 /* Compara a con b y deja los códigos de condición. Devuelve el código de
    condición que hay que mirar para la comparación de n. */
+static int gen_compare_1(Node *n);
+
 static int gen_compare(Node *n)
+{
+    int h = hoists.n, l = locals.n, cc;
+    ord_begin(n);
+    cc = gen_compare_1(n);
+    if (hoists.n > h) {
+        ord_end(h);
+        locals_cut(l);
+    }
+    return cc;
+}
+
+static int gen_compare_1(Node *n)
 {
     Var va, vb;
     nlong k;
@@ -3084,11 +3210,7 @@ static int gen_compare(Node *n)
     }
     /* Double: dl_d_cmp da -1, 0, 1 o 2 (nan: solo != es cierto, como en C) */
     if (ta == TY_DOUBLE || tb == TY_DOUBLE) {
-        Node *a[2];
-        static const char conv[2] = {3, 3};
-        a[0] = n->a;
-        a[1] = n->b;
-        args_to_stack(a, 2, conv);
+        dbl_pair(n);
         rt_call("_dl_d_cmp", 2, 0);
         if (n->op == P_EQ || n->op == P_NE) {
             tst_d0();
@@ -3822,8 +3944,9 @@ static Node *try_subst(Node *call, int *idx)
         if (num_kind(f->params.v[i].type) && expr_type(call->args.v[i]) != f->params.v[i].type) return NULL;
     for (i = 0; i < call->args.n; i++) {
         Node *a = call->args.v[i];
-        if (fold(a, &k) || a->kind == E_VAR) continue;
-        if (count_refs(e, f->params.v[i].name) == 1 && !has_call(a)) continue;
+        if (fold(a, &k)) continue;
+        if (ord_kind(a) == 2 || (ord_kind(a) && ord_kind(e) == 2)) return NULL;
+        if (a->kind == E_VAR || count_refs(e, f->params.v[i].name) == 1) continue;
         return NULL;
     }
     return subst(e, f, &call->args);
@@ -4469,7 +4592,13 @@ static int fx_own(Node *n, int t)
    instrucción puede soltar (gl[0] + f(), con f cambiando gl; op, de fx_risks): una copia o una referencia temporales */
 static int gen_expr(Node *n)
 {
-    int t = gen_expr_1(n);
+    int h = hoists.n, l = locals.n, t;
+    ord_begin(n);
+    t = gen_expr_1(n);
+    if (hoists.n > h) {
+        ord_end(h);
+        locals_cut(l);
+    }
     if (n->op && (n->kind == E_VAR || n->kind == E_FIELD || n->kind == E_INDEX)) {
         push_d0();
         rt_call(IS_STRLIKE(t) ? "_dl_str_tmpcopy" : "_dl_obj_lend", 1, 1);
@@ -4667,13 +4796,7 @@ static int gen_expr_1(Node *n)
         }
         if (expr_type(n) == TY_DOUBLE) {
             /* a op b con algún Double: dl_d_op(a, b, op), una caja nueva */
-            Node *a[2];
-            static const char conv[2] = {3, 3};
-            load_imm(0, n->op == P_PLUS ? 0 : n->op == P_MINUS ? 1 : n->op == P_STAR ? 2 : 3);
-            push_d0();
-            a[0] = n->a;
-            a[1] = n->b;
-            args_to_stack(a, 2, conv);
+            dbl_op_args(n, 0);
             rt_call("_dl_d_op", 3, 1);
             return TY_DOUBLE;
         }
@@ -4827,7 +4950,20 @@ static void gen_in(Node *n)
 }
 
 /* salta a label si n es verdadero (when_true) o falso */
+static void gen_branch_1(Node *n, int label, int when_true);
+
 static void gen_branch(Node *n, int label, int when_true)
+{
+    int h = hoists.n, l = locals.n;
+    if (n->kind == E_CALL) ord_begin(n);
+    gen_branch_1(n, label, when_true);
+    if (hoists.n > h) {
+        ord_end(h);
+        locals_cut(l);
+    }
+}
+
+static void gen_branch_1(Node *n, int label, int when_true)
 {
     nlong k;
     Var v;
@@ -5714,6 +5850,29 @@ static void gen_str_assign(Node *n, int ty)
         return;
     }
     if (ty == TY_STR && str_set_join(n, e, fresh)) return;
+    if (ty == TY_DOUBLE && e->kind != E_NIL && (is_dbl_op(e) || !fresh)) {
+        /* en la caja de la variable, sin pedir otra */
+        int op = is_dbl_op(e);
+        if (op) {
+            dbl_op_args(e, 0);
+        } else {
+            dbl_value(e);
+            push_d0();
+        }
+        if (fresh) {
+            push_word(0);
+        } else {
+            v = lookup(n->name);
+            push_ea(&v);
+        }
+        rt_call(op ? "_dl_d_assign_op" : "_dl_d_assign", op ? 4 : 2, 0);
+        if (fresh) {
+            v = declare(n->name, ty);
+            locals.v[locals.n - 1].owned = 1;
+        }
+        store_d0(&v);
+        return;
+    }
     if (e->kind == E_NIL) load_imm(0, 0);
     else if (ty == TY_DOUBLE) dbl_value(e);            /* (una caja; un número, convertido) */
     else str_value(e);
@@ -5744,6 +5903,7 @@ static void gen_global_inits(void)
         v.off = global_off(i);
         v.type = global_type[i];
         if (g->init->kind == E_NIL) continue;
+        list_hint(g->init, global_type[i]);            /* ([1, 2] en una [Double]: cajas, no Float) */
         if (IS_STRLIKE(global_type[i])) {
             if (global_type[i] == TY_DOUBLE) dbl_value(g->init);
             else str_value(g->init);
@@ -6054,6 +6214,7 @@ static int in_tenv(const char *name)
 
 typedef struct { char **v; int n, cap; } NameVec;
 #include "efectos.c"
+#include "orden.c"
 
 /* ---- variables que toman prestado su valor, sin copia ni referencia propia ----
    Un texto u objeto que cuelga de algo que nada cambia mientras corre la función (efectos.c) no necesita copia ni
@@ -7007,7 +7168,7 @@ static void gen_stmt_1(Node *n)
         if (n->kind == S_ASSIGN && n->a->kind == E_CALL) {
             int idx;
             Node *e = try_subst(n->a, &idx), tmp;
-            if (e) {
+            if (e && e->kind != E_NIL) {               /* (una que solo da nil: su tipo lo dice ella) */
                 tmp = *n;
                 tmp.a = e;
                 VEC_PUSH(sub_stack, idx);
@@ -7272,8 +7433,14 @@ static void gen_stmt_1(Node *n)
 
 static void gen_stmt(Node *n)
 {
-    int set = n->kind == S_ASSIGN || n->kind == S_VAR, known = set && n->a && not_nil(n->a);
+    int set = n->kind == S_ASSIGN || n->kind == S_VAR, known = set && n->a && not_nil(n->a), h = hoists.n;
+    if (set && n->a) {
+        cur_line = n->line;
+        cur_file = cur_file_g = n->file;
+        ord_begin(n->a);                               /* (las variables ocultas acaban con el bloque: x puede ser nueva) */
+    }
     gen_stmt_1(n);
+    ord_end(h);
     if (set) nn_assigned(n, known);
 }
 
@@ -7295,10 +7462,12 @@ static void gen_stmt_check(Node *n)
     jmp_buf jb, *prev = check_jmp;
     int s_sp = sp_depth, s_locals = locals.n, s_depth = depth, s_loops = loops.n, s_inl = inl_stack.n,
         s_sub = sub_stack.n, s_repls = repls.n, s_lives = lives.n, s_tenv = tenv.n, s_frame = cur_frame,
-        s_loop_base = loop_base, s_made = made_tmp, s_win = cur_window, s_infer = infer_on, s_cf = cur_file_g;
+        s_loop_base = loop_base, s_made = made_tmp, s_win = cur_window, s_infer = infer_on, s_cf = cur_file_g,
+        s_hoists = hoists.n;
     nlong s_weight = loop_weight;
     if (setjmp(jb)) {
         check_jmp = prev;
+        ord_end(s_hoists);
         sp_depth = s_sp;
         locals_cut(s_locals);
         depth = s_depth;

@@ -648,6 +648,7 @@ typedef struct _DashHeap {
     LONG code_n;
     struct _DashAny *any;                   /* the tables of str_find_any (NULL: none yet) */
     APTR chan_got;                          /* for m in c: the message taken (CHAN_RUNTIME, T3) */
+    _DashP dbl[4][8];                       /* results half way in a Double expression (./dash, dl_d_op) */
 #ifdef _DASH_HEAP_GLOBAL
     struct _DashConv *conv;                 /* its texts of str(n)...: after it (_dash_heap_new); NULL, the program's */
 #endif
@@ -9295,14 +9296,22 @@ static LONG _dash_ports_read(void) {
 
 static STRPTR _dash_port_name(LONG i) { return _dash_systab_text(&_dash_ports_tab, 1, i, 0); }
 
-/* Tasks: name, command of a Shell process, state; priority, CLI number */
-static void _dash_tasks_add(struct Task *tk, char **at, char *end, LONG n, const char *state) {
+/* Tasks: name, command of a Shell process, state; priority, CLI number. An interrupt wakes tasks up, from one list of
+   exec to the other, also with Forbid: with interrupts off only which there are is noted (_dash_tasks_note), and what is
+   known of each is copied afterwards (with Forbid, none goes away) */
+static void _dash_tasks_note(struct Node *nd, LONG n, const char *state) {
     _DashSysTab *t = &_dash_tasks_tab;
-    LONG r = t->n;
-    if (r >= n) return;
+    for (; nd->ln_Succ && t->n < n; nd = nd->ln_Succ) {
+        t->text[t->n * 3] = (char *)nd;
+        t->text[t->n++ * 3 + 2] = (char *)state;
+    }
+}
+
+static void _dash_tasks_fill(LONG r, char **at, char *end) {
+    _DashSysTab *t = &_dash_tasks_tab;
+    struct Task *tk = (struct Task *)t->text[r * 3];
     t->text[r * 3] = _dash_systab_put(at, end, tk->tc_Node.ln_Name ? tk->tc_Node.ln_Name : "", -1);
     t->text[r * 3 + 1] = NULL;
-    t->text[r * 3 + 2] = (char *)state;
     t->num[r * 3] = tk->tc_Node.ln_Pri;
     t->num[r * 3 + 1] = 0;
     if (tk->tc_Node.ln_Type == NT_PROCESS) {
@@ -9314,29 +9323,31 @@ static void _dash_tasks_add(struct Task *tk, char **at, char *end, LONG n, const
             if (b && b[0]) t->text[r * 3 + 1] = _dash_systab_put(at, end, (char *)b + 1, b[0]);
         }
     }
-    t->n++;
 }
 
 static LONG _dash_tasks_read(void) {
     struct Node *nd;
     LONG n = 1;
-    LONG size;
+    LONG size, i;
     char *at, *end;
-    Forbid();
+    Disable();
     for (nd = SysBase->TaskReady.lh_Head; nd->ln_Succ; nd = nd->ln_Succ) n++;
     for (nd = SysBase->TaskWait.lh_Head; nd->ln_Succ; nd = nd->ln_Succ) n++;
-    Permit();
+    Enable();
     n += 16;
     size = n * 160;
     if (!_dash_systab_alloc(&_dash_tasks_tab, n, 3, size)) return -1;
     at = _dash_tasks_tab.pool;
     end = at + size;
     Forbid();
-    _dash_tasks_add(SysBase->ThisTask, &at, end, n, "running");
-    for (nd = SysBase->TaskReady.lh_Head; nd->ln_Succ; nd = nd->ln_Succ)
-        _dash_tasks_add((struct Task *)nd, &at, end, n, "ready");
-    for (nd = SysBase->TaskWait.lh_Head; nd->ln_Succ; nd = nd->ln_Succ)
-        _dash_tasks_add((struct Task *)nd, &at, end, n, "waiting");
+    _dash_tasks_tab.text[0] = (char *)SysBase->ThisTask;
+    _dash_tasks_tab.text[2] = (char *)"running";
+    _dash_tasks_tab.n = 1;
+    Disable();
+    _dash_tasks_note(SysBase->TaskReady.lh_Head, n, "ready");
+    _dash_tasks_note(SysBase->TaskWait.lh_Head, n, "waiting");
+    Enable();
+    for (i = 0; i < _dash_tasks_tab.n; i++) _dash_tasks_fill(i, &at, end);
     Permit();
     return _dash_tasks_tab.n;
 }
@@ -34269,7 +34280,7 @@ class CodeGenerator(ASTVisitor):
             parts.append(CTemplates.ARRAY_RUNTIME)
         if self.uses_array_concat:
             parts.append(CTemplates.ARRAY_CONCAT_RUNTIME)
-        if self.uses_list_methods:
+        if self.uses_list_methods or self.uses_dbl_list:     # (DBL_LIST_RUNTIME uses open())
             parts.append(CTemplates.LIST_RUNTIME)
         if self.uses_dbl_list:
             parts.append(CTemplates.DBL_LIST_RUNTIME)
@@ -35164,7 +35175,8 @@ static void _dash_net_dns_drop(struct _DashDns *d) {
 
 static void _dash_net_dns_wait(void) {
     LONG i;
-    while (__atomic_load_n(&_dash_net_dns_live, __ATOMIC_ACQUIRE) > 0) dash_plat_yield();
+    /* (a name may take seconds: asleep, not going round, which kept a CPU busy; Tachyon) */
+    while (__atomic_load_n(&_dash_net_dns_live, __ATOMIC_ACQUIRE) > 0) dash_plat_sleep(2000);
     for (i = 0; i < _DASH_NET_CACHE; i++)
         if (_dash_net_cache_host[i]) { FreeVec(_dash_net_cache_host[i]); _dash_net_cache_host[i] = NULL; }
 }
@@ -39177,7 +39189,7 @@ static {ret_type} {method_name}({params_str}) {{
             if self._declared_type_of(node.value):
                 self.decl_types[node.name] = self._declared_type_of(node.value)   # [["a", "1"]]: a [[String]]
             self._mark_num_list(node.name, self._num_list(node.value))
-            value = self._generate_array_literal(node.value)
+            value = self._in_order(node.value, lambda: self._generate_array_literal(node.value))
             self._assign_object(node.name, "DashArrayLong *", value)
             return
 
@@ -39289,6 +39301,10 @@ static {ret_type} {method_name}({params_str}) {{
                 if depth == 0 and c == ")":
                     return i == len(text) - 1
             return False
+        first, last = CodeGenerator._split_order(value)
+        if first:
+            new = CodeGenerator._new_object(last)
+            return f"({{ {first}{new}; }})" if new else None
         if not one_call(value):
             return None
         m = re.match(r"_dash_struct_create_(\w+)\(", value)
@@ -39794,6 +39810,136 @@ static {ret_type} {method_name}({params_str}) {{
                     and not (isinstance(p, VarRef) and (self._is_string_constant(p) or self.context.is_owned(p.name)))):
                 self.uses_strings = True
                 p.copy_now = True
+
+    # Builtins that only work out what they get: in what order they run, nobody sees
+    _JUST_COMPUTES = {"sqrt", "pow", "exp", "log", "log10", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "floor",
+                      "ceil", "round", "trunc", "fmod", "abs", "tr"}
+
+    def _just_computes(self, node) -> bool:
+        return (isinstance(node, FunctionCall) and get_builtin(node.name) is not None
+                and (node.name.startswith(("str_", "utf8_")) or node.name in self._JUST_COMPUTES))
+
+    def _acts(self, node) -> bool:
+        """True if when the expression is worked out may be noticed: it calls the program (or a method), or a builtin that
+        does something more than a sum with what it gets (it reads a file, the mouse, the clock...)."""
+        acts = getattr(node, "acts", None)
+        if acts is None:
+            acts = node.acts = not isinstance(node, LambdaFunc) and (
+                isinstance(node, MethodCall) or isinstance(node, FunctionCall) and not self._just_computes(node)
+                or any(self._acts(c) for c in self._children(node)))
+        return acts
+
+    def _pieces(self, node):
+        """What has its moment in an expression, in the order it is written: the outermost calls, what is read from a
+        global, a field or a list, and an and/or whole (its right side may not run)."""
+        if getattr(node, "worked_out", None):
+            return []                                   # (already in the variable of an expression around this one)
+        if isinstance(node, VarRef):
+            return [node] if node.name in self._global_names() else []      # (a parameter of that name: a copy too many)
+        if isinstance(node, (LambdaFunc, FunctionRef)):
+            return []
+        if isinstance(node, (MethodCall, MemberAccess, PropertyAccess, ArrayAccess)) or (
+                isinstance(node, FunctionCall) and not self._just_computes(node)):
+            return [node]
+        pieces = self._pieces_of(node)
+        return [node] if pieces and isinstance(node, BinaryOp) and node.operator in ("and", "or") else pieces
+
+    def _pieces_of(self, node):
+        inside = (_plus_operands(node) if isinstance(node, BinaryOp) and node.operator == "+" else self._children(node))
+        return [p for c in inside for p in self._pieces(c)]
+
+    def _global_names(self):
+        names = self.__dict__.get("_global_names_memo")
+        if names is None:
+            names = self._global_names_memo = {g.name for g in self.analysis.program.global_vars}
+        return names
+
+    def _in_order(self, node, generate, statement: bool = False) -> str:
+        """a(n) + b(n), f(a(n), b(n)), n.x + a(n): from left to right, as they are written. They end as arguments of one C
+        call, whose order C leaves open (GCC on the 68000 starts from the last): what goes before the last call, and the
+        call itself if something is read after it, is kept first in variables."""
+        if (not self._acts(node) or isinstance(node, (LambdaFunc, MemberAccess, PropertyAccess))
+                or isinstance(node, BinaryOp) and node.operator in ("and", "or")):
+            return generate()
+        if isinstance(node, MethodCall) and node.method in ("push", "insert") and self._is_list_method(node):
+            pieces = self._store_pieces(node.arguments[-1], node.object, *node.arguments[:-1])
+        else:
+            pieces = self._pieces_of(node)
+        try:
+            first = self._work_out(pieces)
+            code = generate()
+        finally:
+            self._forget(pieces)
+        if not first:
+            return code
+        return f"{{ {first}{code}; }}" if statement else f"({{ {first}{code}; }})"
+
+    def _work_out(self, pieces) -> str:
+        """The C that keeps in variables the pieces up to the last call; with something read after it (f() + g, g a
+        global), the call too. Until _forget, each one is its variable"""
+        last = max((i for i, p in enumerate(pieces) if self._acts(p)), default=-1)
+        if last >= 0 and last < len(pieces) - 1:
+            last += 1
+        first = ""
+        for piece in pieces[:max(last, 0)]:
+            self._value_n = getattr(self, "_value_n", 0) + 1
+            name = f"_dash_v{self._value_n}"
+            first += f"__auto_type {name} = {self._piece_value(piece)}; "
+            piece.worked_out = name
+        return first
+
+    @staticmethod
+    def _forget(pieces):
+        for piece in pieces:
+            piece.worked_out = None
+
+    def _store_pieces(self, value, *where):
+        """l[i] = v, p.x = v, l.push(v): first the value, and then where it goes"""
+        return [p for part in (value, *where) for p in self._pieces(part)]
+
+    def _store_in_order(self, pieces, store):
+        """A statement that stores something (store emits it), with what has to go first already in variables"""
+        indent = self.context.indent
+        try:
+            first = self._work_out(pieces)
+            if first:
+                self.emit(f"{indent}{{ {first}\n")
+            store()
+            if first:
+                self.emit(f"{indent}}}\n")
+        finally:
+            self._forget(pieces)
+
+    def _piece_value(self, piece) -> str:
+        """A piece of _in_order, for its variable: a text or an object that somebody else holds, held until it is used"""
+        code = self._generate_expression(piece)
+        if isinstance(piece, (FunctionCall, MethodCall, BinaryOp)):
+            return code
+        if self._str_owned(piece):
+            self.uses_strings = True
+            return code if getattr(piece, "copy_now", False) else f"_dash_str_tmpcopy({code})"
+        c_type = self._infer_c_type(piece)
+        return f"(({c_type})_dash_obj_lend({code}))" if self._is_obj_c_type(c_type) else code
+
+    @staticmethod
+    def _split_order(code: str):
+        """What _in_order wrote, ({ first; value; }), in two: ("first; ", "value"). Any other code: ("", code)"""
+        if not (code.startswith("({ __auto_type ") and code.endswith("; })")):
+            return "", code
+        inner, depth, quote, esc, cut = code[3:-4], 0, None, False, 0
+        for i, ch in enumerate(inner):
+            if quote:
+                quote, esc = (quote, False) if esc else (quote, True) if ch == "\\" else (None if ch == quote else quote, False)
+            elif ch in "\"'":
+                quote = ch
+            else:
+                depth += ch in "([{"
+                depth -= ch in ")]}"
+                if depth < 0:                        # (it closed before the end: "({ ... }) + ({ ... })")
+                    return "", code
+                if ch == ";" and depth == 0:
+                    cut = i + 2
+        return inner[:cut], inner[cut:]
 
     def _value_first(self, holder, node, code: str, c_type: str):
         """l[i] = f(), n.campo = f(): f may change the very list or field, so its value is worked out first and only then
@@ -40363,6 +40509,9 @@ static {ret_type} {method_name}({params_str}) {{
 
     def visit_ArrayAssign(self, node: ArrayAssign):
         """Generate code for array element assignment."""
+        self._store_in_order(self._store_pieces(node.value, node.array, node.index), lambda: self._array_assign(node))
+
+    def _array_assign(self, node: ArrayAssign):
         self.uses_arrays = True
         indent = self.context.indent
         kind = self._dict_value_kind(node.array)
@@ -40426,14 +40575,14 @@ static {ret_type} {method_name}({params_str}) {{
         # Check if it's a builtin function
         builtin = get_builtin(node.name)
         if builtin:
-            c_code = self._generate_builtin_call(builtin, node.arguments)
-            if builtin.return_type != "void":
-                c_code = f"(void)({c_code})"  # result discarded on purpose
-            indent = self.context.indent
-            self.emit(f"{indent}{c_code};\n")
+            def call():
+                c_code = self._generate_builtin_call(builtin, node.arguments)
+                return f"(void)({c_code})" if builtin.return_type != "void" else c_code  # result discarded on purpose
+            self.emit(f"{self.context.indent}{self._in_order(node, call, True)};\n")
             return
 
-        self.emit(f"{self.context.indent}{self._callee(node)}({self._call_args(node)});\n")
+        code = self._in_order(node, lambda: f"{self._callee(node)}({self._call_args(node)})", True)
+        self.emit(f"{self.context.indent}{code};\n")
 
     @staticmethod
     def _asm_sections_in(body) -> bool:
@@ -40743,6 +40892,8 @@ static {ret_type} {method_name}({params_str}) {{
                 self._pred_memo = None
         if isinstance(node, FunctionCall) and node.name == "__dash_asm_out":
             return f"_dasm{node.arguments[0].value}_o{node.arguments[1].value}"
+        if getattr(node, "worked_out", None):        # (see _in_order)
+            return node.worked_out
         if getattr(node, "copy_now", False):         # (see _copy_what_changes)
             node.copy_now = False
             try:
@@ -40750,6 +40901,10 @@ static {ret_type} {method_name}({params_str}) {{
             finally:
                 node.copy_now = True
         self._copy_what_changes(node)
+        return self._in_order(node, lambda: self._generate_expression_1(node))
+
+    def _generate_expression_1(self, node: ASTNode) -> str:
+        """(_generate_expression, what is particular to each kind of node)"""
         amiga = self._amiga_expr(node)
         if amiga is not None:
             return amiga
@@ -41457,6 +41612,10 @@ static {ret_type} {method_name}({params_str}) {{
 
     def visit_MemberAssign(self, node: MemberAssign):
         """Generate code for member assignment (player.x = 10)."""
+        owner = [node.target] if node.target is not None else []
+        self._store_in_order(self._store_pieces(node.value, *owner), lambda: self._member_assign(node))
+
+    def _member_assign(self, node: MemberAssign):
         if self._amiga_assign(node):
             return
         indent = self.context.indent
@@ -41508,7 +41667,7 @@ static {ret_type} {method_name}({params_str}) {{
     def visit_MethodCall(self, node: MethodCall):
         """Generate code for method call as statement."""
         indent = self.context.indent
-        call_code = self._generate_method_call(node)
+        call_code = self._in_order(node, lambda: self._generate_method_call(node), True)
         self.emit(f"{indent}{call_code};\n")
 
     _LIST_METHODS = {"push": 1, "pop": 0, "insert": 2, "remove": 1, "clear": 0, "sort": 1}
@@ -41727,6 +41886,8 @@ static {ret_type} {method_name}({params_str}) {{
         caller's temporaries are released (_dash_obj_lend).
         A text field that nothing in the program assigns, of a local variable or
         parameter, goes as it is: it lives as long as that object (dashweb D22)."""
+        if getattr(arg, "worked_out", None) and not isinstance(arg, (FunctionCall, MethodCall)):
+            return code                              # (_piece_value holds it)
         shared = isinstance(arg, (MemberAccess, PropertyAccess, ArrayAccess)) or (
             isinstance(arg, VarRef) and (arg.name in self.global_strings or arg.name in self.global_objects))
         if not shared:
@@ -41850,6 +42011,8 @@ static {ret_type} {method_name}({params_str}) {{
         """True if the String expression is text that something owns, never a temporary: a literal,
         a String variable of this function or a global, a String field, an element of a list or a
         dictionary of Strings. (A parameter or loop variable may be a temporary of the caller.)"""
+        if getattr(node, "worked_out", None):        # (in a variable of _in_order: already a temporary)
+            return False
         if isinstance(node, StringLiteral):
             return True
         if isinstance(node, VarRef):
@@ -41899,6 +42062,9 @@ static {ret_type} {method_name}({params_str}) {{
         through _dash_str_set, which adopts a temporary (see _lent_str)."""
         if self._str_owned(node):
             return f"{indent}_dash_str_set_copy({target}, {code});\n"
+        first, last = self._split_order(code)
+        if first and self._concat_args(last):
+            return f"{indent}{{ {first}_dash_str_set_join({target}, {self._concat_args(last)}); }}\n"
         join = self._concat_args(code)
         if join:
             return f"{indent}_dash_str_set_join({target}, {join});\n"

@@ -947,6 +947,11 @@ resultado = duplicar(21)
 suma = sumar(10, 20)
 ```
 
+Everything is worked out from left to right, as it is written: in `f(a(), b())`, `a()` is called, then `b()` and then `f`;
+in `total + suma()`, `total` is read before calling `suma()`, even if `suma()` changes it. The exception is storing
+something: in `lista[i] = f()`, `p.x = f()` and `lista.push(f())`, the value is worked out first, and then where it goes. (Since 3.3.0; before, it depended on the
+expression and on the machine.)
+
 ### Recursive Functions
 
 ```
