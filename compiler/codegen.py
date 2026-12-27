@@ -30666,6 +30666,7 @@ static LONG _dash_mui_window_open_back(APTR win) {
     return open != 0;
 }
 
+#include <graphics/clip.h>
 /* Make it the active window, in front (opening it if it is closed) */
 static void _dash_mui_window_activate(APTR win) {
     struct Window *w = NULL;
@@ -30674,7 +30675,15 @@ static void _dash_mui_window_activate(APTR win) {
     GetAttr(MUIA_Window_Open, (Object *)win, &open);
     if (!open) { _dash_mui_window_open(win); return; }
     GetAttr(MUIA_Window_Window, (Object *)win, (IPTR *)&w);
-    if (w) WindowToFront(w);
+    /* (not if it is there already: Intuition does it later, and a file requester opened meanwhile was left behind,
+       in AmigaOS 4) */
+    if (w && w->WLayer) {
+        struct Layer *l;
+        Forbid();
+        for (l = w->WLayer->front; l && (l->Window == (APTR)w || l == w->WScreen->BarLayer); l = l->front) ;
+        Permit();
+        if (l) WindowToFront(w);
+    }
     SetAttrs(win, MUIA_Window_Activate, TRUE, TAG_DONE);
 }
 

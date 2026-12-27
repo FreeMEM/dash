@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="tapa" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#6f93dc"/>
+<stop offset="1" stop-color="#3f66b8"/>
+</linearGradient>
+<linearGradient id="frente" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#7fa3ea"/>
+<stop offset="0.12" stop-color="#5a80d0"/>
+<stop offset="1" stop-color="#2f529e"/>
+</linearGradient>
+<linearGradient id="asa" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#ffffff"/>
+<stop offset="0.5" stop-color="#c9d2e2"/>
+<stop offset="1" stop-color="#7d8aa4"/>
+</linearGradient>
+<linearGradient id="ace" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#e4e9f1"/>
+<stop offset="0.25" stop-color="#aab4c4"/>
+<stop offset="0.6" stop-color="#6c7789"/>
+<stop offset="1" stop-color="#3b4453"/>
+</linearGradient>
+<linearGradient id="ace2" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#8b97aa"/>
+<stop offset="1" stop-color="#2f3746"/>
+</linearGradient>
+<linearGradient id="mad" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#d9954a"/>
+<stop offset="1" stop-color="#7d4314"/>
+</linearGradient>
+<linearGradient id="cab" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#f2f5fa"/>
+<stop offset="0.5" stop-color="#98a3b5"/>
+<stop offset="1" stop-color="#525d70"/>
+</linearGradient>
+<radialGradient id="asc">
+<stop offset="0" stop-color="#fffbe0"/>
+<stop offset=".35" stop-color="#ffc83d"/>
+<stop offset=".7" stop-color="#ff7a00" stop-opacity=".75"/>
+<stop offset="1" stop-color="#ff4a00" stop-opacity="0"/>
+</radialGradient>
+</defs>
+<path d="M13,9 H51 Q53,9 53.5,11 L59,41 H5 L10.5,11 Q11,9 13,9Z" fill="url(#tapa)" stroke="#27468c" stroke-width="1"/>
+<path d="M13.5,10 H50.5" stroke="#a9c1f2" stroke-width="1"/>
+<path d="M4.5,41 H59.5 V56 Q59.5,59 56.5,59 H7.5 Q4.5,59 4.5,56Z" fill="url(#frente)" stroke="#223f80" stroke-width="1"/>
+<path d="M5.5,42.2 H58.5" stroke="#b9cdf7" stroke-width="1.2"/>
+<path d="M20,47.5 H44 Q43,54 38,54 H26 Q21,54 20,47.5Z" fill="#1b3570" opacity=".55"/>
+<path d="M19.5,46.5 H44.5 Q43.5,52.5 38,52.5 H26 Q20.5,52.5 19.5,46.5Z" fill="url(#asa)"/>
+<g transform="translate(19 11) scale(0.42)">
+<path d="M52.5,27.6 L61.7,28.0 L61.7,36.0 L52.5,36.4 L49.6,43.4 L55.8,50.2 L50.2,55.8 L43.4,49.6 L36.4,52.5 L36.0,61.7 L28.0,61.7 L27.6,52.5 L20.6,49.6 L13.8,55.8 L8.2,50.2 L14.4,43.4 L11.5,36.4 L2.3,36.0 L2.3,28.0 L11.5,27.6 L14.4,20.6 L8.2,13.8 L13.8,8.2 L20.6,14.4 L27.6,11.5 L28.0,2.3 L36.0,2.3 L36.4,11.5 L43.4,14.4 L50.2,8.2 L55.8,13.8 L49.6,20.6 Z M32,22 A10,10 0 1 0 32,42 A10,10 0 1 0 32,22Z" fill-rule="evenodd" fill="url(#ace)" stroke="#262d39" stroke-width="2" stroke-linejoin="round"/>
+</g>
+</svg>
