@@ -1,0 +1,63 @@
+# El botón de zoom de una ventana de MUI la lleva a toda la pantalla, bajo su barra, y otra pulsación, a como estaba.
+# Sin MUIA_Window_AltWidth y AltHeight al crearla, MUI la dejaba en su tamaño mínimo (lo encontró y lo arregló
+# DeltaSoft-Amiga, tachyon#54). ZipWindow hace lo mismo que pulsar el botón.
+# emu-needs: muimaster.library
+# expect-out: ancho de toda la pantalla: true
+# expect-out: toda la altura bajo la barra: true
+# expect-out: vuelve a su tamaño: true
+# expect-out: fin
+
+const PASO = 99
+
+# que: 0 pulsa el zoom; 1 ancho y 2 alto de la ventana; 3 ancho y 4 alto libre de su pantalla
+@native func ventana(win: Int, que: Int) -> Int
+"""
+    struct Window *w = NULL;
+    GetAttr(MUIA_Window_Window, (Object *)win, (IPTR *)&w);
+    if (!w) return -1;
+    if (que == 0) { ZipWindow(w); return 0; }
+    if (que == 1) return w->Width;
+    if (que == 2) return w->Height;
+    if (que == 3) return w->WScreen->Width;
+    return w->WScreen->Height - w->WScreen->BarHeight - 1;
+"""
+end
+
+Main
+    if mui_app_begin("Zoom", "DASHZOOM") == 0
+        Print "sin MUI"
+    else
+        win = mui_window_begin("Zoom", 0)
+        mui_vgroup_begin()
+        lienzo = mui_canvas(160, 80)
+        mui_group_end()
+        mui_window_end()
+        mui_window_size(win, 60, 60)
+        mui_window_open(win)
+        ancho = 0
+        alto = 0
+        paso = 0
+        mui_timer(500, PASO)
+        ev = 0
+        while ev != -1 and paso < 7
+            ev = mui_wait_event()
+            if ev == PASO
+                paso = paso + 1
+                if paso == 2
+                    ancho = ventana(win, 1)
+                    alto = ventana(win, 2)
+                    ventana(win, 0)
+                elif paso == 4
+                    Print "ancho de toda la pantalla: #{ventana(win, 1) == ventana(win, 3)}"
+                    Print "toda la altura bajo la barra: #{ventana(win, 2) == ventana(win, 4)}"
+                    ventana(win, 0)
+                elif paso == 6
+                    Print "vuelve a su tamaño: #{ventana(win, 1) == ancho and ventana(win, 2) == alto}"
+                end
+                mui_timer(500, PASO)
+            end
+        end
+        mui_app_end()
+        Print "fin"
+    end
+end

@@ -49,6 +49,7 @@ def run_command(command, env=None):
         env = os.environ.copy()
         here = os.path.dirname(os.path.abspath(__file__))
         env["PYTHONPATH"] = here + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        env["PYTHONSAFEPATH"] = "1"      # not the compiler/ of the current folder, such as another copy of Dash's
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
 
     while True:
