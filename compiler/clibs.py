@@ -77,6 +77,12 @@ LIBRARIES = {
 }
 
 
+# Not in LIBRARIES, which ./dash and the desktop go through too: only what ./dash --gcc for the Amiga links after the C of
+# an @link (names of the direct runtime it may ask for)
+LINK_LIBRARY = "enlace"
+_LINK_SPEC = {"sources": ["dash_enlace.c"], "defines": []}
+
+
 def uses_library(name: str, c_code: str) -> bool:
     m = LIBRARIES[name]["marker"]
     return any(x in c_code for x in (m if isinstance(m, tuple) else (m,)))
@@ -85,7 +91,7 @@ def uses_library(name: str, c_code: str) -> bool:
 def library(name: str, gcc: str, cpu_flags: list = (), build_dir: Path = ROOT / "build") -> str:
     """Path of the compiled library for these CPU options, rebuilt when a source is newer."""
     from compiler.cflags import opt_flags
-    spec = LIBRARIES[name]
+    spec = _LINK_SPEC if name == LINK_LIBRARY else LIBRARIES[name]
     src_dir = ROOT / "runtime" / name
     build_dir = Path(build_dir)
     build_dir.mkdir(parents=True, exist_ok=True)
@@ -115,5 +121,8 @@ def library(name: str, gcc: str, cpu_flags: list = (), build_dir: Path = ROOT / 
 def libraries_for(c_codes, gcc: str, cpu_flags: list = (), build_dir: Path = ROOT / "build") -> list:
     """The libraries the C sources need (one list of C texts), compiled for these CPU options."""
     codes = list(c_codes)
-    return [library(name, gcc, cpu_flags, build_dir) for name in LIBRARIES
-            if any(uses_library(name, c) for c in codes)]
+    from compiler.cflags import LINK_MARK
+    names = [name for name in LIBRARIES if any(uses_library(name, c) for c in codes)]
+    if any(LINK_MARK in c for c in codes):
+        names.append(LINK_LIBRARY)
+    return [library(name, gcc, cpu_flags, build_dir) for name in names]

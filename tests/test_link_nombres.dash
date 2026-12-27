@@ -1,0 +1,25 @@
+# Test: el C de @link trae nombres que también usa Dash (Tachyon por --gcc): su propio d2s, como el Ryu de QuickJS, con
+# un programa que escribe Double, que usa el de Dash; y _dash_quit y _dash_finish, los de la salida de ./dash, que por
+# --gcc no estaban. _dash_quit acaba el programa con su código.
+# expect-out: 1.25 0.1
+# expect-out: 55
+# expect-out: 1
+# expect-out: antes de acabar
+# expect-rc: 5
+
+@link "lib/c_nombres.c"
+
+@extern("c_nombres") func ext_cifra(n: Int) -> Int
+@extern("c_nombres") func ext_tiene_salida() -> Int
+@extern("c_nombres") func ext_acabar(code: Int)
+
+Main
+    var a: Double = 1.25
+    var b: Double = 0.1
+    Print "#{a} #{b}"
+    Print ext_cifra(7)
+    Print ext_tiene_salida()
+    Print "antes de acabar"
+    ext_acabar(5)
+    Print "no llega"
+end

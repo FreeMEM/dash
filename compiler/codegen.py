@@ -13118,9 +13118,14 @@ static LONG _dash_net_bg_open_tls(STRPTR host, LONG port, LONG timeout_ms) {
    that of @native, asks for the ones that are missing. Through a pointer that the first font sets, so that a program
    that writes without them does not carry stb_truetype and Brotli (./dash takes from its runtime what is called) */
 static void (*_dash_fontweb_text)(void *font, const char *text, long n) = NULL;
-static LONG _dash_text(struct RastPort *rp, CONST_STRPTR s, ULONG n) {
+#ifdef __amigaos4__     /* (there Text gives nothing back) */
+#define _DASH_TEXT_RC void
+#else
+#define _DASH_TEXT_RC LONG
+#endif
+static _DASH_TEXT_RC _dash_text(struct RastPort *rp, CONST_STRPTR s, ULONG n) {
     if (_dash_fontweb_text && rp) _dash_fontweb_text(rp->Font, (const char *)s, (long)n);
-    return (LONG)Text(rp, s, n);
+    return (_DASH_TEXT_RC)Text(rp, s, n);
 }
 #undef Text
 #define Text(rp, s, n) _dash_text((rp), (CONST_STRPTR)(s), (ULONG)(n))
@@ -39072,7 +39077,11 @@ static {ret_type} {method_name}({params_str}) {{
             self.decl_types.get(node.value.name)
         if declared:
             self.decl_types[node.name] = declared
-        if self._dict_value_kind(node.value) is not None:
+        # (d = {} in a dictionary that already says what it holds, a {String: [Int]} variable, keeps saying it, as l = []
+        # below: its lists were kept as numbers, and with Int keys they were read as texts; lo encontró Tachyon por --gcc)
+        same_dict = (isinstance(node.value, DictLiteral) and not node.value.keys and self.context.is_declared(node.name)
+                     and (self.var_types.get(node.name) or "").startswith("dict:"))
+        if self._dict_value_kind(node.value) is not None and not same_dict:
             if self._dict_int_keys(node.value):
                 self.int_key_dicts.add(node.name)
             else:
@@ -39099,7 +39108,8 @@ static {ret_type} {method_name}({params_str}) {{
             self.var_types[node.name] = self._array_var_type(node.value)
             self._mark_num_list(node.name, self._num_list(node.value))
         elif var_type == "DashDict *":
-            self.var_types[node.name] = "dict:" + (self._dict_value_kind(node.value) or "int")
+            if not same_dict:
+                self.var_types[node.name] = "dict:" + (self._dict_value_kind(node.value) or "int")
         elif self._amiga_of(node.value) is not None:
             self.var_types[node.name] = "aptr:" + self._amiga_of(node.value)
         elif var_type == "APTR" and (isinstance(node.value, (LambdaFunc, FunctionRef))
