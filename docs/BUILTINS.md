@@ -2444,6 +2444,10 @@ fuentes de las páginas web.
 Devuelve una fuente con sus caracteres Latin-1 a ese tamaño, para `font_use`, o 0 si no se puede. Se libera con
 `font_ttf_free`.
 
+Hacerla cuesta poco: solo mide sus letras. Cada una se dibuja la primera vez que se escribe con `gfx_text`, o con
+`Text` en `@native`. Un C de `@link` que lea las letras él mismo (`tf_CharData`) las pide antes con
+`dash_fontweb_ready(fuente, texto, n)`, o todas con `dash_fontweb_ready_all(fuente)`.
+
 Ver también: [`font_use`](#font_use), [`font_ttf_free`](#font_ttf_free).
 
 <a id="font_ttf_forget"></a>

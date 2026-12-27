@@ -311,6 +311,10 @@ Returns a picture with those pixels, for `image_draw`, or 0. On palette screens 
 
 Devuelve una fuente con sus caracteres Latin-1 a ese tamaño, para `font_use`, o 0 si no se puede. Se libera con
 `font_ttf_free`.
+
+Hacerla cuesta poco: solo mide sus letras. Cada una se dibuja la primera vez que se escribe con `gfx_text`, o con
+`Text` en `@native`. Un C de `@link` que lea las letras él mismo (`tf_CharData`) las pide antes con
+`dash_fontweb_ready(fuente, texto, n)`, o todas con `dash_fontweb_ready_all(fuente)`.
 """, """\
 - `file`: the font file.
 - `size`: the size in pixels.
@@ -318,6 +322,10 @@ Devuelve una fuente con sus caracteres Latin-1 a ese tamaño, para `font_use`, o
 
 Returns a font with its Latin-1 characters at that size, for `font_use`, or 0 if it cannot. Free it with
 `font_ttf_free`.
+
+Making it is cheap: it only measures its letters. Each one is drawn the first time it is written with `gfx_text`, or with
+`Text` in `@native`. C of an `@link` that reads the letters itself (`tf_CharData`) asks for them first with
+`dash_fontweb_ready(font, text, n)`, or for all of them with `dash_fontweb_ready_all(font)`.
 """, ["font_use", "font_ttf_free"]),
     "font_ttf_icon": _f("""\
 - `file`: una fuente de iconos (de las que usan las webs).

@@ -11,4 +11,6 @@ Fuentes TrueType para `font_from_ttf` (Dash 2.0: lo que Tachyon hacía con @nati
 de glyf, loca y hmtx transformadas, y el paso a un TextFont de 1 bit), con su memoria de exec, sus cuentas sobre el
 fdlibm de Dash y un cambio: un glifo que ya está (el de otro carácter) no se dibuja otra vez. Sin FPU, dibujar un
 glifo con la coma flotante por software cuesta: una fuente de Latin-1 entera son ~190 glifos.
+Por eso la fuente se hace solo con sus medidas y cada letra se dibuja la primera vez que se escribe
+(`dash_fontweb_ready`, que llama el `Text` de Dash: FONTWEB_TEXT_RUNTIME en compiler/codegen.py).
 compiler/clibs.py los compila aparte, como zlib.
