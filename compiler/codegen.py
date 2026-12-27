@@ -17555,6 +17555,7 @@ static long _dash_tls_chain(LONG t, SSL *ssl) {
         } else X509_STORE_CTX_set_verify_cb(x, _dash_tls_verify);
         ok = X509_verify_cert(x);
         v = X509_STORE_CTX_get_error(x);
+        if (ok <= 0 && v == X509_V_OK) v = X509_V_ERR_UNSPECIFIED;   /* (a failure without a reason is still one) */
         if (ok > 0 && v == X509_V_OK) {
             if (pass == 1 && (got = X509_STORE_CTX_get0_chain(x)))   /* its CAs (not the root, which is in the store) */
                 for (i = 1; i < sk_X509_num(got) - 1; i++)
