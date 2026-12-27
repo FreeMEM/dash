@@ -1001,13 +1001,68 @@ class SemanticAnalyzer(ASTVisitor):
         """A struct of another type where a struct type is declared (variable, parameter, field): wrong unless it
         has the interface declared (Lorraine D43). An interface value where a struct goes is wrong too: there is
         no way down from an interface. Only when the value's struct is known."""
-        if not declared or not self.program or not self.program.get_struct(declared):
+        if not declared or not self.program:
             return
         got = self._struct_name_of(value)
-        if got and not self._fits_struct(got, declared):
+        if not self.program.get_struct(declared) or not got:
+            other = self._other_class(declared, value)
+            if other:
+                self.error(f"{where} is {declared}, not {other}", value)
+            return
+        if not self._fits_struct(got, declared):
             iface = self.program.get_struct(got)
             hint = " (an interface value is any struct that has it)" if iface and iface.is_interface else ""
             self.error(f"{where} is {declared}, not {got}{hint}", value)
+
+    def _other_class(self, declared: str, value: ASTNode) -> Optional[str]:
+        """What value is, if it has nothing to do with the declared type: a text, a number, a struct, a dictionary and a
+        list do not mix, nor a list or a dictionary with one of something else (lo vio la sesión de Tachyon: a struct
+        given for a dictionary was read as one). Only what is sure: Int is also the type of what is not known (an
+        element of an Array), a 0 is nil, and [] and {} are of anything."""
+        def of_type(name):
+            if name == "String":
+                return "text"
+            if name in self._NUMBER_TYPES:
+                return "number"
+            if name == "Array" or list_elem_type(name) is not None:
+                return "list"
+            if dict_value_type(name) is not None:
+                return "dict"
+            return "struct" if self.program.get_struct(name) else None
+        want = of_type(declared)
+        if want is None or isinstance(value, NilLiteral):
+            return None
+        struct = self._struct_name_of(value)
+        if struct:
+            return struct if want != "struct" else None
+        inner = self._dict_value_of(value)
+        if inner is not None:
+            key = self._dict_key_of(value)
+            if want != "dict":
+                return f"{{{key}: {inner}}}"
+            if isinstance(value, DictLiteral) or inner in ("Int", "Array"):
+                return None
+            a, b = of_type(dict_value_type(declared)), of_type(inner)
+            return f"{{{key}: {inner}}}" if key != dict_key_type(declared) or (a and b and a != b) else None
+        kind = self._list_kind(value)
+        if kind is not None:
+            if want != "list":
+                return "a list"
+            elem = list_elem_type(declared)
+            if isinstance(value, ArrayLiteral) and not value.elements:
+                return None
+            have = "text" if kind == "string" else "struct" if kind.startswith("struct:") else None
+            return f"a list of {self._kind_text(kind)}" if have and elem and of_type(elem) not in (None, have) else None
+        kind = self._infer_type(value)
+        if kind == DashType.STRING:
+            if isinstance(value, ArrayAccess):
+                return None                      # (a char: a number too)
+            return "String" if want != "text" else None
+        literal = value.operand if isinstance(value, UnaryOp) and value.operator == "-" else value
+        sure = (isinstance(literal, NumberLiteral) and literal.value != 0) or isinstance(literal, (FloatLiteral, BoolLiteral))
+        if (sure or (isinstance(value, BinaryOp) and kind in (DashType.INT, DashType.FLOAT, DashType.BOOL))) and want != "number":
+            return kind.name.capitalize()
+        return None
 
     def _check_interfaces(self, node: Program):
         """Each interface a struct says it has (struct X: Orden) is one, and the struct has its methods with the
@@ -1747,6 +1802,10 @@ class SemanticAnalyzer(ASTVisitor):
                  if f.name == expr.name), None)
             return func.return_type if func else None
         if isinstance(expr, MethodCall):
+            if expr.method == "copy":
+                value = self._dict_value_of(expr.object)
+                if value is not None:
+                    return f"{{{self._dict_key_of(expr.object)}: {value}}}"
             owner = self._struct_name_of(expr.object)
             struct = self.program.get_struct(owner) if owner else None
             method = struct.get_method(expr.method) if struct else None
@@ -1938,10 +1997,10 @@ class SemanticAnalyzer(ASTVisitor):
             self.visit(node.object)
             for arg in node.arguments:
                 self.visit(arg)
-            wanted = {"has": 1, "remove": 1, "keys": 0, "clear": 0, "get": 2}.get(node.method)
+            wanted = {"has": 1, "remove": 1, "keys": 0, "clear": 0, "get": 2, "copy": 0}.get(node.method)
             if wanted is None:
-                self.error(f"Dictionaries have no method '{node.method}' (they have get, has, remove, keys "
-                           f"and clear)", node)
+                self.error(f"Dictionaries have no method '{node.method}' (they have get, has, remove, keys, "
+                           f"clear and copy)", node)
             elif len(node.arguments) != wanted:
                 self.error(f"{node.method}() on a dictionary takes {wanted} argument(s), "
                            f"got {len(node.arguments)}", node)
@@ -1970,6 +2029,11 @@ class SemanticAnalyzer(ASTVisitor):
         kind = self._list_kind(node.object)
         if kind is None and not self._struct_name_of(node.object):
             self._check_scalar_method(node)
+        method = self.program.get_struct(owner).get_method(node.method) if iface is not None else None
+        if method is not None and len(method.params) == len(node.arguments):
+            for p, a in zip(method.params, node.arguments):
+                if isinstance(p, FunctionParam):
+                    self._check_struct_value(p.param_type, a, f"'{p.name}' of '{owner}.{node.method}'")
         if kind is None or self._struct_name_of(node.object):
             return
         if node.method == "has" and len(node.arguments) == 1:

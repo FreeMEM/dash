@@ -687,7 +687,8 @@ static int fold(Node *n, nlong *v)
         Local *lc = find_local(n->name);
         int i;
         if (lc) {
-            if (lc->slot >= 0 || fold_literal) return 0;
+            /* (un Float fijo son sus bits: no es un entero con el que hacer cuentas. medio(5) con f / 2 daba 542113792) */
+            if (lc->slot >= 0 || fold_literal || lc->type == TY_FLOAT || lc->type == TY_DOUBLE) return 0;
             *v = lc->val;
             return 1;
         }
@@ -999,6 +1000,7 @@ static int expr_type(Node *n)
             if (!strcmp(n->name, "get")) return dict_val(ta);
             if (!strcmp(n->name, "has")) return TY_BOOL;
             if (!strcmp(n->name, "keys")) return TY_ARR + dict_types.v[ta - TY_DICT].key;
+            if (!strcmp(n->name, "copy")) return ta;
         }
         if (IS_STRUCT(ta) && prog->structs.v[ta - TY_STRUCT].iface) {
             IfaceMethod *m;
@@ -1283,6 +1285,102 @@ static void str_value(Node *n)
 }
 
 /* ---- Float: el de gcc por software (fp-bit y fastfp, como ./dash); sus bits en un LONG ---- */
+
+/* ¿Dos tipos que no tienen nada que ver? Un texto, un número, un struct, un diccionario y una lista no se mezclan, ni un
+   struct con otro, ni una lista o un diccionario con otro de otra cosa. Los números entre sí valen (se convierten), y de
+   lo que no se sabe bien (nil, un carácter, un puntero) no se dice nada */
+static int type_class(int t)
+{
+    switch (t) {
+    case TY_INT: case TY_BOOL: case TY_FLOAT: case TY_DOUBLE: case TY_FIXED: return 1;
+    case TY_STR: return 2;
+    }
+    if (t < 0 || IS_APTR(t) || (t >= TY_NAMED && t < TY_ARR)) return 0;
+    return IS_STRUCT(t) ? 3 : IS_DICT(t) ? 4 : IS_ARR(t) ? 5 : 0;
+}
+
+static int types_clash(int tt, int et)
+{
+    int a = type_class(tt), b = type_class(et);
+    if (!a || !b || tt == et) return 0;
+    if (a != b) return 1;
+    if (a == 3) {
+        /* (a una interfaz, los structs que la cumplen) */
+        Struct *si = &prog->structs.v[tt - TY_STRUCT], *st = &prog->structs.v[et - TY_STRUCT];
+        int i;
+        if (si->iface)
+            for (i = 0; i < st->ifaces.n; i++) if (!strcmp(st->ifaces.v[i], si->name)) return 0;
+        return 1;
+    }
+    if (a == 4) return dict_types.v[tt - TY_DICT].key != dict_types.v[et - TY_DICT].key ||
+                       types_clash(dict_val(tt), dict_val(et));
+    if (a == 5) {
+        tt -= TY_ARR;
+        et -= TY_ARR;
+        /* (en una lista los números van tal cual: [Float] por [Int] son otros bits) */
+        if (type_class(tt) == 1 && type_class(et) == 1)
+            return tt != et && !((tt == TY_INT || tt == TY_BOOL) && (et == TY_INT || et == TY_BOOL));
+        return types_clash(tt, et);
+    }
+    return 0;
+}
+
+/* el nombre de un tipo, para los errores: String, [Int], {String: Punto} */
+static const char *type_text(int t, char *b, size_t n)
+{
+    char e[80];
+    switch (t) {
+    case TY_INT: snprintf(b, n, "Int"); return b;
+    case TY_BOOL: snprintf(b, n, "Bool"); return b;
+    case TY_STR: snprintf(b, n, "String"); return b;
+    case TY_FLOAT: snprintf(b, n, "Float"); return b;
+    case TY_DOUBLE: snprintf(b, n, "Double"); return b;
+    case TY_FIXED: snprintf(b, n, "Fixed"); return b;
+    }
+    if (IS_STRUCT(t)) snprintf(b, n, "%s", prog->structs.v[t - TY_STRUCT].name);
+    else if (IS_DICT(t)) snprintf(b, n, "{%s: %s}", dict_types.v[t - TY_DICT].key == TY_INT ? "Int" : "String",
+                                  type_text(dict_val(t), e, sizeof e));
+    else if (IS_ARR(t)) snprintf(b, n, "[%s]", type_text(t - TY_ARR, e, sizeof e));
+    else snprintf(b, n, "?");
+    return b;
+}
+
+/* ¿Es un número de verdad? Int es también el tipo de lo que no se sabe (lo que sale de un Array sin decir de qué, y la
+   variable que lo guarda), y un 0 vale por nil */
+static int sure_number(Node *v)
+{
+    int idx;
+    switch (v->kind) {
+    case E_INT: return v->val != 0;
+    case E_FLOAT: case E_BOOL: case E_CMP: case E_NOT: case E_AND: case E_OR: case E_IN: case E_INRANGE: case E_BNOT:
+    case E_NEG: return 1;
+    case E_BIN: return 1;
+    case E_CALL: return !strcmp(v->name, "Int") || !strcmp(v->name, "Float") || !strcmp(v->name, "Double") ||
+                        !strcmp(v->name, "Fixed") || (!find_func(v->name, &idx) && find_struct(v->name) < 0 &&
+                        (idx = find_builtin(v->name)) >= 0 && builtin_info[idx].ret == 2);
+    case E_FIELD: return 1;
+    }
+    return 0;
+}
+
+/* Una variable que nació vacía (x = [], d = {}) y aún no se sabe de qué es: sale como de Int */
+static int maybe_empty(Node *v, int tt, int et)
+{
+    if (v->kind != E_VAR) return 0;
+    return (IS_ARR(tt) && IS_ARR(et) && et - TY_ARR == TY_INT) || (IS_DICT(tt) && IS_DICT(et) && dict_val(et) == TY_INT &&
+           dict_types.v[tt - TY_DICT].key == dict_types.v[et - TY_DICT].key);
+}
+
+/* v va a donde se espera un tt (what lo dice: "el argumento 2 de f"): error si no tiene nada que ver */
+static void check_value_type(Node *v, int tt, const char *what, const char *name, int num)
+{
+    int et = expr_type(v);
+    char a[120], b[120], donde[160];
+    if (!types_clash(tt, et) || (type_class(et) == 1 && !sure_number(v)) || maybe_empty(v, tt, et)) return;
+    if ((v->kind == E_LIST && IS_ARR(tt)) || (v->kind == E_DICT && IS_DICT(tt))) return;   /* (toma el tipo de su destino) */
+    snprintf(donde, sizeof donde, what, name, num);
+    fatal_node(v, "%s es %s y se le da %s", donde, type_text(tt, a, sizeof a), type_text(et, b, sizeof b));
+}
 
 /* d0, de tipo from, pasado a to: Int a Float (__floatsisf) o Float a Int (__fixsfsi, como C) */
 static void coerce(int from, int to)
@@ -1825,6 +1923,7 @@ static int gen_field_store(Node *target, Node *v)
     }
     if (!IS_STRUCT(expr_type(target->a))) return 0;
     ft = expr_type(target);
+    check_value_type(v, ft, "el campo %s", target->name, 0);
     list_hint(v, ft);
     if (ft == TY_DOUBLE) dbl_value(v);                 /* (un Int o un Float, convertido) */
     else if (ft == TY_FLOAT) float_value(v);
@@ -1863,6 +1962,7 @@ static int gen_new(Node *n, int si, int fresh)
         /* un Int a un campo Float o Double: convertido */
         conv[i] = st->fields.v[i].type == TY_FLOAT ? 2 : st->fields.v[i].type == TY_DOUBLE ? 3 :
                   st->fields.v[i].type == TY_FIXED ? 4 : 0;
+        if (i < n->args.n) check_value_type(vals[i], st->fields.v[i].type, "el campo %s", st->fields.v[i].name, 0);
         list_hint(vals[i], st->fields.v[i].type);
     }
     if (nf) args_to_stack(vals, nf, conv);
@@ -2369,6 +2469,11 @@ static int gen_dict_method(Node *n)
         args_to_stack(a, 1, NULL);
         rt_call("_dl_dict_keys", 1, 1);
         return TY_ARR + dict_types.v[t - TY_DICT].key;
+    }
+    if (!strcmp(n->name, "copy") && na == 0) {
+        args_to_stack(a, 1, NULL);
+        rt_call("_dl_dict_copy", 1, 1);
+        return t;
     }
     if (!strcmp(n->name, "clear") && na == 0) {
         args_to_stack(a, 1, NULL);
@@ -3921,6 +4026,8 @@ static int gen_call(Node *n)
     if (!f) return gen_builtin(n);
     if (n->args.n != f->params.n)
         fatal_node(n, "%s pide %d argumentos y se le dan %d", n->name, f->params.n, n->args.n);
+    for (i = 0; i < n->args.n; i++)
+        if (!f->params.v[i].untyped) check_value_type(n->args.v[i], f->params.v[i].type, "%s: el argumento %d", n->name, i + 1);
     if (f->native == 2) {
         /* @extern: la función de C de lo de @link, como una del runtime (los argumentos en la pila, de
            derecha a izquierda; lo devuelto en d0); un texto que devuelve se copia a un temporal de Dash */
@@ -6415,6 +6522,8 @@ static void check_assign_type(Node *n, int tt, int et)
         why = " (usa Float())";
     else if ((tt == TY_FIXED && (et == TY_FLOAT || et == TY_DOUBLE)) || (et == TY_FIXED && (tt == TY_FLOAT || tt == TY_DOUBLE)))
         why = tt == TY_FIXED ? " (usa Fixed())" : tt == TY_FLOAT ? " (usa Float())" : " (usa Double())";
+    else if (types_clash(tt, et) && !maybe_empty(n->a, tt, et) && !(tt >= TY_ARR && et >= TY_ARR && tt == TY_ARR + TY_INT) && !(n->a->kind == E_LIST && IS_ARR(tt)) && !(n->a->kind == E_DICT && IS_DICT(tt)))
+        why = "";                                      /* un struct por otro, una lista por un diccionario... */
     if (why) {
         char et_name[80];
         snprintf(et_name, sizeof et_name, "%s", type_word(et));
@@ -6721,6 +6830,8 @@ static void gen_stmt(Node *n)
                 pop_d0();
             }
         } else if (n->a) {
+            if (cur_ret != TY_STR || type_class(expr_type(n->a)) != 1)      /* (return 5 en una -> String: "5") */
+                check_value_type(n->a, cur_ret, "lo que devuelve la función%s", "", 0);
             ty = gen_expr(n->a);
             need_value(n->a, ty);
             coerce(ty, cur_ret);

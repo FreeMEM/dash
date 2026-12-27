@@ -877,6 +877,7 @@ LONG dl_dict_hasi(DashDict *d, LONG k) { return DashDict_hasi(d, k) ? 1 : 0; }
 void dl_dict_remove(DashDict *d, STRPTR k) { DashDict_remove(d, k); }
 void dl_dict_removei(DashDict *d, LONG k) { DashDict_removei(d, k); }
 void dl_dict_clear(DashDict *d) { DashDict_clear(d); }
+DashDict *dl_dict_copy(DashDict *d) { return DashDict_copy(d); }
 LONG dl_dict_length(DashDict *d) { return DashDict_length(d); }
 DashArrayLong *dl_dict_keys(DashDict *d) { return DashDict_keys(d); }
 

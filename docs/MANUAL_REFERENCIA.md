@@ -935,6 +935,10 @@ El `return` se comprueba contra el tipo declarado: es un error devolver un texto
 `Bool` (y al reves), un struct de otro tipo, `nil` en una funcion de `Int`, `Float`, `Fixed` o `Bool`, o un
 valor en una funcion `Void`. Un entero vale para `Bool` y para `Fixed` (se convierte).
 
+Lo mismo con lo que se da a un parametro, a un campo o a un constructor: un struct donde se pide un diccionario,
+una lista donde va un texto o un texto donde va un numero son un error (antes se leia una cosa como si fuera la
+otra). Solo se avisa de lo seguro: un elemento de un `Array` puede ser cualquier cosa, y `0` vale por `nil`.
+
 ### Llamada a Funciones
 
 ```
@@ -1336,6 +1340,10 @@ que con 10.000 (tabla hash).
 `d.get(clave, defecto)` busca una vez: `if d.has(k)` seguido de `d[k]` busca dos. El defecto es del tipo
 de los valores (`""` en un `{String: String}`); en un diccionario de structs, listas o diccionarios solo
 puede ser `nil`. El resultado se usa como el de `d[k]`.
+
+`d.copy()` da otro diccionario con lo mismo. Cambiar uno no cambia el otro, pero los structs, listas y
+diccionarios que haya dentro son los mismos en los dos. Es unas cuatro veces mas rapido que recorrer las claves
+y copiarlas una a una.
 
 ### nil
 

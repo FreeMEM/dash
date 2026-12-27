@@ -1,0 +1,94 @@
+# d.copy(): otro diccionario con las mismas claves y valores, copiado de golpe (lo pidió la sesión de Tachyon: cada elemento
+# de una página empieza con las propiedades de su padre)
+# memcheck
+# expect-out: textos rojo 10px 2 | azul 10px 3
+# expect-out: números 1 2 0 | 5 2 7
+# expect-out: claves Int uno siete | 3
+# expect-out: objetos 9 9 2
+# expect-out: vacío 0 1 0
+# expect-out: grande 300 300 0
+# expect-out: de función azul 2
+# expect-out: de campo 10px 4
+# expect-out: de método 10px x y
+# expect-out: listas 3 1
+# expect-out: borrado 1 2
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+
+struct Punto
+    x: Int
+end
+
+struct Caja
+    estilo: {String: String}
+    func de_fuera() -> {String: String}
+        return self.estilo
+    end
+end
+
+func hereda(padre: {String: String}) -> {String: String}
+    e = padre.copy()
+    e["color"] = "az" + "ul"
+    return e
+end
+
+Main
+    n = 1
+    d = {"color": "rojo", "ancho": "#{n}0px"}
+    e = d.copy()
+    e["color"] = "azul"
+    e["alto #{n}"] = "nuevo"
+    Print "textos #{d["color"]} #{d["ancho"]} #{d.length} | #{e["color"]} #{e["ancho"]} #{e.length}"
+    a = {"a": 1, "b": 2}
+    b = a.copy()
+    b["a"] = 5
+    b["c"] = 7
+    Print "números #{a["a"]} #{a["b"]} #{a["c"]} | #{b["a"]} #{b["b"]} #{b["c"]}"
+    i = {1: "uno", 7: "sie" + "te"}
+    j = i.copy()
+    i.clear()
+    j[9] = "nueve"
+    Print "claves Int #{j[1]} #{j[7]} | #{j.length}"
+    var p: {String: Punto} = {}
+    p["o"] = Punto(1)
+    q = p.copy()
+    q["o"].x = 9
+    q["z"] = Punto(2)
+    Print "objetos #{p["o"].x} #{q["o"].x} #{q.length}"
+    var v: {String: Int} = {}
+    w = v.copy()
+    w["x"] = 1
+    v = w.copy()
+    v.clear()
+    Print "vacío #{v.length} #{w.length} #{v.copy().length}"
+    var g: {String: String} = {}
+    for k in (1..300)
+        g["clave #{k}"] = "valor #{k}"
+    end
+    h = g.copy()
+    malos = 0
+    for k in (1..300)
+        if h["clave #{k}"] != "valor #{k}"
+            malos = malos + 1
+        end
+        g.remove("clave #{k}")
+        h.remove("otra #{k}")
+    end
+    Print "grande #{h.length} #{h.keys().length} #{malos + g.length}"
+    f = hereda(d)
+    Print "de función #{f["color"]} #{f.length}"
+    c = Caja(e)
+    c.estilo = c.estilo.copy()
+    c.estilo["mas"] = "uno"
+    Print "de campo #{c.estilo["ancho"]} #{c.estilo.length}"
+    s = c.de_fuera()
+    s["y"] = "x" + " y"
+    Print "de método #{s["ancho"]} #{c.estilo["y"]}"
+    var l: {String: [Int]} = {}
+    l["a"] = [1, 2]
+    m = l.copy()
+    m["a"].push(3)
+    Print "listas #{l["a"].length} #{m.length}"
+    o = d.copy()
+    o.remove("color")
+    Print "borrado #{o.length} #{d.length}"
+end

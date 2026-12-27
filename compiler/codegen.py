@@ -2490,6 +2490,42 @@ static void DashDict_clear(DashDict *d) {
     d->count = 0;
 }
 
+/* A new dictionary with the same keys and values: the table as it is, without computing or looking for any key. Its texts
+   are its own (a literal is shared, as anywhere), its objects the same ones */
+static DashDict *DashDict_copy(DashDict *d) {
+    DashDict *r;
+    STRPTR *keys;
+    _DashP *vals;
+    UBYTE *used = NULL;
+    LONG i, cap;
+    if (!d || !(r = DashDict_new(d->kind))) return NULL;
+    r->ikeys = d->ikeys;
+    if (!(cap = d->cap) || !d->count) return r;
+    keys = (STRPTR *)_dash_block_get(sizeof(STRPTR) * cap);
+    vals = (_DashP *)_dash_block_get(sizeof(_DashP) * cap);
+    if (d->ikeys) used = (UBYTE *)_dash_block_get(cap);
+    if (!keys || !vals || (d->ikeys && !used)) return r;
+    CopyMem(d->keys, keys, sizeof(STRPTR) * cap);
+    CopyMem(d->vals, vals, sizeof(_DashP) * cap);
+    if (used) CopyMem(d->used, used, cap);
+    if (!d->ikeys || d->kind) {
+        for (i = 0; i < cap; i++) {
+            if (!_DASH_DICT_USED(d, i)) continue;
+            if (!d->ikeys && !_DASH_STR_LIT(keys[i])) keys[i] = _dash_str_dup(keys[i], FALSE);
+            if (!vals[i]) continue;
+            if (d->kind == _DASH_ARR_OBJS) _dash_retain((void *)vals[i]);
+            else if (d->kind == _DASH_ARR_STRS && !_DASH_STR_LIT((STRPTR)vals[i]))
+                vals[i] = (_DashP)_dash_str_dup((STRPTR)vals[i], FALSE);
+        }
+    }
+    r->keys = keys;
+    r->vals = vals;
+    r->used = used;
+    r->cap = cap;
+    r->count = d->count;
+    return r;
+}
+
 static LONG DashDict_length(DashDict *d) {
     return d ? d->count : 0;
 }
@@ -39195,8 +39231,8 @@ static {ret_type} {method_name}({params_str}) {{
                 return self._dash_type_to_c(field.field_type)
             return "LONG"
         elif isinstance(node, MethodCall):
-            if self._dict_value_kind(node.object) is not None and node.method in ("has", "remove", "keys", "clear"):
-                return {"keys": "DashArrayLong *", "has": "BOOL"}.get(node.method, "LONG")
+            if self._dict_value_kind(node.object) is not None and node.method in ("has", "remove", "keys", "clear", "copy"):
+                return {"keys": "DashArrayLong *", "has": "BOOL", "copy": "DashDict *"}.get(node.method, "LONG")
             if self._is_list_method(node):
                 if node.method != "pop":
                     return "LONG"
@@ -41335,8 +41371,8 @@ static {ret_type} {method_name}({params_str}) {{
         """Generate C code for a method call on a struct instance."""
         if self._is_list_method(node):
             return self._generate_list_method(node)
-        if self._dict_value_kind(node.object) is not None and node.method in ("has", "remove", "keys", "clear"):
-            # d.has(k), d.remove(k), d.keys(), d.clear() (dashweb D5)
+        if self._dict_value_kind(node.object) is not None and node.method in ("has", "remove", "keys", "clear", "copy"):
+            # d.has(k), d.remove(k), d.keys(), d.clear() (dashweb D5), d.copy()
             self.uses_dicts = self.uses_arrays = self.uses_strings = True
             d = self._generate_expression(node.object)
             i = "i" if node.method in ("has", "remove") and self._dict_int_keys(node.object) else ""
@@ -42492,7 +42528,7 @@ static {ret_type} {method_name}({params_str}) {{
         vt = None
         if isinstance(node, VarRef):
             vt = self.var_types.get(node.name)
-        elif isinstance(node, (FunctionCall, PropertyAccess, MemberAccess)):
+        elif isinstance(node, (FunctionCall, MethodCall, PropertyAccess, MemberAccess)):
             vt = self._list_var_type(self._declared_dict_type(node))
         elif isinstance(node, ArrayAccess):
             # d[k] of a dictionary of dictionaries, l[i] of a list of them (D53)
@@ -42508,9 +42544,18 @@ static {ret_type} {method_name}({params_str}) {{
             func = self.analysis.program.get_function(node.name) or self._foreign_func(node.name)
             return func.return_type if func else None
         if isinstance(node, MethodCall):
+            if node.method == "copy" and self._dict_value_kind(node.object) is not None:
+                return self._declared_type_of(node.object) or self._dict_decl_of(node.object)
             method = self._method_of(node)
             return method.return_type if method else None
         return None
+
+    def _dict_decl_of(self, node: ASTNode) -> str:
+        """The {K: T} of a dictionary nobody declared (a literal, or a variable that got one)."""
+        kind = self._dict_value_kind(node)
+        value = {"string": "String", "int": "Int", "array": "Array"}.get(kind) or (
+            kind[7:] if kind.startswith("struct:") else "Int")
+        return f"{{{'Int' if self._dict_int_keys(node) else 'String'}: {value}}}"
 
     def _declared_dict_type(self, node: ASTNode) -> Optional[str]:
         """The {String: T} type a call or a struct field declares, if any."""

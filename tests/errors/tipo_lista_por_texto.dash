@@ -1,0 +1,12 @@
+# Test: una lista en un campo de texto
+# expect: Field 'Caja.nombre' is String, not a list
+# expect-dash: el campo nombre es String y se le da [Int]
+struct Caja
+    nombre: String
+end
+
+Main
+    c = Caja("a")
+    c.nombre = [1, 2]
+    Print c.nombre
+end

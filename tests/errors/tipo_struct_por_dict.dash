@@ -1,0 +1,14 @@
+# Test: un struct donde se pide un diccionario (se leía su memoria como si lo fuera)
+# expect: 'd' of 'largo' is {String:String}, not Caja
+# expect-dash: largo: el argumento 1 es {String: String} y se le da Caja
+struct Caja
+    n: Int
+end
+
+func largo(d: {String: String}) -> Int
+    return d.length
+end
+
+Main
+    Print largo(Caja(3))
+end

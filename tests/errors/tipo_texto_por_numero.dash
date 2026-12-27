@@ -1,0 +1,14 @@
+# Test: un texto donde un método pide un número
+# expect: 'n' of 'Caja.suma' is Int, not String
+# expect-dash: el argumento
+struct Caja
+    n: Int
+    func suma(n: Int) -> Int
+        return self.n + n
+    end
+end
+
+Main
+    c = Caja(1)
+    Print c.suma("dos")
+end
