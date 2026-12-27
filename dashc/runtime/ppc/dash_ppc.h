@@ -41,6 +41,48 @@ static struct BitMap *_dash_ppc_alloc_bitmap(ULONG w, ULONG h, ULONG depth, ULON
 #define AllocBitMap(w, h, d, f, fr) _dash_ppc_alloc_bitmap((w), (h), (d), (f), (fr))
 #endif
 
+#ifdef __MORPHOS__
+/* MorphOS llama a los ganchos, a los despachadores de clase y a las interrupciones como en el 68000: con sus registros.
+   Una puerta (struct EmulLibEntry) los lee del EmulHandle y llama a la función de C, con los parámetros en el orden de los
+   nuestros: el gancho (o la clase), el objeto y el mensaje. DASH_GATE da la dirección que se le pasa al sistema */
+#include <emul/emulinterface.h>
+#include <emul/emulregs.h>
+#include <intuition/intuitionbase.h>
+#include <intuition/classusr.h>
+#include <exec/system.h>
+#include <cybergraphx/cybergraphics.h>
+#include <proto/graphics.h>
+#include <proto/layers.h>
+#include <proto/cybergraphics.h>
+#include <proto/screennotify.h>
+/* (libraries/mui.h los usa también con MUI_NOSHORTCUTS, y ahí no los define) */
+typedef Boopsiobject MUIApplication, MUIArea, MUIDataspace, MUIMenustrip, MUIMenuitem, MUIWindow, MUIPendisplay,
+    MUIScrollgroup, MUIVirtgroup, MUIScrollbar, MUIString;
+#define DASH_GATE_(trap, fn, call) ({ static struct EmulLibEntry _dg; auto ULONG _dgf(void); \
+    ULONG _dgf(void) { return (ULONG)call; } \
+    _dg.Trap = (trap); _dg.Extension = 0; _dg.Func = (void (*)(void))_dgf; (APTR)&_dg; })
+#define DASH_GATE(fn) DASH_GATE_(TRAP_LIB, fn, ((ULONG (*)(APTR, APTR, APTR))(fn))((APTR)REG_A0, (APTR)REG_A2, (APTR)REG_A1))
+/* la de un gancho que se declara ya con su función: DASH_GATE_STATIC(n, fn) delante, y DASH_GATE_OF(n) en su h_Entry */
+#define DASH_GATE_STATIC(n, fn) static ULONG n##_gf(void) { \
+    return ((ULONG (*)(APTR, APTR, APTR))(fn))((APTR)REG_A0, (APTR)REG_A2, (APTR)REG_A1); } \
+    static struct EmulLibEntry n##_ge = { TRAP_LIB, 0, (void (*)(void))n##_gf };
+#define DASH_GATE_OF(n) (HOOKFUNC)&n##_ge
+/* el manejador de input.device: los sucesos en a0 y sus datos en a1 */
+#define DASH_GATE_INPUT(fn) DASH_GATE_(TRAP_LIB, fn, ((APTR (*)(APTR, APTR))(fn))((APTR)REG_A0, (APTR)REG_A1))
+/* un servidor de interrupciones: sus datos en a1, y Z según lo que devuelve (0, que siga el siguiente) */
+#define DASH_GATE_INT(fn) DASH_GATE_(TRAP_LIBSR, fn, ((LONG (*)(APTR))(fn))((APTR)REG_A1))
+/* (_dash_ppc_read_pixel: en mos_rt.c) */
+#include <proto/intuition.h>
+static struct Library *dash_mos_cgx;              /* (se cierra al salir: dash_mos_fin, en ppc_rt.c) */
+extern struct Screen *_dash_screen;               /* (la del programa: su sitio está más adelante, en el runtime) */
+static LONG _dash_ppc_read_pixel(struct RastPort *rp, LONG x, LONG y);
+static inline LONG _dash_ppc_read_pen(struct RastPort *rp, LONG x, LONG y) { return ReadPixel(rp, x, y); }  /* (con paleta) */
+#undef ReadPixel
+#define ReadPixel(rp, x, y) _dash_ppc_read_pixel(rp, x, y)
+/* un proceso nuestro es código de PowerPC, y la pila que se pide es la suya (la del 68000, aparte) */
+#define DASH_NP_PPC NP_CodeType, CODETYPE_PPC
+#endif
+
 /* Las librerías: en OS4 se llama a través de su interfaz. OpenLibrary y CloseLibrary del runtime pasan por aquí, que
    pide la interfaz al abrir (IGraphics, IMUIMaster...) y la suelta con el último cierre (ppc_rt.c) */
 struct Library *dash_open_library(CONST_STRPTR name, ULONG version);

@@ -1527,15 +1527,18 @@ void dash_fin_tarea(int code)
 /* La pila de Main. AmigaOS 4 da al programa la mayor de tres: la del Shell o la del icono, la que pide la marca $STACK
    (al final de este fichero) y la de sus preferencias. Si @stack o --stack piden más, o si quien lo abre no mira la
    marca, Main va en una nueva, como en el 68000 (_dash_stack_get); la de antes se pone al acabar. Las cambia exec; esto,
-   en ensamblador: el C no puede seguir en su marco */
+   en ensamblador: el C no puede seguir en su marco. En MorphOS no hay marca, y NewPPCStackSwap de exec hace ella sola la
+   ida y la vuelta */
 #define DASH_PILA 262144
-#ifdef __amigaos4__
+#if defined(__amigaos4__) || defined(__MORPHOS__)
 static struct StackSwapStruct dash_pila;
 static APTR dash_pila_mem;                    /* (con una nueva: _dash_quit vuelve por dash_pila_fin) */
 static jmp_buf dash_pila_fin;
 static int dash_pila_rc;
 static void (*dash_pila_prog)(void);
+#endif
 
+#ifdef __amigaos4__
 void _dash_en_pila(struct StackSwapStruct *s, void (*f)(void), struct ExecIFace *exec, APTR stackswap);
 __asm__(
     "    .text\n    .balign 4\n    .globl _dash_en_pila\n    .type _dash_en_pila, @function\n_dash_en_pila:\n"
@@ -1557,7 +1560,7 @@ static void dash_corre(void (*prog)(void))
     _dash_quit(rc);
 }
 
-#ifdef __amigaos4__
+#if defined(__amigaos4__) || defined(__MORPHOS__)
 static void dash_corre_en_pila(void)
 {
     if (!setjmp(dash_pila_fin)) dash_corre(dash_pila_prog);
@@ -1591,7 +1594,22 @@ void _dash_start(void (*prog)(void), const char *const *files, ULONG stack)
         }
     }
 #else
-    (void)stack;
+    {
+        struct ETask *et = FindTask(NULL)->tc_ETask;
+        if (stack < DASH_PILA) stack = DASH_PILA;
+        stack = (stack + 31) & ~31UL;
+        if ((ULONG)et->PPCSPUpper - (ULONG)et->PPCSPLower + 4096 < stack && (dash_pila_mem = AllocVecAligned(stack, MEMF_PUBLIC, 32, 0))) {
+            struct PPCStackSwapArgs args = { { 0 } };
+            dash_pila.stk_Lower = dash_pila_mem;
+            dash_pila.stk_Upper = (ULONG)dash_pila_mem + stack;
+            dash_pila.stk_Pointer = (APTR)dash_pila.stk_Upper;
+            dash_pila_prog = prog;
+            NewPPCStackSwap(&dash_pila, (APTR)dash_corre_en_pila, &args);
+            FreeVec(dash_pila_mem);
+            dash_pila_mem = NULL;
+            exit(dash_pila_rc);
+        }
+    }
 #endif
     dash_corre(prog);
 }
@@ -1601,7 +1619,7 @@ void _dash_quit(int code)
     dash_fin_tarea(code);
     _dash_finish();
     if (dash_tarea_rc > code) code = dash_tarea_rc;
-#ifdef __amigaos4__
+#if defined(__amigaos4__) || defined(__MORPHOS__)
     if (dash_pila_mem) {
         dash_pila_rc = code;
         longjmp(dash_pila_fin, 1);
@@ -1614,6 +1632,16 @@ void _dash_quit(int code)
 /* el final de la lista de versiones que mira el arranque de newlib: el de crtend.o no lo pide nadie, y --gc-sections se
    lo lleva (y entonces "requires newlib.library 283.65535") */
 static const ULONG dash_newlib_end __attribute__((section(".__newlib_version"), used)) = 0;
+#endif
+
+#ifdef __MORPHOS__
+/* El crtbegin.o de gcc 11 del SDK de MorphOS, al salir, llama a la última función "destructor" del programa sin mirar si
+   hay alguna; sin ninguna, salta a -1 y el programa cae. Esta tiene que estar, aunque un día no haya nada que cerrar */
+static void __attribute__((destructor, used)) dash_mos_fin(void)
+{
+    if (dash_mos_cgx) CloseLibrary(dash_mos_cgx);
+    dash_mos_cgx = NULL;
+}
 #endif
 
 int main(int argc, char **argv)
