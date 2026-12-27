@@ -23,7 +23,7 @@ from compiler.ast_nodes import (AmigaCast, AmigaStructDef, InExpr, InRangeExpr,
     MemberAccess, MemberAssign, EnumDef, EnumValue, FunctionParam, DictLiteral,
     ExternFunc, NativeFunc, LambdaFunc, FunctionRef, constant_int, KEY_NAMES, FloatLiteral
 )
-from compiler.analyzer import AnalysisResult, list_elem_type, dict_value_type, dict_key_type, memo_pred as _memo_pred
+from compiler.analyzer import AnalysisResult, list_elem_type, dict_value_type, dict_key_type, memo_pred as _memo_pred, _plus_operands
 from compiler.amiga_builtins import get_builtin, is_builtin, BuiltinFunc
 
 
@@ -39746,6 +39746,64 @@ static {ret_type} {method_name}({params_str}) {{
     _CALLBACK_PREFIXES = ("mui_", "ra_")
     _CHANGING_METHODS = ("push", "pop", "insert", "remove", "clear")
 
+    def _calls_out(self, node) -> bool:
+        """True if working the expression out may change what others hold: it calls a function or method of the program
+        that is not pure (_is_pure), a function kept in a variable, a builtin with callbacks, or takes out of a list."""
+        out = getattr(node, "calls_out", None)
+        if out is None:
+            out = node.calls_out = self._calls_out_here(node) or any(self._calls_out(c) for c in self._children(node))
+        return out
+
+    def _calls_out_here(self, node) -> bool:
+        program = self.analysis.program
+        if isinstance(node, FunctionCall):
+            func = program.get_function(node.name)
+            if func is not None:
+                return not self._is_pure(func)
+            if get_builtin(node.name):
+                return node.name.startswith(self._CALLBACK_PREFIXES)
+            return not (program.get_struct(node.name) or self._foreign_func(node.name))
+        if isinstance(node, MethodCall):
+            method = self._method_of(node)
+            if method is not None:
+                return not self._is_pure(method)
+            return (node.method in self._CHANGING_METHODS
+                    or not (node.method in ("has", "keys", "copy", "get") or self._is_list_method(node)))
+        return False
+
+    @staticmethod
+    def _children(node):
+        for attr in vars(node).values():
+            if isinstance(attr, ASTNode):
+                yield attr
+            elif isinstance(attr, list):
+                yield from (a for a in attr if isinstance(a, ASTNode))
+
+    def _copy_what_changes(self, node):
+        """gl[0] + f(): a text that a global, a field or a list holds, in an expression where something else calls the
+        program. The call may change it, and C is free to read it before: it goes as a copy (copy_now), not as the
+        pointer that the call would leave in freed memory."""
+        if isinstance(node, (StringLiteral, NumberLiteral, VarRef)) or not self._calls_out(node):
+            return
+        parts = (_plus_operands(node) if isinstance(node, BinaryOp) and node.operator == "+"
+                 else list(self._children(node)))
+        out = [p for p in parts if self._calls_out(p)]
+        for p in parts:
+            if (out and out != [p] and not isinstance(p, StringLiteral) and self._str_owned(p)
+                    and not (isinstance(p, VarRef) and (self._is_string_constant(p) or self.context.is_owned(p.name)))):
+                self.uses_strings = True
+                p.copy_now = True
+
+    def _value_first(self, holder, node, code: str, c_type: str):
+        """l[i] = f(), n.campo = f(): f may change the very list or field, so its value is worked out first and only then
+        is looked for where it goes (C is free to do it the other way round). (declaration, value, end of the block)"""
+        if (not self._calls_out(node) or isinstance(holder, SelfRef)
+                or isinstance(holder, VarRef) and holder.name not in self.global_objects):
+            return "", code, ""
+        self._value_n = getattr(self, "_value_n", 0) + 1
+        name = f"_dash_v{self._value_n}"
+        return f"{{ {c_type} {name} = {code}; ", name, " }"
+
     def _is_pure(self, fdef) -> bool:
         """A function or method that changes nothing that exists outside it: no field, element or
         global assigned, no parameter reassigned, no list or dictionary changed (push, pop,
@@ -40317,38 +40375,47 @@ static {ret_type} {method_name}({params_str}) {{
             key = self._dict_key(node.index, bool(i))
             value = self._generate_expression(node.value)
             if kind == "string":
-                self.emit(f"{indent}DashDict_set_str{i}({d}, {key}, {self._str_kept(node.value, value)});\n")
+                a, v, z = self._value_first(node.array, node.value, self._str_kept(node.value, value), "STRPTR")
+                self.emit(f"{indent}{a}DashDict_set_str{i}({d}, {key}, {v});{z}\n")
             elif kind != "int":
-                self.emit(f"{indent}DashDict_set_obj{i}({d}, {key}, (void *)({value}));\n")
+                a, v, z = self._value_first(node.array, node.value, f"(void *)({value})", "void *")
+                self.emit(f"{indent}{a}DashDict_set_obj{i}({d}, {key}, {v});{z}\n")
             else:
-                self.emit(f"{indent}DashDict_set{i}({d}, {key}, {value});\n")
+                a, v, z = self._value_first(node.array, node.value, value, "_DashP")
+                self.emit(f"{indent}{a}DashDict_set{i}({d}, {key}, {v});{z}\n")
             return
         array_name = self._array_ref(node.array)
         index = self._generate_expression(node.index)
         if self._is_fixed_list(node.array):   # l[i] = 2 in a list of Fixed: 2.0
-            self.emit(f"{indent}DashArray_set({array_name}, {index}, {self._fixed_value(node.value)});\n")
+            a, v, z = self._value_first(node.array, node.value, self._fixed_value(node.value), "_DashP")
+            self.emit(f"{indent}{a}DashArray_set({array_name}, {index}, {v});{z}\n")
             return
         if self._num_list(node.array) == "Double":
             self.uses_dbl_list = True
-            self.emit(f"{indent}DashArray_set_dbl({array_name}, {index}, {self._double_value(node.value)});\n")
+            a, v, z = self._value_first(node.array, node.value, self._double_value(node.value), "double")
+            self.emit(f"{indent}{a}DashArray_set_dbl({array_name}, {index}, {v});{z}\n")
             return
         if self._num_list(node.array) == "Float":
             self.uses_float = True
-            self.emit(f"{indent}DashArray_set({array_name}, {index}, _dash_f2l({self._generate_expression(node.value)}));\n")
+            a, v, z = self._value_first(node.array, node.value, f"_dash_f2l({self._generate_expression(node.value)})", "_DashP")
+            self.emit(f"{indent}{a}DashArray_set({array_name}, {index}, {v});{z}\n")
             return
         value = self._generate_expression(node.value)
         elem = self._array_elem_type(node.array)
         if elem == "string":
             self.uses_strings = True
-            self.emit(f"{indent}DashArray_set_str({array_name}, {index}, {self._str_kept(node.value, value)});\n")
+            a, v, z = self._value_first(node.array, node.value, self._str_kept(node.value, value), "STRPTR")
+            self.emit(f"{indent}{a}DashArray_set_str({array_name}, {index}, {v});{z}\n")
             return
         if elem and (self._is_obj_expr(node.value) or isinstance(node.value, NilLiteral)):
             # the array holds a reference to its structs or arrays
-            self.emit(f"{indent}DashArray_set_obj({array_name}, {index}, {value});\n")
+            a, v, z = self._value_first(node.array, node.value, value, "void *")
+            self.emit(f"{indent}{a}DashArray_set_obj({array_name}, {index}, {v});{z}\n")
             return
         if self._is_string_expr(node.value) or self._is_obj_expr(node.value):
             value = f"(_DashP){self._escape_any(node.value, value)}"
-        self.emit(f"{indent}DashArray_set({array_name}, {index}, {value});\n")
+        a, v, z = self._value_first(node.array, node.value, value, "_DashP")
+        self.emit(f"{indent}{a}DashArray_set({array_name}, {index}, {v});{z}\n")
 
     def visit_FunctionCall(self, node: FunctionCall):
         """Generate code for function call (as statement)."""
@@ -40675,6 +40742,13 @@ static {ret_type} {method_name}({params_str}) {{
                 self._pred_memo = None
         if isinstance(node, FunctionCall) and node.name == "__dash_asm_out":
             return f"_dasm{node.arguments[0].value}_o{node.arguments[1].value}"
+        if getattr(node, "copy_now", False):         # (see _copy_what_changes)
+            node.copy_now = False
+            try:
+                return f"_dash_str_tmpcopy({self._generate_expression(node)})"
+            finally:
+                node.copy_now = True
+        self._copy_what_changes(node)
         amiga = self._amiga_expr(node)
         if amiga is not None:
             return amiga
@@ -41406,7 +41480,9 @@ static {ret_type} {method_name}({params_str}) {{
             # the struct owns its String fields like a variable
             self.uses_strings = True
             self.assigned_str_fields.add((struct.name, node.member))
-            self.emit(self._str_set_code(indent, f"&{owner}->{node.member}", node.value, value))
+            a, v, z = self._value_first(owner_node, node.value, value, "STRPTR")
+            code = self._str_set_code(indent, f"&{owner}->{node.member}", node.value, v)
+            self.emit(f"{indent}{a}{code.strip()}{z}\n" if a else code)
             return
         if field and field.weak:
             # weak: the field only points (dashweb D6)
@@ -41420,10 +41496,13 @@ static {ret_type} {method_name}({params_str}) {{
             if new:
                 self.emit(f"{indent}_dash_obj_set_new((void **)&{owner}->{node.member}, {new});\n")
             else:
-                self.emit(f"{indent}_dash_obj_set((void **)&{owner}->{node.member}, {value});\n")
+                a, v, z = self._value_first(owner_node, node.value, value, "void *")
+                self.emit(f"{indent}{a}_dash_obj_set((void **)&{owner}->{node.member}, {v});{z}\n")
             return
         value = self._escape_any(node.value, value)
-        self.emit(f"{indent}{owner}->{node.member} = {value};\n")
+        a, v, z = (self._value_first(owner_node, node.value, value, self._dash_type_to_c(field.field_type)) if field
+                   else ("", value, ""))
+        self.emit(f"{indent}{a}{owner}->{node.member} = {v};{z}\n")
 
     def visit_MethodCall(self, node: MethodCall):
         """Generate code for method call as statement."""
@@ -41478,12 +41557,16 @@ static {ret_type} {method_name}({params_str}) {{
             return f"_dash_l2f(DashArray_pop({arr}))"
         if suffix == "_str" and node.method in ("push", "insert"):
             args[-1] = self._str_kept(node.arguments[-1], args[-1])
+        kept = {"_str": "STRPTR", "_obj": "void *", "_dbl": "double"}.get(suffix, "_DashP")    # (what goes in, in C)
         if node.method == "push":
             value = args[0] if suffix != "_obj" else f"(void *)({args[0]})"
-            return f"DashArray_push{suffix}({arr}, {value})"
+            a, v, z = self._value_first(node.object, node.arguments[0], value, kept)
+            return f"({a}DashArray_push{suffix}({arr}, {v});{z})" if a else f"DashArray_push{suffix}({arr}, {value})"
         if node.method == "insert":
             value = args[1] if suffix != "_obj" else f"(void *)({args[1]})"
-            return f"DashArray_insert{suffix}({arr}, {args[0]}, {value})"
+            a, v, z = self._value_first(node.object, node.arguments[1], value, kept)
+            return (f"({a}DashArray_insert{suffix}({arr}, {args[0]}, {v});{z})" if a
+                    else f"DashArray_insert{suffix}({arr}, {args[0]}, {value})")
         if node.method == "pop":
             if suffix == "_obj":
                 c_type = {"array": "DashArrayLong *", "dict": "DashDict *"}.get(elem) or f"_Dash_{elem[7:]} *"
@@ -42443,6 +42526,7 @@ static {ret_type} {method_name}({params_str}) {{
 
     def _generate_dict_literal(self, node: DictLiteral) -> str:
         """{"a": 1, ...} -> DashDict_from(kind, n, keys, values) (dashweb D5)."""
+        self._copy_what_changes(node)
         self.uses_dicts = self.uses_arrays = self.uses_strings = True
         value_kind = self._dict_value_kind(node)
         kind = "_DASH_ARR_STRS" if value_kind == "string" else "0" if value_kind == "int" else "_DASH_ARR_OBJS"
@@ -42458,6 +42542,7 @@ static {ret_type} {method_name}({params_str}) {{
 
     def _generate_array_literal(self, node: ArrayLiteral) -> str:
         """Generate code for array literal - returns a temp variable name."""
+        self._copy_what_changes(node)
         # This is tricky - we need to generate initialization code
         # For now, we'll generate inline and hope the context handles it
         # Better approach would be to generate a helper call
