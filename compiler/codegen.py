@@ -17431,9 +17431,12 @@ static LONG _dash_tls_from_now(const ASN1_TIME *t) {
    And the ciphers of TLS 1.3: a 68000-68030 offers only ChaCha20 and AES-128 (SHA-256). Servers that choose by
    their own order take AES-256 with SHA-384 if it is offered, and there the handshake takes 1 s more and the data
    go 26 % slower (15 KB: 3.4 s with AES-256, 3.2 s with AES-128, 2.5 s with ChaCha20, hangar.freemem.space).
-   Every TLS 1.3 server must take AES-128; one that does not, gets the same second try with OpenSSL's defaults. */
+   Every TLS 1.3 server must take AES-128; one that does not, gets the same second try with OpenSSL's defaults.
+   A 68040 or 68060 offers the three, ChaCha20 first (OpenSSL puts AES-256): 1 MB takes it less than half the time on a
+   68040 without JIT (0.86 s, AES-128 1.9 s, AES-256 2.0 s) and less with JIT too (0.19 s, 0.29 s, 0.44 s). */
 #define _DASH_TLS_RSA_SIGALGS "rsa_pss_rsae_sha256:rsa_pss_rsae_sha384:rsa_pss_rsae_sha512:RSA+SHA256:RSA+SHA384:RSA+SHA512"
 #define _DASH_TLS_SLOW_SUITES "TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256"
+#define _DASH_TLS_040_SUITES "TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384"
 #define _DASH_TLS_ALL_SUITES "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256"
 static BYTE _dash_tls_rsa[_DASH_TLS_MAX];   /* 1 first try on a slow CPU (RSA, ChaCha20), 2 again with the defaults */
 static struct sockaddr_in _dash_tls_addr[_DASH_TLS_MAX];  /* the server's address, to connect again */
@@ -18048,6 +18051,9 @@ static BOOL _dash_tls_init(void) {
        it waits (about 5 s). X25519 first and the NIST curves for the rest */
     SSL_CTX_set1_groups_list(_dash_tls_ctx, "X25519:P-256:P-384");
     if (_dash_tls_slow()) SSL_CTX_set_ciphersuites(_dash_tls_ctx, _DASH_TLS_SLOW_SUITES);
+#ifdef __amigaos__
+    else if (!_dash_tls_ppc()) SSL_CTX_set_ciphersuites(_dash_tls_ctx, _DASH_TLS_040_SUITES);
+#endif
     return TRUE;
 }
 
