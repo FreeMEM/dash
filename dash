@@ -6,7 +6,7 @@
     ./dash --dashos programa.dash -o programa [--x64] [--memcheck] [--gcc] [--pie] [--be]
     ./dash --linux programa.dash -o programa [--x64 | --arm64] [--memcheck] [--gcc]
     ./dash --windows programa.dash -o programa.exe [--memcheck] [--gcc]
-    ./dash --aos4 programa.dash -o programa [--memcheck] [--debug]
+    ./dash --aos4 programa.dash -o programa [--memcheck] [--debug] [--stack N]
     ./dash --linux programa.dash --cabecera tipos.h [--x64 | --arm64] [--gcc]   los structs del programa en C para el
                                                C de @link, como los coloca ese camino (sin -o, solo eso)
     ./dash --check programa.dash [--gcc]       solo comprueba: los errores (todos los que puede, hasta 20), sin
@@ -210,17 +210,18 @@ def powerpc(args):
         return 1
     opts = [a for a in args if a not in POWERPC]
     out = valor_de(opts, "-o")
+    pila = valor_de(opts, "--stack") or "0"
     srcs = [a for a in opts if a.endswith(".dash")]
-    otras = [a for a in opts if a.startswith("-") and a not in ("-o", "--memcheck", "--debug")]
-    if not out or len(srcs) != 1 or otras:
-        print("uso: dash --aos4 programa.dash -o programa [--memcheck]" +
+    otras = [a for a in opts if a.startswith("-") and a not in ("-o", "--memcheck", "--debug", "--stack")]
+    if not out or len(srcs) != 1 or otras or not pila.isdigit():
+        print("uso: dash --aos4 programa.dash -o programa [--memcheck] [--debug] [--stack N]" +
               (f" (AmigaOS 4 aún no admite {' '.join(otras)})" if otras else ""), file=sys.stderr)
         return 1
     sys.path.insert(0, os.path.join(ROOT, "tools"))
     import ppc_kit
     from pathlib import Path
     src = Path(srcs[0]).resolve()
-    mal = ppc_kit.build_many([(src, Path(out).resolve())], POWERPC[opcion], "--memcheck" in opts, "--debug" in opts)
+    mal = ppc_kit.build_many([(src, Path(out).resolve())], POWERPC[opcion], "--memcheck" in opts, "--debug" in opts, int(pila))
     sys.stderr.write("".join(mal.values()))
     return 1 if mal else 0
 

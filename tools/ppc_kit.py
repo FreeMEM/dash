@@ -39,6 +39,11 @@ CFLAGS = ["-O2", "-std=gnu99", "-fcommon", "-w", "-ffp-contract=off", "-fno-stri
           "-fdata-sections"]
 
 
+# Fuera lo que no se usa, menos la marca $STACK de ppc_rt.c, que nadie nombra: sin ella, AmigaOS 4 abre el programa con la
+# pila del icono, y con 64 KB uno con C propio (Tachyon) se caía
+GC = ["-Wl,--gc-sections", "-Wl,-u,dash_stack_cookie"]
+
+
 def mui_inc():
     from compiler.cflags import mui_sdk
     return os.path.join(mui_sdk(), "C", "include")
@@ -207,18 +212,20 @@ def enlaza_con_c(exe, links, lib, sistema):
                 return False, msg
         prog = Path(tmp) / "prog.o"
         shutil.move(exe, prog)
-        return ejecuta(sistema, [["gcc", *s["ldflags"], "-Wl,--gc-sections", "-Wl,-S", "-Wl,-z,muldefs",
+        return ejecuta(sistema, [["gcc", *s["ldflags"], *GC, "-Wl,-S", "-Wl,-z,muldefs",
                                   prog, "-Wl,--start-group", *objs, lib, "-Wl,--end-group", "-lm",
                                   "-o", Path(exe).resolve()]])
 
 
-def build_many(pares, sistema, memcheck=False, debug=False):
-    """Compila varios programas, [(fuente, ejecutable)], enlazados a la vez; {fuente: mensajes} de los que fallan"""
+def build_many(pares, sistema, memcheck=False, debug=False, pila=0):
+    """Compila varios programas, [(fuente, ejecutable)], enlazados a la vez; {fuente: mensajes} de los que fallan. pila: la
+    de --stack (como @stack)"""
     from concurrent.futures import ThreadPoolExecutor
     lib, msg = runtime(sistema, memcheck)
     if not lib:
         return {src: msg for src, _ in pares}
     mal = {}
+    mas = ["--stack", str(pila)] if pila else []
     s = SISTEMAS[sistema]
     if sistema == "aos4" and not os.environ.get("DASH_PPC_LD"):      # (dashc enlaza; DASH_PPC_LD=1: el ld del gcc)
         rt = lib.parent / f"rt{'_mc' if memcheck else ''}.o"
@@ -226,7 +233,7 @@ def build_many(pares, sistema, memcheck=False, debug=False):
             enl = [Path(tmp) / f"{i}.txt" for i in range(len(pares))]
             with ThreadPoolExecutor() as ex:
                 res = list(ex.map(lambda p: objeto(p[0][0], p[0][1], sistema, memcheck, ["--runtime", str(rt), "--enlaces", str(p[1]),
-                                                                                       *(["--debug"] if debug else [])]), zip(pares, enl)))
+                                                                                       *(["--debug"] if debug else []), *mas]), zip(pares, enl)))
             for (src, exe), (ok, msg), e in zip(pares, res, enl):
                 links = [str(REPO / x) for x in e.read_text().splitlines()] if e.exists() else []
                 if ok and links:                         # (con C propio: dashc ha dejado el objeto)
@@ -239,14 +246,14 @@ def build_many(pares, sistema, memcheck=False, debug=False):
         return mal
     with tempfile.TemporaryDirectory(dir=build_dir(sistema)) as tmp:
         with ThreadPoolExecutor() as ex:
-            res = list(ex.map(lambda p: objeto(p[1][0], Path(tmp) / f"{p[0]}.o", sistema, memcheck), enumerate(pares)))
+            res = list(ex.map(lambda p: objeto(p[1][0], Path(tmp) / f"{p[0]}.o", sistema, memcheck, mas), enumerate(pares)))
         ordenes = []
         for i, ((src, exe), (ok, msg)) in enumerate(zip(pares, res)):
             if not ok:
                 mal[src] = msg
                 continue
             Path(exe).unlink(missing_ok=True)
-            ordenes.append(["gcc", *s["ldflags"], "-Wl,--gc-sections", "-Wl,-S", f"{tmp}/{i}.o", lib, "-lm", "-o", Path(exe).resolve()])
+            ordenes.append(["gcc", *s["ldflags"], *GC, "-Wl,-S", f"{tmp}/{i}.o", lib, "-lm", "-o", Path(exe).resolve()])
         if ordenes:
             ok, msg = ejecuta(sistema, ordenes)
             for src, exe in pares:
