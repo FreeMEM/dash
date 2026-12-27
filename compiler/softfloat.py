@@ -81,18 +81,23 @@ def cpu020_objects(gcc: str, build_dir: Path = ROOT / "build") -> list:
 
 
 FPU_FIXUNS = ROOT / "runtime" / "fpu" / "fixuns.s"
+FPU_CHECK = ROOT / "runtime" / "fpu" / "fpucheck.s"
 
 
 def fpu_objects(gcc: str, build_dir: Path = ROOT / "build") -> list:
     """With --fpu: __fixunsdfsi and __fixunsdfdi that truncate (libgcc's for the 68881 round to nearest: __fixdfdi
-    of 1709164800000.0 gave 2^32 too much; lo vio Tachyon). Linked before libgcc, which then uses them too."""
+    of 1709164800000.0 gave 2^32 too much; lo vio Tachyon). Linked before libgcc, which then uses them too.
+    And the check of the FPU at the start, that also takes a 68040 without its 68040.library (libnix's does not)."""
     build_dir = Path(build_dir)
     build_dir.mkdir(parents=True, exist_ok=True)
-    obj = build_dir / "dash_fpu_fixuns.o"
-    if _stale(obj, FPU_FIXUNS):
-        subprocess.run([gcc, "-m68020", "-m68881", "-c", str(FPU_FIXUNS), "-o", str(obj)], check=True,
-                       capture_output=True, text=True)
-    return [str(obj)]
+    objs = []
+    for source, name in ((FPU_FIXUNS, "fixuns"), (FPU_CHECK, "check")):
+        obj = build_dir / f"dash_fpu_{name}.o"
+        if _stale(obj, source):
+            subprocess.run([gcc, "-m68020", "-m68881", "-c", str(source), "-o", str(obj)], check=True,
+                           capture_output=True, text=True)
+        objs.append(str(obj))
+    return objs
 
 
 def softfloat_objects(gcc: str, build_dir: Path = ROOT / "build") -> list:
