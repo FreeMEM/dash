@@ -101,6 +101,7 @@ static struct { Fixup *v; int n, cap; } fixups;
 static int new_label(void)
 {
     VEC_PUSH(labels, -1);
+    nn_label_new(labels.n - 1);
     return labels.n - 1;
 }
 static void label_put(int l, nlong v) { labels.v[l] = v; }
@@ -121,6 +122,7 @@ static void def_label(int l)
     labels.v[l] = (nlong)obj->code.n;
     x0_dirty = 0;
     d0_slot_at = (uint32_t)-1;
+    nn_label(l);
 }
 static void def_label_fwd(int l) { def_label(l); }
 static void flags_set(int reg, int full) { (void)reg; (void)full; }
@@ -144,6 +146,7 @@ static void fixup(int label, int kind)
     f.label = label;
     f.kind = kind;
     VEC_PUSH(fixups, f);
+    nn_jump(label, kind < 2);
 }
 
 static void branch(int cc, int label)
@@ -154,6 +157,7 @@ static void branch(int cc, int label)
     if (cc == CC_T) {
         fixup(label, 0);
         ins(0x48000000);                               /* b */
+        nn_dead();
         return;
     }
     if (ppc_cc[cc].bit < 0) fatal("condición sin generar (dashc para PowerPC)");

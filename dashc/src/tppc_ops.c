@@ -351,6 +351,7 @@ static void pop_args(int n) { sp_depth -= SLOT * n; }
 
 static void move_d0_d1(void) { mov_reg(XD1, XD0); }
 static void move_d0_a0(void) { mov_reg(XA0, XD0); }
+static void load_a0_var(Var *v) { var_to(XA0, v); }
 static void zero_d0(void) { mov_imm(XD0, 0); }
 
 static void cmp_regs(int a, int b) { xform(X_CMPW, 0, a, b, 0); x0_dirty = 0; }

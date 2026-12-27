@@ -164,11 +164,12 @@ static int new_label(void)
         lab_x.refs = xrealloc(lab_x.refs, sizeof(int) * lab_x.cap);
     }
     lab_x.refs[labels.n - 1] = 0;
+    nn_label_new(labels.n - 1);
     return labels.n - 1;
 }
 
 /* un salto más (fixups) a su etiqueta */
-#define FIXUP_PUSH(f) do { lab_x.refs[(f).label]++; VEC_PUSH(fixups, f); } while (0)
+#define FIXUP_PUSH(f) do { lab_x.refs[(f).label]++; VEC_PUSH(fixups, f); nn_jump((f).label, !(f).abs); } while (0)
 
 /* undo (gen68k.c): las etiquetas y los saltos de después de una marca se van */
 static void labels_undo(int labels_n, int fixups_n)
@@ -199,6 +200,7 @@ static void def_label_fwd(int l) { def_label_at(l, 1); }
 
 static void def_label_at(int l, int keep)
 {
+    nn_label(l);
     /* un salto a la instrucción de justo después sobra */
     if (last_branch + 4 == obj->code.n && fixups.n && fixups.v[fixups.n - 1].label == l &&
         fixups.v[fixups.n - 1].at == last_branch + 2 && !fixups.v[fixups.n - 1].abs) {
@@ -320,7 +322,10 @@ static void branch(int cc, int label)
     f.size = 2;
     FIXUP_PUSH(f);
     w(0);
-    if (cc == CC_T) dead_at = (uint32_t)obj->code.n;
+    if (cc == CC_T) {
+        dead_at = (uint32_t)obj->code.n;
+        nn_dead();
+    }
 }
 
 /* jsr a una etiqueta del código (dirección absoluta reubicada) */

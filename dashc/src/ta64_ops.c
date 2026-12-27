@@ -264,6 +264,7 @@ static void pop_args(int n)
 
 static void move_d0_d1(void) { mov_reg(1, 0); }
 static void move_d0_a0(void) { mov_reg(XA0, 0); }
+static void load_a0_var(Var *v) { var_to(XA0, v); }
 static void zero_d0(void) { mov_imm(0, 0); }
 static void cmp_d1_ea(Var *v) { var_to(XT, v); ins(0xEB00001F | XT << 16 | 1 << 5); x0_dirty = 0; }   /* cmp x1, xt */
 static void pop_a0(void) { pop_x(XA0); }

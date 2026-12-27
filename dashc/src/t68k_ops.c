@@ -275,6 +275,7 @@ static void pop_args(int n)
 /* (sin tocar lo que se sabe de d0 y de los códigos de condición: los mismos bytes que antes, sueltos) */
 static void move_d0_d1(void) { w(0x2200); }            /* move.l d0,d1 */
 static void move_d0_a0(void) { w(0x2040); }            /* movea.l d0,a0 */
+static void load_a0_var(Var *v) { op_ea(0x2040, v); }  /* movea.l v,a0 */
 static void zero_d0(void) { w(0x7000); }               /* moveq #0,d0 */
 static void cmp_d1_ea(Var *v) { op_ea(0xB280, v); }    /* cmp.l v,d1 */
 

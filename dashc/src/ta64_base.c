@@ -105,6 +105,7 @@ static struct { Fixup *v; int n, cap; } fixups;
 static int new_label(void)
 {
     VEC_PUSH(labels, -1);
+    nn_label_new(labels.n - 1);
     return labels.n - 1;
 }
 
@@ -121,6 +122,7 @@ static void def_label(int l)
     if (x0_dirty) cmp_x0_zero();       /* (el camino que sigue de largo) */
     labels.v[l] = (nlong)obj->code.n;
     x0_dirty = 0;
+    nn_label(l);
 }
 static void def_label_fwd(int l) { def_label(l); }
 
@@ -153,6 +155,7 @@ static void fixup(int label, int kind)
     f.kind = kind;
     f.in_data = in_table;
     VEC_PUSH(fixups, f);
+    nn_jump(label, (kind < 2 || kind == 5) && !in_table);
 }
 
 static void cmp_x0_zero(void) { ins(0xF100001F); x0_dirty = 0; }   /* cmp x0, #0 */
@@ -166,6 +169,7 @@ static void branch(int cc, int label)
         fixup(label, 0);
         ins(0x14000000);                               /* b */
         x0_dirty = 0;                                  /* (después no se llega de largo) */
+        nn_dead();
         return;
     }
     if (x0_dirty) cmp_x0_zero();

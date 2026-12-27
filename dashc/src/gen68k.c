@@ -45,6 +45,7 @@ static struct { DbgVar *v; int n, cap; } dbg_vars;
 static struct { int *v; int n, cap; } brk_sites;   /* los NOP de Ctrl-C (brk_check), para la tabla _dl_brk_sites */
 static int prof_label = -1;   /* los nombres de las funciones, para el perfil */
 
+#include "nonil.c"
 #if defined(DASH_X64)
 #include "tx64_base.c"
 #elif defined(DASH_PPC)
@@ -480,7 +481,24 @@ static void leave_scope(void)
     }
 }
 
-static void enter_loop(void)
+static int list_assigns(NodeList *l, const char *name);
+
+/* un bucle con ese cuerpo: lo que asigna deja de saberse antes de empezar (a su principio se vuelve desde el final) */
+static void nn_loop(NodeList *body)
+{
+    int i, j;
+    if (!nn_cur || nn_cur == NN_ALL) return;
+    for (i = 0; i < nn_n; i++) {
+        if (!(nn_cur >> i & 1)) continue;
+        for (j = 0; j < locals.n; j++)
+            if (locals.v[j].slot == nn_slots[i] && list_assigns(body, locals.v[j].name)) {
+                nn_cur &= ~((uint64_t)1 << i);
+                break;
+            }
+    }
+}
+
+static void enter_loop(NodeList *body)
 {
     LoopLife lf;
     if (loop_weight < (1L << 20)) loop_weight *= 8;
@@ -488,6 +506,7 @@ static void enter_loop(void)
     lf.slots.v = NULL;
     lf.slots.n = lf.slots.cap = 0;
     VEC_PUSH(lives, lf);
+    nn_loop(body);
 }
 
 static void leave_loop(void)
@@ -1885,7 +1904,52 @@ static void nil_check(void)
     fail_if_nil(cur_file, cur_line);
 }
 
-/* el struct de n en d0 y a0, comprobado (self no: ya se comprobó al llamar al método) */
+/* el hueco de n si es una variable local (no una constante), o -1: para nonil.c */
+static int nn_slot(Node *n)
+{
+    Local *lc;
+    Var v;
+    if (!nn_on || n->kind != E_VAR || repl_var(n, &v) || !(lc = find_local(n->name))) return -1;
+    return lc->slot;
+}
+
+/* ¿se sabe que n no es nil? Un struct recién hecho, p! o una variable ya comprobada (self: al llamar al método) */
+static int not_nil(Node *n)
+{
+    if (n->kind == E_VAR) return !strcmp(n->name, "self") || nn_known(nn_slot(n));
+    return n->kind == E_CALL && !find_func(n->name, NULL) && find_struct(n->name) >= 0;
+}
+
+/* comprobado n (o en el camino en que no es nil) */
+static void nn_checked(Node *n) { nn_learn(nn_slot(n)); }
+
+/* lo que se sabe si e es cierta: x != nil, y lo de los dos lados de un and */
+static uint64_t nn_facts(Node *e)
+{
+    if (!e) return 0;
+    if (e->kind == E_AND) return nn_facts(e->a) | nn_facts(e->b);
+    if (e->kind != E_CMP || e->op != P_NE) return 0;
+    if (expr_type(e->b) == TY_NIL) return nn_bit(nn_slot(e->a), 1);
+    return expr_type(e->a) == TY_NIL ? nn_bit(nn_slot(e->b), 1) : 0;
+}
+
+/* l es el principio de un bucle al que se entra saltando a su condición (cond), más abajo: allí se sabrá lo de aquí y lo
+   que diga ella */
+static void nn_enter(int l, Node *cond)
+{
+    if (nn_cur == NN_ALL) nn_lab.in[l] &= nn_last | nn_facts(cond);
+}
+
+/* n->name = un valor que no es nil (known) o que no se sabe */
+static void nn_assigned(Node *n, int known)
+{
+    Local *lc = find_local(n->name);
+    if (!lc) return;
+    nn_forget(lc->slot);
+    if (known) nn_learn(lc->slot);
+}
+
+/* el struct de n en a0, comprobado si hace falta */
 static Struct *struct_ptr(Node *n, const char *field, int *off, int *ftype)
 {
     int t = expr_type(n), f;
@@ -1894,9 +1958,17 @@ static Struct *struct_ptr(Node *n, const char *field, int *off, int *ftype)
     st = &prog->structs.v[t - TY_STRUCT];
     f = field_index(st, field);
     if (f < 0) return NULL;
-    value(n);
-    if (!(n->kind == E_VAR && !strcmp(n->name, "self"))) nil_check();
-    move_d0_a0();
+    if (n->kind == E_VAR && not_nil(n)) {
+        Var v = lookup(n->name);
+        load_a0_var(&v);
+    } else {
+        value(n);
+        if (!not_nil(n)) {
+            nil_check();
+            nn_checked(n);
+        }
+        move_d0_a0();
+    }
     *off = field_off(f);
     *ftype = st->fields.v[f].type;
     return st;
@@ -2120,7 +2192,10 @@ static int gen_iface_call(Node *n, int t)
     }
     value(n->a);
     lend(n->a, n, 0, -1);
-    nil_check();
+    if (!not_nil(n->a)) {
+        nil_check();
+        nn_checked(n->a);
+    }
     push_d0();                                         /* self */
     call_method(m->slot, n->args.n + 1);
     pop_args(n->args.n + 1);
@@ -4289,7 +4364,10 @@ static int gen_expr(Node *n)
         int t = gen_expr(n->a);
         int saved = cur_line;
         cur_line = n->line;
-        nil_check();
+        if (!not_nil(n->a)) {
+            nil_check();
+            nn_checked(n->a);
+        }
         cur_line = saved;
         return t;
     }
@@ -4601,7 +4679,17 @@ static void gen_branch(Node *n, int label, int when_true)
         return;
     case E_CMP: {
         int cc = gen_compare(n);
+        /* x != nil, x == nil: en uno de los dos caminos, x no es nil */
+        Node *x = expr_type(n->b) == TY_NIL ? n->a : expr_type(n->a) == TY_NIL ? n->b : NULL;
+        if (x && (n->op == P_NE) == when_true) {
+            uint64_t before = nn_cur;
+            nn_checked(x);
+            branch(cc ^ !when_true, label);
+            nn_cur = before;
+            return;
+        }
         branch(when_true ? cc : cc ^ 1, label);        /* cc ^ 1: la condición contraria */
+        if (x) nn_checked(x);
         return;
     }
     case E_INRANGE: {
@@ -4649,7 +4737,6 @@ static void gen_branch(Node *n, int label, int when_true)
 /* ---- instrucciones ---- */
 static void gen_block(NodeList *b);
 
-static int list_assigns(NodeList *l, const char *name);
 static int refs(Node *n, const char *name);
 static int list_refs(NodeList *l, const char *name);
 
@@ -4887,7 +4974,7 @@ static void gen_for(Node *n)
         }
     }
 
-    enter_loop();
+    enter_loop(&n->x->body);
     /* las veces que se usan en cada vuelta: comparar, contar e incrementar */
     if (i_slot >= 0) use_slot(i_slot);
     if (end_slot >= 0) use_slot(end_slot);
@@ -4900,6 +4987,7 @@ static void gen_for(Node *n)
     if (!counted) {
         test = new_label();
         branch(CC_T, test);
+        nn_enter(top, NULL);
     }
     def_label(top);
     mark_release(&ms);
@@ -5247,7 +5335,7 @@ static int gen_counted_while(Node *n)
     vc = slot_var(slot, TY_INT);
     store_d0(&vc);
     use_slot(slot);
-    enter_loop();
+    enter_loop(&n->x->body);
     use_slot(slot);
     /* si en la segunda pasada el hueco se queda sin registro, el bucle va con su condición (S_WHILE), que lee
        el fin en cada vuelta: tiene que seguir vivo en todo el bucle (si no, su registro lo toma otra variable) */
@@ -5571,7 +5659,7 @@ static void gen_foreach_str(Node *n)
         vl = declare_slot("", TY_INT, &len_slot);
         store_d0(&vl);
     }
-    enter_loop();
+    enter_loop(&n->x->body);
     if (src_slot >= 0) use_slot(src_slot);
     use_slot(idx_slot);
     if (len_slot >= 0) use_slot(len_slot);
@@ -6164,10 +6252,11 @@ static void gen_keys_loop(Node *n)
     store_d0(&vd);
     vi = declare_slot("", TY_INT, &idx_slot);
     set_imm(&vi, 0);
-    enter_loop();
+    enter_loop(&n->x->body);
     use_slot(d_slot);
     use_slot(idx_slot);
     branch(CC_T, test);
+    nn_enter(top, NULL);
     def_label(top);
     mark_release(&ms);
     if (auto_brk && body_calls(&n->x->body)) brk_check();   /* con llamadas: Ctrl-C (no cuesta nada a su lado) */
@@ -6291,7 +6380,7 @@ static void gen_foreach_frozen(Node *n, int t, int et, int arr_slot, MarkScope *
     load_a0_raw(ARR_DATA);                             /* los datos */
     vp = declare_slot("", TY_INT, &ptr_slot);
     store_d0(&vp);
-    enter_loop();
+    enter_loop(&n->x->body);
     use_slot(arr_slot);
     use_slot(ptr_slot);
     use_slot(cnt_slot);
@@ -6364,10 +6453,11 @@ static void gen_foreach(Node *n)
     }
     vi = declare_slot("", TY_INT, &idx_slot);
     set_imm(&vi, 0);
-    enter_loop();
+    enter_loop(&n->x->body);
     use_slot(arr_slot);
     use_slot(idx_slot);
     branch(CC_T, test);
+    nn_enter(top, NULL);
     def_label(top);
     mark_release(&ms);
     if (auto_brk && body_calls(&n->x->body)) brk_check();   /* con llamadas: Ctrl-C (no cuesta nada a su lado) */
@@ -6479,7 +6569,7 @@ static void gen_evloop(Node *n)
         rt_call("_dl_event_gt_on", 1, 0);
     }
     ms = mark_begin();
-    enter_loop();
+    enter_loop(&n->x->body);
     def_label(top);
     mark_release(&ms);
     if (nmsg) {
@@ -6657,7 +6747,9 @@ static void check_assign_type(Node *n, int tt, int et)
     }
 }
 
-static void gen_stmt(Node *n)
+static void gen_stmt(Node *n);
+
+static void gen_stmt_1(Node *n)
 {
     Var v;
     nlong k;
@@ -6840,12 +6932,13 @@ static void gen_stmt(Node *n)
            los huecos tienen que salir en el mismo orden que en la primera */
         if (slot_uses.n == slots) hoist_consts(n->a);
         ms = mark_begin();
-        enter_loop();
+        enter_loop(&n->x->body);
         /* La condición va al final. Si es barata, también al entrar (en vez de saltar
            al final): así al final solo se llega desde el cuerpo y su última instrucción
            puede servir de comparación. */
         if (has_call(n->a)) branch(CC_T, test);
         else if (!true_at_entry(n->a)) gen_branch(n->a, done, 0);   /* si se sabe que se cumple, nada */
+        nn_enter(top, n->a);
         def_label(top);
         mark_release(&ms);
         if (auto_brk) brk_check();
@@ -6996,6 +7089,13 @@ static void gen_stmt(Node *n)
     fatal_node(n, "instrucción no admitida");
 }
 
+static void gen_stmt(Node *n)
+{
+    int set = n->kind == S_ASSIGN || n->kind == S_VAR, known = set && n->a && not_nil(n->a);
+    gen_stmt_1(n);
+    if (set) nn_assigned(n, known);
+}
+
 /* --check: ¿lee la instrucción (sin sus bloques) una variable cuya asignación dio un error y que sigue sin existir? */
 static int check_reads_poisoned(Node *n)
 {
@@ -7119,6 +7219,7 @@ static void gen_function_pass(int label, Func *f, NodeList *body)
 
     sp_depth = 0;
     param_base = fn_param_base(nregs);
+    nn_start();
     def_label(label);
     if (debug && pass == 2) {
         DbgFunc d;
@@ -7325,7 +7426,9 @@ static void gen_function(int label, Func *f, NodeList *body)
     mark_need.n = 0;
     frameless = 0;
     pass = 1;
+    nn_on = !debug && !memcheck;                       /* (--memcheck sigue tras el error con una zona a cero) */
     gen_function_pass(label, f, body);
+    if (nn_bad) nn_on = 0;
 
     /* se deshace y se eligen los huecos más usados para d2-d7 */
     undo(&m);
@@ -7360,6 +7463,11 @@ static void gen_function(int label, Func *f, NodeList *body)
     if (check_mode || gen_discarding) return;
     pass = 2;
     gen_function_pass(label, f, body);
+    if (nn_bad && nn_on) {
+        nn_on = 0;
+        undo(&m);
+        gen_function_pass(label, f, body);
+    }
 }
 
 /* tamaño del árbol, y de paso cuántas veces se llama a cada función */
