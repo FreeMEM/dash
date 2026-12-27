@@ -1,0 +1,57 @@
+# Test: font_from_ttf con una WOFF2 cuya tabla glyf, al rehacerla, pasa de 128 KB aunque su loca diga que es corta (lo encontró la
+# sesión de Tachyon: en duckduckgo.com las letras salían sin tildes ni punto en la i). La fuente tiene 4.100 cuadrados
+# iguales de relleno y al final la "A" (600 x 700) y la "I" (200 x 700); hecha en el PC con fontTools. Se pintan a 20 puntos
+# y se cuentan los puntos de cada una: antes salía otro glifo.
+# expect-out: A 12 x 14
+# expect-out: I 4 x 14
+
+func escribir(nombre: String, datos: Array) -> Bool
+    b = buffer_alloc(datos.length)
+    i = 0
+    for x in datos
+        buffer_set_byte(b, i, x)
+        i = i + 1
+    end
+    ok = file_save(nombre, b, datos.length)
+    buffer_free(b)
+    return ok
+end
+
+# el ancho y el alto de lo que pinta la letra
+func medir(letra: String)
+    gfx_pen(0)
+    gfx_rect(0, 0, 39, 39)
+    gfx_pen(1)
+    gfx_text_at(4, 25, letra)
+    ancho = 0
+    alto = 0
+    for i in (0..39)
+        en_x = 0
+        en_y = 0
+        for j in (0..39)
+            if gfx_pixel_read(i, j) != 0
+                en_x = 1
+            end
+            if gfx_pixel_read(j, i) != 0
+                en_y = 1
+            end
+        end
+        ancho = ancho + en_x
+        alto = alto + en_y
+    end
+    Print "#{letra} #{ancho} x #{alto}"
+end
+
+Main
+    woff2 = [119, 79, 70, 50, 0, 1, 0, 0, 0, 0, 1, 72, 0, 10, 0, 0, 0, 1, 194, 208, 0, 0, 0, 251, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 96, 0, 60, 10, 134, 129, 16, 131, 132, 114, 1, 54, 2, 36, 3, 192, 16, 11, 192, 16, 0, 4, 32, 5, 60, 7, 32, 27, 243, 227, 0, 30, 7, 206, 185, 43, 190, 157, 186, 132, 178, 66, 60, 212, 207, 229, 219, 253, 255, 174, 136, 170, 19, 89, 161, 170, 88, 214, 1, 142, 143, 20, 39, 69, 234, 80, 57, 4, 157, 198, 249, 154, 235, 147, 88, 118, 200, 147, 183, 116, 15, 200, 6, 56, 161, 129, 142, 96, 98, 207, 15, 20, 119, 30, 113, 72, 9, 20, 97, 128, 177, 125, 159, 96, 128, 129, 98, 223, 52, 34, 28, 10, 34, 215, 142, 103, 67, 84, 178, 139, 145, 129, 74, 197, 0, 247, 26, 113, 224, 176, 52, 61, 56, 231, 1, 192, 13, 76, 86, 176, 156, 66, 104, 181, 9, 135, 69, 200, 43, 101, 223, 3, 191, 16, 95, 0, 204, 221, 204, 93, 11, 0, 230, 199, 160, 153, 101, 126, 200, 254, 58, 71, 27, 64, 86, 64, 196, 231, 247, 0, 160, 210, 123, 124, 3, 16, 49, 197, 200, 96, 174, 126, 149, 143, 0, 166, 170, 182, 109, 49, 237, 116, 224, 241, 23, 115, 96, 167, 81, 239, 59, 183, 253, 63, 94, 202, 19, 60, 94, 244, 83, 183, 253, 133, 188, 202, 14, 69, 130, 224, 31, 12, 106, 226, 219, 141, 90, 113, 251, 12, 206, 71, 182, 12, 87, 0, 64, 127, 130, 249, 49, 85, 128, 4, 0, 64, 181, 37, 64, 8, 4, 72, 33, 20, 81, 39, 132, 148, 61, 204, 74, 61, 58, 113, 36, 75, 22, 0, 0]
+    escribir("RAM:g.woff2", woff2)
+    f = font_from_ttf("RAM:g.woff2", 20, 0)
+    bitmap_create(0, 40, 40, 1)
+    bitmap_draw_to(0)
+    font_use(f)
+    medir("A")
+    medir("I")
+    bitmap_draw_screen()
+    font_ttf_free(f)
+    bitmap_free(0)
+end
