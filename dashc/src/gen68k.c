@@ -6535,7 +6535,7 @@ static void gen_foreach(Node *n)
         rt_call("_dl_hold", 1, 0);
     }
     keep = (IS_OBJ(et) && !is_lent(1, n->name) && !loop_keeps_elements(n)) ||
-           (IS_STRLIKE(et) && list_assigns(&n->x->body, n->name));
+           (IS_STRLIKE(et) && (list_assigns(&n->x->body, n->name) || !is_lent(0, n->name)));
     if (!keep && !debug) {
         int frozen = 1, i;
         for (i = 0; i < n->x->body.n && frozen; i++) frozen = body_frozen(n->x->body.v[i]);
@@ -6574,16 +6574,16 @@ static void gen_foreach(Node *n)
         /* un objeto, con una referencia durante la vuelta: el cuerpo podría sacarlo de la lista */
         push_d0();
         rt_call("_dl_retain_r", 1, 0);
-    } else if (IS_STRLIKE(et) && list_assigns(&n->x->body, n->name)) {
+    } else if (IS_STRLIKE(et) && (list_assigns(&n->x->body, n->name) || !is_lent(0, n->name))) {
         /* un texto que el cuerpo cambia (x = str_trim(x)): una copia suya, como ./dash; si no, la asignación
-           liberaba el de la lista (y la lista, otra vez al acabar) */
+           liberaba el de la lista (y la lista, otra vez al acabar). También si el cuerpo puede cambiar los textos
+           de listas (l[0] = otro): la lista libera el de antes y x se quedaba con memoria ya libre */
         push_d0();
         rt_call("_dl_str_dup", 1, 0);
         keep = 1;
     }
     vx = declare(n->name, et);
     if (keep) locals.v[locals.n - 1].owned = IS_OBJ(et) ? 2 : 1;
-    else if (IS_STRLIKE(et) && !is_lent(0, n->name)) locals.v[locals.n - 1].loose = 1 + fx_elem(t);
     store_d0(&vx);
     gen_block(&n->x->body);
     loops.n--;
