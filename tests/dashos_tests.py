@@ -180,6 +180,10 @@ def _one(f, tmp):
             # máquina de pruebas: DASH_WINDOWS_DESKTOP, tools/anfitrion.py)
             if SISTEMA == "windows" and '"lib/amiga/gl.dash"' in text:
                 env["SDL_VIDEO_DRIVER"] = "windows"
+            # (el servidor de "# emu-net-tls:" lleva un certificado de la CA de pruebas, como en el Amiga emulado)
+            ca = Path.home() / ".cache" / "dash-amissl" / "testca" / "ca.pem"
+            if "# emu-net-tls:" in text and ca.exists():
+                env["SSL_CERT_FILE"] = str(ca)
             for m in marks(text, "# anfitrion-env:"):
                 k, _, v = m.partition("=")
                 env[k.strip()] = v.strip().replace("{dir}", str(cwd))
