@@ -18,7 +18,8 @@
    argumento). Si algo que se calcula a la vez (el otro lado de una suma, otro argumento) puede escribir esos sitios,
    esa llamada se marca (Node.op) y su resultado se copia o se retiene como el de cualquier otra.
    Lo que f escribe en una lista, diccionario o struct que ha hecho ella (una variable que solo recibe [], {}, S(...),
-   copias...) no cuenta: no existía cuando se leyó lo de nadie más, y de esa variable nadie cuelga (es dueña).
+   copias...) no cuenta para quien la llama: no existía cuando se leyó lo de nadie más. Para las variables de la propia f
+   sí (fx_own_hits): lo nuevo puede colgar ya de otro sitio (g.push(n)) y haberse leído por ahí.
    W se calcula una vez: lo propio de cada función en walk_types (con los tipos a mano) y lo de lo que llama por
    componentes del grafo de llamadas (Tarjan, sin recursión: el Amiga tiene poca pila). */
 typedef struct { int *v; int n, cap; } IntVec;
@@ -524,6 +525,20 @@ static int fx_hits(int f, const int *pl, int n, int weak)
     if (weak && fx_bits[f][(fx_nbits - 1) >> 5] >> ((fx_nbits - 1) & 31) & 1) return 1;
     for (i = 0; i < n; i++)
         if (pl[i] >= fx_nbits - 1 || (fx_bits[f][pl[i] >> 5] >> (pl[i] & 31) & 1)) return 1;
+    return 0;
+}
+
+/* ¿puede escribir f alguno de los sitios pl, contando lo que hace en sus cosas nuevas (lw)? */
+static int fx_own_hits(int f, const int *pl, int n, int weak)
+{
+    int i, j;
+    if (fx_hits(f, pl, n, weak)) return 1;
+    for (j = 0; j < fx[f].lw.n; j++) {
+        int p = fx[f].lw.v[j].place;
+        if (weak && (p < 0 || fx_obj_place(p))) return 1;
+        for (i = 0; i < n; i++)
+            if (pl[i] == p || (p < 0 && pl[i] >= fx_elems && IS_DICT(fx_types.v[pl[i] - fx_elems]) == (p == FX_DICTS))) return 1;
+    }
     return 0;
 }
 

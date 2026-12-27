@@ -2200,8 +2200,11 @@ static int lend_needed(Node *a, Node *call, int pos, int idx)
     }
     switch (a->kind) {
     case E_FIELD: {
+        /* un campo que nada cambia vive lo que su objeto; el de una local lo sostiene ella (otro puede irse: g = nil) */
         int ts = expr_type(a->a);
-        if (IS_STRUCT(ts) && !field_is_set(ts - TY_STRUCT, a->name)) return 0;
+        Node *o = a->a;
+        while (o->kind == E_NN) o = o->a;
+        if (o->kind == E_VAR && find_local(o->name) && IS_STRUCT(ts) && !field_is_set(ts - TY_STRUCT, a->name)) return 0;
         break;
     }
     case E_INDEX:
@@ -6156,7 +6159,7 @@ static int lent_eval(int i)
             for (list = 0; list <= a->loop && !names[k].bad; list++) {
                 int c = list ? a->list : a->chain, weak = 0, *no = list ? &names[k].leaf : &names[k].bad;
                 pl.n = roots.n = 0;
-                if (c < 0 || !fx_walk(c, &pl, &roots, &weak) || ((pl.n || weak) && fx_hits(i, pl.v, pl.n, weak))) {
+                if (c < 0 || !fx_walk(c, &pl, &roots, &weak) || ((pl.n || weak) && fx_own_hits(i, pl.v, pl.n, weak))) {
                     *no = 1;
                     continue;
                 }

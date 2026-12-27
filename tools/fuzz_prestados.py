@@ -61,6 +61,9 @@ var g: N = nil
 var gs: String = "gs"
 var gl: [String] = []
 var gd: {String: String} = {}
+var gn: [N] = []
+var gls: [[String]] = []
+var gds: [{String: String}] = []
 var pasos: Int = 0
 var nums: Int = 0
 
@@ -226,6 +229,96 @@ class Gen:
         a, b = self.expr("Int", 1), self.r.randrange(8)
         return f"{a[0]} > {b}", f"{a[1]} > {b}"
 
+    # ---- algo recién hecho aquí, colgado de otro sitio, leído por ahí y cambiado por la variable
+    # (solo: sin nada más en la función que escriba esos sitios, que es cuando se presta)
+    def nuevo_colgado(self, ind, depth, bucle, solo=False):
+        r = self.r
+        self.tmp += 1
+        z, y = f"z{self.tmp}", f"y{self.tmp}"
+        ruido = lambda: [self.stmt(ind, 2, bucle) for _ in range(0 if solo else r.randrange(3))]
+        texto = lambda: self.expr("String", 0)
+        fijo = self.expr("Int", 0)
+        self.fijas |= {z, y}
+        k = r.randrange(3)
+        if k == 0:                        # un objeto: en una global, una lista, un campo u otra variable
+            a, b, c = texto(), texto(), texto()
+            hijo = r.random() < 0.6
+            self.d.append("    " * ind + "nums = nums + 2")
+            sig = (f"N({c[0]}, {b[0]}, nil, [], {{}}, 1, nums)", f"fresco({c[1]}, {b[1]}, None, 1)") if hijo else ("nil", "None")
+            self.out(ind, f"{z} = N({a[0]}, {b[0]}, {sig[0]}, [], {{}}, {fijo[0]}, nums - 1)",
+                     f"{z} = fresco({a[1]}, {b[1]}, {sig[1]}, {fijo[1]})")
+            self.p.append("    " * ind + f"corre({z})")
+            m = r.choice([0, 3]) if solo else r.randrange(5)
+            t = self.nodo()
+            if m == 0:
+                self.out(ind, f"gn.push({z})", f"G.gn.append({z})")
+                via = ("gn[gn.length - 1]", "G.gn[-1]")
+            elif m == 1:
+                self.out(ind, f"g = {z}", f"G.g = {z}")
+                via = ("g", "G.g")
+            elif m == 2:
+                self.out(ind, f"{t[0]}.sig = {z}", f"nn({t[1]}).sig = {z}")
+                via = (f"{t[0]}.sig", f"nn({t[1]}).sig")
+            elif m == 3:
+                self.out(ind, f"{t[0]}.hijos.push({z})", f"nn({t[1]}).hijos.append({z})")
+                via = (f"{t[0]}.hijos[{t[0]}.hijos.length - 1]", f"nn({t[1]}).hijos[-1]")
+            else:
+                self.out(ind, f"{z}b = {z}", f"{z}b = {z}")
+                via = (f"{z}b", f"{z}b")
+            j = r.randrange(4) if hijo else r.randrange(2)
+            campo = ["nombre", "otro", "sig", "sig.nombre"][j]
+            self.out(ind, f"{y} = {via[0]}.{campo}", f"{y} = nn({via[1]}).{campo}")
+            self.scope.append((z, "N"))
+            ruido()
+            e = texto()
+            if j < 2:
+                self.out(ind, f"{z}.{campo} = {e[0]}", f"{z}.{campo} = {e[1]}")
+            else:
+                self.out(ind, f"{z}.sig = nil", f"{z}.sig = None")
+            fin = (f"{y}.nombre", f"{y}.nombre") if j == 2 else (y, y)
+            self.scope.append((y, "N" if j == 2 else "String"))
+        elif k == 1:                      # una lista de textos: en la global, en otra variable o recorrida por otra
+            a, b, e = texto(), texto(), texto()
+            self.out(ind, f"{z} = [{a[0]}, {b[0]}]", f"{z} = [{a[1]}, {b[1]}]")
+            m = 1 if solo else r.randrange(4)
+            v = ("gl", "G.gl") if m == 0 else ("gls[gls.length - 1]", "G.gls[-1]") if m == 1 else (f"{z}b", f"{z}b")
+            if m == 1:
+                self.out(ind, f"gls.push({z})", f"G.gls.append({z})")
+            else:
+                self.out(ind, f"{v[0]} = {z}", f"{v[1]} = {z}")
+            if r.random() < 0.4:
+                self.out(ind, f"for {y} in {v[0]}", f"for {y} in {v[1]}:")
+                self.out(ind + 1, f"{z}[0] = {e[0]}", f"{z}[0] = {e[1]}")
+                self.out(ind + 1, f"{z}[1] = {b[0]} + 1", f"{z}[1] = {b[1]} + '1'")
+                self.out(ind + 1, f'{y}r = corta("ruido" + 1)', f'{y}r = corta("ruido1")')
+                self.out(ind + 1, f"Print {y} + {y}r", f"Print({y} + {y}r)")
+                return self.out(ind, "end")
+            self.out(ind, f"{y} = {v[0]}[0]", f"{y} = {v[1]}[0]")
+            self.scope.append((z, "[String]"))
+            ruido()
+            self.out(ind, f"{z}[0] = {e[0]}", f"{z}[0] = {e[1]}")
+            fin = (y, y)
+            self.scope.append((y, "String"))
+        else:                             # un diccionario: en la global, en un campo o en otra variable
+            a, e, t = texto(), texto(), self.nodo()
+            self.out(ind, f'{z} = {{"a": {a[0]}}}', f'{z} = {{"a": {a[1]}}}')
+            v = r.choice([("gds[gds.length - 1]", "G.gds[-1]"), ("gd", "G.gd"), (f"{t[0]}.dic", f"nn({t[1]}).dic"),
+                          (f"{z}b", f"{z}b")][:1 if solo else 4])
+            if v[0][:3] == "gds":
+                self.out(ind, f"gds.push({z})", f"G.gds.append({z})")
+            else:
+                self.out(ind, f"{v[0]} = {z}", f"{v[1]} = {z}")
+            self.out(ind, f'{y} = {v[0]}.get("a", "-")', f'{y} = dget({v[1]}, "a", "-")')
+            ruido()
+            if r.random() < 0.7:
+                self.out(ind, f'{z}["a"] = {e[0]}', f'{z}["a"] = {e[1]}')
+            else:
+                self.out(ind, f"{z}.clear()", f"{z}.clear()")
+            fin = (y, y)
+            self.scope.append((y, "String"))
+        self.out(ind, f'{y}r = corta("ruido" + {fijo[0]})', f'{y}r = corta("ruido" + str({fijo[1]}))')
+        self.out(ind, f'Print {fin[0]} + "|" + {y}r', f'Print({fin[1]} + "|" + {y}r)')
+
     # ---- instrucciones
     def bloque(self, ind, n, depth, bucle):
         base = len(self.scope)
@@ -235,6 +328,8 @@ class Gen:
 
     def stmt(self, ind, depth, bucle):
         r = self.r
+        if r.random() < 0.12:
+            return self.nuevo_colgado(ind, depth, bucle)
         k = r.randrange(26)
         if k < 3:
             v = self.var("N")
@@ -254,8 +349,11 @@ class Gen:
             e = self.expr("String")
             return self.out(ind, f"gs = {e[0]}", f"G.gs = {e[1]}")
         if k == 10:
+            # (en una variable antes: con gl[0] = f() y una f que cambia gl entera, la lista es la de antes de llamar)
             e = self.expr("String")
-            return self.out(ind, f"gl[0] = {e[0]}", f"pone(lambda: G.gl, 0, lambda: {e[1]})")
+            self.tmp += 1
+            self.out(ind, f"e{self.tmp} = {e[0]}", f"e{self.tmp} = {e[1]}")
+            return self.out(ind, f"gl[0] = e{self.tmp}", f"G.gl[0] = e{self.tmp}")
         if k == 11:
             e, t, kk = self.expr("String", 0), self.nodo(), r.choice(["a", "b", "c"])
             return self.out(ind, f'{t[0]}.dic["{kk}"] = {e[0]}', f'pone(lambda: nn({t[1]}).dic, "{kk}", lambda: {e[1]})')
@@ -374,7 +472,15 @@ class Gen:
         self.scope = list(params)
         self.fijas = {a for a, _ in params if r.random() < 0.75}
         self.out(1, "k0 = 1", "k0 = 1; paso()")
-        self.cuerpo_corto(f) if r.random() < 0.45 else self.cuerpo(f)
+        k = r.random()
+        if k < 0.15:
+            self.nuevo_colgado(1, 0, False, True)
+            e = self.expr(f.ret, 0)
+            self.out(1, f"return {e[0]}", f"return {e[1]}")
+        elif k < 0.5:
+            self.cuerpo_corto(f)
+        else:
+            self.cuerpo(f)
         self.out(0, "end")
         self.out(0, "")
         self.fns.append(f)
@@ -436,7 +542,7 @@ def modelo(py):
     out, pasos, nums = [], [0], [0]
 
     class G:
-        g, gs, gl, gd = None, "gs", [], {}
+        g, gs, gl, gd, gn, gls, gds = None, "gs", [], {}, [], [], []
 
     def paso():
         pasos[0] += 1
@@ -466,6 +572,15 @@ def modelo(py):
         nums[0] += 1
         return N(t, t + "o", None, [], {}, v, nums[0])
 
+    def fresco(t, o, sig, v):
+        return N(t, o, sig, [], {}, v, 0)
+
+    def corre(z):                         # (los números, como en el programa: el de dentro, uno más)
+        nums[0] += 2
+        z.num = nums[0] - 1
+        if z.sig:
+            z.sig.num = nums[0]
+
     def cambia(n, t):
         n.nombre = t + "'"
         if len(n.nombre) > 60:
@@ -479,7 +594,7 @@ def modelo(py):
         return d.get(k, v)
 
     env = dict(G=G, N=N, paso=paso, nn=nn, call=call, pon=pon, pone=pone, nuevo=nuevo, corta=corta, dget=dget,
-               cambia=cambia, Print=lambda x: out.append(str(x)))
+               fresco=fresco, corre=corre, cambia=cambia, Print=lambda x: out.append(str(x)))
     exec(py, env)
     try:
         env["main"]()
