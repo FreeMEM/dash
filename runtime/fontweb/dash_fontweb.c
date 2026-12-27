@@ -643,6 +643,12 @@ static void _fw_dibujar(struct _FwFuente *f, int i) {
     }
 }
 
+static void _fw_letra(struct _FwFuente *f, ULONG c)
+{
+    int i = f->raiz[c >= _FW_LO && c <= _FW_HI ? c - _FW_LO : _FW_N - 1];      /* (los que no tiene: el último) */
+    if (!f->hecha[i]) _fw_dibujar(f, i);
+}
+
 /* The letters of the n characters of text, drawn if they were not yet, before somebody writes them with the font. Any
    TextFont will do: one that is not of font_from_ttf (or NULL) is left alone. For C that draws with tf_CharData itself:
    call it before reading the letters (Dash's gfx_text, and Text in @native, already do) */
@@ -652,8 +658,17 @@ void dash_fontweb_ready(void *font, const char *text, long n)
     const UBYTE *s = (const UBYTE *)text;
     if (!f || !s || f->tf.tf_Message.mn_Node.ln_Name != (_FW_GRIS ? _fw_nombre_gris : _fw_nombre)) return;
     for (; n > 0 && f->fich; n--, s++) {
-        int i = f->raiz[*s >= _FW_LO ? *s - _FW_LO : _FW_N - 1];      /* (los que no tiene: el último) */
-        if (!f->hecha[i]) _fw_dibujar(f, i);
+        _fw_letra(f, *s);
+#ifndef __amigaos__
+        /* En un escritorio el texto puede ir en UTF-8, y Text lo lee así (utf8_sig, en amiga_gui.c): "ú" son dos bytes y
+           pinta la letra 0xFA. Los bytes sueltos, también: quien lea la fuente por su cuenta puede ir byte a byte */
+        if (*s >= 0xC2 && *s < 0xF8 && f->fich) {
+            int m = *s >= 0xF0 ? 3 : *s >= 0xE0 ? 2 : 1, k;
+            ULONG c = *s & (0x3F >> m);
+            for (k = 1; k <= m && k < n && (s[k] & 0xC0) == 0x80; k++) c = (c << 6) | (s[k] & 0x3F);
+            if (k > m) _fw_letra(f, c);
+        }
+#endif
     }
 }
 
