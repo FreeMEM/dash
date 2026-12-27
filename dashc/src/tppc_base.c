@@ -17,6 +17,8 @@ enum { R_ADDR32 = 1, R_ADDR16_LO = 4, R_ADDR16_HA = 6, R_REL24 = 10 };   /* reub
 #define CAN_FRAMELESS 0
 #define FIRST_REG 2          /* las variables en registros: 2..17 son r14..r29 */
 #define MAX_REGS 16
+static int var_regs(int ptr, int k) { (void)ptr; return k < MAX_REGS ? FIRST_REG + k : -1; }
+#define IS_AREG(r) 0
 #define XREG(r) ((r) < 2 ? 3 + (r) : 12 + (r))
 #define XD0 3
 #define XD1 4

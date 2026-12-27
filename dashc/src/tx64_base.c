@@ -23,6 +23,8 @@ enum { R_ABS64 = 1, R_PC32 = 2, R_PLT32 = 4 };
 #define CAN_FRAMELESS 0      /* siempre con marco */
 #define FIRST_REG 2          /* las variables en registros: 2..5 son rbx, r12, r13, r14 */
 #define MAX_REGS 4
+static int var_regs(int ptr, int k) { (void)ptr; return k < MAX_REGS ? FIRST_REG + k : -1; }
+#define IS_AREG(r) 0
 static const int x64_var_reg[4] = { 3, 12, 13, 14 };
 #define XREG(r) ((r) < 2 ? (r) : x64_var_reg[(r) - 2])   /* d0 = rax (0), d1 = rcx (1) */
 #define XA0 6                /* rsi */

@@ -4,8 +4,14 @@
 #define CAN_FRAMELESS 1
 
 /* los registros para variables: d2-d7 (d0 y d1 son de trabajo) */
-#define FIRST_REG 2
-#define MAX_REGS 6
+/* y a2, a3, a4 y a6 (10, 11, 12 y 14) para los punteros: un campo es off(a2), y no movea.l d3,a0 y off(a0) */
+static int var_regs(int ptr, int k)                    /* el registro k, por orden de preferencia, o -1 */
+{
+    static const int obj[] = {10, 11, 12, 14, 7, 6, 5, 4, 3, 2}, str[] = {2, 3, 4, 5, 6, 7, 10, 11, 12, 14};
+    if (ptr) return k < 10 ? (ptr == 2 ? obj : str)[k] : -1;
+    return k < 6 ? 2 + k : -1;
+}
+#define IS_AREG(r) ((r) >= 8)
 
 /* ---- los datos: las globales (una palabra larga cada una, desde el principio), las ventanas, las tablas ---- */
 static int global_off(int i) { return 4 * i; }
@@ -183,6 +189,7 @@ static void labels_undo(int labels_n, int fixups_n)
 static uint32_t last_branch = (uint32_t)-1;   /* dónde empieza el último Bcc.w */
 static uint32_t dead_at = (uint32_t)-1;       /* después de un bra: hasta la próxima etiqueta no se llega */
 static uint32_t d0_loaded = (uint32_t)-1;     /* dónde acaba el último move/moveq a d0 */
+static uint32_t d0_load_at, d0_load_end = (uint32_t)-1;   /* el último move.l ea,d0: dónde empieza y dónde acaba */
 static uint32_t d0_stored = (uint32_t)-1;     /* dónde acaba el último move.l d0,dN (store_d0) */
 static int d0_stored_reg;
 /* Los códigos de condición dicen cómo es dN (flags_reg) comparado con 0 si la última
@@ -233,6 +240,7 @@ static void def_label_at(int l, int keep)
     if (!keep) {
         d0_loaded = (uint32_t)-1;                      /* se puede llegar de otro sitio */
         d0_stored = (uint32_t)-1;
+        d0_load_end = (uint32_t)-1;
         flags_at = (uint32_t)-1;
     }
 }

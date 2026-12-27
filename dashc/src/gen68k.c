@@ -111,6 +111,7 @@ static nlong event;   /* posición en el código de cada uso (primera pasada) */
 typedef struct { nlong start; struct { int *v; int n, cap; } slots; } LoopLife;
 static struct { LoopLife *v; int n, cap; } lives;
 static struct { int *v; int n, cap; } slot_reg, slot_off;
+static struct { int *v; int n, cap; } slot_ptr;   /* 2: un objeto (se mira con a0); 1: un texto; 0: lo demás */
 static nlong loop_weight = 1;
 static int nframe;   /* huecos en el marco */
 static int pass;     /* 1: contando usos; 2: con los registros ya repartidos */
@@ -233,7 +234,8 @@ static int field_index(Struct *st, const char *name)
     return -1;
 }
 
-enum { V_NONE, V_LOCAL, V_REG, V_GLOBAL, V_CONST, V_STACK };
+/* V_AREG: en un registro de direcciones del 68000 (un puntero); V_FIELD: off(reg), un campo de un struct (field_ea) */
+enum { V_NONE, V_LOCAL, V_REG, V_GLOBAL, V_CONST, V_STACK, V_AREG, V_FIELD };
 
 /* Una función sin variables en el marco no hace link: lee sus parámetros con sp,
    sabiendo cuánto ha metido en la pila (sp_depth) en cada punto del código. */
@@ -334,7 +336,7 @@ static Var slot_var(int slot, int type)
     Var r = {V_LOCAL, 0, 0, TY_INT, 0};
     r.type = type;
     if (slot_reg.v[slot] >= 0) {
-        r.kind = V_REG;
+        r.kind = IS_AREG(slot_reg.v[slot]) ? V_AREG : V_REG;
         r.reg = slot_reg.v[slot];
     } else if (frameless) {
         r.kind = V_STACK;                              /* solo los parámetros llegan aquí */
@@ -386,6 +388,7 @@ static int new_slot_opt(int param_off, int opt)
     VEC_PUSH(slot_uses, 0);
     VEC_PUSH(slot_start, ++event);
     VEC_PUSH(slot_end, event);
+    VEC_PUSH(slot_ptr, 0);
     if (slot >= slot_reg.n) VEC_PUSH(slot_reg, -1);
     if (param_off) {
         VEC_PUSH(slot_off, param_off);
@@ -398,6 +401,9 @@ static int new_slot_opt(int param_off, int opt)
 }
 
 static int new_slot(int param_off) { return new_slot_opt(param_off, 0); }
+
+/* el tipo de lo que va en el hueco: en qué registros le conviene ir (var_regs) */
+static void slot_type(int slot, int type) { slot_ptr.v[slot] = IS_OBJ(type) ? 2 : type == TY_STR; }
 
 /* n se lee de un hueco (ver Repl) */
 static int repl_var(Node *n, Var *v)
@@ -459,6 +465,7 @@ static Var declare(const char *name, int type)
     lc.ranged = 0;
     lc.entry = 0;
     lc.owned = lc.loose = 0;
+    slot_type(lc.slot, type);
     VEC_PUSH(locals, lc);
     use_slot(lc.slot);
     dbg_var(name, type, lc.slot, cur_line);
@@ -834,6 +841,29 @@ static void need_value(Node *n, int ty)
 static void value(Node *n) { need_value(n, gen_expr(n)); }
 
 /* mete en la pila el valor de n (un argumento) */
+/* p.campo con p una variable que se sabe que no es nil: se puede leer sin tocar d0 (field_ea, justo antes de usarlo) */
+static int field_ready(Node *n);
+static void field_ea(Node *n, Var *v);
+
+/* ¿n solo lee (variables, campos, elementos y cuentas)? Lo que se lea después no cambia por calcularlo antes */
+static int only_reads(Node *n)
+{
+    if (!n) return 1;
+    switch (n->kind) {
+    case E_INT: case E_BOOL: case E_STR: case E_NIL: case E_FLOAT: case E_VAR:
+        return 1;
+    case E_FIELD: case E_NEG: case E_BNOT: case E_NOT: case E_NN:
+        return only_reads(n->a);
+    case E_INDEX: case E_BIN: case E_CMP: case E_AND: case E_OR:
+        return only_reads(n->a) && only_reads(n->b);
+    default:
+        return 0;
+    }
+}
+
+/* las operaciones que miran su segundo operando una vez y sin usar a0 antes */
+static int field_op(int op) { return op == P_PLUS || op == P_MINUS || op == P_AMP || op == P_BAR; }
+
 static void push_value(Node *n)
 {
     Var v;
@@ -842,6 +872,11 @@ static void push_value(Node *n)
         return;
     }
     if (simple(n, &v)) {
+        push_var(&v);
+        return;
+    }
+    if (field_ready(n)) {
+        field_ea(n, &v);
         push_var(&v);
         return;
     }
@@ -1949,7 +1984,8 @@ static void nn_assigned(Node *n, int known)
     if (known) nn_learn(lc->slot);
 }
 
-/* el struct de n en a0, comprobado si hace falta */
+/* n (un struct) en un registro, comprobado si hace falta: ptr_base dice en cuál (el de su variable, o a0) */
+static int ptr_base;
 static Struct *struct_ptr(Node *n, const char *field, int *off, int *ftype)
 {
     int t = expr_type(n), f;
@@ -1960,7 +1996,7 @@ static Struct *struct_ptr(Node *n, const char *field, int *off, int *ftype)
     if (f < 0) return NULL;
     if (n->kind == E_VAR && not_nil(n)) {
         Var v = lookup(n->name);
-        load_a0_var(&v);
+        ptr_base = struct_base(&v);                    /* (sin tocar d0) */
     } else {
         value(n);
         if (!not_nil(n)) {
@@ -1968,6 +2004,7 @@ static Struct *struct_ptr(Node *n, const char *field, int *off, int *ftype)
             nn_checked(n);
         }
         move_d0_a0();
+        ptr_base = BASE_A0;
     }
     *off = field_off(f);
     *ftype = st->fields.v[f].type;
@@ -1987,13 +2024,31 @@ static int gen_struct_field(Node *n)
 {
     int off, ft;
     if (!struct_ptr(n->a, n->name, &off, &ft)) return -1;
-    load_a0_off(off);
+    load_base_off(ptr_base, off);
     if (memcheck && field_weak(n)) {
         /* --memcheck: un weak a un objeto ya liberado es un error (y nil), como _DASH_WEAK de ./dash */
         push_d0();
         rt_call("_dl_weak_check", 1, 0);
     }
     return ft;
+}
+
+static int field_ready(Node *n)
+{
+    int t;
+    if (memcheck || debug || n->kind != E_FIELD || n->a->kind != E_VAR || is_repl(n)) return 0;
+    t = expr_type(n->a);
+    return IS_STRUCT(t) && !is_repl(n->a) && field_index(&prog->structs.v[t - TY_STRUCT], n->name) >= 0 && not_nil(n->a);
+}
+
+static void field_ea(Node *n, Var *v)
+{
+    int ft;
+    struct_ptr(n->a, n->name, &v->off, &ft);
+    v->kind = V_FIELD;
+    v->reg = ptr_base;
+    v->type = ft;
+    v->val = 0;
 }
 
 /* p.campo = v: un número va tal cual; un texto, _dash_str_set; un objeto, _dash_obj_set */
@@ -2022,14 +2077,19 @@ static int gen_field_store(Node *target, Node *v)
     else if (ft == TY_FLOAT) float_value(v);
     else if (ft == TY_FIXED) fix_value(v);
     else value(v);
+    if (target->a->kind == E_VAR && not_nil(target->a) && (field_weak(target) || !(IS_STRLIKE(ft) || IS_OBJ(ft))) &&
+        struct_ptr(target->a, target->name, &off, &ft)) {
+        store_base_off(ptr_base, off);                 /* (p está en un registro o va a a0: d0 sigue) */
+        return 1;
+    }
     push_d0();
     if (!struct_ptr(target->a, target->name, &off, &ft))
         fatal_node(target, "%s no es un campo", target->name);
     if ((IS_STRLIKE(ft) || IS_OBJ(ft)) && !field_weak(target)) {
-        push_a0_addr(off);
+        push_base_addr(ptr_base, off);
         rt_call(!IS_STRLIKE(ft) ? "_dl_obj_set" : may_be_tmp(v) ? "_dl_str_set" : "_dl_str_set_copy", 2, 0);
     } else {
-        pop_to_a0(off);
+        pop_to_base(ptr_base, off);
     }
     return 1;
 }
@@ -2125,43 +2185,47 @@ static int fx_loose(Node *a, int idx);
 /* ¿el valor de a es un objeto recién hecho que aún no es de nadie? (con op, fx_own ya lo ha sostenido) */
 static int obj_is_tmp(Node *a) { return (a->kind == E_BIN || !a->op) && may_be_tmp(a); }
 
-/* d0 tiene el valor de a, el argumento pos de call, una llamada a la función idx: si hace falta, prestado */
-static void lend(Node *a, Node *call, int pos, int idx)
+/* ¿tiene que ir a, el argumento pos de call (una llamada a la función idx), como una copia o con una referencia? */
+static int lend_needed(Node *a, Node *call, int pos, int idx)
 {
     int t = expr_type(a);
-    if (!IS_STRLIKE(t) && !IS_OBJ(t)) return;
+    if (!IS_STRLIKE(t) && !IS_OBJ(t)) return 0;
     while (a->kind == E_NN) a = a->a;                  /* (self de un método: comprobado) */
     if (IS_OBJ(t) && obj_is_tmp(a)) {
         /* un objeto recién hecho, aún temporal: el primero que gana una referencia lo saca de los temporales, y si la
            función lo guarda y luego lo cambia (v = p; v = otro) se liberaba con ella usándolo */
-        push_d0();
-        rt_call("_dl_obj_lend", 1, 1);
-        return;
+        return 1;
     }
     switch (a->kind) {
     case E_FIELD: {
         int ts = expr_type(a->a);
-        if (IS_STRUCT(ts) && !field_is_set(ts - TY_STRUCT, a->name)) return;
+        if (IS_STRUCT(ts) && !field_is_set(ts - TY_STRUCT, a->name)) return 0;
         break;
     }
     case E_INDEX:
         break;
     case E_VAR:
         if (find_local(a->name)) {
-            if (!fx_loose(a, idx)) return;
+            if (!fx_loose(a, idx)) return 0;
         } else if (!lookup_global(a->name)) {
-            return;
+            return 0;
         }
         break;
     case E_CALL: case E_MCALL:                         /* (lo que devuelve otra sin copiarlo) */
-        if (a->op || !fx_borrows(a)) return;
+        if (a->op || !fx_borrows(a)) return 0;
         break;
     default:
-        return;
+        return 0;
     }
-    if (fx_keeps_arg(a, call, pos, idx)) return;
+    return !fx_keeps_arg(a, call, pos, idx);
+}
+
+/* d0 tiene el valor de a, el argumento pos de call: si hace falta, prestado */
+static void lend(Node *a, Node *call, int pos, int idx)
+{
+    if (!lend_needed(a, call, pos, idx)) return;
     push_d0();
-    rt_call(IS_STRLIKE(t) ? "_dl_str_tmpcopy" : "_dl_obj_lend", 1, 1);
+    rt_call(IS_STRLIKE(expr_type(a)) ? "_dl_str_tmpcopy" : "_dl_obj_lend", 1, 1);
 }
 
 /* p.metodo(args): la función "Struct.metodo" con p (comprobado) delante */
@@ -2236,7 +2300,7 @@ static int gen_method(Node *n, int t)
 static int arr_local(Node *a, Var *va)
 {
     if (a->kind != E_VAR || !find_local(a->name) || !simple(a, va)) return 0;
-    return va->kind == V_REG || va->kind == V_LOCAL;
+    return va->kind == V_REG || va->kind == V_LOCAL || va->kind == V_AREG;
 }
 
 /* a[i] de una lista, en línea (como DashArray_get: nil o un índice fuera de rango dan 0; data en 0(a), length
@@ -2857,6 +2921,14 @@ static void gen_binary(Node *n)
         value(n->a);
         keep_alive(n->b);
         bin_ea(n->op, &v);
+    } else if (field_op(n->op) && field_ready(n->b)) {
+        value(n->a);
+        field_ea(n->b, &v);
+        bin_ea(n->op, &v);
+    } else if (field_op(n->op) && commutative(n->op) && field_ready(n->a) && only_reads(n->b)) {
+        value(n->b);
+        field_ea(n->a, &v);
+        bin_ea(n->op, &v);
     } else if (commutative(n->op) && simple(n->a, &v)) {
         value(n->b);
         keep_alive(n->a);
@@ -3081,6 +3153,18 @@ static int gen_compare(Node *n)
         value(n->b);
         keep_alive(n->a);
         cmp_reg_ea(0, &va);                            /* d0 con a */
+        return swap_cc(cc);
+    }
+    if (field_ready(n->b)) {
+        value(n->a);
+        field_ea(n->b, &vb);
+        cmp_reg_ea(0, &vb);
+        return cc;
+    }
+    if (field_ready(n->a) && only_reads(n->b)) {
+        value(n->b);
+        field_ea(n->a, &va);
+        cmp_reg_ea(0, &va);
         return swap_cc(cc);
     }
     value(n->a);
@@ -3732,6 +3816,7 @@ static int gen_inline(Node *n, Func *f, int idx, int branch_to, int when_true)
                 }
             }
             b->slot = new_slot(0);
+            slot_type(b->slot, b->type);
             use_slot(b->slot);
             t = slot_var(b->slot, b->type);
             if (var_range(a, &b->lo, &b->hi)) {
@@ -3739,6 +3824,7 @@ static int gen_inline(Node *n, Func *f, int idx, int branch_to, int when_true)
                 b->entry_loops = loops.n;
             }
             if (simple_arg && t.kind == V_REG) load_var(t.reg, &sv);   /* move.l x,dN */
+            else if (simple_arg && t.kind == V_AREG) load_areg(t.reg, &sv);
             else if (lit_arg && t.kind == V_REG) load_lit_reg(t.reg, a->x->str, a->x->len);   /* move.l #texto,dN */
             else {
                 if (simple_arg) load_var(0, &sv);
@@ -4274,6 +4360,10 @@ static int gen_call(Node *n)
             push_d0();
         } else if (in->kind == E_FIELD || in->kind == E_INDEX || in->kind == E_CALL || in->kind == E_MCALL ||
                    (in->kind == E_VAR && (!find_local(in->name) || fx_loose(in, idx)))) {
+            if (field_ready(a) && !lend_needed(in, n, i, idx)) {
+                push_value(a);
+                continue;
+            }
             value(a);
             lend(in, n, i, idx);
             push_d0();
@@ -4746,6 +4836,7 @@ static int list_refs(NodeList *l, const char *name);
 static void set_imm(Var *v, nlong k)
 {
     if (v->kind == V_REG) load_imm(v->reg, k);
+    else if (v->kind == V_AREG && !k) clear_areg(v->reg);
     else {
         load_imm(0, k);
         store_d0(v);
@@ -7204,6 +7295,7 @@ static void gen_function_pass(int label, Func *f, NodeList *body)
     slot_uses.n = 0;
     slot_start.n = 0;
     slot_end.n = 0;
+    slot_ptr.n = 0;
     event = 0;
     slot_off.n = 0;
     cur_frame = 0;
@@ -7245,6 +7337,7 @@ static void gen_function_pass(int label, Func *f, NodeList *body)
             if (f->as_value && f->params.v[i].sext) param_sext(i);
 #endif
             lc.type = f->params.v[i].type;
+            slot_type(lc.slot, lc.type);
             lc.depth = 0;
             lc.frame = 0;
             lc.val = 0;
@@ -7412,7 +7505,7 @@ static void undo(Mark *m)
     sec_fix.n = m->secfix_n;
     asm_aligns.n = m->aligns_n;
     /* lo que se sabía de d0 y de los códigos de condición es de código que ya no está */
-    d0_loaded = d0_stored = flags_at = (uint32_t)-1;
+    d0_loaded = d0_stored = flags_at = d0_load_end = (uint32_t)-1;
 #endif
 }
 
@@ -7421,7 +7514,7 @@ static int gen_discarding;   /* gen_program: una función que no va en el ejecut
 static void gen_function(int label, Func *f, NodeList *body)
 {
     Mark m = mark();
-    int i, r;
+    int i, r, k;
 
     /* primera pasada: todo en el marco, contando usos */
     slot_reg.n = 0;
@@ -7444,7 +7537,7 @@ static void gen_function(int label, Func *f, NodeList *body)
                 best = i;
         if (best < 0) break;
         slot_reg.v[best] = -2;                         /* visto: si no hay registro, al marco */
-        for (r = FIRST_REG; r < FIRST_REG + MAX_REGS; r++) {
+        for (k = 0; (r = var_regs(slot_ptr.v[best], k)) >= 0; k++) {
             for (j = 0; j < slot_uses.n; j++)
                 if (slot_reg.v[j] == r && slot_start.v[j] < slot_end.v[best] && slot_start.v[best] < slot_end.v[j])
                     break;

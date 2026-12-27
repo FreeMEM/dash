@@ -225,6 +225,7 @@ static void var_to(int d, Var *v)
     switch (v->kind) {
     case V_REG: mov_reg(d, XREG(v->reg)); break;
     case V_LOCAL: mem(O_LWZ, d, 31, v->off); break;
+    case V_FIELD: mem(O_LWZ, d, v->reg, v->off); break;
     case V_GLOBAL: mem_rel(O_LWZ, d, d ? d : XT2, HK_DATA, NULL, v->off); break;
     case V_CONST: mov_imm(d, v->val); break;
     default: fatal("una variable en la pila (fallo de dashc para PowerPC)");
@@ -351,7 +352,6 @@ static void pop_args(int n) { sp_depth -= SLOT * n; }
 
 static void move_d0_d1(void) { mov_reg(XD1, XD0); }
 static void move_d0_a0(void) { mov_reg(XA0, XD0); }
-static void load_a0_var(Var *v) { var_to(XA0, v); }
 static void zero_d0(void) { mov_imm(XD0, 0); }
 
 static void cmp_regs(int a, int b) { xform(X_CMPW, 0, a, b, 0); x0_dirty = 0; }
@@ -409,9 +409,21 @@ static void push_sp_off(int off) { sp_ins(O_LWZ, XT, off); push_x(XT); }
 static void push_label(int label) { addr_label(XT, label); push_x(XT); }
 static void push_data(uint32_t off) { addr_data(XT, off); push_x(XT); }
 static void push_sp_addr(int off) { sp_addr(XT, off); push_x(XT); }
-static void push_a0_addr(int off) { add_imm(XT, XA0, off); push_x(XT); }
+/* un struct (una variable que no es nil) en un registro: el suyo, o XA0 */
+#define BASE_A0 XA0
+static int struct_base(Var *v)
+{
+    if (v->kind == V_REG) return XREG(v->reg);
+    var_to(XA0, v);
+    return XA0;
+}
+static void clear_areg(int reg) { (void)reg; }
+static void load_areg(int reg, Var *v) { (void)reg; (void)v; }
+static void load_base_off(int base, int off) { mem(O_LWZ, XD0, base, off); }
+static void store_base_off(int base, int off) { mem(O_STW, XD0, base, off); }
+static void push_base_addr(int base, int off) { add_imm(XT, base, off); push_x(XT); }
 static void push_a0(void) { push_x(XA0); }
-static void pop_to_a0(int off) { pop_x(XT); mem(O_STW, XT, XA0, off); }
+static void pop_to_base(int base, int off) { pop_x(XT); mem(O_STW, XT, base, off); }
 
 static void push_data_long(nlong off) { mem_rel(O_LWZ, XT, XT, HK_DATA, NULL, off); push_x(XT); }
 
@@ -451,7 +463,6 @@ static void bool_to_str(void)                          /* d0 (Bool) al texto "tr
 static int field_off(int f) { return 4 * f; }
 /* (un struct sin campos mide uno: ver t68k_ops.c) */
 static int struct_bytes(int nfields) { return 4 * (nfields ? nfields : 1); }
-static void load_a0_off(int off) { mem(O_LWZ, XD0, XA0, off); }
 static void load_a0_raw(int off) { mem(O_LWZ, XD0, XA0, off); }
 
 static void fail_if_nil(int file, int line)

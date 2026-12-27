@@ -87,9 +87,12 @@ static int arg_direct(Node *e, int i)
         w(op | 0x3C);                                   /* move.l #texto,... */
         add_reloc((uint32_t)obj->code.n, HK_DATA, NULL);
         l(dash_lit(e->x->str, e->x->len));
-    } else if (simple(e, &v) && (v.kind == V_CONST || v.kind == V_REG)) {
+    } else if (simple(e, &v) && (v.kind == V_CONST || v.kind == V_REG || v.kind == V_AREG || v.kind == V_LOCAL)) {
         op_ea(op, &v);                                  /* move.l v,... */
         keep_alive(e);
+    } else if (field_ready(e)) {
+        field_ea(e, &v);
+        op_ea(op, &v);
     } else
         return 0;
     if (i > 0) w(4 * i);

@@ -171,6 +171,7 @@ static void var_to(int d, Var *v)
     switch (v->kind) {
     case V_REG: mov_reg(d, XREG(v->reg)); break;
     case V_LOCAL: mem64(1, d, XBP, v->off); break;
+    case V_FIELD: mem64(1, d, v->reg, v->off); break;
     case V_GLOBAL: op_rip(0, 1, 0x8B, d, NULL, v->off, 0); wrote(d); break;
     case V_CONST: mov_imm(d, v->val); break;
     default: a64_todo("una variable en la pila (sin marco)");
@@ -256,7 +257,6 @@ static void pop_args(int n)
 
 static void move_d0_d1(void) { mov_reg(1, 0); }
 static void move_d0_a0(void) { mov_reg(XA0, 0); }
-static void load_a0_var(Var *v) { var_to(XA0, v); }
 static void zero_d0(void) { mov_imm(0, 0); }
 static void cmp_regs(int a, int b) { op_r(0, 1, 0x39, b, a); x0_dirty = 0; }   /* cmp a, b (a - b) */
 static void cmp_d1_ea(Var *v) { var_to(XT, v); cmp_regs(1, XT); }
@@ -316,9 +316,21 @@ static void push_sp_off(int off) { mem64(1, XT, XSP, off); push_x(XT); }
 static void push_label(int label) { addr_label(XT, label); push_x(XT); }
 static void push_data(uint32_t off) { addr_data(XT, off); push_x(XT); }
 static __attribute__((unused)) void push_sp_addr(int off) { lea(XT, XSP, off); push_x(XT); }
-static void push_a0_addr(int off) { lea(XT, XA0, off); push_x(XT); }
+/* un struct (una variable que no es nil) en un registro: el suyo, o XA0 */
+#define BASE_A0 XA0
+static int struct_base(Var *v)
+{
+    if (v->kind == V_REG) return XREG(v->reg);
+    var_to(XA0, v);
+    return XA0;
+}
+static void clear_areg(int reg) { (void)reg; }
+static void load_areg(int reg, Var *v) { (void)reg; (void)v; }
+static void load_base_off(int base, int off) { mem64(1, 0, base, off); }
+static void store_base_off(int base, int off) { mem64(0, 0, base, off); }
+static void push_base_addr(int base, int off) { lea(XT, base, off); push_x(XT); }
 static void push_a0(void) { push_x(XA0); }
-static void pop_to_a0(int off) { pop_x(XT); mem64(0, XT, XA0, off); }
+static void pop_to_base(int base, int off) { pop_x(XT); mem64(0, XT, base, off); }
 
 static void push_data_long(nlong off)
 {
@@ -373,7 +385,6 @@ static void bool_to_str(void)                          /* d0 (Bool) al texto "tr
 /* ---- structs: cada campo, 8 bytes; la cabecera (_Dash_RefHeader) delante, con el tipo en -8 ---- */
 static int field_off(int f) { return 8 * f; }
 static int struct_bytes(int nfields) { return 8 * (nfields ? nfields : 1); }
-static void load_a0_off(int off) { mem64(1, 0, XA0, off); }
 
 static void fail_if_nil(int file, int line)
 {

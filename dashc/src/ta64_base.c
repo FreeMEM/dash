@@ -14,6 +14,8 @@ enum { R_ABS64 = 257, R_PG_HI21 = 275, R_ADD_LO12 = 277, R_JUMP26 = 282, R_CALL2
 #define CAN_FRAMELESS 0      /* siempre con marco: los parámetros llegan en registros y se guardan en él */
 #define FIRST_REG 2          /* las variables en registros: 2..10 son x19..x27 */
 #define MAX_REGS 9
+static int var_regs(int ptr, int k) { (void)ptr; return k < MAX_REGS ? FIRST_REG + k : -1; }
+#define IS_AREG(r) 0
 #define XREG(r) ((r) < 2 ? (r) : 17 + (r))   /* d0 = x0, d1 = x1, el registro r de una variable = x(17 + r) */
 #define XA0 9
 #define XA1 10
