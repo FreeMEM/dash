@@ -12,6 +12,7 @@
 # expect-out: de método 10px x y
 # expect-out: listas 3 1
 # expect-out: borrado 1 2
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
 
 struct Punto
     x: Int
