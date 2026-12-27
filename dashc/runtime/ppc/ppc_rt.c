@@ -1508,21 +1508,86 @@ struct Device *dash_device_base(struct Device *dev, const char *which)
     return dev;
 }
 
+/* La pila de Main. AmigaOS 4 da al programa la mayor de tres: la del Shell o la del icono, la que pide la marca $STACK
+   (al final de este fichero) y la de sus preferencias. Si @stack o --stack piden más, o si quien lo abre no mira la
+   marca, Main va en una nueva, como en el 68000 (_dash_stack_get); la de antes se pone al acabar. Las cambia exec; esto,
+   en ensamblador: el C no puede seguir en su marco */
+#define DASH_PILA 262144
+#ifdef __amigaos4__
+static struct StackSwapStruct dash_pila;
+static APTR dash_pila_mem;                    /* (con una nueva: _dash_quit vuelve por dash_pila_fin) */
+static jmp_buf dash_pila_fin;
+static int dash_pila_rc;
+static void (*dash_pila_prog)(void);
+
+void _dash_en_pila(struct StackSwapStruct *s, void (*f)(void), struct ExecIFace *exec, APTR stackswap);
+__asm__(
+    "    .text\n    .balign 4\n    .globl _dash_en_pila\n    .type _dash_en_pila, @function\n_dash_en_pila:\n"
+    "    stwu 1, -48(1)\n    mflr 0\n    stw 0, 52(1)\n    stmw 26, 16(1)\n"
+    "    mr 31, 3\n    mr 30, 4\n    mr 29, 5\n    mr 28, 6\n    mr 27, 1\n    lwz 26, 8(3)\n"
+    "    mr 3, 29\n    mr 4, 31\n    mtctr 28\n    bctrl\n    mr 1, 26\n"      /* a la nueva */
+    "    mtctr 30\n    bctrl\n"
+    "    mr 3, 29\n    mr 4, 31\n    mtctr 28\n    bctrl\n    mr 1, 27\n"      /* a la de antes */
+    "    lmw 26, 16(1)\n    lwz 0, 52(1)\n    mtlr 0\n    addi 1, 1, 48\n    blr\n"
+    "    .size _dash_en_pila, .-_dash_en_pila\n");
+#endif
+
 /* el arranque: la libc llama a main; el programa (dashc) empieza en _dashc_start, que llama a _dash_start */
 void _dashc_start(void);
-void _dash_start(void (*prog)(void), const char *const *files, ULONG stack)
+static void dash_corre(void (*prog)(void))
 {
     LONG rc;
-    int i;
-    (void)stack;
-    for (i = 0; i < 63 && files[i]; i++) _dash_srcfiles[i] = files[i];
     if (!(rc = _dash_init(NULL, 0))) prog();
     _dash_quit(rc);
+}
+
+#ifdef __amigaos4__
+static void dash_corre_en_pila(void)
+{
+    if (!setjmp(dash_pila_fin)) dash_corre(dash_pila_prog);
+}
+#endif
+
+void _dash_start(void (*prog)(void), const char *const *files, ULONG stack)
+{
+    int i;
+    for (i = 0; i < 63 && files[i]; i++) _dash_srcfiles[i] = files[i];
+#ifdef __amigaos4__
+    {
+        struct Task *me = FindTask(NULL);
+        if (stack < DASH_PILA) stack = DASH_PILA;
+        stack = (stack + 15) & ~15UL;
+        /* (la que da el sistema se queda unos bytes por debajo de la pedida: esa vale) */
+        if ((ULONG)me->tc_SPUpper - (ULONG)me->tc_SPLower + 4096 < stack &&
+            (dash_pila_mem = AllocVecTags(stack, AVT_Type, MEMF_SHARED, AVT_Alignment, 16, TAG_DONE))) {
+            APTR mem = dash_pila_mem;
+            ULONG *alto = (ULONG *)((ULONG)mem + stack - 32);
+            alto[0] = alto[1] = alto[2] = alto[3] = 0;             /* (el primer marco: detrás no hay otro) */
+            dash_pila.stk_Lower = mem;
+            dash_pila.stk_Upper = (ULONG)mem + stack;
+            dash_pila.stk_Pointer = alto;
+            dash_pila_prog = prog;
+            _dash_en_pila(&dash_pila, dash_corre_en_pila, IExec, (APTR)IExec->StackSwap);
+            dash_pila_mem = NULL;
+            FreeVec(mem);
+            exit(dash_pila_rc);
+        }
+    }
+#else
+    (void)stack;
+#endif
+    dash_corre(prog);
 }
 
 void _dash_quit(int code)
 {
     _dash_finish();
+#ifdef __amigaos4__
+    if (dash_pila_mem) {
+        dash_pila_rc = code;
+        longjmp(dash_pila_fin, 1);
+    }
+#endif
     exit(code);
 }
 
@@ -1557,4 +1622,5 @@ LONG dl_dict_slot(STRPTR *keys, ULONG mask, STRPTR key)
 
 void dl_div_zero(void) { _dash_fail("divisi\363n por cero", NULL); }
 
+/* (la misma cifra que DASH_PILA, arriba) */
 const char dash_stack_cookie[] __attribute__((used)) = "$STACK:262144";

@@ -5240,6 +5240,9 @@ Un programa pide al arrancar al menos 16 KB de pila (32 KB con MUI y 64 KB con T
 el shell le da menos. `@stack N` y `--stack N` piden más; manda el mayor. A diferencia de la 1.x, `--stack 0` no
 deja la pila del shell.
 
+Con `--aos4`, el programa pide 256 KB. Si el Shell o el icono dan más, se queda con eso. Si `@stack` o `--stack` piden
+más, también se cambia a una nueva al arrancar.
+
 ### --debug y el depurador
 
 `./dash --debug` pone un `NOP` al principio de cada línea de Dash y añade al ejecutable un bloque `HUNK_DEBUG`

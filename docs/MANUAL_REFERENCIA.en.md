@@ -5237,6 +5237,9 @@ At start a program asks for at least 16 KB of stack (32 KB with MUI and 64 KB wi
 if the shell gives it less. `@stack N` and `--stack N` ask for more; the largest wins. Unlike 1.x, `--stack 0`
 does not keep the shell's stack.
 
+With `--aos4` the program asks for 256 KB. If the shell or the icon gives more, it keeps that. If `@stack` or `--stack`
+asks for more, it also switches to a new one at start.
+
 ### --debug and the debugger
 
 `./dash --debug` puts a `NOP` at the start of each Dash line and adds to the executable a `HUNK_DEBUG` block with
