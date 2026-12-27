@@ -13118,9 +13118,14 @@ static LONG _dash_net_bg_open_tls(STRPTR host, LONG port, LONG timeout_ms) {
    that of @native, asks for the ones that are missing. Through a pointer that the first font sets, so that a program
    that writes without them does not carry stb_truetype and Brotli (./dash takes from its runtime what is called) */
 static void (*_dash_fontweb_text)(void *font, const char *text, long n) = NULL;
-static LONG _dash_text(struct RastPort *rp, CONST_STRPTR s, ULONG n) {
+#ifdef __amigaos4__     /* (there Text gives nothing back) */
+#define _DASH_TEXT_RC void
+#else
+#define _DASH_TEXT_RC LONG
+#endif
+static _DASH_TEXT_RC _dash_text(struct RastPort *rp, CONST_STRPTR s, ULONG n) {
     if (_dash_fontweb_text && rp) _dash_fontweb_text(rp->Font, (const char *)s, (long)n);
-    return (LONG)Text(rp, s, n);
+    return (_DASH_TEXT_RC)Text(rp, s, n);
 }
 #undef Text
 #define Text(rp, s, n) _dash_text((rp), (CONST_STRPTR)(s), (ULONG)(n))
