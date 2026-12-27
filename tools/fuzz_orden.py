@@ -98,6 +98,24 @@ func nada(p: P, n: Int) -> Int
     return (p.x + n) % 997
 end
 
+var gp: P = nil
+var gd: {String: Int} = {"a": 1}
+
+func otrogp(v: Int) -> Int
+    gp = P(v, "n" + v, [v])
+    return v
+end
+
+func otragl(v: Int) -> Int
+    gl = [v, v + 1, v + 2]
+    return v
+end
+
+func clave(n: Int) -> String
+    gd["a"] = gd["a"] + 1
+    return "k" + n % 3
+end
+
 '''
 
 PY = '''
@@ -138,6 +156,18 @@ def junta(a, b): return corta(a + "." + b)
 def largo(a, n, b): return (len(a) * 7 + n * 3 + len(b)) % 997
 def hace(a, t): return P(a, t, [a, a + 1])
 def nada(p, n): return (p.x + n) % 997
+gp, gd = P(9, "gp", [9]), {"a": 1}
+def otrogp(v):
+    global gp
+    gp = P(v, "n" + str(v), [v])
+    return v
+def otragl(v):
+    global gl
+    gl = [v, v + 1, v + 2]
+    return v
+def clave(n):
+    gd["a"] += 1
+    return "k" + str(n % 3)
 def una(*l): return "".join(str(x) for x in l)
 def bool_(b): return "true" if b else "false"
 out = []
@@ -152,14 +182,14 @@ class Gen:
 
     def ent(self, d):
         r = self.r
-        k = r.randrange(5 if d <= 0 else 24)
+        k = r.randrange(5 if d <= 0 else 30)
         if k == 0:
             n = str(r.randrange(9))
             return n, n
         if k == 1:
             return "g", "g"
         if k == 2:
-            v = r.choice(["p.x", "q.x"])
+            v = r.choice(["p.x", "q.x", "gp.x", 'gd["a"]'])
             return v, v
         if k == 3:
             i = r.randrange(3)
@@ -202,6 +232,16 @@ class Gen:
         if k == 22:
             return f"{s[0]}.length" if s[0].isidentifier() else f"dos({a[0]}, {p}.x)", \
                 f"len({s[1]})" if s[0].isidentifier() else f"dos({a[1]}, {p}.x)"
+        if k == 24:
+            return f"otrogp({a[0]})", f"otrogp({a[1]})"
+        if k == 25:
+            return f"otragl({a[0]})", f"otragl({a[1]})"
+        if k == 26:
+            return f"nada(gp, {a[0]})", f"nada(gp, {a[1]})"
+        if k == 27:
+            return f"(gl[{a[0]} % 2:3].length + {b[0]})", f"(len(gl[{a[1]} % 2:3]) + {b[1]})"
+        if k == 28:
+            return f'(gd["a"] + clave({a[0]}).length)', f'(gd["a"] + len(clave({a[1]})))'
         return f"({a[0]} - {b[0]} + 997)", f"({a[1]} - {b[1]} + 997)"
 
     def txt(self, d):
@@ -242,7 +282,7 @@ class Gen:
     def orden(self, i):
         """Una instrucción: líneas de Dash y de Python"""
         r = self.r
-        k = r.randrange(15)
+        k = r.randrange(22)
         a, b, c = self.ent(2), self.ent(2), self.ent(1)
         s, t = self.txt(2), self.txt(2)
         p = r.choice(["p", "q"])
@@ -278,13 +318,33 @@ class Gen:
                 [f"lt{i} = [{s[1]}, {t[1]}]", f'out.append(lt{i}[0] + " " + lt{i}[1])']
         if k == 13:
             return [f"s{i} = {s[0]} + {t[0]}", f"Print s{i}"], [f"s{i} = {s[1]} + {t[1]}", f"out.append(s{i})"]
+        if k == 14:                                     # guardar: primero el valor, y luego dónde (como en Python)
+            return [f"gl[{b[0]} % 3] = {a[0]}", 'Print "" + gl[0] + " " + gl[1] + " " + gl[2]'], \
+                [f"gl[{b[1]} % 3] = {a[1]}", 'out.append(una(gl[0], " ", gl[1], " ", gl[2]))']
+        if k == 15:
+            return [f"gt[{b[0]} % 2] = {s[0]}", 'Print gt[0] + " " + gt[1]'], \
+                [f"gt[{b[1]} % 2] = {s[1]}", 'out.append(gt[0] + " " + gt[1])']
+        if k == 16:
+            return [f"gd[clave({b[0]})] = {a[0]}", 'Print "" + gd.get("k0", 0) + " " + gd.get("k1", 0) + " " + gd["a"]'], \
+                [f"gd[clave({b[1]})] = {a[1]}", 'out.append(una(gd.get("k0", 0), " ", gd.get("k1", 0), " ", gd["a"]))']
+        if k == 17:
+            return [f"gp.x = {a[0]}", f"gp.s = {s[0]}", 'Print gp.s + " " + gp.x'], \
+                [f"gp.x = {a[1]}", f"gp.s = {s[1]}", 'out.append(una(gp.s, " ", gp.x))']
+        if k == 18:                                     # (en Python, gl.append(v) mira gl antes: aquí, el valor aparte)
+            return [f"gl.push({a[0]})", 'Print "" + gl.length + " " + gl[gl.length - 1]', "gl.pop()"], \
+                [f"v = {a[1]}", "gl.append(v)", 'out.append(una(len(gl), " ", gl[-1]))', "gl.pop()"]
+        if k == 19:
+            return [f"gt.insert({b[0]} % 2, {s[0]})", 'Print gt[0] + " " + gt[1] + " " + gt[2]', "gt.remove(0)"], \
+                [f"v = {s[1]}", f"gt.insert({b[1]} % 2, v)", 'out.append(gt[0] + " " + gt[1] + " " + gt[2])', "del gt[0]"]
+        if k == 20:
+            return [f"g = g + {a[0]}", "g = g % 997", "Print g"], [f"g = g + {a[1]}", "g = g % 997", "out.append(una(g))"]
         return [f"n{i} = {a[0]} - {b[0]}", f"Print n{i}"], [f"n{i} = {a[1]} - {b[1]}", f"out.append(una(n{i}))"]
 
 
 def programa(seed, ordenes):
     r = random.Random(seed)
     g = Gen(r)
-    d = ['    p = P(5, "p", [1])', '    q = P(7, "q", [2])']
+    d = ['    gp = P(9, "gp", [9])', '    p = P(5, "p", [1])', '    q = P(7, "q", [2])']
     py = [PY, 'p, q = P(5, "p", [1]), P(7, "q", [2])']
     for i in range(ordenes):
         a, b = g.orden(i)

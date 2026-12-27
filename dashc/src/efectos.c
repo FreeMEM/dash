@@ -666,8 +666,8 @@ static int fx_risky(int c, int at, int n)
     return 0;
 }
 
-/* ¿aguanta a, el argumento pos de call, toda la llamada a la función idx sin prestarlo? Ni ella ni los argumentos que se
-   calculan después (los de antes en la lista: van del último al primero) escriben los sitios de los que cuelga. Si la
+/* ¿aguanta a, el argumento pos de call, toda la llamada a la función idx sin prestarlo? Ni ella ni los demás argumentos
+   (unos se calculan antes y otros después: orden.c) escriben los sitios de los que cuelga. Si la
    función cambia ese parámetro, empieza por hacerse con una copia o una referencia suya: solo cuentan los argumentos */
 static int fx_keeps_arg(Node *a, Node *call, int pos, int idx)
 {
@@ -678,7 +678,7 @@ static int fx_keeps_arg(Node *a, Node *call, int pos, int idx)
     if (!param_set[idx][pos]) VEC_PUSH(fx_busy, idx);
     {
         int k;
-        for (k = 0; k < pos; k++) fx_busy_of(call->args.v[k]);
+        for (k = 0; k < call->args.n; k++) if (k != pos) fx_busy_of(call->args.v[k]);
     }
     r = !fx_risky(c, i, fx_busy.n - i);
     fx_ch.n = ch;

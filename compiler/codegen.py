@@ -39848,27 +39848,54 @@ static {ret_type} {method_name}({params_str}) {{
         if (not self._acts(node) or isinstance(node, (LambdaFunc, MemberAccess, PropertyAccess))
                 or isinstance(node, BinaryOp) and node.operator in ("and", "or")):
             return generate()
-        pieces = self._pieces_of(node)
-        if isinstance(node, FunctionCall) and get_builtin(node.name):
-            pieces = [p for p in pieces if not isinstance(p, VarRef)]      # (some write in the variable they get)
-        # up to the last call; with something read after it (f() + g, g a global), the call too
-        last = max((i for i, p in enumerate(pieces) if self._acts(p)), default=0)
-        if last < len(pieces) - 1:
-            last += 1
-        if not last:
-            return generate()
-        first = ""
+        if isinstance(node, MethodCall) and node.method in ("push", "insert") and self._is_list_method(node):
+            pieces = self._store_pieces(node.arguments[-1], node.object, *node.arguments[:-1])
+        else:
+            pieces = self._pieces_of(node)
         try:
-            for piece in pieces[:last]:
-                self._value_n = getattr(self, "_value_n", 0) + 1
-                name = f"_dash_v{self._value_n}"
-                first += f"__auto_type {name} = {self._piece_value(piece)}; "
-                piece.worked_out = name
+            first = self._work_out(pieces)
             code = generate()
         finally:
-            for piece in pieces:
-                piece.worked_out = None
+            self._forget(pieces)
+        if not first:
+            return code
         return f"{{ {first}{code}; }}" if statement else f"({{ {first}{code}; }})"
+
+    def _work_out(self, pieces) -> str:
+        """The C that keeps in variables the pieces up to the last call; with something read after it (f() + g, g a
+        global), the call too. Until _forget, each one is its variable"""
+        last = max((i for i, p in enumerate(pieces) if self._acts(p)), default=-1)
+        if last >= 0 and last < len(pieces) - 1:
+            last += 1
+        first = ""
+        for piece in pieces[:max(last, 0)]:
+            self._value_n = getattr(self, "_value_n", 0) + 1
+            name = f"_dash_v{self._value_n}"
+            first += f"__auto_type {name} = {self._piece_value(piece)}; "
+            piece.worked_out = name
+        return first
+
+    @staticmethod
+    def _forget(pieces):
+        for piece in pieces:
+            piece.worked_out = None
+
+    def _store_pieces(self, value, *where):
+        """l[i] = v, p.x = v, l.push(v): first the value, and then where it goes"""
+        return [p for part in (value, *where) for p in self._pieces(part)]
+
+    def _store_in_order(self, pieces, store):
+        """A statement that stores something (store emits it), with what has to go first already in variables"""
+        indent = self.context.indent
+        try:
+            first = self._work_out(pieces)
+            if first:
+                self.emit(f"{indent}{{ {first}\n")
+            store()
+            if first:
+                self.emit(f"{indent}}}\n")
+        finally:
+            self._forget(pieces)
 
     def _piece_value(self, piece) -> str:
         """A piece of _in_order, for its variable: a text or an object that somebody else holds, held until it is used"""
@@ -40469,6 +40496,9 @@ static {ret_type} {method_name}({params_str}) {{
 
     def visit_ArrayAssign(self, node: ArrayAssign):
         """Generate code for array element assignment."""
+        self._store_in_order(self._store_pieces(node.value, node.array, node.index), lambda: self._array_assign(node))
+
+    def _array_assign(self, node: ArrayAssign):
         self.uses_arrays = True
         indent = self.context.indent
         kind = self._dict_value_kind(node.array)
@@ -41569,6 +41599,10 @@ static {ret_type} {method_name}({params_str}) {{
 
     def visit_MemberAssign(self, node: MemberAssign):
         """Generate code for member assignment (player.x = 10)."""
+        owner = [node.target] if node.target is not None else []
+        self._store_in_order(self._store_pieces(node.value, *owner), lambda: self._member_assign(node))
+
+    def _member_assign(self, node: MemberAssign):
         if self._amiga_assign(node):
             return
         indent = self.context.indent

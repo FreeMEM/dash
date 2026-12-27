@@ -555,6 +555,13 @@ static int32_t arith(int op, int32_t a, int32_t b, Node *at)
     return 0;
 }
 
+/* las partes de la expresión que ya están en una variable oculta: dónde iban y qué eran (orden.c) */
+typedef struct { Node **at, *was; } Hoist;
+static struct { Hoist *v; int n, cap; } hoists;
+static int ord_kind(Node *e);
+static void ord_begin(Node *n);
+static void ord_end(int h);
+static int ord_value_first(Node *v, Node *l, Node *i);
 static int expr_type(Node *n);
 static Local *find_local(const char *name);
 static int lookup_global(const char *name);
@@ -2393,7 +2400,7 @@ static void value_first(Node **a, int na, int et, int kind);
 /* lista.metodo(args): push, insert, pop, remove, clear */
 static int gen_list_method(Node *n)
 {
-    int t = expr_type(n->a), et, kind;
+    int t = expr_type(n->a), et, kind, first;
     Node *a[3];
     if (!strcmp(n->name, "push") || !strcmp(n->name, "insert")) {
         int na = !strcmp(n->name, "push") ? 1 : 2;
@@ -2403,7 +2410,8 @@ static int gen_list_method(Node *n)
         a[0] = n->a;
         a[1] = n->args.v[0];
         if (na == 2) a[2] = n->args.v[1];
-        if (n->op) {
+        first = n->op || ord_value_first(a[na], a[0], na == 2 ? a[1] : NULL);
+        if (first) {
             value_first(a, na + 1, et, kind);
         } else if (kind == 2) {
             /* el último, como temporal */
@@ -2427,7 +2435,7 @@ static int gen_list_method(Node *n)
             static const char *const insert_sym[] = {"_dl_arr_insert", "_dl_arr_insert_obj", "_dl_arr_insert_str"};
             rt_call((na == 1 ? push_sym : insert_sym)[kind], na + 1, 0);
         }
-        if (n->op) pop_args(1);
+        if (first) pop_args(1);
         return TY_VOID;
     }
     if (!strcmp(n->name, "sort")) {
@@ -2664,7 +2672,7 @@ static void gen_dict_set(Node *target, Node *v, int first)
     a[0] = target->a;
     a[1] = target->b;
     a[2] = v;
-    if (first) {
+    if (first || ord_value_first(v, a[0], a[1])) {
         value_first(a, 3, vt, kind);
         rt_call(sym[ik][kind], 3, 0);
         pop_args(1);
@@ -2736,8 +2744,8 @@ static int gen_dict_method(Node *n)
 }
 
 /* a[i] = v */
-/* l[i] = f(), d[k] = f(), l.push(f()), con una f que puede cambiar dónde va (op, de fx_risks): primero el valor, y luego
-   se busca la lista. Quedan en la pila los na argumentos (el último, el valor) y, detrás, el hueco del valor */
+/* l[i] = f(), d[k] = f(), l.push(f()), con una f que puede cambiar dónde va (op, de fx_risks; ord_value_first): primero
+   el valor, y luego se busca la lista. Quedan en la pila los na argumentos (el último, el valor) y, detrás, el hueco del valor */
 static void value_first(Node **a, int na, int et, int kind)
 {
     int i;
@@ -2761,7 +2769,7 @@ static void gen_arr_store(Node *target, Node *v, int first)
     a[0] = target->a;
     a[1] = target->b;
     a[2] = v;
-    if (first) {
+    if (first || ord_value_first(v, a[0], a[1])) {
         value_first(a, 3, et, kind);
         rt_call(kind == 2 ? "_dl_arr_set_str" : kind == 1 ? "_dl_arr_set_obj" : "_dl_arr_set", 3, 0);
         pop_args(1);
@@ -3048,7 +3056,21 @@ static int swap_cc(int cc)
 
 /* Compara a con b y deja los códigos de condición. Devuelve el código de
    condición que hay que mirar para la comparación de n. */
+static int gen_compare_1(Node *n);
+
 static int gen_compare(Node *n)
+{
+    int h = hoists.n, l = locals.n, cc;
+    ord_begin(n);
+    cc = gen_compare_1(n);
+    if (hoists.n > h) {
+        ord_end(h);
+        locals_cut(l);
+    }
+    return cc;
+}
+
+static int gen_compare_1(Node *n)
 {
     Var va, vb;
     nlong k;
@@ -3822,8 +3844,9 @@ static Node *try_subst(Node *call, int *idx)
         if (num_kind(f->params.v[i].type) && expr_type(call->args.v[i]) != f->params.v[i].type) return NULL;
     for (i = 0; i < call->args.n; i++) {
         Node *a = call->args.v[i];
-        if (fold(a, &k) || a->kind == E_VAR) continue;
-        if (count_refs(e, f->params.v[i].name) == 1 && !has_call(a)) continue;
+        if (fold(a, &k)) continue;
+        if (ord_kind(a) == 2 || (ord_kind(a) && ord_kind(e) == 2)) return NULL;
+        if (a->kind == E_VAR || count_refs(e, f->params.v[i].name) == 1) continue;
         return NULL;
     }
     return subst(e, f, &call->args);
@@ -4469,7 +4492,13 @@ static int fx_own(Node *n, int t)
    instrucción puede soltar (gl[0] + f(), con f cambiando gl; op, de fx_risks): una copia o una referencia temporales */
 static int gen_expr(Node *n)
 {
-    int t = gen_expr_1(n);
+    int h = hoists.n, l = locals.n, t;
+    ord_begin(n);
+    t = gen_expr_1(n);
+    if (hoists.n > h) {
+        ord_end(h);
+        locals_cut(l);
+    }
     if (n->op && (n->kind == E_VAR || n->kind == E_FIELD || n->kind == E_INDEX)) {
         push_d0();
         rt_call(IS_STRLIKE(t) ? "_dl_str_tmpcopy" : "_dl_obj_lend", 1, 1);
@@ -4827,7 +4856,20 @@ static void gen_in(Node *n)
 }
 
 /* salta a label si n es verdadero (when_true) o falso */
+static void gen_branch_1(Node *n, int label, int when_true);
+
 static void gen_branch(Node *n, int label, int when_true)
+{
+    int h = hoists.n, l = locals.n;
+    if (n->kind == E_CALL) ord_begin(n);
+    gen_branch_1(n, label, when_true);
+    if (hoists.n > h) {
+        ord_end(h);
+        locals_cut(l);
+    }
+}
+
+static void gen_branch_1(Node *n, int label, int when_true)
 {
     nlong k;
     Var v;
@@ -6054,6 +6096,7 @@ static int in_tenv(const char *name)
 
 typedef struct { char **v; int n, cap; } NameVec;
 #include "efectos.c"
+#include "orden.c"
 
 /* ---- variables que toman prestado su valor, sin copia ni referencia propia ----
    Un texto u objeto que cuelga de algo que nada cambia mientras corre la función (efectos.c) no necesita copia ni
@@ -7272,8 +7315,14 @@ static void gen_stmt_1(Node *n)
 
 static void gen_stmt(Node *n)
 {
-    int set = n->kind == S_ASSIGN || n->kind == S_VAR, known = set && n->a && not_nil(n->a);
+    int set = n->kind == S_ASSIGN || n->kind == S_VAR, known = set && n->a && not_nil(n->a), h = hoists.n;
+    if (set && n->a) {
+        cur_line = n->line;
+        cur_file = cur_file_g = n->file;
+        ord_begin(n->a);                               /* (las variables ocultas acaban con el bloque: x puede ser nueva) */
+    }
     gen_stmt_1(n);
+    ord_end(h);
     if (set) nn_assigned(n, known);
 }
 
@@ -7295,10 +7344,12 @@ static void gen_stmt_check(Node *n)
     jmp_buf jb, *prev = check_jmp;
     int s_sp = sp_depth, s_locals = locals.n, s_depth = depth, s_loops = loops.n, s_inl = inl_stack.n,
         s_sub = sub_stack.n, s_repls = repls.n, s_lives = lives.n, s_tenv = tenv.n, s_frame = cur_frame,
-        s_loop_base = loop_base, s_made = made_tmp, s_win = cur_window, s_infer = infer_on, s_cf = cur_file_g;
+        s_loop_base = loop_base, s_made = made_tmp, s_win = cur_window, s_infer = infer_on, s_cf = cur_file_g,
+        s_hoists = hoists.n;
     nlong s_weight = loop_weight;
     if (setjmp(jb)) {
         check_jmp = prev;
+        ord_end(s_hoists);
         sp_depth = s_sp;
         locals_cut(s_locals);
         depth = s_depth;

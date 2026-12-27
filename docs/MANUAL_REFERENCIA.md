@@ -947,6 +947,11 @@ resultado = duplicar(21)
 suma = sumar(10, 20)
 ```
 
+Todo se calcula de izquierda a derecha, tal como está escrito: en `f(a(), b())` se llama a `a()`, luego a `b()` y por
+último a `f`; en `total + suma()`, `total` se lee antes de llamar a `suma()`, aunque `suma()` lo cambie. La excepción es
+guardar algo: en `lista[i] = f()`, `p.x = f()` y `lista.push(f())`, primero se calcula el valor, y luego dónde va. (Desde la 3.3.0; antes dependía de la
+expresión y de la máquina.)
+
 ### Funciones Recursivas
 
 ```
