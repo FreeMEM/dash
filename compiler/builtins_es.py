@@ -1142,7 +1142,7 @@ DESC_ES = {
     "dialog_file": "Diálogo de ficheros: la ruta entera del fichero elegido, \"\" si se canceló (save_mode true: "
                    "diálogo de guardar)",
     "dialog_drawer": "Diálogo de cajones: la ruta entera del cajón elegido (\"Work:Juegos\"), \"\" si se canceló; initial: dónde se abre (\"\": el cajón actual)",
-    "dialog_file_at": "dialog_file abriéndose en ese cajón con ese nombre de fichero (\"\": como dialog_file)",
+    "dialog_file_at": "dialog_file abriéndose en ese cajón con ese nombre de fichero (\"\": el campo vacío)",
     "dialog_color": "Ventana con la paleta: da el color elegido (con un clic, o con las flechas + Return); Esc deja el "
                     "inicial",
     "dialog_screen_mode": "Petición de modo de pantalla (modo, ancho, alto y profundidad), empezando en el del Workbench: cierto si se eligió uno; screen_mode_id, _width, _height y _depth lo dan",
