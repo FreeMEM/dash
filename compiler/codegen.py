@@ -39177,7 +39177,7 @@ static {ret_type} {method_name}({params_str}) {{
             if self._declared_type_of(node.value):
                 self.decl_types[node.name] = self._declared_type_of(node.value)   # [["a", "1"]]: a [[String]]
             self._mark_num_list(node.name, self._num_list(node.value))
-            value = self._generate_array_literal(node.value)
+            value = self._in_order(node.value, lambda: self._generate_array_literal(node.value))
             self._assign_object(node.name, "DashArrayLong *", value)
             return
 
@@ -39289,6 +39289,10 @@ static {ret_type} {method_name}({params_str}) {{
                 if depth == 0 and c == ")":
                     return i == len(text) - 1
             return False
+        first, last = CodeGenerator._split_order(value)
+        if first:
+            new = CodeGenerator._new_object(last)
+            return f"({{ {first}{new}; }})" if new else None
         if not one_call(value):
             return None
         m = re.match(r"_dash_struct_create_(\w+)\(", value)
@@ -39794,6 +39798,104 @@ static {ret_type} {method_name}({params_str}) {{
                     and not (isinstance(p, VarRef) and (self._is_string_constant(p) or self.context.is_owned(p.name)))):
                 self.uses_strings = True
                 p.copy_now = True
+
+    # Builtins that only work out what they get: in what order they run, nobody sees
+    _JUST_COMPUTES = {"sqrt", "pow", "exp", "log", "log10", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "floor",
+                      "ceil", "round", "trunc", "fmod", "abs", "tr"}
+
+    def _just_computes(self, node) -> bool:
+        return (isinstance(node, FunctionCall) and get_builtin(node.name) is not None
+                and (node.name.startswith(("str_", "utf8_")) or node.name in self._JUST_COMPUTES))
+
+    def _acts(self, node) -> bool:
+        """True if when the expression is worked out may be noticed: it calls the program (or a method), or a builtin that
+        does something more than a sum with what it gets (it reads a file, the mouse, the clock...)."""
+        acts = getattr(node, "acts", None)
+        if acts is None:
+            acts = node.acts = not isinstance(node, LambdaFunc) and (
+                isinstance(node, MethodCall) or isinstance(node, FunctionCall) and not self._just_computes(node)
+                or any(self._acts(c) for c in self._children(node)))
+        return acts
+
+    def _pieces(self, node):
+        """What has its moment in an expression, in the order it is written: the outermost calls, what is read from a
+        global, a field or a list, and an and/or whole (its right side may not run)."""
+        if isinstance(node, VarRef):
+            return [node] if node.name in self._global_names() and not self.context.is_declared(node.name) else []
+        if isinstance(node, (LambdaFunc, FunctionRef)):
+            return []
+        if isinstance(node, (MethodCall, MemberAccess, PropertyAccess, ArrayAccess)) or (
+                isinstance(node, FunctionCall) and not self._just_computes(node)):
+            return [node]
+        pieces = self._pieces_of(node)
+        return [node] if pieces and isinstance(node, BinaryOp) and node.operator in ("and", "or") else pieces
+
+    def _pieces_of(self, node):
+        inside = (_plus_operands(node) if isinstance(node, BinaryOp) and node.operator == "+" else self._children(node))
+        return [p for c in inside for p in self._pieces(c)]
+
+    def _global_names(self):
+        names = self.__dict__.get("_global_names_memo")
+        if names is None:
+            names = self._global_names_memo = {g.name for g in self.analysis.program.global_vars}
+        return names
+
+    def _in_order(self, node, generate, statement: bool = False) -> str:
+        """a(n) + b(n), f(a(n), b(n)), n.x + a(n): from left to right, as they are written. They end as arguments of one C
+        call, whose order C leaves open (GCC on the 68000 starts from the last): what goes before the last call is kept
+        first in variables."""
+        if (not self._acts(node) or isinstance(node, (LambdaFunc, MemberAccess, PropertyAccess))
+                or isinstance(node, BinaryOp) and node.operator in ("and", "or")):
+            return generate()
+        pieces = self._pieces_of(node)
+        if isinstance(node, FunctionCall) and get_builtin(node.name):
+            pieces = [p for p in pieces if not isinstance(p, VarRef)]      # (some write in the variable they get)
+        last = max((i for i, p in enumerate(pieces) if self._acts(p)), default=0)
+        if not last:
+            return generate()
+        first = ""
+        try:
+            for piece in pieces[:last]:
+                self._value_n = getattr(self, "_value_n", 0) + 1
+                name = f"_dash_v{self._value_n}"
+                first += f"__auto_type {name} = {self._piece_value(piece)}; "
+                piece.worked_out = name
+            code = generate()
+        finally:
+            for piece in pieces:
+                piece.worked_out = None
+        return f"{{ {first}{code}; }}" if statement else f"({{ {first}{code}; }})"
+
+    def _piece_value(self, piece) -> str:
+        """A piece of _in_order, for its variable: a text or an object that somebody else holds, held until it is used"""
+        code = self._generate_expression(piece)
+        if isinstance(piece, (FunctionCall, MethodCall, BinaryOp)):
+            return code
+        if self._str_owned(piece):
+            self.uses_strings = True
+            return code if getattr(piece, "copy_now", False) else f"_dash_str_tmpcopy({code})"
+        c_type = self._infer_c_type(piece)
+        return f"(({c_type})_dash_obj_lend({code}))" if self._is_obj_c_type(c_type) else code
+
+    @staticmethod
+    def _split_order(code: str):
+        """What _in_order wrote, ({ first; value; }), in two: ("first; ", "value"). Any other code: ("", code)"""
+        if not (code.startswith("({ __auto_type ") and code.endswith("; })")):
+            return "", code
+        inner, depth, quote, esc, cut = code[3:-4], 0, None, False, 0
+        for i, ch in enumerate(inner):
+            if quote:
+                quote, esc = (quote, False) if esc else (quote, True) if ch == "\\" else (None if ch == quote else quote, False)
+            elif ch in "\"'":
+                quote = ch
+            else:
+                depth += ch in "([{"
+                depth -= ch in ")]}"
+                if depth < 0:                        # (it closed before the end: "({ ... }) + ({ ... })")
+                    return "", code
+                if ch == ";" and depth == 0:
+                    cut = i + 2
+        return inner[:cut], inner[cut:]
 
     def _value_first(self, holder, node, code: str, c_type: str):
         """l[i] = f(), n.campo = f(): f may change the very list or field, so its value is worked out first and only then
@@ -40426,14 +40528,14 @@ static {ret_type} {method_name}({params_str}) {{
         # Check if it's a builtin function
         builtin = get_builtin(node.name)
         if builtin:
-            c_code = self._generate_builtin_call(builtin, node.arguments)
-            if builtin.return_type != "void":
-                c_code = f"(void)({c_code})"  # result discarded on purpose
-            indent = self.context.indent
-            self.emit(f"{indent}{c_code};\n")
+            def call():
+                c_code = self._generate_builtin_call(builtin, node.arguments)
+                return f"(void)({c_code})" if builtin.return_type != "void" else c_code  # result discarded on purpose
+            self.emit(f"{self.context.indent}{self._in_order(node, call, True)};\n")
             return
 
-        self.emit(f"{self.context.indent}{self._callee(node)}({self._call_args(node)});\n")
+        code = self._in_order(node, lambda: f"{self._callee(node)}({self._call_args(node)})", True)
+        self.emit(f"{self.context.indent}{code};\n")
 
     @staticmethod
     def _asm_sections_in(body) -> bool:
@@ -40743,6 +40845,8 @@ static {ret_type} {method_name}({params_str}) {{
                 self._pred_memo = None
         if isinstance(node, FunctionCall) and node.name == "__dash_asm_out":
             return f"_dasm{node.arguments[0].value}_o{node.arguments[1].value}"
+        if getattr(node, "worked_out", None):        # (see _in_order)
+            return node.worked_out
         if getattr(node, "copy_now", False):         # (see _copy_what_changes)
             node.copy_now = False
             try:
@@ -40750,6 +40854,10 @@ static {ret_type} {method_name}({params_str}) {{
             finally:
                 node.copy_now = True
         self._copy_what_changes(node)
+        return self._in_order(node, lambda: self._generate_expression_1(node))
+
+    def _generate_expression_1(self, node: ASTNode) -> str:
+        """(_generate_expression, what is particular to each kind of node)"""
         amiga = self._amiga_expr(node)
         if amiga is not None:
             return amiga
@@ -41508,7 +41616,7 @@ static {ret_type} {method_name}({params_str}) {{
     def visit_MethodCall(self, node: MethodCall):
         """Generate code for method call as statement."""
         indent = self.context.indent
-        call_code = self._generate_method_call(node)
+        call_code = self._in_order(node, lambda: self._generate_method_call(node), True)
         self.emit(f"{indent}{call_code};\n")
 
     _LIST_METHODS = {"push": 1, "pop": 0, "insert": 2, "remove": 1, "clear": 0, "sort": 1}
@@ -41727,6 +41835,8 @@ static {ret_type} {method_name}({params_str}) {{
         caller's temporaries are released (_dash_obj_lend).
         A text field that nothing in the program assigns, of a local variable or
         parameter, goes as it is: it lives as long as that object (dashweb D22)."""
+        if getattr(arg, "worked_out", None) and not isinstance(arg, (FunctionCall, MethodCall)):
+            return code                              # (_piece_value holds it)
         shared = isinstance(arg, (MemberAccess, PropertyAccess, ArrayAccess)) or (
             isinstance(arg, VarRef) and (arg.name in self.global_strings or arg.name in self.global_objects))
         if not shared:
@@ -41850,6 +41960,8 @@ static {ret_type} {method_name}({params_str}) {{
         """True if the String expression is text that something owns, never a temporary: a literal,
         a String variable of this function or a global, a String field, an element of a list or a
         dictionary of Strings. (A parameter or loop variable may be a temporary of the caller.)"""
+        if getattr(node, "worked_out", None):        # (in a variable of _in_order: already a temporary)
+            return False
         if isinstance(node, StringLiteral):
             return True
         if isinstance(node, VarRef):
@@ -41899,6 +42011,9 @@ static {ret_type} {method_name}({params_str}) {{
         through _dash_str_set, which adopts a temporary (see _lent_str)."""
         if self._str_owned(node):
             return f"{indent}_dash_str_set_copy({target}, {code});\n"
+        first, last = self._split_order(code)
+        if first and self._concat_args(last):
+            return f"{indent}{{ {first}_dash_str_set_join({target}, {self._concat_args(last)}); }}\n"
         join = self._concat_args(code)
         if join:
             return f"{indent}_dash_str_set_join({target}, {join});\n"
