@@ -33,6 +33,20 @@ compilador que usa (ajuste `dash.updates.check`; la consulta va a `api.github.co
 
 ## Notas de cada versión
 
+### 3.2.2 (2026-12-27)
+
+Un arreglo para los programas que usan números con decimales, en todos los sistemas. Conviene volver a compilarlos. Los
+que se compilan con `--gcc` no tenían el fallo.
+
+- **Arreglado:** dar un entero a un parámetro `Float` de una función podía dar un número disparatado: con
+  `func medio(f: Float) -> Float` y `return f / 2`, `medio(5)` daba 542113792 en lugar de 2.5. Pasaba en
+  funciones cortas con un entero fijo en la llamada; con `medio(5.0)` salía bien.
+- **Arreglado:** `dialog_file_at` con el nombre vacío deja el campo vacío, como decía la ayuda. Antes salía el del último
+  fichero elegido.
+- El paquete del Amiga lleva Forja 0.9.2. "Guardar como" propone el nombre del fichero que tienes abierto, así que ya no
+  es fácil guardar encima de otro. "Nuevo proyecto → Aplicación MUI" vuelve a crear el proyecto, y un proyecto dañado ya
+  no hace que deje de responder a los clics.
+
 ### 3.2.1 (2026-12-23)
 
 Arreglos de seguridad para los programas que abren fuentes, imágenes o respuestas que vienen de internet. Conviene
