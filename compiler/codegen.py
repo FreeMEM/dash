@@ -30797,6 +30797,17 @@ static void _dash_mui_close_notify(Object *win, LONG close, LONG id) {
                  MUIM_CallHook, (IPTR)&_dash_mui_close_hook, close, id);
 }
 
+/* The height of the default public screen without its bar */
+static LONG _dash_mui_zoom_height(void) {
+    struct Screen *s = LockPubScreen(NULL);
+    LONG h = MUIV_Window_AltHeight_Visible(100);
+    if (s) {
+        h = s->Height - s->BarHeight - 1;
+        UnlockPubScreen(NULL, s);
+    }
+    return h;
+}
+
 static APTR _dash_mui_window_begin(STRPTR title, LONG id) {
     Object *root, *strip, *win;
     if (!_dash_mui_app) { _dash_mui_error("mui_window_begin before mui_app_begin"); return NULL; }
@@ -30808,6 +30819,9 @@ static APTR _dash_mui_window_begin(STRPTR title, LONG id) {
     win = _DASH_MUI_NEW(MUIC_Window,
         MUIA_Window_Title, (IPTR)_dash_mui_keep(title),
         MUIA_Window_ID, (id > 0 && id < 256) ? MAKE_ID('D', 'A', 'S', id) : 0,
+        /* the zoom gadget: all the screen under its bar (only at creation; without it MUI takes the smallest size) */
+        MUIA_Window_AltLeftEdge, 0, MUIA_Window_AltTopEdge, MUIV_Window_AltTopEdge_Delta(0),
+        MUIA_Window_AltWidth, MUIV_Window_AltWidth_Visible(100), MUIA_Window_AltHeight, _dash_mui_zoom_height(),
         MUIA_Window_RootObject, (IPTR)root,
         MUIA_Window_Menustrip, (IPTR)strip,
         MUIA_Window_AppWindow, TRUE,       /* icons can be dropped on it (mui_on_drop); only at creation */
