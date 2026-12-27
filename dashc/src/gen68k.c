@@ -96,6 +96,7 @@ typedef struct {
     nlong lo, hi;
     int entry, entry_loops;
     int owned;   /* un texto que es suyo: se libera al salir de su bloque */
+    int loose;   /* for x in lista de textos: el de la lista, que algo del cuerpo puede cambiar (1 + el sitio; efectos.c) */
 } Local;
 static struct { Local *v; int n, cap; } locals;
 static int depth, cur_frame, frame_count;
@@ -456,7 +457,7 @@ static Var declare(const char *name, int type)
     lc.val = 0;
     lc.ranged = 0;
     lc.entry = 0;
-    lc.owned = 0;
+    lc.owned = lc.loose = 0;
     VEC_PUSH(locals, lc);
     use_slot(lc.slot);
     dbg_var(name, type, lc.slot, cur_line);
@@ -1238,6 +1239,16 @@ static int is_tmp_expr(Node *e)
            e->kind == E_MCALL || e->kind == E_LIST || e->kind == E_DICT;
 }
 
+static int fx_borrows(Node *e);
+
+/* ¿puede ser un temporal lo que da e? (lo que devuelve una función sin copiarlo, no) */
+static int may_be_tmp(Node *e)
+{
+    if (!is_tmp_expr(e)) return 0;
+    if (e->op || (e->kind != E_CALL && e->kind != E_MCALL) || !fx_borrows(e)) return 1;
+    return e->kind == E_MCALL && e->args.n == 2 && is_tmp_expr(e->args.v[1]);   /* (d.get(k, a + b)) */
+}
+
 /* un struct nuevo (Punto(...)) o una lista literal: nace con una referencia si se asigna */
 static int is_new_obj(Node *e)
 {
@@ -1944,7 +1955,7 @@ static int gen_field_store(Node *target, Node *v)
         fatal_node(target, "%s no es un campo", target->name);
     if ((IS_STRLIKE(ft) || IS_OBJ(ft)) && !field_weak(target)) {
         push_a0_addr(off);
-        rt_call(!IS_STRLIKE(ft) ? "_dl_obj_set" : is_tmp_expr(v) ? "_dl_str_set" : "_dl_str_set_copy", 2, 0);
+        rt_call(!IS_STRLIKE(ft) ? "_dl_obj_set" : may_be_tmp(v) ? "_dl_str_set" : "_dl_str_set_copy", 2, 0);
     } else {
         pop_to_a0(off);
     }
@@ -1991,7 +2002,7 @@ static int gen_new(Node *n, int si, int fresh)
             push_sp_off(SLOT * (i + 1));               /* el valor (por encima, lo guardado de obj_begin) */
             push_obj_field_addr(off);
             /* un texto que no es un temporal nuevo (una variable, un parámetro) se copia */
-            rt_call(is_tmp_expr(vals[i]) ? "_dl_str_set" : "_dl_str_set_copy", 2, 0);
+            rt_call(may_be_tmp(vals[i]) ? "_dl_str_set" : "_dl_str_set_copy", 2, 0);
         } else {
             obj_field_from_sp(off, SLOT * (i + 1));
             if (IS_OBJ(ft) && !st->fields.v[i].weak) {
@@ -2036,18 +2047,35 @@ static int field_is_set(int st, const char *name)
 }
 
 static int fx_keeps_arg(Node *a, Node *call, int pos, int idx);   /* (efectos.c) */
+static int fx_lent(int idx);
+static int fx_loose(Node *a, int idx);
 
 /* d0 tiene el valor de a, el argumento pos de call, una llamada a la función idx: si hace falta, prestado */
 static void lend(Node *a, Node *call, int pos, int idx)
 {
-    int t = expr_type(a), shared;
+    int t = expr_type(a);
     if (!IS_STRLIKE(t) && !IS_OBJ(t)) return;
-    shared = a->kind == E_FIELD || a->kind == E_INDEX ||
-             (a->kind == E_VAR && !find_local(a->name) && lookup_global(a->name));
-    if (!shared) return;
-    if (a->kind == E_FIELD) {
+    while (a->kind == E_NN) a = a->a;                  /* (self de un método: comprobado) */
+    switch (a->kind) {
+    case E_FIELD: {
         int ts = expr_type(a->a);
         if (IS_STRUCT(ts) && !field_is_set(ts - TY_STRUCT, a->name)) return;
+        break;
+    }
+    case E_INDEX:
+        break;
+    case E_VAR:
+        if (find_local(a->name)) {
+            if (!fx_loose(a, idx)) return;
+        } else if (!lookup_global(a->name)) {
+            return;
+        }
+        break;
+    case E_CALL: case E_MCALL:                         /* (lo que devuelve otra sin copiarlo) */
+        if (a->op || !fx_borrows(a)) return;
+        break;
+    default:
+        return;
     }
     if (fx_keeps_arg(a, call, pos, idx)) return;
     push_d0();
@@ -2075,8 +2103,13 @@ static int gen_iface_call(Node *n, int t)
     if (!m) fatal_node(n, "%s no tiene el método %s", prog->structs.v[t - TY_STRUCT].name, n->name);
     if (n->args.n != m->nparams)
         fatal_node(n, "%s pide %d argumentos y se le dan %d", n->name, m->nparams, n->args.n);
-    for (i = n->args.n - 1; i >= 0; i--) push_value(n->args.v[i]);
+    for (i = n->args.n - 1; i >= 0; i--) {
+        value(n->args.v[i]);
+        lend(n->args.v[i], n, i, -1);
+        push_d0();
+    }
     value(n->a);
+    lend(n->a, n, 0, -1);
     nil_check();
     push_d0();                                         /* self */
     call_method(m->slot, n->args.n + 1);
@@ -3574,14 +3607,14 @@ static int gen_inline(Node *n, Func *f, int idx, int branch_to, int when_true)
         b->val = 0;
         b->ranged = 0;
         b->entry = 0;
-        b->owned = 0;
+        b->owned = b->loose = 0;
         if (!param_set[idx][i] && b->type != TY_DOUBLE && (b->type != TY_FIXED || expr_type(a) != TY_FLOAT) &&
             fold(a, &k)) {
             if (b->type == TY_FIXED && expr_type(a) != TY_FIXED) k = (nlong)(int32_t)((uint32_t)k << 16);
             b->val = b->type == TY_FLOAT ? float_bits((double)(int32_t)k) : k;
             continue;
         }
-        if (!param_set[idx][i] && a->kind == E_VAR && (src = find_local(a->name)) != NULL &&
+        if (!param_set[idx][i] && a->kind == E_VAR && (src = find_local(a->name)) != NULL && !fx_loose(a, idx) &&
             (b->type != TY_FLOAT || src->type == TY_FLOAT) && (b->type != TY_DOUBLE || src->type == TY_DOUBLE) &&
             (b->type != TY_FIXED || src->type == TY_FIXED)) {
             b->slot = src->slot;
@@ -3597,6 +3630,7 @@ static int gen_inline(Node *n, Func *f, int idx, int branch_to, int when_true)
         {
             Var t, sv;
             int simple_arg = a->kind == E_VAR && simple(a, &sv) && sv.kind != V_CONST && find_local(a->name) &&
+                             !fx_loose(a, idx) &&
                              (b->type != TY_FLOAT || expr_type(a) == TY_FLOAT) &&
                              (b->type != TY_DOUBLE || expr_type(a) == TY_DOUBLE) &&
                              (b->type != TY_FIXED || expr_type(a) == TY_FIXED);
@@ -4028,7 +4062,11 @@ static int gen_call(Node *n)
     if (!f && lookup(n->name).kind != V_NONE) {
         /* g(4) con g una variable Func: la función a la que apunta, como una de C (Int) */
         Var v;
-        for (i = n->args.n - 1; i >= 0; i--) push_value(n->args.v[i]);
+        for (i = n->args.n - 1; i >= 0; i--) {
+            value(n->args.v[i]);
+            lend(n->args.v[i], n, i, -1);
+            push_d0();
+        }
         v = lookup(n->name);
         load_var(0, &v);
         call_d0(n->args.n);
@@ -4147,7 +4185,8 @@ static int gen_call(Node *n)
         } else if (f->params.v[i].type == TY_FIXED && expr_type(a) != TY_FIXED) {
             fix_value(a);                              /* un Int o un literal a un parámetro Fixed */
             push_d0();
-        } else if (in->kind == E_FIELD || in->kind == E_INDEX || (in->kind == E_VAR && !find_local(in->name))) {
+        } else if (in->kind == E_FIELD || in->kind == E_INDEX || in->kind == E_CALL || in->kind == E_MCALL ||
+                   (in->kind == E_VAR && (!find_local(in->name) || fx_loose(in, idx)))) {
             value(a);
             lend(in, n, i, idx);
             push_d0();
@@ -4158,8 +4197,19 @@ static int gen_call(Node *n)
     call_label(func_label[idx], n->args.n);
     pop_args(n->args.n);
     if (!needed[idx]) needed[idx] = 1;               /* 2: ya generada */
-    if (IS_STRLIKE(f->ret) || IS_OBJ(f->ret)) made_tmp = 1;   /* lo devuelto es un temporal de aquí */
+    if (!fx_lent(idx) && (IS_STRLIKE(f->ret) || IS_OBJ(f->ret))) made_tmp = 1;   /* lo devuelto es un temporal de aquí */
     return f->ret;
+}
+
+/* d0, lo que da la llamada n, de tipo t: si es prestado y algo que se calcula a la vez puede liberarlo (fx_risks), una
+   copia o una referencia temporales */
+static int fx_own(Node *n, int t)
+{
+    if (n->op && fx_borrows(n)) {
+        push_d0();
+        rt_call(IS_STRLIKE(t) ? "_dl_str_ret" : "_dl_obj_lend", 1, 1);
+    }
+    return t;
 }
 
 static int gen_expr(Node *n)
@@ -4240,7 +4290,7 @@ static int gen_expr(Node *n)
         return gen_dict(n);
     case E_MCALL:
         if (IS_ARR(expr_type(n->a))) return gen_list_method(n);
-        if (IS_STRUCT(expr_type(n->a))) return gen_method(n, expr_type(n->a));
+        if (IS_STRUCT(expr_type(n->a))) return fx_own(n, gen_method(n, expr_type(n->a)));
         if (IS_DICT(expr_type(n->a))) return gen_dict_method(n);
         if (expr_type(n->a) == TY_INT && !strcmp(n->name, "abs") && !n->args.n) {
             /* x.abs(): el abs() de C, como ./dash */
@@ -4289,7 +4339,7 @@ static int gen_expr(Node *n)
             load_imm(0, k);
             return TY_INT;
         }
-        return gen_call(n);
+        return fx_own(n, gen_call(n));
     }
     case E_ACAST:
         /* Ptr X(dirección): una dirección de 32 bits (en DashOS, con ceros arriba) */
@@ -5369,6 +5419,21 @@ static void gen_str_assign(Node *n, int ty)
         set_imm(&v, 0);
         return;
     }
+    if (ty == TY_STR && e->kind == E_STR) {
+        /* un literal se comparte (KEEP en su cabecera): fuera el texto de antes y ya está */
+        if (!fresh) {
+            v = lookup(n->name);
+            push_ea(&v);
+            rt_call("_dl_str_free", 1, 0);
+        }
+        value(e);
+        if (fresh) {
+            v = declare(n->name, ty);
+            locals.v[locals.n - 1].owned = 1;
+        }
+        store_d0(&v);
+        return;
+    }
     if (ty == TY_STR && str_set_join(n, e, fresh)) return;
     if (e->kind == E_NIL) load_imm(0, 0);
     else if (ty == TY_DOUBLE) dbl_value(e);            /* (una caja; un número, convertido) */
@@ -5380,7 +5445,7 @@ static void gen_str_assign(Node *n, int ty)
         v = lookup(n->name);
         push_ea(&v);
     }
-    rt_call(is_tmp_expr(e) ? "_dl_str_assign" : "_dl_str_assign_copy", 2, 0);
+    rt_call(may_be_tmp(e) ? "_dl_str_assign" : "_dl_str_assign_copy", 2, 0);
     if (fresh) {
         v = declare(n->name, ty);
         locals.v[locals.n - 1].owned = 1;
@@ -5708,6 +5773,7 @@ static int in_tenv(const char *name)
     return 0;
 }
 
+typedef struct { char **v; int n, cap; } NameVec;
 #include "efectos.c"
 
 /* ---- variables que toman prestado su valor, sin copia ni referencia propia ----
@@ -5718,21 +5784,18 @@ static int in_tenv(const char *name)
    - y ninguno de los sitios por los que pasan está en W de la función (lo que puede escribir, ella o lo que llama).
    Se usa como un parámetro: quien la guarda, la devuelve o la pasa hace con ella lo mismo que con uno.
    (./dash tiene algo parecido, más corto: D66 y Lorraine D44)
-
-   Aparte, las funciones que "no liberan" (nofree): ningún x[i] = y, pop, remove ni clear; ningún campo que no sea un
-   número asignado (de los objetos: tampoco un texto); ninguna global ni parámetro que no sea un número reasignado; ni
-   ventanas, ni EventLoop; solo builtins sin retrollamadas, constructores y funciones como ella. */
-/* kind: 0 otro, 1 nil o un literal, 2 cuelga de root (NULL: de una global), 3 la variable de un for (de una lista que
-   cuelga de root); sus sitios, fx_pl.v[at] y siguientes */
-typedef struct { char *name, *root; unsigned hash; int kind, str, at, n, weak; } LentAssign;
-typedef struct { char **v; int n, cap; } NameVec;
+ */
+/* name recibe algo de la cadena chain (efectos.c; -1: algo nuevo, o no se sabe). loop: es la variable de un for, y list
+   la cadena de su lista. El bucle sostiene la lista: x vale mientras dura si nada escribe sus elementos; y para que otra
+   variable cuelgue de x, o devolverla, también tiene que valer la lista (LentName.leaf: no vale) */
+typedef struct { char *name; unsigned hash; int chain, str, loop, list, fresh; } LentAssign;
 typedef struct {
     struct { LentAssign *v; int n, cap; } as;
     NameVec lstr, lobj;
-    int frees;   /* 1: puede liberar un texto u objeto (campo, parámetro o global); 2: un objeto */
+    IntVec rets;   /* las cadenas de lo que devuelve */
+    int ch0, ch1;  /* sus cadenas en fx_ch */
 } LentInfo;
 static LentInfo *lent_info;
-static char *nofree_txt, *nofree_obj;
 
 static int name_in(NameVec *v, const char *name)
 {
@@ -5742,25 +5805,6 @@ static int name_in(NameVec *v, const char *name)
     return 0;
 }
 
-static int harmless(int t, int objs)
-{
-    return t == TY_INT || t == TY_BOOL || t == TY_CHAR || t == TY_FIXED || t == TY_FLOAT ||
-           (objs && (t == TY_STR || t == TY_DOUBLE));
-}
-
-/* el campo name del struct st (-1: de todos los structs con un campo así) guarda algo que no se libera */
-static int field_harmless(int st, const char *name, int objs)
-{
-    int i, j;
-    for (i = 0; i < prog->structs.n; i++) {
-        Struct *s = &prog->structs.v[i];
-        if (st >= 0 && i != st) continue;
-        for (j = 0; j < s->fields.n; j++)
-            if (!strcmp(s->fields.v[j].name, name) && !harmless(s->fields.v[j].type, objs)) return 0;
-    }
-    return 1;
-}
-
 static void lent_begin(void)
 {
     lent_info = xmalloc(sizeof(LentInfo) * (prog->funcs.n + 1));
@@ -5768,40 +5812,17 @@ static void lent_begin(void)
     fx_begin();
 }
 
-static void lent_add(LentInfo *li, char *name, int str, int kind, char *root, int at, int weak)
+static void lent_add(LentInfo *li, char *name, int str, int chain, int loop, int list, int fresh)
 {
     LentAssign la;
     la.name = name;
-    la.root = root;
     la.hash = name_hash(name);
-    la.kind = kind;
+    la.chain = chain;
     la.str = str;
-    la.at = at;
-    la.n = fx_pl.n - at;
-    la.weak = weak;
+    la.loop = loop;
+    la.list = list;
+    la.fresh = fresh;
     VEC_PUSH(li->as, la);
-}
-
-/* la variable name, de tipo t, recibe e */
-static void lent_value(LentInfo *li, char *name, int t, Node *e)
-{
-    int et, at = fx_pl.n, weak, k;
-    char *root;
-    Node *def;
-    if (!IS_REF(t)) return;
-    if (e->kind == E_NIL || (t == TY_STR && e->kind == E_STR) || (t == TY_DOUBLE && dbl_const(e))) {
-        lent_add(li, name, IS_STRLIKE(t), 1, NULL, at, 0);
-        return;
-    }
-    et = expr_type(e);
-    k = (IS_OBJ(t) ? IS_OBJ(et) : t == et) ? fx_chain(e, &fx_pl, &root, &weak, &def) : 0;
-    if (k == 1 || k == 2) {
-        lent_add(li, name, IS_STRLIKE(t), 2, k == 1 ? root : NULL, at, weak);
-        if (def) lent_value(li, name, t, def);         /* d.get(k, def): o eso */
-    } else {
-        fx_pl.n = at;
-        lent_add(li, name, IS_STRLIKE(t), 0, NULL, at, 0);
-    }
 }
 
 /* walk_types (collect_set) con los tipos de las variables a mano: lo de cada sentencia de la función collect_fn */
@@ -5809,187 +5830,246 @@ static void collect_lent(Node *st)
 {
     LentInfo *li;
     Func *f;
+    int t;
+    fx_scan_stmt(st);
     if (collect_fn < 0) return;
     li = &lent_info[collect_fn];
     f = &prog->funcs.v[collect_fn];
     fx_stmt(&fx[collect_fn], st);
     switch (st->kind) {
-    case S_STORE:
-        if (st->b->kind == E_FIELD) {
-            int ts = expr_type(st->b->a), s = IS_STRUCT(ts) ? ts - TY_STRUCT : -1;
-            if (!field_harmless(s, st->b->name, 0)) li->frees |= 1;
-            if (!field_harmless(s, st->b->name, 1)) li->frees |= 2;
-        }
-        break;
-    case S_ASSIGN: {
-        int pi = param_index(f, st->name), t;
-        if (pi >= 0) {
-            if (!harmless(f->params.v[pi].type, 0)) li->frees |= 1;
-            if (!harmless(f->params.v[pi].type, 1)) li->frees |= 2;
-            break;
-        }
+    case S_ASSIGN:
+        if (param_index(f, st->name) >= 0) break;
         t = var_type(st->name);
-        if (!in_tenv(st->name) && t != TY_VOID) {      /* una global */
-            li->frees |= 1;
-            if (!harmless(t, 1)) li->frees |= 2;
-            break;
-        }
-        lent_value(li, st->name, t != TY_VOID ? t : expr_type(st->a), st->a);
+        if (!in_tenv(st->name) && t != TY_VOID) break;     /* una global */
+        if (t == TY_VOID) t = expr_type(st->a);
+        if (IS_REF(t)) lent_add(li, st->name, IS_STRLIKE(t), fx_build(st->a, t), 0, -1, fx_fresh(st->a));
         break;
-    }
     case S_VAR:
-        lent_value(li, st->name, st->x->type, st->a);
+        t = st->x->type;
+        if (IS_REF(t)) lent_add(li, st->name, IS_STRLIKE(t), fx_build(st->a, t), 0, -1, fx_fresh(st->a));
         break;
     case S_FOREACH: {
-        int t = expr_type(st->a), at = fx_pl.n, weak, k = 0, p = IS_ARR(t) ? fx_elem(t) : -1;
-        char *root = NULL;
+        int c = -1, p;
+        t = expr_type(st->a);
         if (!IS_ARR(t) || !IS_REF(t - TY_ARR)) break;
-        if (p >= 0 && !list_assigns(&st->x->body, st->name)) {
+        if ((p = fx_elem(t)) >= 0 && !list_assigns(&st->x->body, st->name)) {
+            FxChain q;
+            memset(&q, 0, sizeof q);
+            q.call = q.also = -1;
+            q.at = fx_pl.n;
+            q.n = 1;
             VEC_PUSH(fx_pl, p);
-            k = fx_chain(st->a, &fx_pl, &root, &weak, NULL);
+            c = fx_ch.n;
+            VEC_PUSH(fx_ch, q);
         }
-        if (k == 1 || k == 2) {
-            lent_add(li, st->name, IS_STRLIKE(t - TY_ARR), 3, root, at, weak);
-        } else {
-            fx_pl.n = at;
-            lent_add(li, st->name, IS_STRLIKE(t - TY_ARR), 0, NULL, at, 0);
-        }
+        lent_add(li, st->name, IS_STRLIKE(t - TY_ARR), c, 1, fx_build(st->a, t), 0);
         break;
     }
+    case S_RETURN:
+        if (st->a && IS_REF(f->ret)) VEC_PUSH(li->rets, fx_build(st->a, f->ret));
+        break;
     }
 }
 
-static int call_nofree(Node *e, char *nf)
+typedef struct { int first, bad, leaf, loop, str, seen; } LentName;   /* un nombre distinto: su primera asignación */
+
+/* de dónde cuelga lo que guarda la variable k (names) de la función i, que toma prestado su valor: a su fx_ret */
+static void lent_ret_var(int i, LentName *names, int nn, int k, FxRet *r);
+
+/* una cadena que devuelve la función i: a su fx_ret (r->lent 0 si no es prestado) */
+static void lent_ret_chain(int i, LentName *names, int nn, int c, FxRet *r)
 {
-    int idx, b;
-    if (find_func(e->name, &idx)) {
-        FIX_READ(idx);
-        return nf[idx];
+    IntVec pl;
+    NameVec roots;
+    int weak = 0, j, k;
+    memset(&pl, 0, sizeof pl);
+    memset(&roots, 0, sizeof roots);
+    if (c < 0 || !fx_walk(c, &pl, &roots, &weak)) r->lent = 0;
+    for (j = 0; j < pl.n && r->lent; j++) {
+        for (k = 0; k < r->w.n; k++) if (r->w.v[k] == pl.v[j]) break;
+        if (k == r->w.n) VEC_PUSH(r->w, pl.v[j]);
     }
-    if (find_struct(e->name) >= 0) return 1;
-    if (passes_func(e)) return 0;
-    if (!strncmp(e->name, "mui_", 4) || !strncmp(e->name, "ra_", 3)) return 0;
-    if (!strcmp(e->name, "Int") || !strcmp(e->name, "Float") || !strcmp(e->name, "Double") ||
-        !strcmp(e->name, "Fixed")) return 1;
-    if ((b = find_builtin(e->name)) >= 0) return 1;
+    if (weak) r->weak = 1;
+    for (j = 0; j < roots.n && r->lent; j++) {
+        if ((k = param_index(&prog->funcs.v[i], roots.v[j])) >= 0) {
+            if (param_set[i][k] || k > 31) r->lent = 0;
+            else r->params |= (uint32_t)1 << k;
+            continue;
+        }
+        for (k = 0; k < nn; k++) if (!strcmp(lent_info[i].as.v[names[k].first].name, roots.v[j])) break;
+        if (k == nn || names[k].bad || names[k].leaf) r->lent = 0;
+        else lent_ret_var(i, names, nn, k, r);
+    }
+    xfree(pl.v);
+    xfree(roots.v);
+}
+
+static void lent_ret_var(int i, LentName *names, int nn, int k, FxRet *r)
+{
+    LentInfo *li = &lent_info[i];
+    LentAssign *a = &li->as.v[names[k].first];
+    int j;
+    if (names[k].seen) return;
+    names[k].seen = 1;
+    for (j = 0; j < li->as.n && r->lent; j++)
+        if (li->as.v[j].hash == a->hash && !strcmp(li->as.v[j].name, a->name)) {
+            lent_ret_chain(i, names, nn, li->as.v[j].chain, r);
+            if (li->as.v[j].loop && r->lent) lent_ret_chain(i, names, nn, li->as.v[j].list, r);
+        }
+}
+
+/* las variables prestadas de la función i, y si lo que devuelve lo es (fx_ret), con lo que se sabe de las demás. 1: ha
+   cambiado lo que devuelve */
+static int lent_eval(int i)
+{
+    static IntVec pl, deps;                            /* deps: variable, la variable de la que cuelga ella (0) o su lista (1)... */
+    static NameVec roots;
+    LentInfo *li = &lent_info[i];
+    Func *f = &prog->funcs.v[i];
+    int j, k, m, n = li->as.n, nn = 0, changed, res = 0;
+    LentName *names = NULL;
+    li->lstr.n = li->lobj.n = 0;
+    if (n) {
+        int *var = xmalloc(sizeof(int) * n);
+        names = xmalloc(sizeof(LentName) * n);
+        deps.n = 0;
+        for (j = 0; j < n; j++) {
+            LentAssign *a = &li->as.v[j];
+            for (k = 0; k < nn; k++)
+                if (li->as.v[names[k].first].hash == a->hash && !strcmp(li->as.v[names[k].first].name, a->name)) break;
+            if (k == nn) {
+                memset(&names[nn], 0, sizeof *names);
+                names[nn].first = j;
+                names[nn].str = a->str;
+                names[nn++].loop = a->loop;
+            }
+            var[j] = k;
+            if (a->str != names[k].str || a->loop != names[k].loop) names[k].bad = 1;
+        }
+        for (j = 0; j < n; j++) {
+            LentAssign *a = &li->as.v[j];
+            int list;
+            k = var[j];
+            for (list = 0; list <= a->loop && !names[k].bad; list++) {
+                int c = list ? a->list : a->chain, weak = 0, *no = list ? &names[k].leaf : &names[k].bad;
+                pl.n = roots.n = 0;
+                if (c < 0 || !fx_walk(c, &pl, &roots, &weak) || ((pl.n || weak) && fx_hits(i, pl.v, pl.n, weak))) {
+                    *no = 1;
+                    continue;
+                }
+                for (m = 0; m < roots.n && !*no; m++) {
+                    int p = param_index(f, roots.v[m]), v;
+                    if (p >= 0) {
+                        if (param_set[i][p]) *no = 1;
+                        continue;
+                    }
+                    for (v = 0; v < nn; v++) if (!strcmp(li->as.v[names[v].first].name, roots.v[m])) break;
+                    if (v == nn) *no = 1;
+                    else {
+                        VEC_PUSH(deps, k);
+                        VEC_PUSH(deps, v);
+                        VEC_PUSH(deps, list);
+                    }
+                }
+            }
+        }
+        do {
+            changed = 0;
+            for (j = 0; j < deps.n; j += 3) {
+                int *no = deps.v[j + 2] ? &names[deps.v[j]].leaf : &names[deps.v[j]].bad;
+                if ((names[deps.v[j + 1]].bad || names[deps.v[j + 1]].leaf) && !*no) *no = changed = 1;
+            }
+        } while (changed);
+        for (k = 0; k < nn; k++)
+            if (!names[k].bad) {
+                char *name = li->as.v[names[k].first].name;
+                if (names[k].str) VEC_PUSH(li->lstr, name);
+                else VEC_PUSH(li->lobj, name);
+            }
+        xfree(var);
+    }
+    if (fx_ret[i].lent) {
+        FxRet *r = &fx_ret[i];
+        int w = r->w.n, weak = r->weak;
+        uint32_t params = r->params;
+        for (k = 0; k < nn; k++) names[k].seen = 0;
+        for (j = 0; j < li->rets.n && r->lent; j++) lent_ret_chain(i, names, nn, li->rets.v[j], r);
+        res = !r->lent || r->w.n != w || r->weak != weak || r->params != params;
+    }
+    xfree(names);
+    return res;
+}
+
+/* ¿la llama algo que no es una llamada por su nombre (C, un puntero a función, una interfaz)? */
+static int called_unseen(Func *f)
+{
+    int i, j;
+    const char *dot = strchr(f->name, '.');
+    if (f->native || f->as_value || f->exported) return 1;
+    if (!dot) return 0;
+    for (i = 0; i < prog->structs.n; i++) {
+        Struct *s = &prog->structs.v[i];
+        if (!s->iface) continue;
+        for (j = 0; j < s->methods.n; j++)
+            if (!strcmp(s->methods.v[j].name, dot + 1)) return 1;
+    }
     return 0;
 }
 
-static int node_nofree(Node *e, char *nf);
-
-static int list_nofree(NodeList *l, char *nf)
-{
-    int i;
-    for (i = 0; i < l->n; i++)
-        if (!node_nofree(l->v[i], nf)) return 0;
-    return 1;
-}
-
-static int node_nofree(Node *e, char *nf)
-{
-    if (!e) return 1;
-    switch (e->kind) {
-    case S_EVLOOP: case S_WINDOW: case S_ON: case S_STOP:
-        return 0;
-    case S_STORE:
-        if (e->b->kind == E_INDEX) return 0;
-        break;
-    case E_MCALL: {
-        int i;
-        if (!strcmp(e->name, "pop") || !strcmp(e->name, "remove") || !strcmp(e->name, "clear")) return 0;
-        methods_sync();
-        NIDX_FOR(&idx_methods, e->name, i)
-            if (!strcmp(method_suffix.v[i], e->name)) {
-                FIX_READ(i);
-                if (!nf[i]) return 0;
-            }
-        break;
-    }
-    case E_CALL:
-        if (!call_nofree(e, nf)) return 0;
-        break;
-    }
-    return node_nofree(e->a, nf) && node_nofree(e->b, nf) && node_nofree(e->x->c, nf) && list_nofree(&e->args, nf) &&
-           list_nofree(&e->x->body, nf) && list_nofree(&e->x->els, nf);
-}
-
-static char *nofree_cur;
-static int nofree_eval(int i) { return list_nofree(&prog->funcs.v[i].body, nofree_cur); }
-
-static void nofree_fixpoint(char *nf, int bit)
-{
-    int i;
-    for (i = 0; i < prog->funcs.n; i++) nf[i] = !prog->funcs.v[i].native && !(lent_info[i].frees & bit);
-    nofree_cur = nf;
-    fixpoint(nf, nofree_eval);
-}
-
-/* las variables prestadas de la función i */
-static void lent_names(int i)
-{
-    LentInfo *li = &lent_info[i];
-    Func *f = &prog->funcs.v[i];
-    int j, k, n = li->as.n, nn = 0, changed, *var, *root;
-    struct { int first, kinds, str; } *names;          /* de cada nombre distinto: kinds, un bit por clase */
-    if (!n || fx[i].all) return;
-    var = xmalloc(sizeof(int) * n);
-    root = xmalloc(sizeof(int) * n);
-    names = xmalloc(sizeof(*names) * n);
-    for (j = 0; j < n; j++) {
-        LentAssign *a = &li->as.v[j];
-        for (k = 0; k < nn; k++)
-            if (li->as.v[names[k].first].hash == a->hash && !strcmp(li->as.v[names[k].first].name, a->name)) break;
-        if (k == nn) {
-            names[nn].first = j;
-            names[nn].kinds = 0;
-            names[nn++].str = a->str;
-        }
-        var[j] = k;
-        names[k].kinds |= 1 << (a->kind && (fx_hits(i, fx_pl.v + a->at, a->n, a->weak) || a->str != names[k].str) ? 0 : a->kind);
-    }
-    for (j = 0; j < n; j++) {                          /* de quién cuelga: -1 de nadie que se mueva, o su número */
-        LentAssign *a = &li->as.v[j];
-        int pi;
-        root[j] = -1;
-        if (!a->root) continue;
-        if ((pi = param_index(f, a->root)) >= 0) {
-            if (param_set[i][pi]) names[var[j]].kinds |= 1;
-            continue;
-        }
-        for (k = 0; k < nn; k++)
-            if (!strcmp(li->as.v[names[k].first].name, a->root)) break;
-        if (k == nn) names[var[j]].kinds |= 1;
-        else root[j] = k;
-    }
-    for (k = 0; k < nn; k++)                           /* (la de un for que también se asigna aparte, no) */
-        if ((names[k].kinds & 8) && (names[k].kinds & 6)) names[k].kinds |= 1;
-    do {
-        changed = 0;
-        for (j = 0; j < n; j++)
-            if (root[j] >= 0 && !(names[var[j]].kinds & 1) && (names[root[j]].kinds & 1 || !(names[root[j]].kinds & 12))) {
-                names[var[j]].kinds |= 1;
-                changed = 1;
-            }
-    } while (changed);
-    for (k = 0; k < nn; k++)
-        if (!(names[k].kinds & 1) && (names[k].kinds & 12)) {
-            char *name = li->as.v[names[k].first].name;
-            if (names[k].str) VEC_PUSH(li->lstr, name);
-            else VEC_PUSH(li->lobj, name);
-        }
-    xfree(var); xfree(root); xfree(names);
-}
-
+/* Con todo recogido: W cerrado y, hasta que nada cambie, qué variables toman prestado su valor y qué funciones lo
+   devuelven (se empieza por que sí todas las que se puede; cada vuelta solo quita variables y funciones y añade sitios;
+   cuando cambia lo que devuelve una, se vuelven a mirar las que la llaman) */
 static void lent_end(void)
 {
-    int i;
-    nofree_txt = xmalloc(prog->funcs.n + 1);
-    nofree_obj = xmalloc(prog->funcs.n + 1);
-    nofree_fixpoint(nofree_txt, 1);
-    nofree_fixpoint(nofree_obj, 2);
+    int n = prog->funcs.n, i, j, qh = 0, qt = 0, *queue = xmalloc(sizeof(int) * (n + 1));
+    char *inq = xmalloc(n + 1);
+    IntVec *callers = xmalloc(sizeof(IntVec) * (n + 1));
+    for (i = 0; i < n; i++)                            /* lo que escribe por una variable: si no es solo de lo que hace ella */
+        for (j = 0; j < fx[i].lw.n; j++) {
+            FxLocal *q = &fx[i].lw.v[j];
+            LentInfo *li = &lent_info[i];
+            int k, fresh = param_index(&prog->funcs.v[i], q->name) < 0, seen = 0;
+            for (k = 0; k < li->as.n && fresh; k++)
+                if (!strcmp(li->as.v[k].name, q->name)) {
+                    seen = 1;
+                    fresh = li->as.v[k].fresh;
+                }
+            if (!fresh || !seen) fx_write(&fx[i], q->place);
+        }
     fx_close();
-    for (i = 0; i < prog->funcs.n; i++) lent_names(i);
-    cur_file_g = 0;
+    memset(callers, 0, sizeof(IntVec) * (n + 1));
+    for (i = 0; i < n; i++) {
+        LentInfo *li = &lent_info[i];
+        fx_ret[i].lent = IS_REF(prog->funcs.v[i].ret) && li->rets.n && !called_unseen(&prog->funcs.v[i]);
+        for (j = li->ch0; j < li->ch1; j++) {
+            int c = fx_ch.v[j].call;
+            if (c >= 0 && (!callers[c].n || callers[c].v[callers[c].n - 1] != i)) VEC_PUSH(callers[c], i);
+        }
+        inq[i] = li->as.n || li->rets.n;
+        if (inq[i]) queue[qt++] = i;
+    }
+    qt %= n + 1;
+    while (qh != qt) {
+        i = queue[qh];
+        qh = (qh + 1) % (n + 1);
+        inq[i] = 0;
+        if (!lent_eval(i)) continue;
+        for (j = 0; j < callers[i].n; j++) {
+            int c = callers[i].v[j];
+            if (inq[c]) continue;
+            inq[c] = 1;
+            queue[qt] = c;
+            qt = (qt + 1) % (n + 1);
+        }
+    }
+    for (i = 0; i < fx_risks.n; i++) {
+        FxRisk *q = &fx_risks.v[i];
+        if (fx_risky(q->chain, q->busy, q->nbusy)) q->n->op = 1;
+    }
+    for (i = 0; i < n; i++) xfree(callers[i].v);
+    xfree(callers);
+    xfree(queue);
+    xfree(inq);
 }
 
 /* ¿name toma prestado su valor en la función que se genera ahora (obj: un objeto; si no, un texto)? */
@@ -6070,11 +6150,8 @@ static void gen_keys_loop(Node *n)
     ms = mark_begin();
     enter_scope();
     value(n->a->a);
-    vd = declare_slot("", t, &d_slot);
-    locals.v[locals.n - 1].owned = 2;                  /* al acabar, _dash_release */
+    vd = declare_slot("", t, &d_slot);                 /* (lo sostiene su variable: el cuerpo no la cambia) */
     store_d0(&vd);
-    push_d0();
-    rt_call("_dl_hold", 1, 0);
     vi = declare_slot("", TY_INT, &idx_slot);
     set_imm(&vi, 0);
     enter_loop();
@@ -6181,6 +6258,12 @@ static int body_frozen(Node *e)
 
 /* for x in lista con el cuerpo sin nada que cambie listas (body_frozen) y sin referencia ni copia por vuelta: un
    puntero a los datos que avanza y las vueltas que quedan, leídos una vez (como gcc con el C de ./dash) */
+/* ¿sostiene ya otra cosa la lista l de un for mientras dura (una variable o parámetro que el cuerpo no cambia)? */
+static int loop_held(Node *n, Node *l)
+{
+    return l->kind == E_VAR && find_local(l->name) && !list_assigns(&n->x->body, l->name);
+}
+
 static void gen_foreach_frozen(Node *n, int t, int et, int arr_slot, MarkScope *ms)
 {
     int top = new_label(), cont = new_label(), done = new_label(), ptr_slot, cnt_slot;
@@ -6253,10 +6336,12 @@ static void gen_foreach(Node *n)
     enter_scope();
     value(n->a);
     va = declare_slot("", t, &arr_slot);
-    locals.v[locals.n - 1].owned = 2;                  /* al acabar, _dash_release */
     store_d0(&va);
-    push_d0();
-    rt_call("_dl_hold", 1, 0);
+    if (!loop_held(n, n->a)) {
+        locals.v[locals.n - 1].owned = 2;              /* al acabar, _dash_release */
+        push_d0();
+        rt_call("_dl_hold", 1, 0);
+    }
     keep = (IS_OBJ(et) && !is_lent(1, n->name) && !loop_keeps_elements(n)) ||
            (IS_STRLIKE(et) && list_assigns(&n->x->body, n->name));
     if (!keep && !debug) {
@@ -6305,6 +6390,7 @@ static void gen_foreach(Node *n)
     }
     vx = declare(n->name, et);
     if (keep) locals.v[locals.n - 1].owned = IS_OBJ(et) ? 2 : 1;
+    else if (IS_STRLIKE(et) && !is_lent(0, n->name)) locals.v[locals.n - 1].loose = 1 + fx_elem(t);
     store_d0(&vx);
     gen_block(&n->x->body);
     loops.n--;
@@ -6686,7 +6772,7 @@ static void gen_stmt(Node *n)
             lc.val = k;
             lc.ranged = 0;
             lc.entry = 0;
-            lc.owned = 0;
+            lc.owned = lc.loose = 0;
             VEC_PUSH(locals, lc);
             return;
         }
@@ -6818,6 +6904,7 @@ static void gen_stmt(Node *n)
         return;
     case S_RETURN: {
         int owned = has_owned(0, 1);
+        int lent = inl_stack.n && fx_lent(inl_stack.v[inl_stack.n - 1]);   /* (nada que copiar ni retener) */
         if (n->a && ret_branch >= 0) {
             if (owned || sp_depth != ret_sp) {
                 value(n->a);
@@ -6850,7 +6937,7 @@ static void gen_stmt(Node *n)
         } else if (n->a && cur_ret == TY_DOUBLE) {
             /* un Double: su caja (un número, convertido); la de otro, como temporal de quien llama */
             dbl_value(n->a);
-            if (!is_tmp_expr(n->a)) {
+            if (!lent && (!is_tmp_expr(n->a) || fx_borrows(n->a))) {
                 push_d0();
                 rt_call("_dl_str_ret", 1, 1);
             }
@@ -6868,12 +6955,12 @@ static void gen_stmt(Node *n)
             if (cur_ret == TY_STR) {
                 to_str(ty);
                 /* un texto que ya es de alguien sale como temporal de quien llama */
-                if (!is_tmp_expr(n->a)) {
+                if (!lent && n->a->kind != E_STR && (!is_tmp_expr(n->a) || fx_borrows(n->a))) {
                     push_d0();
                     rt_call("_dl_str_ret", 1, 1);
                 }
             }
-            if (IS_OBJ(cur_ret)) {
+            if (IS_OBJ(cur_ret) && !lent) {
                 /* una referencia mientras se liberan las variables; luego flota (_dash_obj_float):
                    en una función, después de soltar sus temporales (en ret_label) */
                 push_d0();
@@ -6884,7 +6971,7 @@ static void gen_stmt(Node *n)
                 free_owned(0, 1);
                 pop_d0();
             }
-            if (IS_OBJ(cur_ret) && cur_frame) {
+            if (IS_OBJ(cur_ret) && !lent && cur_frame) {
                 push_d0();
                 rt_call("_dl_obj_float", 1, 1);
             }
@@ -6991,7 +7078,7 @@ static int len_uses(NodeList *body, const char *name)
 
 static void gen_function_pass(int label, Func *f, NodeList *body)
 {
-    int i, nregs = 0, used = 0;
+    int i, nregs = 0, used = 0, lent = f && fx_lent((int)(f - prog->funcs.v));
     MarkScope fm;
 
     n_plen = 0;
@@ -7050,7 +7137,7 @@ static void gen_function_pass(int label, Func *f, NodeList *body)
             lc.val = 0;
             lc.ranged = 0;
             lc.entry = 0;
-            lc.owned = 0;
+            lc.owned = lc.loose = 0;
             VEC_PUSH(locals, lc);
             dbg_var(lc.name, lc.type, lc.slot, f->line);
             if (slot_reg.v[lc.slot] >= 0) load_param(slot_reg.v[lc.slot], i, frameless);
@@ -7074,9 +7161,8 @@ static void gen_function_pass(int label, Func *f, NodeList *body)
             }
         n_plen = 0;
         plen_depth = -1;
-        /* (solo si la función no puede liberar textos ni objetos, ni ella ni lo que llama: si no, el texto del
-           parámetro podría liberarse, o su memoria ser de otro, mientras corre; Tachyon colgaba así) */
-        if (!debug && nofree_txt && nofree_txt[idx] && nofree_obj[idx])
+        /* (el texto de un parámetro vive y no cambia en toda la llamada: lend) */
+        if (!debug)
             for (i = 0; i < f->params.n && n_plen < 8; i++)
                 if (f->params.v[i].type == TY_STR && !param_set[idx][i] && len_uses(body, f->params.v[i].name)) {
                     Node pv;
@@ -7129,15 +7215,15 @@ static void gen_function_pass(int label, Func *f, NodeList *body)
         if (pass == 1) mark_need.v[fm.idx] = made_tmp;
         if (fm.on) {
             /* fuera los temporales de la función, menos el texto que devuelve */
-            int skip = new_label();
-            if (!IS_STRLIKE(cur_ret)) tmp_newer(0, skip);   /* (d0, lo que devuelve, no se toca) */
+            int skip = new_label(), keep = IS_STRLIKE(cur_ret) && !lent;
+            if (!keep) tmp_newer(0, skip);               /* (d0, lo que devuelve, no se toca) */
             push_d0();
             push_sp_off(SLOT);                           /* la marca */
-            rt_call(IS_STRLIKE(cur_ret) ? "_dl_tmp_release_keep" : "_dl_tmp_release_ret", 2, 0);
+            rt_call(keep ? "_dl_tmp_release_keep" : "_dl_tmp_release_ret", 2, 0);
             def_label(skip);
             pop_args(1);
         }
-        if (IS_OBJ(cur_ret)) {
+        if (IS_OBJ(cur_ret) && !lent) {
             push_d0();
             rt_call("_dl_obj_float", 1, 0);
         }
@@ -8166,6 +8252,7 @@ void gen_program(Program *p, Obj *o)
         int j, r = TY_VOID;
         if (f->native) continue;
         collect_fn = i;
+        lent_info[i].ch0 = fx_ch.n;
         cur_file_g = f->file;
         for (j = 0; j < f->params.n; j++) {
             TBind b;
@@ -8174,8 +8261,10 @@ void gen_program(Program *p, Obj *o)
             VEC_PUSH(tenv, b);
         }
         walk_types(&f->body, &r);
+        lent_info[i].ch1 = fx_ch.n;
         tenv.n = tenv_base;
     }
+    for (i = 0; i < p->globals.n; i++) fx_scan(p->globals.v[i].init);
     cur_file_g = 0;
     tenv_on = 0;
     collect_set = 0;

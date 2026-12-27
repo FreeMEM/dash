@@ -1,0 +1,238 @@
+# expect-out: Ana y Ana, luego Eva
+# expect-out: uno/dos
+# expect-out: a,b,c: x x x
+# expect-out: Eva+cambiada
+# expect-out: Pez Pez
+# expect-out: viejo > nuevo
+# expect-out: hijo de raiz, nieto de hijo
+# expect-out: arriba: raiz
+# expect-out: sin y con: nada, 7
+# expect-out: 3 1 2
+# expect-out: global 1, global 2
+# expect-out: iface: hola
+# expect-out: suelto: dentro
+# expect-out: copia: [v1] [v2]
+# expect-out: get: v1 v2
+# expect-out: fin de linea
+# expect-out: 1.5 2.5
+# expect-out: campo a, otro b
+# expect-out: lista: 2 1
+# memcheck
+# Lo que una función devuelve o guarda sin copia ni referencia (efectos.c): cada caso cambia o suelta el original justo
+# cuando el valor prestado sigue en uso
+struct Nodo
+    nombre: String
+    hijos: [Nodo]
+    weak padre: Nodo
+    datos: {String: String}
+    peso: Double
+end
+
+interface Dice
+    func di(t: String) -> String
+end
+
+struct Loro: Dice
+    voz: String
+    func di(t: String) -> String
+        self.voz = "otra"
+        return t
+    end
+end
+
+var actual: Nodo = nil
+var texto: String = "global 1"
+
+func nuevo(nombre: String) -> Nodo
+    var h: [Nodo] = []
+    var d: {String: String} = {}
+    return Nodo(nombre, h, nil, d, 1.5)
+end
+
+func cuelga(p: Nodo, h: Nodo) -> Nodo
+    h.padre = p
+    p.hijos.push(h)
+    return h
+end
+
+func nombre(n: Nodo) -> String
+    return n.nombre
+end
+
+func renombra(n: Nodo, t: String) -> String
+    n.nombre = t + ""
+    return "+" + "cambiada"
+end
+
+# el texto llega de un campo que ella cambia
+func antes(n: Nodo, t: String) -> String
+    n.nombre = "nuevo" + ""
+    return t + " > " + n.nombre
+end
+
+func ultimo(l: [String]) -> String
+    return l[l.length - 1]
+end
+
+func gasta(l: [String], s: String) -> String
+    l[0] = "x" + ""
+    l[1] = "x" + ""
+    l[2] = "x" + ""
+    return s
+end
+
+func raiz(n: Nodo) -> Nodo
+    a = n
+    while a.padre != nil
+        a = a.padre
+    end
+    return a
+end
+
+func dato(n: Nodo, k: String, defecto: String) -> String
+    return n.datos.get(k, defecto)
+end
+
+func pon(n: Nodo, k: String, v: String) -> String
+    n.datos[k] = v + ""
+    return ""
+end
+
+func el_texto() -> String
+    return texto
+end
+
+func cambia_texto() -> String
+    texto = "global " + 2
+    return ""
+end
+
+# de un objeto suyo: tiene que salir una copia
+func de_dentro() -> String
+    n = nuevo("den" + "tro")
+    return nombre(n)
+end
+
+func primero(l: [Nodo]) -> Nodo
+    return l[0]
+end
+
+func quita(l: [Nodo]) -> Int
+    l.clear()
+    return l.length
+end
+
+func el_peso(n: Nodo) -> Double
+    return n.peso
+end
+
+func engorda(n: Nodo) -> Double
+    n.peso = n.peso + 1.0
+    return n.peso
+end
+
+func larga(t: String) -> Int
+    i = 0
+    c = 0
+    while i < t.length
+        if str_code(t, i) == 32
+            c = c + 1
+        end
+        i = i + 1
+    end
+    return c
+end
+
+func pone_y_mide(n: Nodo, t: String) -> Int
+    n.nombre = "z" + n.nombre + "z"
+    return larga(t)
+end
+
+Main
+    n = nuevo("A" + "na")
+    s = nombre(n)
+    t = nombre(n)
+    n.nombre = "E" + "va"
+    Print s + " y " + t + ", luego " + nombre(n)
+
+    l = ["uno" + "", "dos" + ""]
+    u = ultimo(l)
+    l.pop()
+    Print l[0] + "/" + u
+
+    l3 = ["a" + "", "b" + "", "c" + ""]
+    r = ""
+    for x in ["a", "b", "c"]
+        r = r + x + ","
+    end
+    r = r[0:r.length - 1] + ":"
+    v = 0
+    for x in l3
+        r = r + " " + gasta(l3, "x")
+        v = v + 1
+    end
+    Print r
+
+    Print nombre(n) + renombra(n, "Pez")
+    Print nombre(n) + " " + n.nombre
+
+    n.nombre = "vie" + "jo"
+    Print antes(n, n.nombre)
+
+    n.nombre = "ra" + "iz"
+    h = cuelga(n, nuevo("hi" + "jo"))
+    k = cuelga(h, nuevo("nie" + "to"))
+    Print h.nombre + " de " + h.padre.nombre + ", " + k.nombre + " de " + k.padre.nombre
+    Print "arriba: " + nombre(raiz(k))
+
+    Print "sin y con: " + dato(n, "x", "nada") + ", " + pon(n, "x", "7") + dato(n, "x", "nada")
+
+    ns = [3, 1, 2]
+    st = ""
+    for q in ns
+        st = st + q + " "
+    end
+    Print str_trim(st)
+
+    Print el_texto() + ", " + cambia_texto() + el_texto()
+
+    var d: Dice = Loro("ho" + "la")
+    lo = Loro("ho" + "la")
+    d = lo
+    Print "iface: " + d.di(lo.voz)
+
+    Print "suelto: " + de_dentro()
+
+    n.datos["k"] = "v" + 1
+    c1 = dato(n, "k", "")
+    n.datos["k"] = "v" + 2
+    c2 = dato(n, "k", "")
+    Print "copia: [" + c1 + "] [" + c2 + "]"
+
+    n.datos["k"] = "v" + 1
+    g = n.datos.get("k", "")
+    pon(n, "k", "v2")
+    Print "get: " + g + " " + n.datos.get("k", "")
+
+    n.nombre = "fin de " + "linea"
+    m = n.nombre
+    if pone_y_mide(n, n.nombre) == 2
+        Print m
+    end
+
+    Print "#{el_peso(n)} #{engorda(n)}"
+
+    otro = primero(n.hijos)
+    otro.nombre = "a" + ""
+    quita(n.hijos)
+    actual = nuevo("b" + "")
+    Print "campo " + otro.nombre + ", otro " + actual.nombre
+
+    ls = [nuevo("1" + ""), nuevo("2" + "")]
+    z = "lista:"
+    p = primero(ls)
+    ls.insert(0, ls[1])
+    ls.pop()
+    z = z + " " + nombre(ls[0]) + " " + p.nombre
+    Print z
+end
