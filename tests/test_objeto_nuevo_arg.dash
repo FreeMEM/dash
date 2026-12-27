@@ -1,0 +1,33 @@
+# memcheck
+# Un objeto recién hecho como argumento, f(nuevo()): solo lo sostienen los temporales de quien llama. Si dentro una
+# variable o una global lo toma y cambia, el parámetro sigue valiendo hasta que la función vuelve
+struct N
+    nombre: String
+end
+var g: N = nil
+func nuevo(t: String) -> N
+    return N(t)
+end
+func f2(p0: N) -> String
+    var v0: N = p0
+    var v1: N = v0
+    v1 = g
+    return v0.nombre
+end
+func f3(p0: N) -> String
+    g = p0
+    g = nil
+    return p0.nombre
+end
+Main
+    a = nuevo("a" + 1)
+    g = nuevo("g" + 0)
+    for ronda in (1..2)
+        a.nombre = f2(nuevo("x" + ronda))
+        Print a.nombre + f3(N("y" + ronda))
+    end
+end
+
+# expect-out: x1y1
+# expect-out: x2y2
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0

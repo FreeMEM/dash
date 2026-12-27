@@ -41646,6 +41646,12 @@ static {ret_type} {method_name}({params_str}) {{
         shared = isinstance(arg, (MemberAccess, PropertyAccess, ArrayAccess)) or (
             isinstance(arg, VarRef) and (arg.name in self.global_strings or arg.name in self.global_objects))
         if not shared:
+            # an object just made (f(new())): only the caller's temporaries hold it, and the first variable of the
+            # callee that takes it and changes would free it while the callee still uses it
+            if isinstance(arg, (FunctionCall, MethodCall, ArrayLiteral, DictLiteral)) and not self._is_string_expr(arg):
+                c_type = self._infer_c_type(arg)
+                if self._is_obj_c_type(c_type):
+                    return f"(({c_type})_dash_obj_lend({code}))"
             return code
         if (isinstance(arg, MemberAccess) and arg.object_name not in self.global_objects
                 and arg.object_name not in self.global_strings and self._is_string_expr(arg)):
