@@ -35164,7 +35164,8 @@ static void _dash_net_dns_drop(struct _DashDns *d) {
 
 static void _dash_net_dns_wait(void) {
     LONG i;
-    while (__atomic_load_n(&_dash_net_dns_live, __ATOMIC_ACQUIRE) > 0) dash_plat_yield();
+    /* (a name may take seconds: asleep, not going round, which kept a CPU busy; Tachyon) */
+    while (__atomic_load_n(&_dash_net_dns_live, __ATOMIC_ACQUIRE) > 0) dash_plat_sleep(2000);
     for (i = 0; i < _DASH_NET_CACHE; i++)
         if (_dash_net_cache_host[i]) { FreeVec(_dash_net_cache_host[i]); _dash_net_cache_host[i] = NULL; }
 }
