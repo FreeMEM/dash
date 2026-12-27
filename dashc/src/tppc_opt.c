@@ -19,3 +19,4 @@ static int arg_direct(Node *e, int i)
     else sp_ins(O_STW, r, SLOT * i);
     return 1;
 }
+static int args_pushed(Node **a, int n, const char *str) { (void)a; (void)n; (void)str; return 0; }

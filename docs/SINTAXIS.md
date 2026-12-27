@@ -156,6 +156,7 @@ func MyFunc(x: Int) -> Int
 @extern("m") func pow(x: Double, y: Double) -> Double   # Linux/Windows: la librería del sistema (libm)
 @link "c/geo.c"                                          # un .c se compila (Linux/Windows: clang; AmigaOS 4: gcc)
 @extern("", byval) func area(r: Rect) -> Int             # byval: structs de 1 a 4 Int por valor, como en C
+@extern("", leaf) func suma(a: Int, b: Int) -> Int       # leaf: su C nunca llama a una función de Dash (menos copias)
 
 @native func peek(addr: Pointer) -> Int
 """

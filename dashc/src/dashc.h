@@ -262,6 +262,7 @@ typedef struct {
     int ret_ptr;     /* @extern ... -> Pointer: lo devuelto es una dirección (64 bits en el escritorio, sin cortar) */
     int as_value;    /* va como valor (Func) en algún sitio: la puede llamar C (E3) */
     int byval;       /* @extern("lib", byval): sus structs van y vuelven por valor, como los de C (E3) */
+    int leaf;        /* @extern("lib", leaf): su C nunca llama a una función de Dash (efectos.c) */
     const char *lib; /* @extern("lib"): la librería (en el escritorio, la del sistema: libSDL3...) */
     NodeList body;
 } Func;
@@ -415,6 +416,7 @@ typedef struct {
     uint32_t bss, chipbss;                       /* y el tamaño de su bss y su bss de chip */
     struct { SecReloc *v; int n, cap; } srelocs;
     struct { Export *v; int n, cap; } exports;   /* las funciones @export */
+    struct { Export *v; int n, cap; } syms;      /* con DASHC_SIMBOLOS: todas, para los perfiles (elf.c) */
     struct { const char **v; int n, cap; } deplibs;   /* las librerías del sistema de @extern (el escritorio: .deplibs) */
 } Obj;
 

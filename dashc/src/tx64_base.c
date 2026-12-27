@@ -23,6 +23,8 @@ enum { R_ABS64 = 1, R_PC32 = 2, R_PLT32 = 4 };
 #define CAN_FRAMELESS 0      /* siempre con marco */
 #define FIRST_REG 2          /* las variables en registros: 2..5 son rbx, r12, r13, r14 */
 #define MAX_REGS 4
+static int var_regs(int ptr, int k) { (void)ptr; return k < MAX_REGS ? FIRST_REG + k : -1; }
+#define IS_AREG(r) 0
 static const int x64_var_reg[4] = { 3, 12, 13, 14 };
 #define XREG(r) ((r) < 2 ? (r) : x64_var_reg[(r) - 2])   /* d0 = rax (0), d1 = rcx (1) */
 #define XA0 6                /* rsi */
@@ -197,6 +199,7 @@ static struct { Fixup *v; int n, cap; } fixups;
 static int new_label(void)
 {
     VEC_PUSH(labels, -1);
+    nn_label_new(labels.n - 1);
     return labels.n - 1;
 }
 
@@ -210,6 +213,7 @@ static void def_label(int l)
     if (x0_dirty) cmp_x0_zero();       /* (el camino que sigue de largo) */
     labels.v[l] = (nlong)obj->code.n;
     x0_dirty = 0;
+    nn_label(l);
 }
 static void def_label_fwd(int l) { def_label(l); }
 
@@ -224,6 +228,7 @@ static void fixup_at(uint32_t at, int label, int kind)
     f.kind = kind;
     f.in_data = in_table;
     VEC_PUSH(fixups, f);
+    nn_jump(label, kind < 2 && !in_table);
 }
 
 static void fixup(int label, int kind) { fixup_at((uint32_t)(in_table ? obj->data.n : obj->code.n), label, kind); }
@@ -240,6 +245,7 @@ static void branch(int cc, int label)
         fixup(label, 0);
         c32(0);
         x0_dirty = 0;                                  /* (después no se llega de largo) */
+        nn_dead();
         return;
     }
     cb(0x0F); cb(0x80 | x86_cc[cc]);                   /* jcc rel32 */

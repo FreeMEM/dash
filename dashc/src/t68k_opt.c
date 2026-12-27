@@ -87,12 +87,51 @@ static int arg_direct(Node *e, int i)
         w(op | 0x3C);                                   /* move.l #texto,... */
         add_reloc((uint32_t)obj->code.n, HK_DATA, NULL);
         l(dash_lit(e->x->str, e->x->len));
-    } else if (simple(e, &v) && (v.kind == V_CONST || v.kind == V_REG)) {
+    } else if (simple(e, &v) && (v.kind == V_CONST || v.kind == V_REG || v.kind == V_AREG || v.kind == V_LOCAL ||
+                                 v.kind == V_GLOBAL)) {
         op_ea(op, &v);                                  /* move.l v,... */
         keep_alive(e);
+    } else if (field_ready(e)) {
+        field_ea(e, &v);
+        op_ea(op, &v);
     } else
         return 0;
     if (i > 0) w(4 * i);
     if (i < 0) sp_depth += 4;
+    return 1;
+}
+
+/* ¿vale e para arg_direct? Con any, aunque se calcule antes algo que llama a funciones de Dash: solo lo que nadie cambia
+   desde fuera (las locales y los literales) */
+static int is_arg_direct(Node *e, int any)
+{
+    Var v;
+    if (e->kind == E_STR) return 1;
+    if (simple(e, &v)) return v.kind == V_CONST || v.kind == V_REG || v.kind == V_AREG || v.kind == V_LOCAL ||
+                              (v.kind == V_GLOBAL && !any);
+    return !any && field_ready(e);
+}
+
+/* Los argumentos de args_to_stack, del último al primero con move.l x,-(sp), si todos (o todos menos uno) van sin pasar
+   por d0; así no hace falta el hueco (lea -4n(sp),sp) ni un desplazamiento en cada uno. 1 si los ha dejado */
+static int args_pushed(Node **a, int n, const char *str)
+{
+    int i, odd = -1, any = 0;
+    for (i = 0; i < n; i++) if (str && str[i]) return 0;
+    for (i = 0; i < n; i++)
+        if (!is_arg_direct(a[i], 0)) {
+            if (odd >= 0) return 0;
+            odd = i;
+        }
+    if (odd >= 0) any = !only_reads(a[odd]);
+    for (i = 0; i < n; i++) if (i != odd && any && !is_arg_direct(a[i], 1)) return 0;
+    for (i = n - 1; i >= 0; i--) {
+        if (i != odd) {
+            arg_direct(a[i], -1);
+        } else {
+            value(a[i]);
+            push_d0();
+        }
+    }
     return 1;
 }

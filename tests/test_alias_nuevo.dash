@@ -1,0 +1,129 @@
+# memcheck
+# Algo recién hecho con dos caminos: se lee por uno, se cambia por el otro y lo leído sigue valiendo
+struct Nodo
+    t: String
+    hijo: Nodo
+end
+struct Caja
+    l: [Nodo]
+    ts: [String]
+end
+
+var g: Caja = nil
+
+func ruido(n: Int) -> String
+    return "ruido " + n + " largo de sobra"
+end
+
+# el nuevo, colgado de una global, leído por la global y cambiado por la variable
+func uno(k: Int) -> String
+    n = Nodo("uno " + k, nil)
+    g.l.push(n)
+    s = g.l[g.l.length - 1].t
+    n.t = "otro " + k
+    r = ruido(k)
+    return s + "|" + r
+end
+
+# dos variables con el mismo objeto
+func dos(k: Int) -> String
+    a = Nodo("dos " + k, nil)
+    b = a
+    s = b.t
+    a.t = "otro " + k
+    r = ruido(k)
+    return s + "|" + r
+end
+
+# dos variables con la misma lista de textos
+func tres(k: Int) -> String
+    l = ["tres " + k, "x"]
+    m = l
+    s = m[0]
+    l[0] = "otro " + k
+    r = ruido(k)
+    return s + "|" + r
+end
+
+# el objeto de dentro: se suelta al cambiar el campo del nuevo
+func cuatro(k: Int) -> String
+    a = Nodo("a", Nodo("cuatro " + k, nil))
+    b = a
+    h = b.hijo
+    a.hijo = nil
+    r = ruido(k)
+    return h.t + "|" + r
+end
+
+# un nuevo dentro de otro, leído por fuera
+func cinco(k: Int) -> String
+    d = Nodo("cinco " + k, nil)
+    p = Nodo("p", d)
+    s = p.hijo.t
+    d.t = "otro " + k
+    r = ruido(k)
+    return s + "|" + r
+end
+
+# por un diccionario
+func seis(k: Int) -> String
+    d = {"a": "seis " + k}
+    e = d
+    s = e["a"]
+    d["a"] = "otro " + k
+    r = ruido(k)
+    return s + "|" + r
+end
+
+# la lista de la caja nueva, vaciada por la otra
+func siete(k: Int) -> String
+    c = Caja([], ["siete " + k])
+    v = c.ts
+    s = v[0]
+    c.ts = []
+    r = ruido(k)
+    return s + "|" + r
+end
+
+# pasado a una función que lo mira mientras se cambia el de fuera
+func mira(c: Caja, t: String, k: Int) -> String
+    c.l[0].t = "otro " + k
+    return t + "|" + ruido(k)
+end
+func nueve(k: Int) -> String
+    n = Nodo("nueve " + k, nil)
+    c = Caja([n], [])
+    return mira(c, n.t, k)
+end
+
+Main
+    g = Caja([], [])
+    for i in (1..2)
+        Print uno(i)
+        Print dos(i)
+        Print tres(i)
+        Print cuatro(i)
+        Print cinco(i)
+        Print seis(i)
+        Print siete(i)
+        Print nueve(i)
+    end
+end
+
+# expect-out: uno 1|ruido 1 largo de sobra
+# expect-out: dos 1|ruido 1 largo de sobra
+# expect-out: tres 1|ruido 1 largo de sobra
+# expect-out: cuatro 1|ruido 1 largo de sobra
+# expect-out: cinco 1|ruido 1 largo de sobra
+# expect-out: seis 1|ruido 1 largo de sobra
+# expect-out: siete 1|ruido 1 largo de sobra
+# expect-out: nueve 1|ruido 1 largo de sobra
+# expect-out: uno 2|ruido 2 largo de sobra
+# expect-out: dos 2|ruido 2 largo de sobra
+# expect-out: tres 2|ruido 2 largo de sobra
+# expect-out: cuatro 2|ruido 2 largo de sobra
+# expect-out: cinco 2|ruido 2 largo de sobra
+# expect-out: seis 2|ruido 2 largo de sobra
+# expect-out: siete 2|ruido 2 largo de sobra
+# expect-out: nueve 2|ruido 2 largo de sobra
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0

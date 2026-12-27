@@ -52,6 +52,10 @@ class _NativeBorrow:
     """Marker of @native(borrow)."""
 
 
+class _ExternLeaf:
+    """Marker of @extern("lib", leaf): its C never calls back into Dash."""
+
+
 class _ExternByval:
     """Marker of @extern("lib", byval)."""
 
@@ -408,10 +412,13 @@ class DashASTBuilder(Transformer):
     def extern_byval(self, items):
         return _ExternByval()
 
+    def extern_leaf(self, items):
+        return _ExternLeaf()
+
     def extern_func(self, items) -> str:
         """Build an extern function declaration node."""
         byval = any(isinstance(i, _ExternByval) for i in items)
-        items = [i for i in items if not isinstance(i, _ExternByval)]
+        items = [i for i in items if not isinstance(i, (_ExternByval, _ExternLeaf))]
         library = items[0].value[1:-1] if isinstance(items[0], Token) else str(items[0])
         name = items[1].value if isinstance(items[1], Token) else str(items[1])
         params = []

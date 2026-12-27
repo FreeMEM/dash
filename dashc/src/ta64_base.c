@@ -14,6 +14,8 @@ enum { R_ABS64 = 257, R_PG_HI21 = 275, R_ADD_LO12 = 277, R_JUMP26 = 282, R_CALL2
 #define CAN_FRAMELESS 0      /* siempre con marco: los parámetros llegan en registros y se guardan en él */
 #define FIRST_REG 2          /* las variables en registros: 2..10 son x19..x27 */
 #define MAX_REGS 9
+static int var_regs(int ptr, int k) { (void)ptr; return k < MAX_REGS ? FIRST_REG + k : -1; }
+#define IS_AREG(r) 0
 #define XREG(r) ((r) < 2 ? (r) : 17 + (r))   /* d0 = x0, d1 = x1, el registro r de una variable = x(17 + r) */
 #define XA0 9
 #define XA1 10
@@ -105,6 +107,7 @@ static struct { Fixup *v; int n, cap; } fixups;
 static int new_label(void)
 {
     VEC_PUSH(labels, -1);
+    nn_label_new(labels.n - 1);
     return labels.n - 1;
 }
 
@@ -121,6 +124,7 @@ static void def_label(int l)
     if (x0_dirty) cmp_x0_zero();       /* (el camino que sigue de largo) */
     labels.v[l] = (nlong)obj->code.n;
     x0_dirty = 0;
+    nn_label(l);
 }
 static void def_label_fwd(int l) { def_label(l); }
 
@@ -153,6 +157,7 @@ static void fixup(int label, int kind)
     f.kind = kind;
     f.in_data = in_table;
     VEC_PUSH(fixups, f);
+    nn_jump(label, (kind < 2 || kind == 5) && !in_table);
 }
 
 static void cmp_x0_zero(void) { ins(0xF100001F); x0_dirty = 0; }   /* cmp x0, #0 */
@@ -166,6 +171,7 @@ static void branch(int cc, int label)
         fixup(label, 0);
         ins(0x14000000);                               /* b */
         x0_dirty = 0;                                  /* (después no se llega de largo) */
+        nn_dead();
         return;
     }
     if (x0_dirty) cmp_x0_zero();

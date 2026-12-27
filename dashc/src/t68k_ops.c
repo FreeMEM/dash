@@ -15,6 +15,8 @@ static int ea_bits(Var *v)
 {
     switch (v->kind) {
     case V_REG: return v->reg;      /* dN */
+    case V_AREG: return v->reg;     /* aN (8 + N) */
+    case V_FIELD: return (v->off ? 0x28 : 0x10) | v->reg;   /* d16(aN) o (aN) */
     case V_LOCAL: return 0x2D;      /* d16(a5) */
     case V_STACK: return 0x2F;      /* d16(sp) */
     case V_GLOBAL: return 0x39;     /* abs.l */
@@ -27,6 +29,9 @@ static void ea_ext(Var *v)
     switch (v->kind) {
     case V_LOCAL:
         w(v->off);
+        break;
+    case V_FIELD:
+        if (v->off) w(v->off);
         break;
     case V_STACK:
         w(sp_depth + param_base + v->off - 8);
@@ -44,6 +49,9 @@ static void ea_ext(Var *v)
 /* una instrucción con la variable como operando (opcode sin los 6 bits de la dirección) */
 static void op_ea(int opcode, Var *v)
 {
+    if (v->kind == V_AREG && (opcode >> 12 == 4 || opcode >> 12 == 8 || opcode >> 12 == 12 || (opcode & 0xF1C0) == 0xD180 ||
+                              (opcode & 0xF1C0) == 0x9180 || (opcode & 0xF1C0) == 0xB180))
+        fatal("una operación que un registro de direcciones no tiene (fallo de dashc)");
     w(opcode | ea_bits(v));
     ea_ext(v);
 }
@@ -82,9 +90,18 @@ static void load_var(int reg, Var *v)
     else if (reg == 0 && v->kind == V_REG && d0_stored == obj->code.n && d0_stored_reg == v->reg &&
              obj->code.n >= 2 && obj->code.p[obj->code.n - 2] == (0x20 | v->reg << 1) && obj->code.p[obj->code.n - 1] == 0)
         d0_loaded = (uint32_t)obj->code.n;             /* (lo último fue move.l d0,dN: d0 ya lo tiene, con N y Z) */
+    else if (reg == 0 && v->kind == V_AREG && d0_stored == obj->code.n && d0_stored_reg == v->reg &&
+             d0_loaded == obj->code.n)
+        ;                                              /* (lo último, movea.l d0,aN, con los códigos de d0) */
+    else if (reg == 0 && v->kind == V_LOCAL && d0_stored == obj->code.n && d0_stored_reg == -1 && d0_stored_off == v->off)
+        d0_loaded = (uint32_t)obj->code.n;             /* (lo último, move.l d0,off(a5), con N y Z de d0) */
     else if (!(v->kind == V_REG && v->reg == reg)) {
+        uint32_t at = (uint32_t)obj->code.n;
         op_ea(0x2000 | reg << 9, v);                   /* move.l v,dN */
-        if (reg == 0) d0_loaded = (uint32_t)obj->code.n;
+        if (reg == 0) {
+            d0_load_at = at;
+            d0_load_end = d0_loaded = (uint32_t)obj->code.n;
+        }
         else flags_set(reg, 1);
     }
 }
@@ -106,6 +123,7 @@ static int take_move_to_d0(void)
        con la de otra instrucción de después */
     if (flags_at > (uint32_t)obj->code.n) flags_at = (uint32_t)-1;
     if (d0_stored > (uint32_t)obj->code.n) d0_stored = (uint32_t)-1;
+    d0_load_end = (uint32_t)-1;
     return x;
 }
 
@@ -116,9 +134,20 @@ static void store_d0(Var *v)
         flags_set(v->reg, 1);
         d0_stored = (uint32_t)obj->code.n;
         d0_stored_reg = v->reg;
+    } else if (v->kind == V_AREG) {
+        int cc = d0_loaded == obj->code.n;             /* movea no toca los códigos */
+        w(0x2040 | (v->reg & 7) << 9);                 /* movea.l d0,aN */
+        d0_stored = (uint32_t)obj->code.n;
+        d0_stored_reg = v->reg;
+        if (cc) d0_loaded = d0_stored;
+    } else if (v->kind == V_FIELD) {
+        fatal("un campo no se escribe así (fallo de dashc)");
     } else if (v->kind == V_LOCAL) {
         w(0x2B40);                                     /* move.l d0,off(a5) */
         w(v->off);
+        d0_stored = (uint32_t)obj->code.n;
+        d0_stored_reg = -1;
+        d0_stored_off = v->off;
     } else if (v->kind == V_STACK) {
         /* un parámetro de una función sin marco (en la pila, sobre sp): antes caía en "global" y el valor iba a
            otra dirección; el parámetro seguía con el de antes (Forja: b = Int(p[2]) en un if no cambiaba b) */
@@ -147,8 +176,29 @@ static void store_d0_stmt(Var *v)
         d0_stored = (uint32_t)-1;
         return;
     }
+    /* move.l ea,d0 y a la variable: move.l ea,dN (movea.l ea,aN) */
+    if ((v->kind == V_REG || v->kind == V_AREG) && d0_load_end == obj->code.n) {
+        uint8_t *p = obj->code.p + d0_load_at;
+        int op = p[0] << 8 | p[1], r = v->reg & 7;
+        if (v->kind == V_AREG && (op & 0x3F) == v->reg) {
+            store_d0(v);                               /* (de sí misma) */
+            return;
+        }
+        put_word(p, op | (v->kind == V_AREG ? 0x40 : 0) | r << 9);
+        d0_load_end = d0_loaded = d0_stored = (uint32_t)-1;
+        if (v->kind == V_REG) flags_set(v->reg, 1);
+        return;
+    }
     store_d0(v);
 }
+
+static void load_areg(int reg, Var *v)                 /* movea.l v,aN */
+{
+    if (v->kind == V_AREG && v->reg == reg) return;
+    op_ea(0x2040 | (reg & 7) << 9, v);
+}
+
+static void clear_areg(int reg) { w(0x91C8 | (reg & 7) << 9 | (reg & 7)); }   /* suba.l aN,aN */
 
 /* suma k a la variable, sin pasar por d0 */
 static void add_imm_ea(nlong k, Var *v)
@@ -453,12 +503,6 @@ static void bool_to_str(void)
 /* ---- structs: el puntero en a0; cada campo, una palabra larga ---- */
 static int field_off(int f) { return 4 * f; }
 
-static void load_a0_off(int off)
-{
-    w(0x2028); w(off);                                 /* move.l off(a0),d0 */
-    d0_loaded = (uint32_t)obj->code.n;
-}
-
 /* si d0 es nil: "Error: campo de nil (en fichero:línea)", y se acaba (_dl_fail_at no vuelve) */
 static void fail_if_nil(int file, int line)
 {
@@ -512,15 +556,40 @@ static void push_sp_addr(int off)                      /* la dirección de off(s
     sp_depth += 4;
 }
 
-static void push_a0_addr(int off)                      /* la dirección de off(a0) */
+/* un struct (una variable que no es nil) en un registro de direcciones: el suyo, o a0; sin tocar d0 ni los códigos */
+#define BASE_A0 0
+static int struct_base(Var *v)
 {
-    w(0x4868); w(off);                                 /* pea off(a0) */
+    if (v->kind == V_AREG) return v->reg & 7;
+    op_ea(0x2040, v);                                  /* movea.l v,a0 */
+    return 0;
+}
+
+static void load_base_off(int base, int off)           /* d0 = off(base) */
+{
+    d0_load_at = (uint32_t)obj->code.n;
+    if (off) { w(0x2028 | base); w(off); }             /* move.l off(aN),d0 */
+    else w(0x2010 | base);                             /* move.l (aN),d0 */
+    d0_load_end = d0_loaded = (uint32_t)obj->code.n;
+}
+
+static void store_base_off(int base, int off)          /* off(base) = d0 */
+{
+    if (off) { w(0x2140 | base << 9); w(off); }        /* move.l d0,off(aN) */
+    else w(0x2080 | base << 9);                        /* move.l d0,(aN) */
+}
+
+static void push_base_addr(int base, int off)          /* la dirección de off(base) */
+{
+    if (off) { w(0x4868 | base); w(off); }             /* pea off(aN) */
+    else w(0x2F08 | base);                             /* move.l aN,-(sp) */
     sp_depth += 4;
 }
 
-static void pop_to_a0(int off)                         /* lo de lo alto de la pila a off(a0) */
+static void pop_to_base(int base, int off)             /* lo de lo alto de la pila a off(base) */
 {
-    w(0x215F); w(off);                                 /* move.l (sp)+,off(a0) */
+    if (off) { w(0x215F | base << 9); w(off); }        /* move.l (sp)+,off(aN) */
+    else w(0x209F | base << 9);                        /* move.l (sp)+,(aN) */
     sp_depth -= 4;
 }
 
@@ -573,12 +642,12 @@ static void c_bool(void)
 static void arr_get(void)
 {
     w(0x2208);                                         /* move.l a0,d1 */
-    w(0x6710);                                         /* beq.s cero */
+    w(cpu020 ? 0x670E : 0x6710);                       /* beq.s cero */
     w(0xB0A8); w(4);                                   /* cmp.l 4(a0),d0 */
-    w(0x640A);                                         /* bcc.s cero (sin signo: también un índice negativo) */
+    w(cpu020 ? 0x6408 : 0x640A);                       /* bcc.s cero (sin signo: también un índice negativo) */
     w(0x2050);                                         /* movea.l (a0),a0 */
-    w(0xE588);                                         /* lsl.l #2,d0 */
-    w(0x2030); w(0x0800);                              /* move.l 0(a0,d0.l),d0 */
+    if (!cpu020) w(0xE588);                            /* lsl.l #2,d0 */
+    w(0x2030); w(cpu020 ? 0x0C00 : 0x0800);            /* move.l 0(a0,d0.l),d0 (con d0.l*4 en un 68020) */
     w(0x6002);                                         /* bra.s fin */
     w(0x7000);                                         /* cero: moveq #0,d0 */
     d0_loaded = (uint32_t)-1;                          /* fin: */
@@ -685,8 +754,17 @@ static void dict_slot_val(void)                        /* d0 = el valor de la ca
 
 /* ---- comparaciones: dejan los códigos de condición para la condición que devuelve el recorrido (CC_*) ---- */
 static void test_d0(void) { w(0x4A80); }               /* tst.l d0 (siempre: tst_d0 se lo salta si ya vale) */
-static void tst_ea(Var *v) { op_ea(0x4A80, v); }       /* tst.l v */
-static void cmp_imm_ea(nlong k, Var *v) { op_imm_ea(0x0C80, k, v); }   /* cmpi.l #k,v */
+static void tst_ea(Var *v)
+{
+    if (v->kind != V_AREG) op_ea(0x4A80, v);           /* tst.l v */
+    else if (cpu020) w(0x4A80 | v->reg);               /* tst.l aN (68020) */
+    else { w(0xB0FC | (v->reg & 7) << 9); w(0); }      /* cmpa.w #0,aN */
+}
+static void cmp_imm_ea(nlong k, Var *v)
+{
+    if (v->kind != V_AREG) op_imm_ea(0x0C80, k, v);    /* cmpi.l #k,v */
+    else { w(0xB1FC | (v->reg & 7) << 9); l((uint32_t)k); }   /* cmpa.l #k,aN */
+}
 static void cmp_d0_d1(void) { w(0xB081); }             /* cmp.l d1,d0: d0 con d1 */
 static void set_ne(void) { w(0x7001); }                /* moveq #1,d0: Z = 0 */
 static void test_bit0(int reg) { w(0x0800 | reg); w(0); }   /* btst #0,dN: Z si es par */
@@ -845,8 +923,8 @@ static void load_a0_raw(int off)                       /* d0 = off(a0) (sin toca
 
 static void load_elem(void)                            /* d0 = el elemento d0 de los datos de a0 */
 {
-    w(0xD080); w(0xD080);                              /* add.l d0,d0 (x2): bytes */
-    w(0x2030); w(0x0800);                              /* move.l (0,a0,d0.l),d0 */
+    if (!cpu020) { w(0xD080); w(0xD080); }             /* add.l d0,d0 (x2): bytes */
+    w(0x2030); w(cpu020 ? 0x0C00 : 0x0800);            /* move.l (0,a0,d0.l),d0 */
 }
 
 static void load_char(void)                            /* d0 = el byte d0 de a0, con signo (un char de C) */
@@ -953,7 +1031,7 @@ static int param_off(int i) { return 8 + 4 * i; }      /* el parámetro i, desde
 static int regs_count(int used, int *last)
 {
     int r, n = 0;
-    for (r = 0; r < 8; r++)
+    for (r = 0; r < 15; r++)
         if (used & 1 << r) { n++; *last = r; }
     return n;
 }
@@ -961,25 +1039,26 @@ static int regs_count(int used, int *last)
 static void fn_prologue(int frameless, int used)
 {
     int r, last = 0, n = regs_count(used, &last), mask = 0;
-    for (r = 0; r < 8; r++)
-        if (used & 1 << r) mask |= 0x8000 >> r;        /* movem -(sp): d0 es el bit 15 */
+    for (r = 0; r < 15; r++)
+        if (used & 1 << r) mask |= 0x8000 >> r;        /* movem -(sp): d0 es el bit 15, a0 el 7 */
     if (!frameless) {
         w(0x4E55);                                     /* link a5,#-marco */
         fn_frame_at = (uint32_t)obj->code.n;
         w(0);
     }
-    if (n == 1) w(0x2F00 | last);                      /* move.l dN,-(sp) */
+    if (n == 1) w(0x2F00 | last);                      /* move.l dN,-(sp) (o aN: 8 + N) */
     else if (n) { w(0x48E7); w(mask); }                /* movem.l regs,-(sp) */
 }
 
 /* el parámetro i a su registro (sin marco: desde sp, por encima de lo guardado) */
 static void load_param(int reg, int i, int frameless)
 {
+    int to = reg < 8 ? reg << 9 : 0x40 | (reg & 7) << 9;
     if (frameless) {
-        w(0x202F | reg << 9);                          /* move.l d16(sp),dN */
+        w(0x202F | to);                                /* move.l d16(sp),dN (movea.l, aN) */
         w(param_base + 4 * i);
     } else {
-        w(0x202D | reg << 9);                          /* move.l 8+4i(a5),dN */
+        w(0x202D | to);                                /* move.l 8+4i(a5),dN */
         w(8 + 4 * i);
     }
 }
@@ -987,7 +1066,7 @@ static void load_param(int reg, int i, int frameless)
 static void fn_epilogue(int frameless, int used, int nframe)
 {
     int last = 0, n = regs_count(used, &last);
-    if (n == 1) w(0x201F | last << 9);                 /* move.l (sp)+,dN */
+    if (n == 1) w(0x201F | (last < 8 ? last << 9 : 0x40 | (last & 7) << 9));   /* move.l (sp)+,dN (movea.l, aN) */
     else if (n) { w(0x4CDF); w(used); }                /* movem.l (sp)+,regs: d0 es el bit 0 */
     if (!frameless) {
         w(0x4E5D);                                     /* unlk a5 */
@@ -1074,7 +1153,7 @@ static void jmp_sym(const char *sym)
 /* la cabecera de los literales de los campos (dash_lit), al arrancar; d0 y a0 llevan la línea de órdenes */
 static void lit_init_begin(void) { w(0x48E7); w(0x8080); }   /* movem.l d0/a0,-(sp) */
 
-static void lit_init_one(uint32_t off) { (void)off; }   /* (la cabecera ya va hecha en los datos: dash_lit) */
+static void lit_init_all(void) { }   /* (la cabecera ya va hecha en los datos: dash_lit) */
 
 static void lit_init_end(void)
 {
