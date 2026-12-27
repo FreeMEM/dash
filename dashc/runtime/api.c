@@ -779,19 +779,19 @@ STRPTR dl_str_dup(STRPTR s) { return _dash_str_dup(s, FALSE); }
    largo va en la cabecera de cada texto de Dash (R8 de main) y un texto de C no la tiene; se queda por el C ya
    compilado que la llama */
 STRPTR dl_str_temp(STRPTR s) { return _dash_str_dup(s, TRUE); }
-/* un literal de dashc como texto de Dash fijo (dash_lit de gen68k.c, que deja 12 bytes delante para la cabecera):
-   escapado, nunca se libera ni se escribe en su sitio */
+/* los literales de dashc como textos de Dash fijos: escapados, nunca se liberan ni se escriben en su sitio. En 32 bits
+   la cabecera va hecha en los datos (dash_lit); en 64, todo menos self, que se pone aquí al arrancar (dash_lits_table:
+   dónde está cada uno, desde el primero) */
 typedef char _dl_str_hdr_12[sizeof(_DashStrHdr) == 8 + sizeof(_DashUP) ? 1 : -1];
 /* (y lo que str_ours de gen68k.c lee en línea: el largo en +4, self en +8 y la clave) */
 typedef char _dl_str_hdr_len[__builtin_offsetof(_DashStrHdr, len) == 4 ? 1 : -1];
 typedef char _dl_str_hdr_self[__builtin_offsetof(_DashStrHdr, self) == 8 ? 1 : -1];
 typedef char _dl_str_key[_DASH_STR_KEY == 0xDA5C7E57UL ? 1 : -1];
-void dl_str_lit(STRPTR t) {
-    _DashStrHdr *h = _DASH_STR_HDR(t);
-    ULONG n = strlen((const char *)t);
-    h->size = (sizeof(_DashStrHdr) + n + 1) | _DASH_STR_TAG | _DASH_STR_KEEP;
-    h->len = n;
-    h->self = (_DashUP)h + _DASH_STR_KEY;
+void dl_str_lits(STRPTR t, const ULONG *at, LONG n) {
+    while (n-- > 0) {
+        _DashStrHdr *h = _DASH_STR_HDR(t + *at++);
+        h->self = (_DashUP)h + _DASH_STR_KEY;
+    }
 }
 void dl_str_forget(STRPTR s) { (void)s; }
 void dl_str_set(STRPTR *var, STRPTR v) { _dash_str_set(var, v); }
@@ -919,9 +919,11 @@ void *dl_mc_nn(void *p) { return _dash_mc_nn(p); }
 void dl_tmp_release_all(void) { _dash_tmp_release_f(0); }
 #endif
 
-/* ---- Double (dashc): un texto de 16 cifras hexadecimales con sus 8 bytes, para que la variable, el campo
-   o el elemento que lo guarda sea dueño de él como de un texto (copias, temporales, liberación). Las
-   cuentas, con el float doble de gcc por software, como ./dash. Una caja nil vale 0.0. ---- */
+/* ---- Double (dashc): un texto de 8 bytes, los suyos tal cual, para que la variable, el campo o el elemento que lo
+   guarda sea dueño de él como de un texto (copias, temporales, liberación). El largo de un texto de Dash va en su
+   cabecera: puede llevar ceros dentro. Con --memcheck, 16 cifras hexadecimales (así el que mira que ningún largo esté
+   mal guardado sigue contando hasta el 0). load_dbl_lit de gen68k.c hace igual los literales. Las cuentas, con el
+   float doble de gcc, como ./dash. Una caja nil vale 0.0. ---- */
 #ifndef _DASH_W_HI   /* las mitades de un double en dos ULONG: la alta primero, salvo en una CPU little-endian */
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #define _DASH_W_HI 1
@@ -930,6 +932,29 @@ void dl_tmp_release_all(void) { _dash_tmp_release_f(0); }
 #endif
 #endif
 
+#ifndef DASH_MEMCHECK
+typedef ULONG __attribute__((may_alias)) _dl_bits;
+
+static __inline__ double dl_dget(STRPTR s)
+{
+    union { double d; ULONG w[2]; } u;
+    if (!s) return 0.0;
+    u.w[0] = ((_dl_bits *)s)[0];
+    u.w[1] = ((_dl_bits *)s)[1];
+    return u.d;
+}
+
+static STRPTR dl_dbox(double d)
+{
+    union { double d; ULONG w[2]; } u;
+    STRPTR s = _dash_str_alloc(8, TRUE);
+    if (!s) return NULL;
+    u.d = d;
+    ((_dl_bits *)s)[0] = u.w[0];
+    ((_dl_bits *)s)[1] = u.w[1];
+    return s;
+}
+#else
 static double dl_dget(STRPTR s)
 {
     union { double d; ULONG w[2]; } u;
@@ -955,6 +980,7 @@ static STRPTR dl_dbox(double d)
     s[16] = 0;
     return s;
 }
+#endif
 
 /* a op b: 0 +, 1 -, 2 *, 3 / */
 STRPTR dl_d_op(STRPTR a, STRPTR b, LONG op)

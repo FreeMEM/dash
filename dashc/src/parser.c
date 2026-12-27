@@ -1057,11 +1057,13 @@ static void parse_into(Program *p)
             Token *name;
             if (accept(P_LP)) {
                 f.lib = expect(T_STR)->text;
-                if (accept(P_COMMA)) {
-                    /* @extern("lib", byval): los structs, por valor (el escritorio, E3) */
+                while (accept(P_COMMA)) {
+                    /* @extern("lib", byval): los structs, por valor (el escritorio, E3). leaf: su C nunca llama a una
+                       función de Dash (efectos.c) */
                     Token *o = expect(T_ID);
-                    if (strcmp(o->text, "byval")) fatal_at(o->line, o->col, "@extern(\"lib\", byval): no se esperaba %s", o->text);
-                    f.byval = 1;
+                    if (!strcmp(o->text, "leaf")) f.leaf = 1;
+                    else if (strcmp(o->text, "byval")) fatal_at(o->line, o->col, "@extern(\"lib\", byval, leaf): no se esperaba %s", o->text);
+                    else f.byval = 1;
                 }
                 expect(P_RP);
             }

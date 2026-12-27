@@ -54,6 +54,12 @@ static uint32_t str_add(Buf *b, const char *s)
     return off;
 }
 
+static int by_off(const void *a, const void *b)
+{
+    uint32_t x = ((const Export *)a)->off, y = ((const Export *)b)->off;
+    return x < y ? -1 : x > y;
+}
+
 void elf_obj(Obj *obj, Buf *res)
 {
     Buf strtab, shstr, symtab, relt, reld, file, deplibs;
@@ -80,6 +86,16 @@ void elf_obj(Obj *obj, Buf *res)
     VEC_PUSH(syms, s);
     s.shndx = ES_DATA;
     VEC_PUSH(syms, s);
+    if (obj->syms.n) qsort(obj->syms.v, (size_t)obj->syms.n, sizeof *obj->syms.v, by_off);
+    for (i = 0; i < obj->syms.n; i++) {                /* (DASHC_SIMBOLOS: las funciones, para perf y objdump) */
+        memset(&s, 0, sizeof s);
+        s.name = str_add(&strtab, obj->syms.v[i].name);
+        s.info = 2;                                    /* STB_LOCAL, STT_FUNC */
+        s.shndx = ES_TEXT;
+        s.value = obj->syms.v[i].off;
+        s.size = (i + 1 < obj->syms.n ? obj->syms.v[i + 1].off : (uint32_t)obj->code.n) - s.value;
+        VEC_PUSH(syms, s);
+    }
     nlocal = syms.n;
     memset(&s, 0, sizeof s);
     s.name = str_add(&strtab, "_dashc_start");         /* la entrada: el principio del código */

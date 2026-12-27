@@ -1,0 +1,68 @@
+# memcheck
+# Un objeto recién hecho que ya cuelga de una global o de un parámetro: se lee por ahí y se cambia por la variable.
+# Y un campo que nadie cambia, de un objeto que se va mientras la función lo usa
+struct Nodo
+    t: String
+    hijo: Nodo
+end
+
+var g: [Nodo] = []
+
+func ruido(n: Int) -> String
+    return "RUIDO" + n
+end
+
+# el objeto nuevo entra en una global; se lee por la global y se cambia por la variable
+func uno(k: Int) -> String
+    n = Nodo("uno " + k, nil)
+    g.push(n)
+    s = g[g.length - 1].t
+    n.t = "otro " + k
+    r = ruido(k)
+    return s + "|" + r
+end
+
+# lo mismo, con el objeto de dentro
+func dos(k: Int) -> String
+    n = Nodo("n", Nodo("dos " + k, nil))
+    g.push(n)
+    h = g[g.length - 1].hijo
+    n.hijo = nil
+    m = Nodo("nuevo", nil)
+    return h.t + "|" + m.t
+end
+
+# por un parámetro
+func tres(p: Nodo, k: Int) -> String
+    n = Nodo("tres " + k, nil)
+    p.hijo = n
+    s = p.hijo.t
+    n.t = "otro " + k
+    r = ruido(k)
+    return s + "|" + r
+end
+
+func campo(t: String) -> String
+    g = []
+    r = ruido(1)
+    return t + "|" + r
+end
+
+Main
+    for i in (1..2)
+        Print uno(i)
+        Print dos(i)
+        Print tres(g[0], i)
+    end
+    g = [Nodo("solo " + 1, nil)]
+    Print campo(g[0].t)
+end
+
+# expect-out: uno 1|RUIDO1
+# expect-out: dos 1|nuevo
+# expect-out: tres 1|RUIDO1
+# expect-out: uno 2|RUIDO2
+# expect-out: dos 2|nuevo
+# expect-out: tres 2|RUIDO2
+# expect-out: solo 1|RUIDO1
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0

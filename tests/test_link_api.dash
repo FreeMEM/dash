@@ -16,9 +16,9 @@
 
 @link "lib/c_link_api.c"
 
-@extern("c_link_api") func c_suma_lista(l: [Int]) -> Int
+@extern("c_link_api", leaf) func c_suma_lista(l: [Int]) -> Int
 @extern("c_link_api") func c_grita(s: String) -> String
-@extern("c_link_api") func c_largo_copia(s: String) -> Int
+@extern("c_link_api", leaf) func c_largo_copia(s: String) -> Int
 @extern("c_link_api") func c_sostiene(c: Caja) -> Bool
 @extern("c_link_api") func c_reloj() -> Bool
 @extern("c_link_api") func c_guarda(c: Caja) -> Bool

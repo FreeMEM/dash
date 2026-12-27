@@ -17,6 +17,8 @@ enum { R_ADDR32 = 1, R_ADDR16_LO = 4, R_ADDR16_HA = 6, R_REL24 = 10 };   /* reub
 #define CAN_FRAMELESS 0
 #define FIRST_REG 2          /* las variables en registros: 2..17 son r14..r29 */
 #define MAX_REGS 16
+static int var_regs(int ptr, int k) { (void)ptr; return k < MAX_REGS ? FIRST_REG + k : -1; }
+#define IS_AREG(r) 0
 #define XREG(r) ((r) < 2 ? 3 + (r) : 12 + (r))
 #define XD0 3
 #define XD1 4
@@ -101,6 +103,7 @@ static struct { Fixup *v; int n, cap; } fixups;
 static int new_label(void)
 {
     VEC_PUSH(labels, -1);
+    nn_label_new(labels.n - 1);
     return labels.n - 1;
 }
 static void label_put(int l, nlong v) { labels.v[l] = v; }
@@ -121,6 +124,7 @@ static void def_label(int l)
     labels.v[l] = (nlong)obj->code.n;
     x0_dirty = 0;
     d0_slot_at = (uint32_t)-1;
+    nn_label(l);
 }
 static void def_label_fwd(int l) { def_label(l); }
 static void flags_set(int reg, int full) { (void)reg; (void)full; }
@@ -144,6 +148,7 @@ static void fixup(int label, int kind)
     f.label = label;
     f.kind = kind;
     VEC_PUSH(fixups, f);
+    nn_jump(label, kind < 2);
 }
 
 static void branch(int cc, int label)
@@ -154,6 +159,7 @@ static void branch(int cc, int label)
     if (cc == CC_T) {
         fixup(label, 0);
         ins(0x48000000);                               /* b */
+        nn_dead();
         return;
     }
     if (ppc_cc[cc].bit < 0) fatal("condición sin generar (dashc para PowerPC)");

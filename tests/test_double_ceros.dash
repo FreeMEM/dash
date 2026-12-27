@@ -1,0 +1,97 @@
+# Double con ceros dentro de sus 8 bytes (1.0, 0.0, -0.0, 0.1): por un canal (en un struct o en una lista: suelto no
+# viaja), a una tarea y de vuelta, en listas con sort, en un struct que se copia y en l[a:b]
+# (has, in y {String: Double}, que por C no hay: dashc/tests/double_ceros.dash)
+# memcheck
+# anfitrion-only: en DashOS las tareas todavía comparten la memoria (sin canales)
+# expect-out: canal de structs: uno 1.0 0.0 -inf | dos 0.1 1.0 inf
+# expect-out: canal de listas: 1.0 0.0 -inf 0.1
+# expect-out: tarea con struct: uno+ 2.0 1.0 -inf
+# expect-out: tarea con lista: 1.0 0.0 -inf 0.1 suma 1.1
+# expect-out: sort: -2.5 0.0 0.1 1.0 1.0
+# expect-out: trozo: 0.0 -inf 0.1
+# expect-out: campo por defecto: 1.0 0.0
+# expect-out: igual: true true true false
+# expect-out: fin
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+
+struct Medida
+    nombre: String
+    a: Double
+    b: Double
+    c: Double
+end
+
+struct Fija
+    x: Double = 1.0
+    y: Double = 0.0
+end
+
+# -0.0 se escribe igual que 0.0; 1 entre él da -inf
+func signo(d: Double) -> String
+    if d == 0.0
+        uno = Double(1.0)
+        q = uno / d
+        if q < 0.0
+            return "-inf"
+        end
+        return "inf"
+    end
+    return "" + d
+end
+
+func menos_cero() -> Double
+    z = Double(0.0)
+    return z * Double(-1.0)
+end
+
+func mueve(m: Medida) -> Medida
+    return Medida(m.nombre + "+", m.a + 1.0, m.b + 1.0, m.c)
+end
+
+func devuelve(l: [Double]) -> [Double]
+    var r: [Double] = []
+    for x in l
+        r.push(x)
+    end
+    return r
+end
+
+func orden(a: Double, b: Double) -> Bool
+    return a < b
+end
+
+Main
+    cm = channel(Medida, 4)
+    cm.send(Medida("uno", 1.0, 0.0, menos_cero()))
+    cm.send(Medida("dos", 0.1, 1.0, 0.0))
+    m1 = cm.receive()
+    m2 = cm.receive()
+    Print "canal de structs: " + m1.nombre + " " + m1.a + " " + m1.b + " " + signo(m1.c) + " | " + m2.nombre + " " + m2.a + " " + m2.b + " " + signo(m2.c)
+
+    var l: [Double] = [1.0, 0.0, 0.5, 0.1]
+    l[2] = menos_cero()
+    cl = channel([Double], 2)
+    cl.send(l)
+    l2 = cl.receive()
+    Print "canal de listas: " + l2[0] + " " + l2[1] + " " + signo(l2[2]) + " " + l2[3]
+
+    tm = task_start(mueve, m1)
+    m3 = task_result(tm)
+    task_free(tm)
+    Print "tarea con struct: " + m3.nombre + " " + m3.a + " " + m3.b + " " + signo(m3.c)
+    tl = task_start(devuelve, l)
+    l3 = task_result(tl)
+    task_free(tl)
+    Print "tarea con lista: " + l3[0] + " " + l3[1] + " " + signo(l3[2]) + " " + l3[3] + " suma " + (l3[0] + l3[1] + l3[2] + l3[3])
+
+    var o: [Double] = [1.0, 0.1, 0.0, -2.5, 1.0]
+    o.sort(orden)
+    Print "sort: #{o[0]} #{o[1]} #{o[2]} #{o[3]} #{o[4]}"
+
+    r = l[1:4]
+    Print "trozo: " + r[0] + " " + signo(r[1]) + " " + r[2]
+    f = Fija()
+    Print "campo por defecto: " + f.x + " " + f.y
+    Print "igual: #{f.x == 1.0} #{f.y == menos_cero()} #{f.x == f.x} #{f.x == f.y}"
+    Print "fin"
+end

@@ -115,4 +115,34 @@ Objetivo: que el directo no sea más lento que el de C en ninguna prueba, en las
   cifras nuevas preparadas, sin subir hasta que esto esté en `main` y publicado. `docs/COMPARATIVA*.md` sigue con las
   de la primera medida (su generador, `gen.py`, no tiene aún la columna del directo). Pendiente para otra vuelta: lista
   (comprobar nil una vez fuera del bucle) y la instrucción de más por vuelta en llamada.
-
+- 2026-12-27, el directo con un programa grande (Tachyon, el navegador): de dónde salía la diferencia con `--gcc` y qué
+  se ha hecho. Tachyon gastaba por el directo entre un 33 y un 56 % más de instrucciones que por C (Linux, maqueta y
+  estilo de cuatro páginas).
+  - Copias y referencias de más: cada texto de un campo, una lista o una global que se pasaba a una función se copiaba, y
+    cada objeto ganaba y soltaba una referencia. `dashc/src/efectos.c` calcula qué campos, listas y globales puede
+    escribir cada función (ella y lo que llama) y con eso se sabe qué aguanta sin copia: argumentos, variables, `for` y
+    lo que devuelve una función. `@extern("lib", leaf)` dice que un C no vuelve a llamar a Dash.
+  - Volver a mirar si es nil lo ya mirado: `dashc/src/nonil.c`.
+  - En el 68000, los punteros iban en registros de datos y cada campo pasaba por d0: ahora a2, a3, a4 y a6 guardan
+    punteros y `p.campo` es un operando.
+  - Los literales de texto llevan cabecera y hash también en x86-64 y ARM64; Double va en su caja tal cual.
+  - Reglas para no romperlo: lo que una función escribe en sus cosas nuevas no cuenta para quien la llama, pero sí para
+    ella misma (puede colgar ya de otro sitio); y lo que una llamada puede soltar en la misma instrucción va copiado
+    (`fx_together`), con el valor calculado antes que el sitio (`value_first`).
+  - `tools/fuzz_prestados.py` escribe programas al azar en Dash y en Python y compara: es lo que hay que pasar si se toca
+    algo de esto, junto con `tools/fuzz_refcount.py`.
+  - Medidas (Tachyon 6241376; el directo de antes, 08a6017c; por C, 5bb66550). Linux, millones de instrucciones, directo
+    de antes / de ahora / por C: maqueta GitHub 494,6 / 355,8 / 346,4, Wikipedia 212,3 / 156,8 / 159,3, Menéame
+    277,6 / 196,4 / 193,8; estilo GitHub 450,5 / 335,2 / 314,1, Wikipedia 146,2 / 118,5 / 100,0, Menéame
+    215,8 / 157,8 / 138,6.
+  - En el Amiga, con el main de ee2aab31 (directo y por C) y la rama, alternados. Amiberry, 68040 con JIT, millones de
+    instrucciones del PC en código del JIT, mediana de 3, directo de main / de ahora / por C: estilo GitHub
+    2316 / 1675 / 1959, Menéame 1104 / 759 / 877, Wikipedia 749 / 609 / 637; maqueta GitHub 2370 / 1915 / 2074, Menéame
+    1341 / 1043 / 1176, Wikipedia 968 / 773 / 936; página entera GitHub 37988 / 35125 / 36934, Menéame
+    14108 / 12710 / 13394. A1200 sin JIT, Wikipedia, segundos: estilo 54,4 / 45,8 / 48,2, maqueta 76,1 / 62,4 / 77,0.
+    Navegador de 68k, bytes: 9.249.352 / 7.866.008 / 7.015.088.
+  - Un programa del directo gasta más pila que por C: la maqueta de GitHub pide entre 80 y 96 KB (en main, más de 96), y
+    por C acaba con los 16 de serie. Si la pila se queda corta no hay aviso: el programa no acaba o mide disparates.
+  - Queda, en Linux: el código propio (de 5 a 14 millones de accesos a memoria más por página: el directo guarda menos
+    variables en registros) y los envoltorios `dl_*`/`db_*` que gcc mete en línea (`dl_dict_has`, `dl_str_join`,
+    `db_str_starts`). Comprobar nil cuesta lo mismo por los dos caminos (alrededor del 1 %).

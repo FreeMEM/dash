@@ -1,0 +1,30 @@
+# dash-direct: --memcheck
+# memcheck
+# for x in m, con m otra variable de la misma lista: x es una copia si el cuerpo la cambia por la primera
+func ruido(n: Int) -> String
+    return "ruido " + n + " largo de sobra"
+end
+
+# en un for
+func ocho(k: Int) -> String
+    l = ["ocho " + k, "b " + k]
+    m = l
+    s = ""
+    for x in m
+        l[0] = "otro " + k
+        l[1] = "otro2 " + k
+        r = ruido(k)
+        s = s + x + "/"
+    end
+    return s
+end
+
+Main
+    for i in (1..2)
+        Print ocho(i)
+    end
+end
+
+# expect-out: ocho 1/otro2 1/
+# expect-out: ocho 2/otro2 2/
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0

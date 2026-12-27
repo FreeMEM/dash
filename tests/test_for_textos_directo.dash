@@ -1,0 +1,32 @@
+# dash-direct: --memcheck
+# memcheck
+# for x in lista de textos con un cuerpo que cambia la lista: x es una copia (la lista libera el texto de antes)
+var gl: [String] = []
+
+func pone(l: [String], t: String) -> Int
+    l[0] = t + "x"
+    return 0
+end
+
+Main
+    gl.push("l" + 1)
+    gl.push("l" + 2)
+    for s in gl
+        gl[0] = "c" + 1
+        t = "a" + 7
+        u = "b" + 8
+        Print s + t + u
+    end
+    for s in gl
+        pone(gl, "zz")
+        t = "a" + 7
+        u = "b" + 8
+        Print s + t + u
+    end
+end
+
+# expect-out: l1a7b8
+# expect-out: l2a7b8
+# expect-out: c1a7b8
+# expect-out: l2a7b8
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0

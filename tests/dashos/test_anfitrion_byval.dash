@@ -35,9 +35,9 @@ struct Rect
     h: Int
 end
 
-@extern("", byval) func ffi_uno(u: Uno) -> Int
+@extern("", byval, leaf) func ffi_uno(u: Uno) -> Int
 @extern("", byval) func ffi_par_suma(p: Par) -> Int
-@extern("", byval) func ffi_par(x: Int, y: Int) -> Par
+@extern("", leaf, byval) func ffi_par(x: Int, y: Int) -> Par
 @extern("", byval) func ffi_trio(k: Int, t: Trio) -> Int
 @extern("", byval) func ffi_trio_de(v: Int) -> Trio
 @extern("", byval) func ffi_area(r: Rect) -> Int
