@@ -56,6 +56,54 @@ _memcpy:
 	move.l	4(sp),d0
 	rts
 
+| void *memset(void *d, int c, size_t n): de 16 en 16 bytes desde una dirección múltiplo de 4; menos de 24, byte a byte
+	.section .text._memset,"ax"
+	.align	2
+	.globl	_memset
+_memset:
+	move.l	4(sp),a0		| d
+	move.l	12(sp),d1		| n
+	move.b	11(sp),d0		| c: solo su byte bajo
+	cmp.l	#24,d1
+	jcs	7f			| pocos: byte a byte
+	lsl.w	#8,d0
+	move.b	11(sp),d0
+	move.w	d0,a1
+	swap	d0
+	move.w	a1,d0
+	move.l	d0,a1			| el byte, cuatro veces
+	jra	2f
+1:	move.b	11(sp),(a0)+		| hasta el múltiplo de 4
+	subq.l	#1,d1
+2:	move.w	a0,d0
+	and.w	#3,d0
+	jne	1b
+	move.l	d1,d0
+	lsr.l	#4,d0			| vueltas de 16 bytes
+	jra	4f
+3:	move.l	a1,(a0)+
+	move.l	a1,(a0)+
+	move.l	a1,(a0)+
+	move.l	a1,(a0)+
+4:	dbra	d0,3b
+	clr.w	d0
+	subq.l	#1,d0
+	jcc	3b
+	moveq	#15,d0
+	and.l	d0,d1			| lo que queda: 0 a 15
+	move.w	d1,d0
+	lsr.w	#2,d0
+	jra	5f
+41:	move.l	a1,(a0)+
+5:	dbra	d0,41b
+	and.w	#3,d1
+	move.b	11(sp),d0
+	jra	7f
+6:	move.b	d0,(a0)+
+7:	dbra	d1,6b
+	move.l	4(sp),d0
+	rts
+
 | LONG dl_dict_slot(STRPTR *keys, ULONG mask, STRPTR key)
 | Como _dash_dict_slot (compiler/codegen.py): la casilla de key en la tabla (cap = mask + 1, potencia de 2), o la
 | libre donde iría. El hash es el de _dash_dict_keyhash: h = h * 33 + byte desde 5381; de un texto de Dash, su

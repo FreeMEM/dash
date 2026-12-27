@@ -57,7 +57,7 @@ LIBRARIES = {
     "tlsec": {
         "marker": "/* Dash TLS Runtime */",
         "sources": ["dash_tlsec.c"],
-        "defines": ["-m68020"],
+        "defines": ["-m68020", "-mnobitfield"],
     },
     "ryu": {
         "marker": "/* Dash Double Runtime */",
