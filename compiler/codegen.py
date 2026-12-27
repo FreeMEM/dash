@@ -28329,7 +28329,8 @@ static BOOL _dash_file_request_at(STRPTR title, STRPTR pattern, BOOL save, STRPT
     BOOL result = AslRequestTags(_dash_freq,
         ASLFR_TitleText, (ULONG)title,
         drawer && *drawer ? ASLFR_InitialDrawer : TAG_IGNORE, (ULONG)drawer,
-        file && *file ? ASLFR_InitialFile : TAG_IGNORE, (ULONG)file,
+        /* "": none (the requester is kept, and with it the last name); NULL, dialog_file: as it was left */
+        file ? ASLFR_InitialFile : TAG_IGNORE, (ULONG)file,
         ASLFR_InitialPattern, (ULONG)pattern,
         ASLFR_DoPatterns, TRUE,
         ASLFR_DoSaveMode, save,
