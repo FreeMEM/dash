@@ -687,7 +687,7 @@ void exit(int code)
 /* ---- memoria ----
    Bloques con una cabecera de 16 bytes (su tamaño útil y, en los de un pool, el pool). Los de hasta 4 KB van por
    clases de 16 bytes con una lista de libres cada una. Los grandes, a una lista por potencia de dos (la k, de 2^k a
-   2^(k+1) - 1 bytes): se busca el primero que cabe en la suya y, si no, se toma uno de la siguiente lista con algo
+   2^(k+1) - 1 bytes): se busca uno que quepa en la suya y, si no, se toma uno de la siguiente lista con algo
    (una máscara dice cuáles); lo que sobra de él, 64 bytes o más, se parte y queda libre. Antes iban todos a una
    sola lista recorrida entera y sin partir: un bloque de 5 KB podía llevarse un hueco de 2 MB. Se sacan de trozos de
    1 MB (o del tamaño del bloque) que da dash_plat_pages; no se devuelven. Libres sin juntar. */
@@ -698,13 +698,18 @@ typedef struct Big { Blk h; struct Big *next; } Big;
 #define CHUNK (1UL << 20)
 #define BIG_SPLIT 64                    /* lo que sobra de un grande, si llega, queda libre aparte */
 static Free *small_free[CLASSES + 1];
-static Big *big_bins[64];
-static unsigned long big_mask;          /* el bit k: big_bins[k] tiene algo */
+/* cada potencia de dos, en ocho listas: la s de k, de 2^k + s * 2^(k-3) bytes hasta la siguiente */
+static Big *big_bins[64][8];
+static unsigned long big_mask;          /* el bit k: alguna lista de big_bins[k] tiene algo */
+static unsigned char big_sub[64];       /* el bit s: big_bins[k][s] tiene algo */
+#define BIG_LOOK 16                     /* cuántos se miran en la lista de su tamaño antes de ir a una mayor */
+#define BIG_LOOK_ALL 256                /* y cuántos si no hay ninguna mayor con algo */
 static unsigned char *chunk_p, *chunk_end;
 
 static void blk_free_(void *p);
 
-static inline int big_bin(unsigned long n) { return 63 - __builtin_clzl(n); }
+static inline int big_bin(unsigned long n) { return 63 - __builtin_clzl(n); }   /* (n, más de 4096) */
+static inline int big_part(unsigned long n, int k) { return (int)(n >> (k - 3) & 7); }
 
 static void *raw(unsigned long n)   /* n múltiplo de 16 */
 {
@@ -731,22 +736,32 @@ static void *raw(unsigned long n)   /* n múltiplo de 16 */
     return p;
 }
 
-/* Un grande de al menos n bytes de las listas, partido si sobra; NULL si no hay */
+/* Un grande de al menos n bytes de las listas, partido si sobra; NULL si no hay. De la lista de su tamaño solo se miran
+   los primeros: con un bloque que crece poco a poco se llena de otros que no llegan por unos bytes, y mirarlos todos
+   cada vez costaba 5 de los 6 segundos de una página (lo encontró Tachyon). En las mayores caben todos. */
 static Blk *big_take(unsigned long n)
 {
-    int k = big_bin(n);
-    Big **pp, *g = NULL;
+    int k = big_bin(n), s = big_part(n, k), look = 0;
+    Big **pp = &big_bins[k][s], *g;
     unsigned long rest, above;
-    for (pp = &big_bins[k]; (g = *pp) && g->h.size < n; pp = &g->next) ;
-    if (!g) {
-        above = k < 63 ? big_mask >> (k + 1) << (k + 1) : 0;
-        if (!above) return NULL;
-        k = __builtin_ctzl(above);
-        pp = &big_bins[k];
+    for (; (g = *pp) && g->h.size < n && look < BIG_LOOK; pp = &g->next) look++;
+    if (!g || g->h.size < n) {
+        above = big_sub[k] & (0xFEu << s & 0xFF);
+        if (above) {
+            s = __builtin_ctzl(above);
+            pp = &big_bins[k][s];
+        } else if ((above = k < 63 ? big_mask >> (k + 1) << (k + 1) : 0)) {
+            k = __builtin_ctzl(above);
+            s = __builtin_ctz(big_sub[k]);
+            pp = &big_bins[k][s];
+        } else {
+            for (; (g = *pp) && g->h.size < n && look < BIG_LOOK_ALL; pp = &g->next) look++;
+        }
         g = *pp;
+        if (!g || g->h.size < n) return NULL;
     }
     *pp = g->next;
-    if (!big_bins[k]) big_mask &= ~(1UL << k);
+    if (!big_bins[k][s] && !(big_sub[k] &= ~(1u << s))) big_mask &= ~(1UL << k);
     rest = g->h.size - n;
     if (rest >= sizeof(Blk) + BIG_SPLIT) {
         Blk *r = (Blk *)((unsigned char *)(&g->h + 1) + n);
@@ -793,9 +808,10 @@ static void blk_free_(void *p)
         small_free[b->size >> 4] = f;
     } else {
         Big *g = (Big *)b;
-        int k = big_bin(b->size);
-        g->next = big_bins[k];
-        big_bins[k] = g;
+        int k = big_bin(b->size), s = big_part(b->size, k);
+        g->next = big_bins[k][s];
+        big_bins[k][s] = g;
+        big_sub[k] |= 1u << s;
         big_mask |= 1UL << k;
     }
 }

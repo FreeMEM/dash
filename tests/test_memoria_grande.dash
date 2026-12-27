@@ -1,0 +1,53 @@
+# Test: muchos bloques de memoria de más de 4 KB, pedidos y soltados sin orden. Ninguno pisa a otro, y buscar uno libre no
+# mira todos los que hay: en el PC, con un bloque que crece poco a poco, se iban casi todos los segundos de una página (lo
+# encontró la sesión de Tachyon).
+# expect-out: bien 0
+# expect-out: crece 0
+
+@native func revuelve(cuantos: Int, vueltas: Int, tope: Int) -> Int
+"""
+    static UBYTE *l[256];
+    static ULONG n[256];
+    ULONG s = 12345, mal = 0, j;
+    LONG i, k;
+    for (i = 0; i < vueltas; i++) {
+        s = s * 1103515245UL + 12345;
+        k = (s >> 8) % (ULONG)cuantos;
+        if (l[k]) {
+            for (j = 0; j < n[k]; j += 509) if (l[k][j] != (UBYTE)(k + j)) mal++;
+            if (l[k][n[k] - 1] != (UBYTE)(k + n[k] - 1)) mal++;
+            FreeVec(l[k]);
+        }
+        s = s * 1103515245UL + 12345;
+        n[k] = 4000 + (s >> 8) % (ULONG)tope;
+        l[k] = AllocVec(n[k], MEMF_ANY);
+        if (!l[k]) { mal++; continue; }
+        for (j = 0; j < n[k]; j += 509) l[k][j] = (UBYTE)(k + j);
+        l[k][n[k] - 1] = (UBYTE)(k + n[k] - 1);
+    }
+    for (k = 0; k < cuantos; k++) if (l[k]) { FreeVec(l[k]); l[k] = NULL; }
+    return mal;
+"""
+end
+
+@native func crece(vueltas: Int) -> Int
+"""
+    UBYTE *b = AllocVec(5000, MEMF_ANY), *c;
+    LONG i, mal = 0;
+    for (i = 1; i <= vueltas; i++) {
+        c = AllocVec(5000 + i * 16, MEMF_ANY);
+        if (!c) { mal++; break; }
+        c[0] = b[0] = (UBYTE)i;
+        if (c == b) mal++;
+        FreeVec(b);
+        b = c;
+    }
+    FreeVec(b);
+    return mal;
+"""
+end
+
+Main
+    Print "bien " + revuelve(40, 2000, 20000)
+    Print "crece " + crece(500)
+end
