@@ -1450,10 +1450,20 @@ static void float_value(Node *n)
 static void load_dbl_lit(double d)
 {
     uint64_t b;
-    char hex[17];
+    char t[17], *p;
+    int i, n = memcheck ? 16 : 8;
+#ifdef DASH_A64
+    int be = elf_be;
+#else
+    int be = 1;
+#endif
     memcpy(&b, &d, 8);                                 /* (los bits, en el orden de esta máquina) */
-    snprintf(hex, sizeof hex, "%08lX%08lX", (unsigned long)(b >> 32), (unsigned long)(b & 0xFFFFFFFFu));
-    load_str_lit(hex, 16);
+    memset(t, 0, sizeof t);
+    if (memcheck) snprintf(t, sizeof t, "%08lX%08lX", (unsigned long)(b >> 32), (unsigned long)(b & 0xFFFFFFFFu));
+    else for (i = 0; i < 8; i++) t[be ? i : 7 - i] = (char)(b >> (56 - 8 * i));   /* (como dl_dbox de api.c) */
+    p = xmalloc(sizeof t);                             /* (dash_lit se queda con el puntero) */
+    memcpy(p, t, sizeof t);
+    load_str_lit(p, n);
 }
 
 /* d0, de tipo t, como Double (una caja temporal) */

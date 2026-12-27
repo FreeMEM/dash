@@ -919,9 +919,11 @@ void *dl_mc_nn(void *p) { return _dash_mc_nn(p); }
 void dl_tmp_release_all(void) { _dash_tmp_release_f(0); }
 #endif
 
-/* ---- Double (dashc): un texto de 16 cifras hexadecimales con sus 8 bytes, para que la variable, el campo
-   o el elemento que lo guarda sea dueño de él como de un texto (copias, temporales, liberación). Las
-   cuentas, con el float doble de gcc por software, como ./dash. Una caja nil vale 0.0. ---- */
+/* ---- Double (dashc): un texto de 8 bytes, los suyos tal cual, para que la variable, el campo o el elemento que lo
+   guarda sea dueño de él como de un texto (copias, temporales, liberación). El largo de un texto de Dash va en su
+   cabecera: puede llevar ceros dentro. Con --memcheck, 16 cifras hexadecimales (así el que mira que ningún largo esté
+   mal guardado sigue contando hasta el 0). load_dbl_lit de gen68k.c hace igual los literales. Las cuentas, con el
+   float doble de gcc, como ./dash. Una caja nil vale 0.0. ---- */
 #ifndef _DASH_W_HI   /* las mitades de un double en dos ULONG: la alta primero, salvo en una CPU little-endian */
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #define _DASH_W_HI 1
@@ -930,6 +932,29 @@ void dl_tmp_release_all(void) { _dash_tmp_release_f(0); }
 #endif
 #endif
 
+#ifndef DASH_MEMCHECK
+typedef ULONG __attribute__((may_alias)) _dl_bits;
+
+static __inline__ double dl_dget(STRPTR s)
+{
+    union { double d; ULONG w[2]; } u;
+    if (!s) return 0.0;
+    u.w[0] = ((_dl_bits *)s)[0];
+    u.w[1] = ((_dl_bits *)s)[1];
+    return u.d;
+}
+
+static STRPTR dl_dbox(double d)
+{
+    union { double d; ULONG w[2]; } u;
+    STRPTR s = _dash_str_alloc(8, TRUE);
+    if (!s) return NULL;
+    u.d = d;
+    ((_dl_bits *)s)[0] = u.w[0];
+    ((_dl_bits *)s)[1] = u.w[1];
+    return s;
+}
+#else
 static double dl_dget(STRPTR s)
 {
     union { double d; ULONG w[2]; } u;
@@ -955,6 +980,7 @@ static STRPTR dl_dbox(double d)
     s[16] = 0;
     return s;
 }
+#endif
 
 /* a op b: 0 +, 1 -, 2 *, 3 / */
 STRPTR dl_d_op(STRPTR a, STRPTR b, LONG op)
