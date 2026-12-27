@@ -1,0 +1,68 @@
+# Como test_dict_claves, y además buscando con textos de C en direcciones impares: el cálculo de la clave y la
+# comparación van por bloques en un equipo de 64 bits y de cuatro en cuatro letras en el Amiga
+# expect-out: puestas 336
+# expect-out: malas 0
+# expect-out: parecidas 0
+# expect-out: quedan 168 0
+
+@native func impar(s: String) -> String
+"""
+    static char b[80];
+    strcpy(b + 1, (char *)s);
+    return (STRPTR)(b + 1);
+"""
+end
+
+func clave(largo: Int, cual: Int) -> String
+    s = ""
+    for i in (1..largo)
+        s = s + str_char(33 + (i * 7 + cual * 31 + largo) % 90 + (i % 3) * 60)
+    end
+    return s
+end
+
+Main
+    var d: {String: Int} = {}
+    for largo in (1..42)
+        for cual in (0..7)
+            d[clave(largo, cual)] = largo * 10 + cual
+        end
+    end
+    Print "puestas #{d.length}"
+    malas = 0
+    for largo in (1..42)
+        for cual in (0..7)
+            k = clave(largo, cual)
+            if d[k] != largo * 10 + cual or d[impar(k)] != largo * 10 + cual
+                malas = malas + 1
+            end
+        end
+    end
+    Print "malas #{malas}"
+    # la misma clave con una letra cambiada en cada sitio, o más corta: no está
+    parecidas = 0
+    for largo in (1..42)
+        k = clave(largo, 3)
+        for i in (0..largo - 1)
+            otra = k[0:i] + "~" + k[i + 1:]
+            if d.has(otra) and otra != k
+                parecidas = parecidas + 1
+            end
+        end
+    end
+    Print "parecidas #{parecidas}"
+    malas = 0
+    for largo in (1..42)
+        for cual in (0..3)
+            d.remove(clave(largo, cual))
+        end
+    end
+    for largo in (1..42)
+        for cual in (0..7)
+            if d.has(clave(largo, cual)) != (cual > 3)
+                malas = malas + 1
+            end
+        end
+    end
+    Print "quedan #{d.length} #{malas}"
+end

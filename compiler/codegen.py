@@ -646,6 +646,7 @@ typedef struct _DashHeap {
     BOOL str_quiet;
     STRPTR code_s;                          /* the text of C read last with str_code, and how much of it is known */
     LONG code_n;
+    struct _DashAny *any;                   /* the tables of str_find_any (NULL: none yet) */
     APTR chan_got;                          /* for m in c: the message taken (CHAN_RUNTIME, T3) */
 #ifdef _DASH_HEAP_GLOBAL
     struct _DashConv *conv;                 /* its texts of str(n)...: after it (_dash_heap_new); NULL, the program's */
@@ -2148,6 +2149,57 @@ static ULONG _dash_dict_hash(STRPTR k) {
     return h;
 }
 
+/* The hash of n letters, going on from h: h * 33 + letter, for each. On a 64-bit computer, eight at a time (in pairs,
+   fours and eights: the same number), without waiting for the letter before */
+#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ == 8 && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define _DASH_DICT_BY8 1
+static __inline__ ULONG _dash_dict_hashn(ULONG h, const UBYTE *p, ULONG n) {
+    while (n >= 8) {
+        unsigned long long x;
+        __builtin_memcpy(&x, p, 8);
+        x = (x & 0x00FF00FF00FF00FFULL) * 33 + ((x >> 8) & 0x00FF00FF00FF00FFULL);
+        x = (x & 0x0000FFFF0000FFFFULL) * 1089 + ((x >> 16) & 0x0000FFFF0000FFFFULL);
+        h = h * 1954312449U + (ULONG)x * 1185921U + (ULONG)(x >> 32);     /* 33^8, 33^4 */
+        p += 8;
+        n -= 8;
+    }
+    if (n >= 4) {
+        h = h * 1185921U + p[0] * 35937U + p[1] * 1089U + p[2] * 33U + p[3];
+        p += 4;
+        n -= 4;
+    }
+    while (n--) h = h * 33U + *p++;
+    return h;
+}
+#else
+static __inline__ ULONG _dash_dict_hashn(ULONG h, const UBYTE *p, ULONG n) {
+    while (n--) h = (h << 5) + h + *p++;
+    return h;
+}
+#endif
+
+/* Are the n letters of a key the same? a is a text of Dash (at an even address) */
+static __inline__ BOOL _dash_dict_same(const UBYTE *a, const UBYTE *b, ULONG n) {
+#ifdef _DASH_DICT_BY8
+    while (n >= 8) {
+        unsigned long long x, y;
+        __builtin_memcpy(&x, a, 8);
+        __builtin_memcpy(&y, b, 8);
+        if (x != y) return FALSE;
+        a += 8; b += 8; n -= 8;
+    }
+#else
+    if (!((_DashUP)b & 1)) {
+        while (n >= 4) {
+            if (*(const ULONG *)a != *(const ULONG *)b) return FALSE;
+            a += 4; b += 4; n -= 4;
+        }
+    }
+#endif
+    while (n && *a == *b) { a++; b++; n--; }
+    return !n;
+}
+
 /* The hash and length of a key: the hash made by the compiler for a literal (_DASH_KEY), the length from the
    header of a text of Dash; else computed */
 static __inline__ ULONG _dash_dict_keyhash(STRPTR k, ULONG *len) {
@@ -2157,8 +2209,7 @@ static __inline__ ULONG _dash_dict_keyhash(STRPTR k, ULONG *len) {
         _DashStrHdr *hd = _DASH_STR_HDR(k);
         *len = n = hd->len;
         if (hd->size & _DASH_STR_HASHED) return (ULONG)((const _DashUP *)hd)[-1];
-        while (n--) h = (h << 5) + h + *p++;
-        return h;
+        return _dash_dict_hashn(h, p, n);
     }
     while (*p) h = (h << 5) + h + *p++;
     *len = (const UBYTE *)p - (const UBYTE *)k;
@@ -2217,12 +2268,7 @@ static LONG _dash_dict_slot(DashDict *d, STRPTR key) {
     ULONG len, mask = d->cap - 1, i = _dash_dict_keyhash(key, &len) & mask;
     STRPTR k;
     while ((k = d->keys[i])) {
-        if (_DASH_STR_HDR(k)->len == len) {
-            const UBYTE *a = (const UBYTE *)k, *b = (const UBYTE *)key;
-            ULONG n = len;
-            while (n && *a == *b) { a++; b++; n--; }
-            if (!n) break;
-        }
+        if (_DASH_STR_HDR(k)->len == len && _dash_dict_same((const UBYTE *)k, (const UBYTE *)key, len)) break;
         i = (i + 1) & mask;
     }
     return (LONG)i;
@@ -18175,6 +18221,59 @@ static LONG _dash_str_find_from(STRPTR s, STRPTR sub, LONG from) {
     if (!s || !sub || n > len) return -1;
     for (i = from; i + n <= len; i++) {
         if (s[i] == sub[0] && !strncmp((char *)s + i, (char *)sub, n)) return i;
+    }
+    return -1;
+}
+
+/* The sets of str_find_any that are a literal have a table, made the first time: t[g][c] has the set's bit if the byte
+   c is in it. The first 16 of each task (their addresses say which: a literal's never changes); for the others, and
+   for a set that is not a literal, a map of 256 bits is made each time */
+struct _DashAny {
+    const UBYTE *set[16];
+    UBYTE bit[16];
+    LONG n;
+    UBYTE t[2][256];
+};
+static const UBYTE *_dash_any_table(const UBYTE *set, UBYTE *bit) {
+    struct _DashAny *a = _dash_hh.any;
+    LONG i, n = a ? a->n : 0;
+    UBYTE *t;
+    for (i = 0; i < n; i++) if (a->set[i] == set) { *bit = a->bit[i]; return a->t[i >> 3]; }
+    if (n == 16 || !_DASH_STR_LIT(set)) return NULL;
+    if (!a) {
+        if (!(a = (struct _DashAny *)_dash_alloc(sizeof(struct _DashAny)))) return NULL;
+        memset(a, 0, sizeof(struct _DashAny));
+        _dash_hh.any = a;
+    }
+    a->set[n] = set;
+    *bit = a->bit[n] = 1 << (n & 7);
+    a->n = n + 1;
+    for (t = a->t[n >> 3]; *set; set++) t[*set] |= *bit;
+    return a->t[n >> 3];
+}
+
+/* Position in s, from from, of the first byte that is one of those of the text bytes, or -1 */
+static LONG _dash_str_find_any(STRPTR s, STRPTR bytes, LONG from) {
+    const UBYTE *p, *b, *t, *e = NULL;
+    UBYTE bit;
+    if (!s || !bytes) return -1;
+    if (from < 0) from = 0;
+    if (_DASH_STR_OURS(s)) {
+        if (from >= _dash_str_len(s)) return -1;
+        e = (const UBYTE *)s + _dash_str_len(s);
+    } else if (from && !_dash_str_code_f(s, from - 1)) return -1;     /* (a text of C: not measured whole each time) */
+    p = (const UBYTE *)s + from;
+    if ((t = _dash_any_table((const UBYTE *)bytes, &bit))) {
+        if (e) { while (p < e) if (t[*p++] & bit) return (LONG)(p - (const UBYTE *)s) - 1; }
+        else for (; *p; p++) if (t[*p] & bit) return (LONG)(p - (const UBYTE *)s);
+    } else {
+        ULONG m[8], c;
+        m[0] = m[1] = m[2] = m[3] = m[4] = m[5] = m[6] = m[7] = 0;
+        for (b = (const UBYTE *)bytes; (c = *b); b++) m[c >> 5] |= 1UL << (c & 31);
+        for (; e ? p < e : *p; p++) {
+            c = *p;
+            if (m[c >> 5] & (1UL << (c & 31))) return (LONG)(p - (const UBYTE *)s);
+        }
     }
     return -1;
 }
@@ -40965,6 +41064,8 @@ static {ret_type} {method_name}({params_str}) {{
                     # them past a barrier; a volatile store pins the result first
                     hoisted.append(f"volatile __typeof__({code}) {tmp} = ({code});")
                     code = tmp
+                if builtin.name == "str_find_any" and param_name == "bytes" and re.fullmatch(r'"(?:[^"\\]|\\.)*"', code):
+                    code = f"_DASH_KEY({code}, 0)"      # a fixed text: its table is made once (the hash is not used)
                 param_values[param_name] = code
             else:
                 param_values[param_name] = "0"  # Default for missing params
