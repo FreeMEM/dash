@@ -116,6 +116,7 @@ dash_grammar_minimal = r"""
                 | for_each_stmt
                 | method_call_stmt
                 | indexed_method_call_stmt
+                | call_method_call_stmt
                 | func_call_stmt
                 | comment_line
 
@@ -126,6 +127,8 @@ dash_grammar_minimal = r"""
 
     // a method of a list or dict element: d["k"].push(x), l[0].mover(1) (dashweb D37)
     indexed_method_call_stmt: ID ("." ID)* index_chain ("." ID)+ "(" arg_list? ")"
+    // a method of what a function returns, or of a field of it: f(x).hijos.push(y), f(x).mover(1) (lo vio Tachyon)
+    call_method_call_stmt: function_call ("." ID)+ "(" arg_list? ")"
 
     // Member assignment (player.x = 10 or self.x = 10)
     member_assign: ID ("." ID)+ "=" expression

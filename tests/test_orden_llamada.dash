@@ -1,0 +1,147 @@
+# Test: una llamada que cambia lo que se está usando en la misma instrucción.
+#  - gl[0] + f(), con f cambiando ese texto: se juntaba un texto ya liberado. Ahora se copia antes. Vale el de antes o el
+#    nuevo (el orden dentro de una expresión no está fijado), nunca otra cosa.
+#  - gl[0] = f(), g.t = f(), gl.push(f()), con f cambiando gl o g enteros: primero se calcula el valor y después se busca
+#    dónde va, así que cae en la lista nueva; la de antes queda como estaba.
+# Lo encontró la sesión de Tachyon con programas al azar.
+# memcheck
+# expect-out: bien 11
+# expect-out: f20 a|f21 b|f22 c|f23 d
+# expect-out: 3 f24 / 1 viejo
+# expect-out: 3 f25 z25
+# expect-out: 7 0
+# expect-out: 2.5 0.5
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+
+struct N
+    t: String
+    n: Int
+    l: [String]
+end
+
+var gl: [String] = []
+var gd: {String: String} = {}
+var gi: [Int] = []
+var gx: [Double] = []
+var g: N = nil
+var gs: String = ""
+var bien: Int = 0
+
+func ruido(k: Int) -> String
+    r = "ruido" + k
+    return "f" + k
+end
+
+func lista(k: Int) -> String
+    gl = ["z" + k, "zz"]
+    return ruido(k)
+end
+
+func elemento(k: Int) -> String
+    gl[0] = "e" + k
+    return ruido(k)
+end
+
+func campo(k: Int) -> String
+    g.t = "t" + k
+    return ruido(k)
+end
+
+func global(k: Int) -> String
+    gs = "s" + k
+    return ruido(k)
+end
+
+func dic(k: Int) -> String
+    gd = {"a": "d" + k}
+    return ruido(k)
+end
+
+func todo(k: Int) -> String
+    g = N("n" + k, k, ["z" + k])
+    return ruido(k)
+end
+
+func numeros(k: Int) -> Int
+    gi = [0, 0]
+    return k
+end
+
+func dobles() -> Double
+    gx = [0.0, 0.0]
+    return 2.5
+end
+
+func numero(k: Int) -> Int
+    gl[0] = "e" + k
+    r = ruido(k)
+    return k
+end
+
+func dos(a: String, b: String) -> String
+    return a + b
+end
+
+func mira(s: String, a: String, b: String)
+    if s == a or s == b
+        bien = bien + 1
+    else
+        Print "mal: " + s
+    end
+end
+
+Main
+    gl.push("a" + 0)
+    g = N("a" + 0, 0, [])
+    gs = "a" + 0
+    gd["a"] = "a" + 0
+    mira(gl[0] + elemento(1), "a0f1", "e1f1")
+    gl = ["a" + 0]
+    mira(gl[0] + lista(2), "a0f2", "z2f2")
+    mira(g.t + campo(3), "a0f3", "t3f3")
+    mira(gs + global(4), "a0f4", "s4f4")
+    mira(gd["a"] + dic(5), "a0f5", "d5f5")
+    gl = ["a" + 0]
+    mira("" + gl[0] + numero(6), "a06", "e66")
+    gl = ["a" + 0]
+    mira(dos(gl[0], elemento(7)), "a0f7", "e7f7")
+    gl = ["a" + 0]
+    mira(str_replace(gl[0], "0", elemento(8)), "af8", "e8")
+    gl = ["a" + 0]
+    l = [gl[0], elemento(9)]
+    mira(l[0] + l[1], "a0f9", "e9f9")
+    gl = ["f" + 10]
+    if gl[0] == elemento(10) or gl[0] == "e10"
+        bien = bien + 1
+    end
+    gl = ["a" + 0]
+    n = N(gl[0], 1, [elemento(11)])
+    mira(n.t + n.l[0], "a0f11", "e11f11")
+    Print "bien " + bien
+
+    gl = ["a"]
+    v = gl
+    gl[0] = lista(20)
+    gd = {"a": "b"}
+    w = gd
+    gd["a"] = dic(21)
+    g = N("c", 1, ["d"])
+    x = g
+    g.t = todo(22)
+    y = g
+    g.l[0] = todo(23)
+    Print gl[0] + " " + v[0] + "|" + gd["a"] + " " + w["a"] + "|" + y.t + " " + x.t + "|" + g.l[0] + " " + x.l[0]
+    gl = ["viejo"]
+    v = gl
+    gl.push(lista(24))
+    Print gl.length + " " + gl[2] + " / " + v.length + " " + v[0]
+    gl.insert(0, lista(25))
+    Print gl.length + " " + gl[0] + " " + gl[1]
+    gi = [1, 2]
+    gi[1] = numeros(7)
+    Print gi[1] + " " + gi[0]
+    gx = [1.5, 0.5]
+    vx = gx
+    gx[1] = dobles()
+    Print gx[1] + " " + vx[1]
+end

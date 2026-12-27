@@ -23,7 +23,7 @@ from compiler.ast_nodes import (AmigaCast, AmigaStructDef, InExpr, InRangeExpr,
     MemberAccess, MemberAssign, EnumDef, EnumValue, FunctionParam, DictLiteral,
     ExternFunc, NativeFunc, LambdaFunc, FunctionRef, constant_int, KEY_NAMES, FloatLiteral
 )
-from compiler.analyzer import AnalysisResult, list_elem_type, dict_value_type, dict_key_type, memo_pred as _memo_pred
+from compiler.analyzer import AnalysisResult, list_elem_type, dict_value_type, dict_key_type, memo_pred as _memo_pred, _plus_operands
 from compiler.amiga_builtins import get_builtin, is_builtin, BuiltinFunc
 
 
@@ -12593,6 +12593,7 @@ typedef struct {
     UBYTE *in; LONG in_len, in_cap;
     volatile LONG drop;
     volatile LONG polled;   /* the program asked it for what came (net_bg_recv, net_bg_pending) */
+    LONG full;              /* (the task's) no memory for more of what comes: it is not read until the program takes some */
     char error[160];
     char peer[16];          /* the IPv4 it connected to ("a.b.c.d"), once connected (net_bg_peer) */
 } _DashNbgSlot;
@@ -12610,15 +12611,29 @@ static LONG (*_dash_nbg_tls_poll)(LONG t) = NULL;
 static void (*_dash_nbg_tls_close)(LONG t) = NULL;
 static LONG (*_dash_nbg_tls_send)(LONG t, APTR data, LONG len) = NULL;
 static LONG (*_dash_nbg_tls_read)(LONG t, APTR buf, LONG max) = NULL;
+#ifndef _DASH_HOST
+static LONG (*_dash_nbg_tls_wants)(LONG t) = NULL;   /* what it waits for: _NBG_FOR_... */
+enum { _NBG_FOR_NOTHING, _NBG_FOR_READ, _NBG_FOR_WRITE };
+#endif
 
-/* What the task has moved, counted: net_bg_wait looks at it. On a desktop, with a lock and a condition of the system,
-   and the program wakes the task (_DASH_NBG_POKE) when it leaves something for it; on the Amiga both look every tick */
+/* What the task has moved, counted: net_bg_wait looks at it (on a desktop, with a lock and a condition of the system;
+   on the Amiga, every tick). The program wakes the task (_DASH_NBG_POKE) when it leaves something for it */
 static volatile LONG _dash_nbg_moves = 0;
 #ifdef _DASH_HOST
 static void *_dash_nbg_mlock = NULL, *_dash_nbg_mcond = NULL;
 #define _DASH_NBG_POKE() dash_red_avisar()
+#define _DASH_NBG_ROOM(s) 1
 #else
-#define _DASH_NBG_POKE()
+static BYTE _dash_nbg_sigbit = -1;      /* the task's own signal, while it runs (-1: none left, it looks every tick) */
+static LONG _dash_nbg_empty = 0;        /* the times a socket woke the task and there was nothing to do */
+/* (another task calls it, and the network's may be ending: both are read with the switches off) */
+static void _dash_nbg_poke(void) {
+    Forbid();
+    if (_dash_nbg_task && _dash_nbg_sigbit >= 0) Signal(_dash_nbg_task, 1UL << _dash_nbg_sigbit);
+    Permit();
+}
+#define _DASH_NBG_POKE() _dash_nbg_poke()
+#define _DASH_NBG_ROOM(s) ((s)->in_cap - (s)->in_len >= 4096)
 #endif
 static void _dash_nbg_moved(void) {
 #ifdef _DASH_HOST
@@ -12668,9 +12683,11 @@ static void _dash_nbg_in_room(_DashNbgSlot *s, LONG n) {
     }
 }
 
-/* The task, with nothing to move: a tick, or on a desktop until one of its connections, the program or the lookup of
-   a name has something for it (a tick at most: the timeouts are looked at in each turn) */
-static void _dash_nbg_rest(void) {
+/* The task, with nothing to move: until one of its connections or the program has something for it (on a desktop, the
+   lookup of a name too), a tick at most: the timeouts, and on the Amiga the lookups, are looked at in each turn. A
+   whole tick each time cost every request of a browser some 50 ms on the Amiga, and a new connection 70. FALSE if
+   something ended it before its tick */
+static BOOL _dash_nbg_rest(void) {
 #ifdef _DASH_HOST
     long socks[_DASH_NBG_MAX];
     char out[_DASH_NBG_MAX];
@@ -12684,16 +12701,67 @@ static void _dash_nbg_rest(void) {
         out[n++] = e == _NBG_CONNECTING;
     }
     dash_red_vigilar(socks, out, n, 20);
+    return TRUE;
 #else
-    Delay(1);
+    fd_set rd, wr;
+    struct timeval tv;
+    ULONG sig;
+    LONG i, r, top = -1;
+    /* (no signal left, or a socket that wakes it again and again for nothing: it never turns without a wait) */
+    if (_dash_nbg_sigbit < 0 || _dash_nbg_empty > 8) { _dash_nbg_empty = 0; Delay(1); return TRUE; }
+    FD_ZERO(&rd);
+    FD_ZERO(&wr);
+    for (i = 0; i < _DASH_NBG_MAX; i++) {
+        _DashNbgSlot *s = &_dash_nbg[i];
+        LONG e = s->state, what = _NBG_FOR_READ;
+        if (s->sock < 0 || e < _NBG_CONNECTING || e > _NBG_OPEN) continue;
+        if (e == _NBG_CONNECTING) {
+            if (_dash_net_connect_stage(s->sock) == 0) continue;    /* (looking the name up) */
+            what = _NBG_FOR_WRITE;
+        } else if (e == _NBG_OPEN && s->full) {
+            if (s->out_len <= 0) continue;    /* (what waits in the socket would not let it rest) */
+            what = _NBG_FOR_WRITE;
+        } else if (s->tls >= 0 && _dash_nbg_tls_wants) {
+            what = _dash_nbg_tls_wants(s->tls);
+            if (what == _NBG_FOR_NOTHING) { _dash_nbg_empty++; return FALSE; }    /* (already inside: the next turn reads it) */
+        }
+        if (what == _NBG_FOR_WRITE || (e == _NBG_OPEN && s->out_len > 0)) FD_SET(s->sock, &wr);
+        if (what == _NBG_FOR_READ) FD_SET(s->sock, &rd);
+        if (s->sock > top) top = s->sock;
+    }
+    if (top < 0) { Delay(1); return TRUE; }
+    tv.tv_sec = 0;
+    tv.tv_usec = 20000;
+    sig = 1UL << _dash_nbg_sigbit;
+    r = WaitSelect(top + 1, &rd, &wr, NULL, &tv, &sig);
+    if (r < 0) {
+        /* the stack's signal (NetShutdown) or, without it, Ctrl-C: posted again for the turn that comes, where
+           _dash_net_select sees it on each connection, as when this was a Delay; or a socket that is no more, which that
+           turn sees too. A tick in any case: what makes it fail may still be there */
+        if (Errno() == EINTR) {
+            ULONG brk = _DASH_NET_DOWN_MASK();
+            if (!brk) brk = SIGBREAKF_CTRL_C;
+            SetSignal(brk, brk);
+        }
+        Delay(1);
+        return TRUE;
+    }
+    if (r > 0) _dash_nbg_empty++;
+    else if (!sig) { _dash_nbg_empty = 0; return TRUE; }
+    return FALSE;
 #endif
 }
 
 /* The task: moves every connection on until net_bg_stop or the idle time without any */
 static LONG _dash_nbg_loop(LONG arg) {
     LONG i, idle = 0, done, active, r, n, t;
+    BOOL ticked = TRUE;
     struct DateStamp ds;
     (void)arg;
+#ifndef _DASH_HOST
+    _dash_nbg_sigbit = AllocSignal(-1);
+    _dash_nbg_empty = 0;
+#endif
     _dash_nbg_task = FindTask(NULL);
     while (!_dash_nbg_quit) {
         done = 0;
@@ -12805,8 +12873,10 @@ static LONG _dash_nbg_loop(LONG arg) {
                     UBYTE tmp[4096];
                     ObtainSemaphore(&_dash_nbg_sem);
                     _dash_nbg_in_room(s, 4096);
+                    s->full = !_DASH_NBG_ROOM(s);
                     ReleaseSemaphore(&_dash_nbg_sem);
-                    if (s->tls >= 0) n = _dash_nbg_tls_read(s->tls, tmp, sizeof(tmp));
+                    if (s->full) n = 0;
+                    else if (s->tls >= 0) n = _dash_nbg_tls_read(s->tls, tmp, sizeof(tmp));
                     else n = _dash_net_recv_buffer(s->sock, tmp, sizeof(tmp), 0);
                     if (n > 0) {
                         ObtainSemaphore(&_dash_nbg_sem);
@@ -12833,13 +12903,16 @@ static LONG _dash_nbg_loop(LONG arg) {
         if (done) {
             _dash_nbg_moved();
             idle = 0;
+#ifndef _DASH_HOST
+            _dash_nbg_empty = 0;
+#endif
             continue;
         }
         if (active == 0) {
-            idle += 20;
+            if (ticked) idle += 20;
             if (idle >= _dash_nbg_idle_ms) break;
         } else idle = 0;
-        _dash_nbg_rest();
+        ticked = _dash_nbg_rest();
     }
     /* at the end: everything closed in its own process (the network goes with the task) */
     for (i = 0; i < _DASH_NBG_MAX; i++) {
@@ -12860,7 +12933,19 @@ static LONG _dash_nbg_loop(LONG arg) {
         if (_dash_nbg[i].state != _NBG_FREE && _dash_nbg[i].drop) _dash_nbg_free_slot(&_dash_nbg[i]);
     ReleaseSemaphore(&_dash_nbg_sem);
     _dash_nbg_moved();
+#ifndef _DASH_HOST
+    {
+        LONG bit;
+        Forbid();       /* (nobody signals it from here on: _dash_nbg_poke) */
+        bit = _dash_nbg_sigbit;
+        _dash_nbg_sigbit = -1;
+        _dash_nbg_task = NULL;
+        Permit();
+        if (bit >= 0) FreeSignal(bit);
+    }
+#else
     _dash_nbg_task = NULL;
+#endif
     return 0;
 }
 
@@ -13099,12 +13184,26 @@ static LONG _dash_nbg_tls_read_nb(LONG t, APTR buf, LONG max) {
     return (e == SSL_ERROR_WANT_READ || e == SSL_ERROR_WANT_WRITE) ? 0 : -1;
 }
 
+#ifndef _DASH_HOST
+/* What the connection waits for, to wait on its socket: a handshake may have to write, and what SSL_pending has is
+   not in the socket any more */
+static LONG _dash_nbg_tls_wants_what(LONG t) {
+    SSL *ssl = _dash_tls_get(t);
+    if (!ssl) return _NBG_FOR_READ;
+    if (SSL_pending(ssl)) return _NBG_FOR_NOTHING;
+    return _dash_tls_shaking[t] && SSL_want(ssl) == SSL_WRITING ? _NBG_FOR_WRITE : _NBG_FOR_READ;
+}
+#endif
+
 static LONG _dash_net_bg_open_tls(STRPTR host, LONG port, LONG timeout_ms) {
     _dash_nbg_tls_start = _dash_tls_connect_start;
     _dash_nbg_tls_poll = _dash_tls_connect_poll;
     _dash_nbg_tls_close = _dash_tls_close;
     _dash_nbg_tls_send = _dash_tls_send_buffer;
     _dash_nbg_tls_read = _dash_nbg_tls_read_nb;
+#ifndef _DASH_HOST
+    _dash_nbg_tls_wants = _dash_nbg_tls_wants_what;
+#endif
     return _dash_net_bg_open_ex(host, port, 1, timeout_ms);
 }
 
@@ -16138,6 +16237,14 @@ static BOOL _dash_net_lookup(STRPTR host, struct in_addr *addr) {
     return TRUE;
 }
 
+/* What is sent goes at once (TCP_NODELAY): by default a small piece waits until the server has confirmed the one before,
+   and the server holds that confirmation back some 40 ms. TLS is that case: the end of its handshake and the request
+   are two small pieces in a row. A stack without the option goes on as before */
+static void _dash_net_no_delay(LONG sock) {
+    LONG on = 1;
+    setsockopt(sock, 6 /* IPPROTO_TCP */, 1 /* TCP_NODELAY */, (char *)&on, sizeof(on));
+}
+
 /* Waits until the socket can be read (or written); 1 ready, 0 time out, -1 error */
 static LONG _dash_net_select(LONG sock, BOOL write, LONG ms) {
     fd_set set;
@@ -16205,6 +16312,7 @@ static LONG _dash_net_connect(STRPTR host, LONG port, LONG timeout_ms) {
     sa.sin_port = htons(port);
     memset(sa.sin_zero, 0, sizeof(sa.sin_zero));
     IoctlSocket(sock, FIONBIO, (char *)&on);
+    _dash_net_no_delay(sock);
     if (connect(sock, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
         if (Errno() != EINPROGRESS) err = 1;
         else if (_dash_net_select(sock, TRUE, timeout_ms) != 1) err = 2;
@@ -16420,6 +16528,7 @@ static BOOL _dash_net_connect_begin(LONG i, struct in_addr addr) {
     sa.sin_addr = addr;
     memset(sa.sin_zero, 0, sizeof(sa.sin_zero));
     IoctlSocket(_dash_net_pend[i].sock, FIONBIO, (char *)&on);
+    _dash_net_no_delay(_dash_net_pend[i].sock);
     _dash_net_pend[i].stage = 1;
     if (connect(_dash_net_pend[i].sock, (struct sockaddr *)&sa, sizeof(sa)) < 0 && Errno() != EINPROGRESS) {
         _dash_net_err = "conexión rechazada";
@@ -17327,9 +17436,12 @@ static LONG _dash_tls_from_now(const ASN1_TIME *t) {
    And the ciphers of TLS 1.3: a 68000-68030 offers only ChaCha20 and AES-128 (SHA-256). Servers that choose by
    their own order take AES-256 with SHA-384 if it is offered, and there the handshake takes 1 s more and the data
    go 26 % slower (15 KB: 3.4 s with AES-256, 3.2 s with AES-128, 2.5 s with ChaCha20, hangar.freemem.space).
-   Every TLS 1.3 server must take AES-128; one that does not, gets the same second try with OpenSSL's defaults. */
+   Every TLS 1.3 server must take AES-128; one that does not, gets the same second try with OpenSSL's defaults.
+   A 68040 or 68060 offers the three, ChaCha20 first (OpenSSL puts AES-256): 1 MB takes it less than half the time on a
+   68040 without JIT (0.86 s, AES-128 1.9 s, AES-256 2.0 s) and less with JIT too (0.19 s, 0.29 s, 0.44 s). */
 #define _DASH_TLS_RSA_SIGALGS "rsa_pss_rsae_sha256:rsa_pss_rsae_sha384:rsa_pss_rsae_sha512:RSA+SHA256:RSA+SHA384:RSA+SHA512"
 #define _DASH_TLS_SLOW_SUITES "TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256"
+#define _DASH_TLS_040_SUITES "TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384"
 #define _DASH_TLS_ALL_SUITES "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256"
 static BYTE _dash_tls_rsa[_DASH_TLS_MAX];   /* 1 first try on a slow CPU (RSA, ChaCha20), 2 again with the defaults */
 static struct sockaddr_in _dash_tls_addr[_DASH_TLS_MAX];  /* the server's address, to connect again */
@@ -17944,6 +18056,9 @@ static BOOL _dash_tls_init(void) {
        it waits (about 5 s). X25519 first and the NIST curves for the rest */
     SSL_CTX_set1_groups_list(_dash_tls_ctx, "X25519:P-256:P-384");
     if (_dash_tls_slow()) SSL_CTX_set_ciphersuites(_dash_tls_ctx, _DASH_TLS_SLOW_SUITES);
+#ifdef __amigaos__
+    else if (!_dash_tls_ppc()) SSL_CTX_set_ciphersuites(_dash_tls_ctx, _DASH_TLS_040_SUITES);
+#endif
     return TRUE;
 }
 
@@ -39631,6 +39746,64 @@ static {ret_type} {method_name}({params_str}) {{
     _CALLBACK_PREFIXES = ("mui_", "ra_")
     _CHANGING_METHODS = ("push", "pop", "insert", "remove", "clear")
 
+    def _calls_out(self, node) -> bool:
+        """True if working the expression out may change what others hold: it calls a function or method of the program
+        that is not pure (_is_pure), a function kept in a variable, a builtin with callbacks, or takes out of a list."""
+        out = getattr(node, "calls_out", None)
+        if out is None:
+            out = node.calls_out = self._calls_out_here(node) or any(self._calls_out(c) for c in self._children(node))
+        return out
+
+    def _calls_out_here(self, node) -> bool:
+        program = self.analysis.program
+        if isinstance(node, FunctionCall):
+            func = program.get_function(node.name)
+            if func is not None:
+                return not self._is_pure(func)
+            if get_builtin(node.name):
+                return node.name.startswith(self._CALLBACK_PREFIXES)
+            return not (program.get_struct(node.name) or self._foreign_func(node.name))
+        if isinstance(node, MethodCall):
+            method = self._method_of(node)
+            if method is not None:
+                return not self._is_pure(method)
+            return (node.method in self._CHANGING_METHODS
+                    or not (node.method in ("has", "keys", "copy", "get") or self._is_list_method(node)))
+        return False
+
+    @staticmethod
+    def _children(node):
+        for attr in vars(node).values():
+            if isinstance(attr, ASTNode):
+                yield attr
+            elif isinstance(attr, list):
+                yield from (a for a in attr if isinstance(a, ASTNode))
+
+    def _copy_what_changes(self, node):
+        """gl[0] + f(): a text that a global, a field or a list holds, in an expression where something else calls the
+        program. The call may change it, and C is free to read it before: it goes as a copy (copy_now), not as the
+        pointer that the call would leave in freed memory."""
+        if isinstance(node, (StringLiteral, NumberLiteral, VarRef)) or not self._calls_out(node):
+            return
+        parts = (_plus_operands(node) if isinstance(node, BinaryOp) and node.operator == "+"
+                 else list(self._children(node)))
+        out = [p for p in parts if self._calls_out(p)]
+        for p in parts:
+            if (out and out != [p] and not isinstance(p, StringLiteral) and self._str_owned(p)
+                    and not (isinstance(p, VarRef) and (self._is_string_constant(p) or self.context.is_owned(p.name)))):
+                self.uses_strings = True
+                p.copy_now = True
+
+    def _value_first(self, holder, node, code: str, c_type: str):
+        """l[i] = f(), n.campo = f(): f may change the very list or field, so its value is worked out first and only then
+        is looked for where it goes (C is free to do it the other way round). (declaration, value, end of the block)"""
+        if (not self._calls_out(node) or isinstance(holder, SelfRef)
+                or isinstance(holder, VarRef) and holder.name not in self.global_objects):
+            return "", code, ""
+        self._value_n = getattr(self, "_value_n", 0) + 1
+        name = f"_dash_v{self._value_n}"
+        return f"{{ {c_type} {name} = {code}; ", name, " }"
+
     def _is_pure(self, fdef) -> bool:
         """A function or method that changes nothing that exists outside it: no field, element or
         global assigned, no parameter reassigned, no list or dictionary changed (push, pop,
@@ -40202,38 +40375,47 @@ static {ret_type} {method_name}({params_str}) {{
             key = self._dict_key(node.index, bool(i))
             value = self._generate_expression(node.value)
             if kind == "string":
-                self.emit(f"{indent}DashDict_set_str{i}({d}, {key}, {self._str_kept(node.value, value)});\n")
+                a, v, z = self._value_first(node.array, node.value, self._str_kept(node.value, value), "STRPTR")
+                self.emit(f"{indent}{a}DashDict_set_str{i}({d}, {key}, {v});{z}\n")
             elif kind != "int":
-                self.emit(f"{indent}DashDict_set_obj{i}({d}, {key}, (void *)({value}));\n")
+                a, v, z = self._value_first(node.array, node.value, f"(void *)({value})", "void *")
+                self.emit(f"{indent}{a}DashDict_set_obj{i}({d}, {key}, {v});{z}\n")
             else:
-                self.emit(f"{indent}DashDict_set{i}({d}, {key}, {value});\n")
+                a, v, z = self._value_first(node.array, node.value, value, "_DashP")
+                self.emit(f"{indent}{a}DashDict_set{i}({d}, {key}, {v});{z}\n")
             return
         array_name = self._array_ref(node.array)
         index = self._generate_expression(node.index)
         if self._is_fixed_list(node.array):   # l[i] = 2 in a list of Fixed: 2.0
-            self.emit(f"{indent}DashArray_set({array_name}, {index}, {self._fixed_value(node.value)});\n")
+            a, v, z = self._value_first(node.array, node.value, self._fixed_value(node.value), "_DashP")
+            self.emit(f"{indent}{a}DashArray_set({array_name}, {index}, {v});{z}\n")
             return
         if self._num_list(node.array) == "Double":
             self.uses_dbl_list = True
-            self.emit(f"{indent}DashArray_set_dbl({array_name}, {index}, {self._double_value(node.value)});\n")
+            a, v, z = self._value_first(node.array, node.value, self._double_value(node.value), "double")
+            self.emit(f"{indent}{a}DashArray_set_dbl({array_name}, {index}, {v});{z}\n")
             return
         if self._num_list(node.array) == "Float":
             self.uses_float = True
-            self.emit(f"{indent}DashArray_set({array_name}, {index}, _dash_f2l({self._generate_expression(node.value)}));\n")
+            a, v, z = self._value_first(node.array, node.value, f"_dash_f2l({self._generate_expression(node.value)})", "_DashP")
+            self.emit(f"{indent}{a}DashArray_set({array_name}, {index}, {v});{z}\n")
             return
         value = self._generate_expression(node.value)
         elem = self._array_elem_type(node.array)
         if elem == "string":
             self.uses_strings = True
-            self.emit(f"{indent}DashArray_set_str({array_name}, {index}, {self._str_kept(node.value, value)});\n")
+            a, v, z = self._value_first(node.array, node.value, self._str_kept(node.value, value), "STRPTR")
+            self.emit(f"{indent}{a}DashArray_set_str({array_name}, {index}, {v});{z}\n")
             return
         if elem and (self._is_obj_expr(node.value) or isinstance(node.value, NilLiteral)):
             # the array holds a reference to its structs or arrays
-            self.emit(f"{indent}DashArray_set_obj({array_name}, {index}, {value});\n")
+            a, v, z = self._value_first(node.array, node.value, value, "void *")
+            self.emit(f"{indent}{a}DashArray_set_obj({array_name}, {index}, {v});{z}\n")
             return
         if self._is_string_expr(node.value) or self._is_obj_expr(node.value):
             value = f"(_DashP){self._escape_any(node.value, value)}"
-        self.emit(f"{indent}DashArray_set({array_name}, {index}, {value});\n")
+        a, v, z = self._value_first(node.array, node.value, value, "_DashP")
+        self.emit(f"{indent}{a}DashArray_set({array_name}, {index}, {v});{z}\n")
 
     def visit_FunctionCall(self, node: FunctionCall):
         """Generate code for function call (as statement)."""
@@ -40560,6 +40742,13 @@ static {ret_type} {method_name}({params_str}) {{
                 self._pred_memo = None
         if isinstance(node, FunctionCall) and node.name == "__dash_asm_out":
             return f"_dasm{node.arguments[0].value}_o{node.arguments[1].value}"
+        if getattr(node, "copy_now", False):         # (see _copy_what_changes)
+            node.copy_now = False
+            try:
+                return f"_dash_str_tmpcopy({self._generate_expression(node)})"
+            finally:
+                node.copy_now = True
+        self._copy_what_changes(node)
         amiga = self._amiga_expr(node)
         if amiga is not None:
             return amiga
@@ -41291,7 +41480,9 @@ static {ret_type} {method_name}({params_str}) {{
             # the struct owns its String fields like a variable
             self.uses_strings = True
             self.assigned_str_fields.add((struct.name, node.member))
-            self.emit(self._str_set_code(indent, f"&{owner}->{node.member}", node.value, value))
+            a, v, z = self._value_first(owner_node, node.value, value, "STRPTR")
+            code = self._str_set_code(indent, f"&{owner}->{node.member}", node.value, v)
+            self.emit(f"{indent}{a}{code.strip()}{z}\n" if a else code)
             return
         if field and field.weak:
             # weak: the field only points (dashweb D6)
@@ -41305,10 +41496,13 @@ static {ret_type} {method_name}({params_str}) {{
             if new:
                 self.emit(f"{indent}_dash_obj_set_new((void **)&{owner}->{node.member}, {new});\n")
             else:
-                self.emit(f"{indent}_dash_obj_set((void **)&{owner}->{node.member}, {value});\n")
+                a, v, z = self._value_first(owner_node, node.value, value, "void *")
+                self.emit(f"{indent}{a}_dash_obj_set((void **)&{owner}->{node.member}, {v});{z}\n")
             return
         value = self._escape_any(node.value, value)
-        self.emit(f"{indent}{owner}->{node.member} = {value};\n")
+        a, v, z = (self._value_first(owner_node, node.value, value, self._dash_type_to_c(field.field_type)) if field
+                   else ("", value, ""))
+        self.emit(f"{indent}{a}{owner}->{node.member} = {v};{z}\n")
 
     def visit_MethodCall(self, node: MethodCall):
         """Generate code for method call as statement."""
@@ -41363,12 +41557,16 @@ static {ret_type} {method_name}({params_str}) {{
             return f"_dash_l2f(DashArray_pop({arr}))"
         if suffix == "_str" and node.method in ("push", "insert"):
             args[-1] = self._str_kept(node.arguments[-1], args[-1])
+        kept = {"_str": "STRPTR", "_obj": "void *", "_dbl": "double"}.get(suffix, "_DashP")    # (what goes in, in C)
         if node.method == "push":
             value = args[0] if suffix != "_obj" else f"(void *)({args[0]})"
-            return f"DashArray_push{suffix}({arr}, {value})"
+            a, v, z = self._value_first(node.object, node.arguments[0], value, kept)
+            return f"({a}DashArray_push{suffix}({arr}, {v});{z})" if a else f"DashArray_push{suffix}({arr}, {value})"
         if node.method == "insert":
             value = args[1] if suffix != "_obj" else f"(void *)({args[1]})"
-            return f"DashArray_insert{suffix}({arr}, {args[0]}, {value})"
+            a, v, z = self._value_first(node.object, node.arguments[1], value, kept)
+            return (f"({a}DashArray_insert{suffix}({arr}, {args[0]}, {v});{z})" if a
+                    else f"DashArray_insert{suffix}({arr}, {args[0]}, {value})")
         if node.method == "pop":
             if suffix == "_obj":
                 c_type = {"array": "DashArrayLong *", "dict": "DashDict *"}.get(elem) or f"_Dash_{elem[7:]} *"
@@ -41531,6 +41729,12 @@ static {ret_type} {method_name}({params_str}) {{
         shared = isinstance(arg, (MemberAccess, PropertyAccess, ArrayAccess)) or (
             isinstance(arg, VarRef) and (arg.name in self.global_strings or arg.name in self.global_objects))
         if not shared:
+            # an object just made (f(new())): only the caller's temporaries hold it, and the first variable of the
+            # callee that takes it and changes would free it while the callee still uses it
+            if isinstance(arg, (FunctionCall, MethodCall, ArrayLiteral, DictLiteral)) and not self._is_string_expr(arg):
+                c_type = self._infer_c_type(arg)
+                if self._is_obj_c_type(c_type):
+                    return f"(({c_type})_dash_obj_lend({code}))"
             return code
         if (isinstance(arg, MemberAccess) and arg.object_name not in self.global_objects
                 and arg.object_name not in self.global_strings and self._is_string_expr(arg)):
@@ -42322,13 +42526,15 @@ static {ret_type} {method_name}({params_str}) {{
 
     def _generate_dict_literal(self, node: DictLiteral) -> str:
         """{"a": 1, ...} -> DashDict_from(kind, n, keys, values) (dashweb D5)."""
+        self._copy_what_changes(node)
         self.uses_dicts = self.uses_arrays = self.uses_strings = True
         value_kind = self._dict_value_kind(node)
         kind = "_DASH_ARR_STRS" if value_kind == "string" else "0" if value_kind == "int" else "_DASH_ARR_OBJS"
         if not node.keys:
             return f"DashDict_new({kind})"
         keys = ", ".join(self._generate_expression(k) for k in node.keys)
-        values = ", ".join(f"(_DashP)({self._generate_expression(v)})" for v in node.values)
+        # (a text of a parameter, copied: it may be a temporary of the caller, as in d["a"] = p)
+        values = ", ".join(f"(_DashP)({self._lent_str(v, self._generate_expression(v))})" for v in node.values)
         n = len(node.keys)
         if self._dict_int_keys(node):            # {1: "a"} (Lorraine D9)
             return f"DashDict_fromi({kind}, {n}, (LONG[]){{{keys}}}, (_DashP[]){{{values}}})"
@@ -42336,6 +42542,7 @@ static {ret_type} {method_name}({params_str}) {{
 
     def _generate_array_literal(self, node: ArrayLiteral) -> str:
         """Generate code for array literal - returns a temp variable name."""
+        self._copy_what_changes(node)
         # This is tricky - we need to generate initialization code
         # For now, we'll generate inline and hope the context handles it
         # Better approach would be to generate a helper call
@@ -42371,7 +42578,7 @@ static {ret_type} {method_name}({params_str}) {{
         for e in node.elements:
             code = self._generate_expression(e)
             if elem:
-                elements.append(f"(_DashP){code}")
+                elements.append(f"(_DashP){self._lent_str(e, code) if elem == 'string' else code}")
             else:
                 elements.append(f"(_DashP){self._escape_any(e, code)}"
                                 if self._is_string_expr(e) or self._is_obj_expr(e) else code)
@@ -42437,6 +42644,8 @@ static {ret_type} {method_name}({params_str}) {{
             return self.var_types[node.name]
         if isinstance(node, ArraySlice) and isinstance(node.array, VarRef):
             return self.var_types.get(node.array.name) or "array"
+        if isinstance(node, MethodCall) and node.method == "keys" and self._dict_value_kind(node.object) is not None:
+            return "array" if self._dict_int_keys(node.object) else "array:string"
         if isinstance(node, (FunctionCall, MethodCall, PropertyAccess, MemberAccess, ArrayAccess)):
             declared = self._list_var_type(self._declared_type_of(node))
             if declared:

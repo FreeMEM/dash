@@ -1,0 +1,89 @@
+# Test: por C no compilaban (lo contó la sesión de Tachyon; el directo ya lo hacía):
+#  - d.get(k, e.get(k, v)) como argumento de un método;
+#  - {"a": n.rotulo()}, con un método que devuelve un texto: es un diccionario de textos;
+#  - l = d.keys(): lo que se saca de l es una clave, también tras ordenarla;
+#  - f(x).lista.push(y) y f(x).metodo() como instrucción.
+# memcheck
+# expect-out: n.t = gb
+# expect-out: nada
+# expect-out: gb!
+# expect-out: <gb> no 4
+# expect-out: a=1 b=2 c=3
+# expect-out: 1
+# expect-out: tres
+# expect-out: 105 2 dos
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+
+struct N
+    t: String
+    x: Int
+    dic: {String: String}
+    l: [String]
+    func cambia(s: String)
+        self.t = s
+    end
+    func rotulo() -> String
+        return "<" + self.t + ">"
+    end
+    func mover(d: Int)
+        self.x = self.x + d
+    end
+    func cien()
+        self.x = self.x + 100
+    end
+end
+
+var gd: {String: String} = {"b": "gb"}
+var g: N = nil
+
+func eco(s: String) -> String
+    return s
+end
+
+func dame(x: Int) -> N
+    if g == nil
+        g = N("g", x, {}, [])
+    end
+    return g
+end
+
+func va_antes(a: String, b: String) -> Bool
+    return a < b
+end
+
+Main
+    n = N("n", 0, {}, [])
+    n.cambia(n.dic.get("b", gd.get("b", "-")))
+    Print "n.t = " + n.t
+    Print eco(n.dic.get("b", gd.get("x", "nada")))
+    x = n.dic.get("b", gd.get("b", "-")) + "!"
+    Print x
+    z = {"a": n.rotulo()}
+    w = z
+    lr = [n.rotulo()]
+    Print w.get("a", "-") + " " + w.get("b", "no") + " " + lr[0].length
+
+    var e: {String: String} = {"c": "3", "b": "2"}
+    e["a"] = "1"
+    l = e.keys()
+    l.sort(va_antes)
+    s = ""
+    for k in l
+        s = s + " " + k + "=" + e[k]
+    end
+    Print str_trim(s)
+    k0 = l[0]
+    Print e[k0]
+    var ni: {Int: String} = {3: "tres"}
+    m = ni.keys()
+    for i in m
+        Print ni[i]
+    end
+
+    dame(1).l.push("uno")
+    dame(1).l.push("d" + "os")
+    dame(1).mover(4)
+    dame(1).cien()
+    Print g.x + " " + g.l.length + " " + g.l[1]
+    g = nil
+end
