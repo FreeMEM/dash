@@ -97,9 +97,9 @@ class CpuFlags(unittest.TestCase):
         b = emu68_flags(["-m68020"])
         self.assertEqual(len(b), 1)
         self.assertTrue(b[0].startswith("-B") and os.path.exists(os.path.join(b[0][2:], "as")))
-        self.assertEqual(cpu_flags(None, True), ["-m68020", "-m68881"] + b)
-        self.assertEqual(cpu_flags("68020"), ["-m68020"] + b)
-        self.assertEqual(cpu_flags("68060", True), ["-m68020", "-mtune=68060", "-m68881"] + b)
+        self.assertEqual(cpu_flags(None, True), ["-m68020", "-m68881", "-mnobitfield"] + b)
+        self.assertEqual(cpu_flags("68020"), ["-m68020", "-mnobitfield"] + b)
+        self.assertEqual(cpu_flags("68060", True), ["-m68020", "-mtune=68060", "-m68881", "-mnobitfield"] + b)
 
     @unittest.skipUnless(os.path.exists("/opt/amiga/bin/m68k-amigaos-gcc"), "needs the Amiga toolchain")
     def test_68060_without_64_bit_multiply(self):

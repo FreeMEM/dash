@@ -293,6 +293,7 @@ def run_test(test_file: Path, verbose: bool = False, memcheck: bool = False) -> 
     # '# memcheck' (or run_tests.py --memcheck): built as ./dash --memcheck
     if memcheck or wants_memcheck(test_file):
         compile_cmd.insert(1, "-DDASH_MEMCHECK")
+    from compiler.cflags import cpu_flags
     if wants_fpu(test_file):   # as ./dash --fpu
         compile_cmd[1:1] = cpu_flags("68020", True)
     from compiler.cflags import mui_flags

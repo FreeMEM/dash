@@ -113,7 +113,7 @@ def runtime(sistema, memcheck=False):
                 d / f"dashlib{tag}.o"]]
     objs = [d / f"dashlib{tag}.o"]
     for n, spec in LIBRARIES.items():
-        defs = [x for x in spec["defines"] if not x.startswith("-m68")]
+        defs = [x for x in spec["defines"] if not x.startswith(("-m68", "-mnobitfield"))]
         for f in spec["sources"]:
             o = d / f"{n}{tag}_{f.replace('/', '_')[:-2]}.o"
             objs.append(o)
