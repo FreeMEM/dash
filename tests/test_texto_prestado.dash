@@ -1,6 +1,6 @@
 # Test: un texto que llega por un parámetro puede ser un temporal de quien llama. Guardado en una lista o un diccionario
 # escritos ahí mismo, [p] y {"a": p}, la lista se quedaba con el texto de p y, al cambiar el elemento, p se quedaba con
-# memoria ya libre. También la variable de un for. Lo encontró la sesión de Tachyon.
+# memoria ya libre. Lo mismo var v: String = p. También la variable de un for. Lo encontró la sesión de Tachyon.
 # memcheck
 # expect-out: uno1|ruido5
 # expect-out: dos1|ruido5
@@ -10,6 +10,7 @@
 # expect-out: seis1|ruido5
 # expect-out: a1|ruido5 b1|ruido5
 # expect-out: ocho1 ocho1|ruido5
+# expect-out: nueve1|ruido5
 # expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
 
 struct N
@@ -80,6 +81,12 @@ func dos_veces(p: String) -> String
     return l[1] + " " + p + "|" + ruido()
 end
 
+func declarada(p: String) -> String
+    var v: String = p
+    v = "otro" + 1
+    return p + "|" + ruido()
+end
+
 Main
     Print en_dic("uno" + 1)
     Print en_lista("dos" + 1)
@@ -89,4 +96,5 @@ Main
     Print por_defecto("seis" + 1)
     Print bucle()
     Print dos_veces("ocho" + 1)
+    Print declarada("nueve" + 1)
 end
