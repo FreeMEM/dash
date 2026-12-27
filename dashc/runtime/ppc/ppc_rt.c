@@ -1438,6 +1438,50 @@ static void dash_sock_del(struct Library *b)
 #undef OpenLibrary
 #undef CloseLibrary
 
+/* amisslmaster.library da una base distinta en cada apertura: la tarea de la red tiene la suya y library_version abre y cierra
+   otra. La interfaz (una por librería: IAmiSSLMaster) es de la primera; las demás se apuntan aquí y se cierran sin tocarla.
+   Contarlas como de la primera la cerraba de más al acabar, y el sistema caía */
+#ifdef __amigaos4__
+#define DASH_NOTRAS 16
+static struct { struct Library *base; int i; } dash_otras[DASH_NOTRAS];
+
+static void dash_otra_add(struct Library *b, int i)
+{
+    int k;
+    Forbid();
+    for (k = 0; k < DASH_NOTRAS && dash_otras[k].base; k++) ;
+    if (k < DASH_NOTRAS) { dash_otras[k].i = i; dash_otras[k].base = b; }
+    Permit();
+}
+
+static BOOL dash_otra_del(struct Library *b)
+{
+    int k;
+    Forbid();
+    for (k = 0; k < DASH_NOTRAS && dash_otras[k].base != b; k++) ;
+    if (k < DASH_NOTRAS) dash_otras[k].base = NULL;
+    Permit();
+    return k < DASH_NOTRAS;
+}
+
+/* cerrada la primera: la interfaz, de otra que siga abierta, o ninguna (puesta la nueva antes de soltar la de antes) */
+static void dash_iface_suelta(int i)
+{
+    struct Interface *antes = *dash_ifaces[i].iface, *f = NULL;
+    struct Library *b = NULL;
+    int k;
+    Forbid();
+    for (k = 0; k < DASH_NOTRAS && !b; k++)
+        if (dash_otras[k].base && dash_otras[k].i == i) { b = dash_otras[k].base; dash_otras[k].base = NULL; }
+    Permit();
+    if (b) f = GetInterface(b, "main", 1, NULL);
+    *dash_ifaces[i].iface = f;
+    dash_ifaces[i].base = f ? b : NULL;
+    dash_ifaces[i].opens = f ? 1 : 0;
+    DropInterface(antes);
+}
+#endif
+
 /* Abre name y, si es de las que el runtime llama, deja su interfaz en su global. Sin interfaz (una librería del 68000,
    que OS4 emula) no vale: NULL */
 struct Library *dash_open_library(CONST_STRPTR name, ULONG version)
@@ -1453,6 +1497,10 @@ struct Library *dash_open_library(CONST_STRPTR name, ULONG version)
     }
     for (i = 0; i < DASH_NIFACES; i++)
         if (!strcmp(dash_ifaces[i].name, (const char *)name)) {
+            if (dash_ifaces[i].opens && dash_ifaces[i].base != b) {
+                dash_otra_add(b, i);
+                return b;
+            }
             if (!dash_ifaces[i].opens) {
                 if (!(*dash_ifaces[i].iface = GetInterface(b, "main", 1, NULL))) {
                     IExec->CloseLibrary(b);
@@ -1475,13 +1523,13 @@ void dash_close_library(struct Library *base)
     int i;
     if (!base) return;
     dash_sock_del(base);
+    if (dash_otra_del(base)) {
+        IExec->CloseLibrary(base);
+        return;
+    }
     for (i = 0; i < DASH_NIFACES; i++)
         if (dash_ifaces[i].base == base && dash_ifaces[i].opens) {
-            if (!--dash_ifaces[i].opens) {
-                DropInterface(*dash_ifaces[i].iface);
-                *dash_ifaces[i].iface = NULL;
-                dash_ifaces[i].base = NULL;
-            }
+            if (!--dash_ifaces[i].opens) dash_iface_suelta(i);
             break;
         }
     IExec->CloseLibrary(base);
