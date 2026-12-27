@@ -1,0 +1,73 @@
+# El mismo test que test_float_param_int.dash, por ./dash directo a hunk.
+# dash-direct:
+# Un Int a un parámetro con decimales: se convierte una vez (en el directo, medio(5) daba 542113792)
+# expect-out: 5.0 2.5 10.0 -2.5
+# expect-out: 5.0 2.5 10.0 -2.5
+# expect-out: 5.0 2.5 10.0 -2.5
+# expect-out: 7.5 7.5 sí
+
+func igual(f: Float) -> Float
+    x = f
+    return x
+end
+
+func medio(f: Float) -> Float
+    return f / 2
+end
+
+func dos(f: Float) -> Float
+    return f + f
+end
+
+func menos(f: Float) -> Float
+    g = f / 2
+    if g > 1.0
+        g = 0.0 - g
+    end
+    return g
+end
+
+func x_medio(f: Fixed) -> Fixed
+    return f / 2
+end
+
+func x_igual(f: Fixed) -> Fixed
+    x = f
+    return x
+end
+
+func x_dos(f: Fixed) -> Fixed
+    return f + f
+end
+
+func d_igual(f: Double) -> Double
+    x = f
+    return x
+end
+
+func d_medio(f: Double) -> Double
+    return f / 2
+end
+
+func d_dos(f: Double) -> Double
+    return f + f
+end
+
+func suma(a: Float, n: Int, b: Float) -> Float
+    return a + n + b
+end
+
+func mayor(f: Float) -> String
+    if f > 4
+        return "sí"
+    end
+    return "no"
+end
+
+Main
+    n = 5
+    Print "#{igual(5)} #{medio(5)} #{dos(5)} #{menos(5)}"
+    Print "#{igual(n)} #{medio(n)} #{dos(n)} #{menos(n)}"
+    Print "#{x_igual(5)} #{x_medio(5)} #{x_dos(5)} #{d_medio(-5)}"
+    Print "#{suma(2, 3, 2.5)} #{suma(n, 1, 1.5)} #{mayor(5)}"
+end

@@ -1,4 +1,4 @@
-# Un Int a un parámetro con decimales: se convierte una vez (en el directo de Linux, medio(5) daba 542113792)
+# Un Int a un parámetro con decimales: se convierte una vez (en el directo, medio(5) daba 542113792)
 # expect-out: 5.0 2.5 10.0 -2.5
 # expect-out: 5.0 2.5 10.0 -2.5
 # expect-out: 5.0 2.5 10.0 -2.5
