@@ -16232,6 +16232,14 @@ static BOOL _dash_net_lookup(STRPTR host, struct in_addr *addr) {
     return TRUE;
 }
 
+/* What is sent goes at once (TCP_NODELAY): by default a small piece waits until the server has confirmed the one before,
+   and the server holds that confirmation back some 40 ms. TLS is that case: the end of its handshake and the request
+   are two small pieces in a row. A stack without the option goes on as before */
+static void _dash_net_no_delay(LONG sock) {
+    LONG on = 1;
+    setsockopt(sock, 6 /* IPPROTO_TCP */, 1 /* TCP_NODELAY */, (char *)&on, sizeof(on));
+}
+
 /* Waits until the socket can be read (or written); 1 ready, 0 time out, -1 error */
 static LONG _dash_net_select(LONG sock, BOOL write, LONG ms) {
     fd_set set;
@@ -16299,6 +16307,7 @@ static LONG _dash_net_connect(STRPTR host, LONG port, LONG timeout_ms) {
     sa.sin_port = htons(port);
     memset(sa.sin_zero, 0, sizeof(sa.sin_zero));
     IoctlSocket(sock, FIONBIO, (char *)&on);
+    _dash_net_no_delay(sock);
     if (connect(sock, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
         if (Errno() != EINPROGRESS) err = 1;
         else if (_dash_net_select(sock, TRUE, timeout_ms) != 1) err = 2;
@@ -16514,6 +16523,7 @@ static BOOL _dash_net_connect_begin(LONG i, struct in_addr addr) {
     sa.sin_addr = addr;
     memset(sa.sin_zero, 0, sizeof(sa.sin_zero));
     IoctlSocket(_dash_net_pend[i].sock, FIONBIO, (char *)&on);
+    _dash_net_no_delay(_dash_net_pend[i].sock);
     _dash_net_pend[i].stage = 1;
     if (connect(_dash_net_pend[i].sock, (struct sockaddr *)&sa, sizeof(sa)) < 0 && Errno() != EINPROGRESS) {
         _dash_net_err = "conexión rechazada";
