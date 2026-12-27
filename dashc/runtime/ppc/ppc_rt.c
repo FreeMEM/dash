@@ -122,6 +122,13 @@ LONG _dash_init(const char *cmd, LONG len)
         return 10;
     }
     if (_WBenchMsg && _dash_weak_dl_hd_begin && _dash_weak_dl_hd_begin((struct Message *)_WBenchMsg)) _WBenchMsg = NULL;
+    if (_WBenchMsg && _dash_stdiowin && (dash_wb_con = Open((CONST_STRPTR)_dash_stdiowin, MODE_OLDFILE))) {
+        /* desde el Workbench, la entrada y la salida, como en el 68000: una consola que se abre al escribir, o la de
+           @workbench_output (con newlib, en vez de la que abre ella, que no mira esa opción: Tachyon salía con una
+           ventana de texto encima) */
+        dash_wb_in = SelectInput(dash_wb_con);
+        dash_wb_out = SelectOutput(dash_wb_con);
+    }
     if (_WBenchMsg && _WBenchMsg->sm_ArgList) dash_old_dir = CurrentDir(_WBenchMsg->sm_ArgList[0].wa_Lock);
     if (_dash_weak_dash_time_init) _dash_weak_dash_time_init();
     return 0;
@@ -146,6 +153,12 @@ void _dash_finish(void)
     if (dl_weak_close_windows) dl_weak_close_windows();
     _dash_exit_cleanup();
     _dash_atexit_run();
+    if (dash_wb_con) {
+        SelectInput(dash_wb_in);
+        SelectOutput(dash_wb_out);
+        Close(dash_wb_con);
+        dash_wb_con = 0;
+    }
     if (_WBenchMsg && dash_old_dir) CurrentDir(dash_old_dir);
     dash_ifaces_end();
 }
