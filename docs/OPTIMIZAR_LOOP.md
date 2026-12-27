@@ -134,10 +134,15 @@ Objetivo: que el directo no sea más lento que el de C en ninguna prueba, en las
   - Medidas (Tachyon 6241376; el directo de antes, 08a6017c; por C, 5bb66550). Linux, millones de instrucciones, directo
     de antes / de ahora / por C: maqueta GitHub 494,6 / 355,8 / 346,4, Wikipedia 212,3 / 156,8 / 159,3, Menéame
     277,6 / 196,4 / 193,8; estilo GitHub 450,5 / 335,2 / 314,1, Wikipedia 146,2 / 118,5 / 100,0, Menéame
-    215,8 / 157,8 / 138,6. Amiberry, 68040 con JIT, millones de instrucciones del PC en código del JIT: estilo GitHub
-    2289 / 1659 / 1879; maqueta Menéame 1319 / 1052 / 1162; estilo Menéame 1101 / 783 / 863. A1200 sin JIT, Wikipedia,
-    una vuelta, segundos: estilo 54,4 / 45,8 / 47,3, maqueta 75,9 / 62,3 / 77,0. Navegador de 68k, bytes:
-    9.247.884 / 7.864.540 / 7.004.100.
+    215,8 / 157,8 / 138,6.
+  - En el Amiga, con el main de ee2aab31 (directo y por C) y la rama, alternados. Amiberry, 68040 con JIT, millones de
+    instrucciones del PC en código del JIT, mediana de 3, directo de main / de ahora / por C: estilo GitHub
+    2316 / 1675 / 1959, Menéame 1104 / 759 / 877, Wikipedia 749 / 609 / 637; maqueta GitHub 2370 / 1915 / 2074, Menéame
+    1341 / 1043 / 1176, Wikipedia 968 / 773 / 936; página entera GitHub 37988 / 35125 / 36934, Menéame
+    14108 / 12710 / 13394. A1200 sin JIT, Wikipedia, segundos: estilo 54,4 / 45,8 / 48,2, maqueta 76,1 / 62,4 / 77,0.
+    Navegador de 68k, bytes: 9.249.352 / 7.866.008 / 7.015.088.
+  - Un programa del directo gasta más pila que por C: la maqueta de GitHub pide entre 80 y 96 KB (en main, más de 96), y
+    por C acaba con los 16 de serie. Si la pila se queda corta no hay aviso: el programa no acaba o mide disparates.
   - Queda, en Linux: el código propio (de 5 a 14 millones de accesos a memoria más por página: el directo guarda menos
     variables en registros) y los envoltorios `dl_*`/`db_*` que gcc mete en línea (`dl_dict_has`, `dl_str_join`,
     `db_str_starts`). Comprobar nil cuesta lo mismo por los dos caminos (alrededor del 1 %).
