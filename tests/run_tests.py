@@ -151,21 +151,22 @@ def skips_memcheck(test_file: Path) -> bool:
     return any(l.strip().startswith("# no-memcheck") for l in test_file.read_text().splitlines())
 
 
-def check_memcheck(lines: List[str]) -> Optional[str]:
-    """--memcheck run of a test: no warnings, and nothing alive at exit but what escaped."""
+def check_memcheck(lines: List[str], cut_short: bool = False) -> Optional[str]:
+    """--memcheck run of a test: no warnings, and nothing alive at exit but what escaped. cut_short: the program ends
+    half way (Ctrl-C, program_exit, an error: "# expect-rc: 5"), with what it was using still alive."""
     import re
     errors = [l for l in lines if l.startswith("memcheck: ERROR")]
     if errors:
         return errors[0]
     summary = [l for l in lines if l.startswith("memcheck: vivos")]
     if not summary:
-        return "memcheck: no exit summary"
+        return None if cut_short else "memcheck: no exit summary"
     m = re.match(r"memcheck: vivos (\d+) objetos y (\d+) strings \(escapados (\d+) y (\d+)\), errores (\d+)",
                  summary[-1])
     if not m:
         return f"memcheck: unreadable summary {summary[-1]!r}"
     objs, strs, obj_esc, str_esc, errs = map(int, m.groups())
-    if errs or objs > obj_esc or strs > str_esc:
+    if errs or not cut_short and (objs > obj_esc or strs > str_esc):
         return summary[-1]
     return None
 
@@ -1175,7 +1176,8 @@ def run_emu_boot(tests: List[Path], machine: dict, rom: Optional[str], system: O
         mc_error = None
         if memcheck and not wants_memcheck(test_file):
             uses_memory = "#define _DASH_MEMORY_RUNTIME" in (PROJECT_ROOT / "build" / f"{test_file.stem}.c").read_text()
-            mc_error = check_memcheck(got) if uses_memory and not run.timed_out else None
+            mc_error = (check_memcheck(got, expected_rc(test_file) != 0) if uses_memory and not run.timed_out
+                        else None)
             got = [l for l in got if not l.startswith("memcheck:")]
         for prefix_ignored in ignored_output(test_file):
             got = [l for l in got if not l.startswith(prefix_ignored)]

@@ -1,0 +1,69 @@
+# El orden de izquierda a derecha con Double: por C, una expresión que se generaba dos veces llamaba otra vez a lo de fuera.
+# memcheck
+# expect-out: 4.0
+# expect-out: 7.0
+# expect-out: -2.0
+# expect-out: 1.5
+# expect-out: 5.0625
+# expect-out: 2.5
+# expect-out: 0.0
+# expect-out: 657.5
+# expect-out: 858.5
+# expect-out: -18.0
+# expect-out: menor
+# expect-out: 22.0
+# expect-out: 143.75
+# expect-out: 39.5
+# expect-out: 0.75 0.75 2.0
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+struct D
+    a: Double
+    b: Double
+end
+var gx: Double = 1.5
+var gz: [Double] = [0.25, 2.5]
+var gq: D = nil
+func masx(v: Double) -> Double
+    gx = gx + v
+    return gx
+end
+func cambiaz(i: Int, v: Double) -> Double
+    gz[i % 2] = gz[i % 2] + v
+    return gz[i % 2]
+end
+func menosq(q: D, v: Double) -> Double
+    q.a = q.b - v
+    return q.a
+end
+func igual(a: Double, b: Double) -> Double
+    return a * 100.0 + b
+end
+Main
+    gq = D(1.0, 2.0)
+    Print gx + masx(1.0)
+    Print masx(1.0) + gx
+    Print masx(1.0) - masx(2.0)
+    Print gz[0] + cambiaz(0, 1.0)
+    Print cambiaz(0, 1.0) * gz[0]
+    Print gq.a + menosq(gq, 0.5)
+    Print menosq(gq, 0.25) - gq.a
+    Print igual(gx, masx(1.0))
+    Print igual(masx(1.0), gx)
+    x = -(gx + masx(1.0))
+    Print x
+    if gx < masx(1.0)
+        Print "menor"
+    end
+    gq.a = gx + masx(1.0)
+    Print gq.a
+    gz[1] = gx * masx(1.0)
+    Print gz[1]
+    var y: Double = 0.0
+    y = gx + masx(1.0) + gx
+    Print y
+    u = D(3.0, 4.0)
+    gx = 1.5
+    y = 0.75
+    gq.a = menosq(u, menosq(gq, 0.0) + (masx(0.5) - y))     # masx, una sola vez
+    Print "#{gq.a} #{u.a} #{gx}"
+end

@@ -1,0 +1,131 @@
+# Double por el directo: x = a op b escribe en la caja de x, los resultados a medias van en huecos fijos y una cuenta que
+# llama a algo, en cajas temporales. Lo que otros miran (parámetros, copias, campos, elementos) no cambia.
+# memcheck
+# expect-out: 433.0
+# expect-out: 766.0
+# expect-out: 544.0
+# expect-out: 4.0 3.0
+# expect-out: 4.0 12.0
+# expect-out: 16.0 12.0
+# expect-out: 11.0
+# expect-out: 9.5
+# expect-out: 1.5
+# expect-out: 4.0 6.0
+# expect-out: 9.5 10.5
+# expect-out: 6.25 7.0
+# expect-out: 1.0 3.0
+# expect-out: 2.0 3.0 2.0
+# expect-out: 70.0
+# expect-out: 76.0 5.5
+# expect-out: 40.5
+# expect-out: 5.5
+# expect-out: 22.5
+# expect-out: 22.5 3.0 2.0
+# expect-out: 43.0
+# expect-out: bien
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+struct Pt
+    x: Double
+    y: Double
+    n: String
+end
+var gx: Double = 2.0
+var gp: Pt = nil
+var gl: [Double] = [1.0, 2.0]
+func id(a: Double) -> Double
+    return a
+end
+func elige(a: Double, b: Double, c: Bool) -> Double
+    if c
+        return a
+    end
+    return b
+end
+func usa(t: Double) -> Double
+    y = id(t) + 1.0
+    z = id(t) * 2.0 - t
+    return y * 100.0 + z * 10.0 + t
+end
+func cambia(v: Double) -> Double
+    gx = gx + v
+    return gx
+end
+func campo(p: Pt) -> Double
+    return p.x
+end
+func suma_mal(p: Pt) -> Double
+    r = campo(p) + 1.0
+    p.x = p.x + r
+    return campo(p) - r
+end
+func reasigna(a: Double) -> Double
+    b = a
+    a = a + 1.0
+    b = b * 2.0
+    return a * 10.0 + b
+end
+func rec(n: Int, a: Double) -> Double
+    if n == 0
+        return a
+    end
+    return rec(n - 1, a + 0.5) + a
+end
+Main
+    var x: Double = 3.0
+    Print usa(x)
+    Print usa(x * 2.0)
+    Print usa(x + 1)
+    y = x
+    x = x + 1.0
+    Print "#{x} #{y}"
+    y = y * y + y
+    Print "#{x} #{y}"
+    x = elige(x, y, true) + elige(x, y, false)
+    Print "#{x} #{y}"
+    Print gx + cambia(1.0) * gx
+    gx = gx * 2.0 + cambia(0.5)
+    Print gx
+    gp = Pt(1.5, 2.5, "p")
+    otro = gp
+    Print suma_mal(gp)
+    gp.y = gp.x * gp.y - gp.x
+    Print "#{otro.x} #{otro.y}"
+    gp.x = gx
+    gx = gx + 1.0
+    Print "#{gp.x} #{gx}"
+    gp.x = gp.y
+    gp.y = 7.0
+    gp.x = gp.x + 0.25
+    Print "#{gp.x} #{gp.y}"
+    var v: Double = gl[0]
+    gl[0] = gl[0] + gl[1] * v
+    Print "#{v} #{gl[0]}"
+    v = v + 1.0
+    Print "#{v} #{gl[0]} #{gl[1]}"
+    Print reasigna(5.0)
+    var q: Double = 5.5
+    Print "#{reasigna(q)} #{q}"
+    Print rec(5, q)
+    Print q
+    var s: Double = 0.0
+    for i in (1..5)
+        w = s
+        s = s + i
+        s = s * 1.5 - w / 2.0
+    end
+    Print s
+    c = 1
+    for d in gl
+        s = s + d * c
+        c = c + 1
+        d = d + 1.0
+        s = s - d
+    end
+    Print "#{s} #{gl[0]} #{gl[1]}"
+    s = -s
+    s = -(s + 1.0) * 2.0
+    Print s
+    if s + 1.0 > s and x * 2.0 - x == x
+        Print "bien"
+    end
+end

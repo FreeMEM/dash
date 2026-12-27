@@ -111,6 +111,44 @@ func otragl(v: Int) -> Int
     return v
 end
 
+struct D
+    a: Double
+    b: Double
+end
+
+var gx: Double = 1.5
+var gq: D = nil
+var gz: [Double] = [0.25, 2.5]
+
+func cl(x: Double) -> Double
+    return Double(Int(x * 4.0) % 4000) * 0.25
+end
+
+func masx(v: Double) -> Double
+    gx = cl(gx + v)
+    return gx
+end
+
+func cambiaz(i: Int, v: Double) -> Double
+    gz[i % 2] = cl(gz[i % 2] - v)
+    return gz[i % 2]
+end
+
+func otroq(v: Double) -> Double
+    gq = D(v, cl(v * 0.5))
+    return v
+end
+
+func menosq(q: D, v: Double) -> Double
+    q.a = cl(q.b - v)
+    q.b = cl(q.b + 0.25)
+    return q.a
+end
+
+func igual(v: Double) -> Double
+    return v
+end
+
 func clave(n: Int) -> String
     gd["a"] = gd["a"] + 1
     return "k" + n % 3
@@ -165,10 +203,33 @@ def otragl(v):
     global gl
     gl = [v, v + 1, v + 2]
     return v
+class D:
+    def __init__(self, a, b): self.a, self.b = a, b
+gx, gq, gz = 1.5, D(1.0, 2.0), [0.25, 2.5]
+def cl(x):
+    n = int(x * 4.0)
+    return (abs(n) % 4000) * (0.25 if n >= 0 else -0.25)
+def masx(v):
+    global gx
+    gx = cl(gx + v)
+    return gx
+def cambiaz(i, v):
+    gz[i % 2] = cl(gz[i % 2] - v)
+    return gz[i % 2]
+def otroq(v):
+    global gq
+    gq = D(v, cl(v * 0.5))
+    return v
+def menosq(q, v):
+    q.a = cl(q.b - v)
+    q.b = cl(q.b + 0.25)
+    return q.a
+def igual(v): return v
 def clave(n):
     gd["a"] += 1
     return "k" + str(n % 3)
 def una(*l): return "".join(str(x) for x in l)
+def num(v): return repr(v + 0.0) if v else "0.0"
 def bool_(b): return "true" if b else "false"
 out = []
 '''
@@ -242,7 +303,8 @@ class Gen:
             return f"(gl[{a[0]} % 2:3].length + {b[0]})", f"(len(gl[{a[1]} % 2:3]) + {b[1]})"
         if k == 28:
             return f'(gd["a"] + clave({a[0]}).length)', f'(gd["a"] + len(clave({a[1]})))'
-        return f"({a[0]} - {b[0]} + 997)", f"({a[1]} - {b[1]} + 997)"
+        # (nunca negativo: el resto de un negativo no es el mismo en Python)
+        return f"({a[0]} % 997 - {b[0]} % 997 + 997)", f"({a[1]} % 997 - {b[1]} % 997 + 997)"
 
     def txt(self, d):
         r = self.r
@@ -279,10 +341,57 @@ class Gen:
                 f"{s[1]}.replace({t[1]}, {t[1]})" if t[0][0] == '"' else f"{s[1]}.upper()"
         return f"str_from_int({a[0]}, 10)", f"str({a[1]})"
 
+    def dob(self, d):
+        """Un Double: cuartos de número y menos de 1000, para que se escriba igual en los dos"""
+        r = self.r
+        k = r.randrange(6 if d <= 0 else 22)
+        if k == 0:
+            n = str(r.randrange(40) * 0.25)
+            return n, n
+        if k in (1, 2):
+            v = r.choice(["gx", "x", "y", "gq.a", "gq.b", "u.a", "u.b"])
+            return v, v
+        if k == 3:
+            i = r.randrange(2)
+            return f"gz[{i}]", f"gz[{i}]"
+        if k == 4:
+            return "masx(0.5)", "masx(0.5)"
+        if k == 5:
+            return "Double(g % 50)", "float(g % 50)"
+        a, b = self.dob(d - 1), self.dob(d - 1)
+        if k in (6, 7, 8, 9):
+            o = r.choice("+-")
+            return f"({a[0]} {o} {b[0]})", f"({a[1]} {o} {b[1]})"
+        if k == 10:
+            return f"cl({a[0]} * 0.5 + {b[0]} * 3.0)", f"cl({a[1]} * 0.5 + {b[1]} * 3.0)"
+        if k == 11:
+            return f"cl({a[0]} * {b[0]})", f"cl({a[1]} * {b[1]})"
+        if k == 12:
+            return f"masx({a[0]})", f"masx({a[1]})"
+        if k == 13:
+            i = self.ent(d - 1)
+            return f"cambiaz({i[0]}, {a[0]})", f"cambiaz({i[1]}, {a[1]})"
+        if k == 14:
+            return f"cl(otroq({a[0]}))", f"cl(otroq({a[1]}))"
+        if k in (15, 16):
+            q = r.choice(["gq", "u"])
+            return f"menosq({q}, {a[0]})", f"menosq({q}, {a[1]})"
+        if k == 17:
+            i = self.ent(d - 1)
+            return f"({a[0]} + {i[0]})", f"({a[1]} + {i[1]})"
+        if k == 18:
+            i = r.choice(["g % 9", "gl[1]"])
+            return f"cl(({i}) * {a[0]})", f"cl(({i}) * {a[1]})"
+        if k in (19, 20):
+            return f"igual({a[0]})", f"igual({a[1]})"
+        return f"(-{a[0]})", f"(-{a[1]})"
+
     def orden(self, i):
         """Una instrucción: líneas de Dash y de Python"""
         r = self.r
-        k = r.randrange(22)
+        k = r.randrange(32)
+        if k >= 22:
+            return self.orden_dob(i, k)
         a, b, c = self.ent(2), self.ent(2), self.ent(1)
         s, t = self.txt(2), self.txt(2)
         p = r.choice(["p", "q"])
@@ -341,11 +450,36 @@ class Gen:
         return [f"n{i} = {a[0]} - {b[0]}", f"Print n{i}"], [f"n{i} = {a[1]} - {b[1]}", f"out.append(una(n{i}))"]
 
 
+    def orden_dob(self, i, k):
+        r = self.r
+        a, b, c = self.dob(3), self.dob(2), self.dob(1)
+        v = r.choice(["x", "y", "gx"])
+        if k in (22, 23, 24):
+            return [f"{v} = {a[0]}", f"{v} = cl({v})", f"Print {v}"], [f"{v} = {a[1]}", f"{v} = cl({v})", f"out.append(num({v}))"]
+        if k in (25, 26):
+            q, f = r.choice(["gq", "u"]), r.choice("ab")
+            return [f"{q}.{f} = {a[0]}", f"{q}.{f} = cl({q}.{f})", f'Print "#{{gq.a}} #{{gq.b}} #{{u.a}} #{{u.b}}"'], \
+                [f"{q}.{f} = {a[1]}", f"{q}.{f} = cl({q}.{f})", 'out.append(" ".join(map(num, (gq.a, gq.b, u.a, u.b))))']
+        if k == 27:
+            j = r.randrange(2)
+            return [f"gz[{j}] = {a[0]}", f"gz[{j}] = cl(gz[{j}])", 'Print "#{gz[0]} #{gz[1]}"'], \
+                [f"gz[{j}] = {a[1]}", f"gz[{j}] = cl(gz[{j}])", 'out.append(num(gz[0]) + " " + num(gz[1]))']
+        if k == 28:
+            o = r.choice(["<", ">", "<=", ">=", "==", "!="])
+            return [f"if {a[0]} {o} {b[0]}", "    x = cl(x + 1.0)", "end", 'Print "#{x} #{y} #{gx}"'], \
+                [f"if {a[1]} {o} {b[1]}:", "    x = cl(x + 1.0)", 'out.append(" ".join(map(num, (x, y, gx))))']
+        if k == 29:
+            return ["u = gq", "y = x"], ["u = gq", "y = x"]
+        if k == 30:
+            return [f"u = D({a[0]}, {b[0]})", "u.a = cl(u.a)", "u.b = cl(u.b)"], [f"u = D({a[1]}, {b[1]})", "u.a = cl(u.a)", "u.b = cl(u.b)"]
+        return [f'Print "" + cl({a[0]}) + " " + cl({b[0]} - {c[0]})'], [f'out.append(num(cl({a[1]})) + " " + num(cl({b[1]} - {c[1]})))']
+
+
 def programa(seed, ordenes):
     r = random.Random(seed)
     g = Gen(r)
-    d = ['    gp = P(9, "gp", [9])', '    p = P(5, "p", [1])', '    q = P(7, "q", [2])']
-    py = [PY, 'p, q = P(5, "p", [1]), P(7, "q", [2])']
+    d = ['    gq = D(1.0, 2.0)', '    u = D(3.0, 4.0)', '    var x: Double = 0.5', '    var y: Double = 0.75', '    gp = P(9, "gp", [9])', '    p = P(5, "p", [1])', '    q = P(7, "q", [2])']
+    py = [PY, 'p, q = P(5, "p", [1]), P(7, "q", [2])', "u, x, y = D(3.0, 4.0), 0.5, 0.75"]
     for i in range(ordenes):
         a, b = g.orden(i)
         d += ["    " + x for x in a]

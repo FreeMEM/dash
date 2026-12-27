@@ -944,11 +944,11 @@ static __inline__ double dl_dget(STRPTR s)
     return u.d;
 }
 
-static STRPTR dl_dbox(double d)
+#define _DL_D_LEN 8
+
+static __inline__ STRPTR dl_dput(STRPTR s, double d)
 {
     union { double d; ULONG w[2]; } u;
-    STRPTR s = _dash_str_alloc(8, TRUE);
-    if (!s) return NULL;
     u.d = d;
     ((_dl_bits *)s)[0] = u.w[0];
     ((_dl_bits *)s)[1] = u.w[1];
@@ -968,13 +968,13 @@ static double dl_dget(STRPTR s)
     return u.d;
 }
 
-static STRPTR dl_dbox(double d)
+#define _DL_D_LEN 16
+
+static STRPTR dl_dput(STRPTR s, double d)
 {
     static const char hex[] = "0123456789ABCDEF";
     union { double d; ULONG w[2]; } u;
-    STRPTR s = _dash_str_alloc(16, TRUE);
     int i;
-    if (!s) return NULL;
     u.d = d;
     for (i = 0; i < 16; i++) s[i] = hex[(u.w[i >> 3 ^ _DASH_W_HI] >> (28 - 4 * (i & 7))) & 15];
     s[16] = 0;
@@ -982,25 +982,98 @@ static STRPTR dl_dbox(double d)
 }
 #endif
 
+/* una caja nueva, temporal */
+static STRPTR dl_dbox(double d)
+{
+    STRPTR s = _dash_str_alloc(_DL_D_LEN, TRUE);
+    return s ? dl_dput(s, d) : NULL;
+}
+
 /* a op b: 0 +, 1 -, 2 *, 3 / */
-STRPTR dl_d_op(STRPTR a, STRPTR b, LONG op)
+static __inline__ __attribute__((always_inline)) double dl_dcalc(STRPTR a, STRPTR b, LONG op)
 {
     double x = dl_dget(a), y = dl_dget(b);
-    switch (op) {
-    case 0: return dl_dbox(x + y);
-    case 1: return dl_dbox(x - y);
-    case 2: return dl_dbox(x * y);
-    default: return dl_dbox(x / y);
+    switch (op & 3) {
+    case 0: return x + y;
+    case 1: return x - y;
+    case 2: return x * y;
+    default: return x / y;
     }
 }
+
+#define _DL_D_TEMP(s) ((s) && _DASH_STR_HDR(s)->size & _DASH_STR_TEMP)
+/* ¿es s la caja de una variable, solo suya? (ni un literal ni un temporal) */
+#define _DL_D_OWN(s) ((s) && !(_DASH_STR_HDR(s)->size & (_DASH_STR_KEEP | _DASH_STR_TEMP)))
+
+/* Los resultados a medias de una expresión (x * y en x * y + z), sin pedir memoria: el hueco k (1 a 4) del montón de esta
+   tarea, con cabecera de texto. No es temporal ni de nadie: si llegara a guardarse, se copia */
+static STRPTR dl_dslot(LONG k)
+{
+    _DashStrHdr *h = (_DashStrHdr *)_dash_hh.dbl[k - 1];
+    if (h->self != (_DashUP)h + _DASH_STR_KEY) {
+        h->len = _DL_D_LEN;
+        h->size = (sizeof(_DashStrHdr) + _DL_D_LEN + 1 + 7 & ~7UL) | _DASH_STR_TAG;
+        h->self = (_DashUP)h + _DASH_STR_KEY;
+        ((STRPTR)(h + 1))[_DL_D_LEN] = 0;
+    }
+    return (STRPTR)(h + 1);
+}
+
+/* +4: a es un temporal que nadie más mira (otra cuenta de la misma expresión), y el resultado va en su caja; +8: lo
+   mismo, b; +16 * k: el resultado, en el hueco k */
+STRPTR dl_d_op(STRPTR a, STRPTR b, LONG op)
+{
+    double r = dl_dcalc(a, b, op);
+    if (op >> 4) return dl_dput(dl_dslot(op >> 4), r);
+    if (op & 4 && _DL_D_TEMP(a)) return dl_dput(a, r);
+    if (op & 8 && _DL_D_TEMP(b)) return dl_dput(b, r);
+    return dl_dbox(r);
+}
+
+/* var = a op b, var = v: en la caja de la variable, si tiene; da la que queda. (Lo que se lee de ella ya está leído, y
+   nadie la tiene prestada mientras cambia: antes se liberaba.) */
+STRPTR dl_d_assign_op(STRPTR var, STRPTR a, STRPTR b, LONG op)
+{
+    double r = dl_dcalc(a, b, op);
+    STRPTR s = _DL_D_OWN(var) ? var : _dash_str_alloc(_DL_D_LEN, FALSE);
+    return s ? dl_dput(s, r) : NULL;
+}
+
+STRPTR dl_d_assign(STRPTR var, STRPTR v)
+{
+    if (v && _DL_D_OWN(var)) return dl_dput(var, dl_dget(v));
+    _dash_str_set(&var, v);
+    return var;
+}
+
+void dl_d_set_op(STRPTR *var, STRPTR a, STRPTR b, LONG op) { *var = dl_d_assign_op(*var, a, b, op); }
+void dl_d_set(STRPTR *var, STRPTR v) { *var = dl_d_assign(*var, v); }
 
 STRPTR dl_d_neg(STRPTR a) { return dl_dbox(-dl_dget(a)); }
 
 /* -1, 0 o 1; 2 si alguno es nan (entonces solo != es cierto) */
 LONG dl_d_cmp(STRPTR a, STRPTR b)
 {
+#if defined(__mc68000__) && !defined(__HAVE_68881__)
+    /* sin FPU, por sus bits: en orden, son como números enteros con signo aparte */
+    union { double d; ULONG w[2]; } x, y;
+    ULONG p, q;
+    x.d = dl_dget(a);
+    y.d = dl_dget(b);
+    p = x.w[0] & 0x7FFFFFFFUL;
+    q = y.w[0] & 0x7FFFFFFFUL;
+    if (p > 0x7FF00000UL || q > 0x7FF00000UL || (p == 0x7FF00000UL && x.w[1]) || (q == 0x7FF00000UL && y.w[1])) return 2;
+    if ((LONG)(x.w[0] ^ y.w[0]) < 0) return !(p | q | x.w[1] | y.w[1]) ? 0 : (LONG)x.w[0] < 0 ? -1 : 1;
+    if (p == q) {
+        p = x.w[1];
+        q = y.w[1];
+        if (p == q) return 0;
+    }
+    return (p < q) == ((LONG)x.w[0] >= 0) ? -1 : 1;
+#else
     double x = dl_dget(a), y = dl_dget(b);
     return x < y ? -1 : x > y ? 1 : x == y ? 0 : 2;
+#endif
 }
 
 /* x in lista de Double (cada elemento, una caja) */
@@ -1013,6 +1086,8 @@ LONG dl_list_has_dbl(DashArrayLong *a, STRPTR x)
 
 STRPTR dl_d_from_int(LONG k) { return dl_dbox((double)k); }
 STRPTR dl_d_from_float(LONG bits) { union { float f; LONG l; } u; u.l = bits; return dl_dbox((double)u.f); }
+STRPTR dl_d_int_in(LONG v, LONG k) { return dl_dput(dl_dslot(k), (double)v); }
+STRPTR dl_d_float_in(LONG bits, LONG k) { union { float f; LONG l; } u; u.l = bits; return dl_dput(dl_dslot(k), (double)u.f); }
 STRPTR dl_d_from_str(STRPTR s) { return dl_dbox(_dash_double_from_str(s)); }
 LONG dl_d_to_int(STRPTR a) { return (LONG)dl_dget(a); }
 LONG dl_d_to_float(STRPTR a) { union { float f; LONG l; } u; u.f = (float)dl_dget(a); return u.l; }

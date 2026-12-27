@@ -648,6 +648,7 @@ typedef struct _DashHeap {
     LONG code_n;
     struct _DashAny *any;                   /* the tables of str_find_any (NULL: none yet) */
     APTR chan_got;                          /* for m in c: the message taken (CHAN_RUNTIME, T3) */
+    _DashP dbl[4][8];                       /* results half way in a Double expression (./dash, dl_d_op) */
 #ifdef _DASH_HEAP_GLOBAL
     struct _DashConv *conv;                 /* its texts of str(n)...: after it (_dash_heap_new); NULL, the program's */
 #endif
@@ -9295,14 +9296,22 @@ static LONG _dash_ports_read(void) {
 
 static STRPTR _dash_port_name(LONG i) { return _dash_systab_text(&_dash_ports_tab, 1, i, 0); }
 
-/* Tasks: name, command of a Shell process, state; priority, CLI number */
-static void _dash_tasks_add(struct Task *tk, char **at, char *end, LONG n, const char *state) {
+/* Tasks: name, command of a Shell process, state; priority, CLI number. An interrupt wakes tasks up, from one list of
+   exec to the other, also with Forbid: with interrupts off only which there are is noted (_dash_tasks_note), and what is
+   known of each is copied afterwards (with Forbid, none goes away) */
+static void _dash_tasks_note(struct Node *nd, LONG n, const char *state) {
     _DashSysTab *t = &_dash_tasks_tab;
-    LONG r = t->n;
-    if (r >= n) return;
+    for (; nd->ln_Succ && t->n < n; nd = nd->ln_Succ) {
+        t->text[t->n * 3] = (char *)nd;
+        t->text[t->n++ * 3 + 2] = (char *)state;
+    }
+}
+
+static void _dash_tasks_fill(LONG r, char **at, char *end) {
+    _DashSysTab *t = &_dash_tasks_tab;
+    struct Task *tk = (struct Task *)t->text[r * 3];
     t->text[r * 3] = _dash_systab_put(at, end, tk->tc_Node.ln_Name ? tk->tc_Node.ln_Name : "", -1);
     t->text[r * 3 + 1] = NULL;
-    t->text[r * 3 + 2] = (char *)state;
     t->num[r * 3] = tk->tc_Node.ln_Pri;
     t->num[r * 3 + 1] = 0;
     if (tk->tc_Node.ln_Type == NT_PROCESS) {
@@ -9314,29 +9323,31 @@ static void _dash_tasks_add(struct Task *tk, char **at, char *end, LONG n, const
             if (b && b[0]) t->text[r * 3 + 1] = _dash_systab_put(at, end, (char *)b + 1, b[0]);
         }
     }
-    t->n++;
 }
 
 static LONG _dash_tasks_read(void) {
     struct Node *nd;
     LONG n = 1;
-    LONG size;
+    LONG size, i;
     char *at, *end;
-    Forbid();
+    Disable();
     for (nd = SysBase->TaskReady.lh_Head; nd->ln_Succ; nd = nd->ln_Succ) n++;
     for (nd = SysBase->TaskWait.lh_Head; nd->ln_Succ; nd = nd->ln_Succ) n++;
-    Permit();
+    Enable();
     n += 16;
     size = n * 160;
     if (!_dash_systab_alloc(&_dash_tasks_tab, n, 3, size)) return -1;
     at = _dash_tasks_tab.pool;
     end = at + size;
     Forbid();
-    _dash_tasks_add(SysBase->ThisTask, &at, end, n, "running");
-    for (nd = SysBase->TaskReady.lh_Head; nd->ln_Succ; nd = nd->ln_Succ)
-        _dash_tasks_add((struct Task *)nd, &at, end, n, "ready");
-    for (nd = SysBase->TaskWait.lh_Head; nd->ln_Succ; nd = nd->ln_Succ)
-        _dash_tasks_add((struct Task *)nd, &at, end, n, "waiting");
+    _dash_tasks_tab.text[0] = (char *)SysBase->ThisTask;
+    _dash_tasks_tab.text[2] = (char *)"running";
+    _dash_tasks_tab.n = 1;
+    Disable();
+    _dash_tasks_note(SysBase->TaskReady.lh_Head, n, "ready");
+    _dash_tasks_note(SysBase->TaskWait.lh_Head, n, "waiting");
+    Enable();
+    for (i = 0; i < _dash_tasks_tab.n; i++) _dash_tasks_fill(i, &at, end);
     Permit();
     return _dash_tasks_tab.n;
 }
@@ -34269,7 +34280,7 @@ class CodeGenerator(ASTVisitor):
             parts.append(CTemplates.ARRAY_RUNTIME)
         if self.uses_array_concat:
             parts.append(CTemplates.ARRAY_CONCAT_RUNTIME)
-        if self.uses_list_methods:
+        if self.uses_list_methods or self.uses_dbl_list:     # (DBL_LIST_RUNTIME uses open())
             parts.append(CTemplates.LIST_RUNTIME)
         if self.uses_dbl_list:
             parts.append(CTemplates.DBL_LIST_RUNTIME)
@@ -39821,6 +39832,8 @@ static {ret_type} {method_name}({params_str}) {{
     def _pieces(self, node):
         """What has its moment in an expression, in the order it is written: the outermost calls, what is read from a
         global, a field or a list, and an and/or whole (its right side may not run)."""
+        if getattr(node, "worked_out", None):
+            return []                                   # (already in the variable of an expression around this one)
         if isinstance(node, VarRef):
             return [node] if node.name in self._global_names() else []      # (a parameter of that name: a copy too many)
         if isinstance(node, (LambdaFunc, FunctionRef)):
