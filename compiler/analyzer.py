@@ -1440,11 +1440,19 @@ class SemanticAnalyzer(ASTVisitor):
                 self.error("Dictionary keys are Strings (or Int in a {Int: T})", key)
             self._check_not_float_element(value, in_dict=True)
 
+    def _note_no_texts(self, node: ASTNode, holder: ASTNode):
+        """What an x[i] = y, x.pop(), x.remove() or x.clear() changes, for the code generator (for t in texts: can t be
+        freed by what the body does?): no_texts if x is surely not a list of texts. (A list of Int does not say so: it may
+        hold others.)"""
+        kind = "dict" if self._dict_value_of(holder) is not None else self._list_kind(holder)
+        node.no_texts = getattr(node, "no_texts", True) and kind not in (None, "string", "any", "int")
+
     def visit_ArrayAssign(self, node: ArrayAssign):
         """Visit an array assignment."""
         self.visit(node.array)
         self.visit(node.index)
         self.visit(node.value)
+        self._note_no_texts(node, node.array)
         if self._num_list(node.array):
             self._check_num_element(self._num_list(node.array), node.value)
         else:
@@ -1980,6 +1988,8 @@ class SemanticAnalyzer(ASTVisitor):
         if self._dict_get(node):
             self.visit(node)                     # as d[k], with its default
             return
+        if node.method in ("pop", "remove", "clear"):
+            self._note_no_texts(node, node.object)
         if self._dict_value_of(node.object) is not None:
             self.visit(node.object)
             for arg in node.arguments:

@@ -39612,6 +39612,10 @@ static {ret_type} {method_name}({params_str}) {{
             # list, so it holds a reference for the iteration
             self.context.own(node.variable, "obj")
             body += f"{self.context.indent}_dash_retain({node.variable});\n"
+        elif var_type == "string" and self._others_hold(node.iterable) and not self._loop_keeps_elements(node, True):
+            # a text of a list: the body could put another in its place, and the list frees it: x is a copy, its own
+            self.context.own(node.variable, "str")
+            body += f"{self.context.indent}{node.variable} = _dash_str_dup({node.variable}, FALSE);\n"
         for s in node.body:
             body += self._generate_statement(s)
         body += self._frees(self.context.current_owned())
@@ -39694,6 +39698,16 @@ static {ret_type} {method_name}({params_str}) {{
             body=body
         )
         self.emit(self._wrap_loop(indent, mark, code))
+
+    def _others_hold(self, node) -> bool:
+        """Can something else reach the list a loop goes through (to change its elements)? Not one made just for it: a
+        literal, a slice, the keys or a copy of a dictionary, what a builtin gives (str_split...)."""
+        if isinstance(node, (ArrayLiteral, ArraySlice)):
+            return False
+        if isinstance(node, MethodCall):
+            return not (node.method in ("keys", "copy") and (self._dict_value_kind(node.object) is not None
+                                                             or self._is_obj_expr(node.object)))
+        return not (isinstance(node, FunctionCall) and get_builtin(node.name))
 
     def _keys_in_place(self, node: ForEachStmt) -> bool:
         """for k in d.keys() can go through d's table without making the list of keys when d is a
@@ -39784,24 +39798,26 @@ static {ret_type} {method_name}({params_str}) {{
 
     _REMOVING_METHODS = ("pop", "remove", "clear")
 
-    def _loop_keeps_elements(self, node) -> bool:
+    def _loop_keeps_elements(self, node, texts=False) -> bool:
         """for x in list: the loop holds the list, so an element can only go if something takes it
         out of a list (pop, remove, clear, l[i] = y). If the body cannot, x needs no reference of
         its own: no such change to a list (a dictionary's are fine), x not assigned, and only calls
-        to functions and methods that never take an element out of a list (_never_removes)."""
+        to functions and methods that never take an element out of a list (_never_removes). texts: the
+        same for a list of texts: what the analyzer knows is no list of texts (no_texts) does not count."""
         if node.variable in self._assigned_names(node.body):
             return False
         prog = self.analysis.program
         for n in self._walk_nodes(node.body):
             if isinstance(n, (EventLoop, WindowOpen, WindowClose)):
                 return False
-            if isinstance(n, ArrayAssign) and self._dict_value_kind(n.array) is None:
+            other = texts and getattr(n, "no_texts", False)
+            if isinstance(n, ArrayAssign) and not other and self._dict_value_kind(n.array) is None:
                 return False
             if isinstance(n, MethodCall):
-                if n.method in self._REMOVING_METHODS and self._dict_value_kind(n.object) is None:
+                if n.method in self._REMOVING_METHODS and not other and self._dict_value_kind(n.object) is None:
                     return False
                 method = self._method_of(n)
-                if method is not None and not self._never_removes(method):
+                if method is not None and not self._never_removes(method, texts):
                     return False
             if isinstance(n, FunctionCall):
                 if get_builtin(n.name):
@@ -39809,15 +39825,18 @@ static {ret_type} {method_name}({params_str}) {{
                         return False
                 elif not prog.get_struct(n.name):
                     f = prog.get_function(n.name)
-                    if f is None or not self._never_removes(f):
+                    if f is None or not self._never_removes(f, texts):
                         return False
         return True
 
-    def _never_removes(self, fdef) -> bool:
+    def _never_removes(self, fdef, texts=False) -> bool:
         """A function or method that never takes an element out of a list, itself or through what it
         calls (in its body a list and a dictionary cannot be told apart: any x[i] = y, pop, remove
-        or clear counts). Worked out once for the whole program (fixed point)."""
+        or clear counts, but for texts, a text out of a list, those the analyzer marked no_texts).
+        Worked out once for the whole program (fixed point)."""
         if getattr(self, "_keeps_ids", None) is None:
+            self._keeps_ids = {}
+        if texts not in self._keeps_ids:
             prog = self.analysis.program
             defs = list(prog.functions) + [m for st in prog.structs for m in getattr(st, "methods", [])]
             methods_by_name = {}
@@ -39828,10 +39847,11 @@ static {ret_type} {method_name}({params_str}) {{
 
             def ok(d):
                 for n in self._walk_nodes(d.body):
-                    if isinstance(n, (ArrayAssign, EventLoop, WindowOpen, WindowClose)):
+                    other = texts and getattr(n, "no_texts", False)
+                    if isinstance(n, (EventLoop, WindowOpen, WindowClose)) or isinstance(n, ArrayAssign) and not other:
                         return False
                     if isinstance(n, MethodCall):
-                        if n.method in self._REMOVING_METHODS:
+                        if n.method in self._REMOVING_METHODS and not other:
                             return False
                         if n.method in methods_by_name and not all(id(m) in keeps for m in methods_by_name[n.method]):
                             return False
@@ -39852,8 +39872,8 @@ static {ret_type} {method_name}({params_str}) {{
                     if id(d) in keeps and not ok(d):
                         keeps.discard(id(d))
                         changed = True
-            self._keeps_ids = keeps
-        return id(fdef) in self._keeps_ids
+            self._keeps_ids[texts] = keeps
+        return id(fdef) in self._keeps_ids[texts]
 
     _NUMERIC_TYPES = ("Int", "Bool", "Fixed", "Float")
 
