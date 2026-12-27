@@ -237,6 +237,8 @@ class Gen:
         z, y = f"z{self.tmp}", f"y{self.tmp}"
         ruido = lambda: [self.stmt(ind, 2, bucle) for _ in range(0 if solo else r.randrange(3))]
         texto = lambda: self.expr("String", 0)
+        # (en [x] y {"a": x}, x + "": con x un parámetro que es un temporal de quien llama, la lista se queda con él)
+        suelto = lambda: tuple(f'{x} + ""' for x in texto())
         fijo = self.expr("Int", 0)
         self.fijas |= {z, y}
         k = r.randrange(3)
@@ -278,7 +280,7 @@ class Gen:
             fin = (f"{y}.nombre", f"{y}.nombre") if j == 2 else (y, y)
             self.scope.append((y, "N" if j == 2 else "String"))
         elif k == 1:                      # una lista de textos: en la global, en otra variable o recorrida por otra
-            a, b, e = texto(), texto(), texto()
+            a, b, e = suelto(), suelto(), texto()
             self.out(ind, f"{z} = [{a[0]}, {b[0]}]", f"{z} = [{a[1]}, {b[1]}]")
             m = 1 if solo else r.randrange(4)
             v = ("gl", "G.gl") if m == 0 else ("gls[gls.length - 1]", "G.gls[-1]") if m == 1 else (f"{z}b", f"{z}b")
@@ -300,7 +302,7 @@ class Gen:
             fin = (y, y)
             self.scope.append((y, "String"))
         else:                             # un diccionario: en la global, en un campo o en otra variable
-            a, e, t = texto(), texto(), self.nodo()
+            a, e, t = suelto(), texto(), self.nodo()
             self.out(ind, f'{z} = {{"a": {a[0]}}}', f'{z} = {{"a": {a[1]}}}')
             v = r.choice([("gds[gds.length - 1]", "G.gds[-1]"), ("gd", "G.gd"), (f"{t[0]}.dic", f"nn({t[1]}).dic"),
                           (f"{z}b", f"{z}b")][:1 if solo else 4])
