@@ -10894,7 +10894,7 @@ end
 | [`dialog_color(title, initial)`](#dialog_color) | Int | Palette window: returns the chosen pen (click, or arrows + Return); Esc keeps initial |  |
 | [`dialog_drawer(title, initial)`](#dialog_drawer) | String | Drawer requester: full path of the chosen drawer ("Work:Games"), "" if cancelled; initial: where it opens ("": the current drawer) |  |
 | [`dialog_file(title, pattern, save_mode)`](#dialog_file) | String | File requester: full path of the chosen file, "" if cancelled (save_mode true: save requester) |  |
-| [`dialog_file_at(title, pattern, save_mode, drawer, file)`](#dialog_file_at) | String | dialog_file opening in that drawer with that file name ("": as dialog_file does) |  |
+| [`dialog_file_at(title, pattern, save_mode, drawer, file)`](#dialog_file_at) | String | dialog_file opening in that drawer with that file name ("": an empty field) |  |
 | [`dialog_font(title)`](#dialog_font) | String | Font requester: "name.font/size", "" if cancelled |  |
 | [`dialog_screen_mode(title)`](#dialog_screen_mode) | Bool | Screen mode requester (mode, width, height, depth), starting on the Workbench's: true if one was chosen; screen_mode_id/_width/_height/_depth give it |  |
 | [`gadget_height(gadget)`](#gadget_height) | Int | Height of a gadget in pixels (also when it was created with height 0) |  |

@@ -40,8 +40,11 @@ with `--gcc` did not have the bug.
 - **Fixed:** giving an integer to a `Float` parameter of a function could produce a nonsense number: with
   `func medio(f: Float) -> Float` and `return f / 2`, `medio(5)` gave 542113792 instead of 2.5. It happened in
   short functions with a fixed integer in the call; `medio(5.0)` was right.
-- The Amiga package comes with Forja 0.9.1: "New project → MUI application" creates the project again, and a damaged
-  project no longer makes it ignore your clicks.
+- **Fixed:** `dialog_file_at` with an empty name leaves the field empty, as the help said. It used to show the last file
+  you had picked.
+- The Amiga package comes with Forja 0.9.2. "Save as" suggests the name of the file you have open, so it is no longer
+  easy to save over another one. "New project → MUI application" creates the project again, and a damaged project no
+  longer makes it ignore your clicks.
 
 ### 3.2.1 (2026-12-23)
 
