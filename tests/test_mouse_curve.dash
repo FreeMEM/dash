@@ -274,7 +274,7 @@ Main
     for i in (1..100)
         mouse_curves_off()
         mouse_curve(0x12345678, [200])
-        if i == 5
+        if i == 50                    # (--memcheck keeps the last 64 freed blocks: by then they are all kept)
             antes = libre()
         end
     end
