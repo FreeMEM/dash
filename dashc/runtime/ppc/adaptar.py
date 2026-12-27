@@ -63,6 +63,9 @@ def adaptar(text, sistema="aos4"):
     # el ensamblador suelto del 68000
     text = re.sub(r'^__asm__\(\n(?:[^\n]*\n)*?(?:\s*|[^\n]*")\);\n', "", text, flags=re.M)
     text = text.replace('__asm__ volatile ("move.l %%sp,%0"', '__asm__ volatile ("mr %0,1"')
+    # un error o program_exit en una tarea: acaba solo ella, antes de la limpieza, que la esperaría (ppc_rt.c)
+    text = once(text, "static void _dash_exit(int code) {\n", "void dash_fin_tarea(int code);\nstatic void _dash_exit(int code) {\n"
+                "    dash_fin_tarea(code);\n")
     # api.c va dentro (sus funciones también se cambian): lo de malloc, fuera (es el de la libc)
     api = (HERE.parent / "api.c").read_text(encoding="latin-1")
     a, b = api.index("/* malloc y free para el C de dentro"), api.index("/* las librer")

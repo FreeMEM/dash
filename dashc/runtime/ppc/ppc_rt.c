@@ -1508,6 +1508,22 @@ struct Device *dash_device_base(struct Device *dev, const char *which)
     return dev;
 }
 
+/* Una tarea que acaba el programa (un error, program_exit) está en otro proceso: no puede hacer la limpieza, que espera a
+   las tareas, ni salir por la pila de Main. Acaba solo ella, como con Ctrl-C, y el programa da su código si es mayor que
+   el de Main. Llamada desde Main, no hace nada */
+static struct Task *dash_main;
+static volatile int dash_tarea_rc;
+
+void dash_fin_tarea(int code)
+{
+    _DashHeap *h;
+    if (!dash_main || FindTask(NULL) == dash_main) return;
+    if (code > dash_tarea_rc) dash_tarea_rc = code;
+    h = _dash_heap_task();
+    if (h != &_dash_heap0 && h->fin) longjmp(*h->fin, 1);
+    for (;;) Wait(0);                             /* (un proceso que no es de task_start: se queda quieto) */
+}
+
 /* La pila de Main. AmigaOS 4 da al programa la mayor de tres: la del Shell o la del icono, la que pide la marca $STACK
    (al final de este fichero) y la de sus preferencias. Si @stack o --stack piden más, o si quien lo abre no mira la
    marca, Main va en una nueva, como en el 68000 (_dash_stack_get); la de antes se pone al acabar. Las cambia exec; esto,
@@ -1552,6 +1568,7 @@ void _dash_start(void (*prog)(void), const char *const *files, ULONG stack)
 {
     int i;
     for (i = 0; i < 63 && files[i]; i++) _dash_srcfiles[i] = files[i];
+    dash_main = FindTask(NULL);
 #ifdef __amigaos4__
     {
         struct Task *me = FindTask(NULL);
@@ -1581,7 +1598,9 @@ void _dash_start(void (*prog)(void), const char *const *files, ULONG stack)
 
 void _dash_quit(int code)
 {
+    dash_fin_tarea(code);
     _dash_finish();
+    if (dash_tarea_rc > code) code = dash_tarea_rc;
 #ifdef __amigaos4__
     if (dash_pila_mem) {
         dash_pila_rc = code;
