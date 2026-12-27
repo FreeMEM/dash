@@ -854,7 +854,7 @@ static void jmp_sym(const char *sym)
 
 /* (la cabecera de los literales ya va hecha en los datos: dash_lit) */
 static void lit_init_begin(void) { x0_dirty = 0; }
-static void lit_init_one(uint32_t off) { (void)off; }
+static void lit_init_all(void) { }
 static void lit_init_end(void) { ins(0x4E800020); }
 
 /* la dirección de un array de n cosas que el recorrido dejó en la pila desde off(sp): cada una ocupa ya 4 bytes */

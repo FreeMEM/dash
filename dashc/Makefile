@@ -21,12 +21,12 @@ dashc: $(SRC) src/dashc.h src/t68k_base.c src/t68k_ops.c src/t68k_arith.c src/t6
 
 # dashc para DashOS (AArch64, little-endian o con --be big-endian; docs/AARCH64_LOOP.md): el mismo recorrido con el generador de ARM; escribe
 # un objeto ELF que se enlaza con el runtime para ARM
-dashc-a64: $(SRC) src/elf.c src/dashc.h src/ta64_base.c src/ta64_ops.c src/ta64_arith.c src/ta64_opt.c build/rt_blob.c build/rt_fpu_blob.c build/rt_fpu_mc_blob.c build/builtins_tab.c
+dashc-a64: $(SRC) src/elf.c src/dashc.h src/ta64_base.c src/ta64_ops.c src/t64_lit.c src/ta64_arith.c src/ta64_opt.c build/rt_blob.c build/rt_fpu_blob.c build/rt_fpu_mc_blob.c build/builtins_tab.c
 	$(CC) $(CFLAGS) -DDASH_A64 -o $@ $(SRC) src/elf.c build/rt_blob.c build/rt_fpu_blob.c build/rt_fpu_mc_blob.c build/builtins_tab.c $(RYU) $(ZLIB)
 
 # dashc para x86-64 (Dash 3.0, docs/DASH3_LOOP.md, E2): el mismo recorrido con el generador de Intel; el objeto ELF
 # se enlaza con el runtime de escritorio (la libc del sistema)
-dashc-x64: $(SRC) src/elf.c src/coff.c src/dashc.h src/tx64_base.c src/tx64_ops.c src/tx64_arith.c src/tx64_opt.c build/rt_blob.c build/rt_fpu_blob.c build/rt_fpu_mc_blob.c build/builtins_tab.c
+dashc-x64: $(SRC) src/elf.c src/coff.c src/dashc.h src/tx64_base.c src/tx64_ops.c src/t64_lit.c src/tx64_arith.c src/tx64_opt.c build/rt_blob.c build/rt_fpu_blob.c build/rt_fpu_mc_blob.c build/builtins_tab.c
 	$(CC) $(CFLAGS) -DDASH_A64 -DDASH_X64 -o $@ $(SRC) src/elf.c src/coff.c build/rt_blob.c build/rt_fpu_blob.c build/rt_fpu_mc_blob.c build/builtins_tab.c $(RYU) $(ZLIB)
 
 # dashc para PowerPC (AmigaOS 4 y MorphOS, docs/PPC_LOOP.md): el objeto ELF de 32 bits se enlaza con el runtime de cada uno

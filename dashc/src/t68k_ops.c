@@ -1074,7 +1074,7 @@ static void jmp_sym(const char *sym)
 /* la cabecera de los literales de los campos (dash_lit), al arrancar; d0 y a0 llevan la línea de órdenes */
 static void lit_init_begin(void) { w(0x48E7); w(0x8080); }   /* movem.l d0/a0,-(sp) */
 
-static void lit_init_one(uint32_t off) { (void)off; }   /* (la cabecera ya va hecha en los datos: dash_lit) */
+static void lit_init_all(void) { }   /* (la cabecera ya va hecha en los datos: dash_lit) */
 
 static void lit_init_end(void)
 {

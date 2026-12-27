@@ -224,32 +224,8 @@ static uint32_t add_string(const char *s, int len)
     return off;
 }
 
-/* Un literal como texto de Dash fijo para un campo (ver ta64_ops.c) */
-static struct { uint32_t off; const char *s; int len; } *dash_lits;
-static int n_dash_lits, cap_dash_lits;
-static int lit_init_label = -1;
+#include "t64_lit.c"
 static int autoclose, print_flush;
-static void dash_lits_undo(uint32_t data_n)
-{
-    while (n_dash_lits && dash_lits[n_dash_lits - 1].off >= data_n) n_dash_lits--;
-}
-
-static uint32_t dash_lit(const char *s, int len)
-{
-    int i;
-    for (i = 0; i < n_dash_lits; i++)
-        if (dash_lits[i].len == len && !memcmp(dash_lits[i].s, s, (size_t)len)) return dash_lits[i].off;
-    if (n_dash_lits == cap_dash_lits) {
-        cap_dash_lits = cap_dash_lits ? cap_dash_lits * 2 : 16;
-        dash_lits = realloc(dash_lits, sizeof(*dash_lits) * (size_t)cap_dash_lits);
-    }
-    data_align();
-    buf_long(&obj->data, 0); buf_long(&obj->data, 0); buf_long(&obj->data, 0); buf_long(&obj->data, 0);
-    dash_lits[n_dash_lits].off = add_string(s, len);
-    dash_lits[n_dash_lits].s = s;
-    dash_lits[n_dash_lits].len = len;
-    return dash_lits[n_dash_lits++].off;
-}
 
 /* una variable del runtime, al arrancar: un texto (puntero) o un número (un LONG) */
 static void set_rt_var(const char *sym, const char *str, nlong n)
@@ -381,13 +357,13 @@ static void int_to_fixed(void)                         /* d0 << 16 */
     wrote(0);
 }
 
-static void load_str_lit(const char *str, int len) { addr_data(0, add_string(str, len)); }
+static void load_str_lit(const char *str, int len) { addr_data(0, dash_lit(str, len)); }
 
 static void bool_to_str(void)                          /* d0 (Bool) al texto "true" o "false" */
 {
     cmp_x0_zero();
-    addr_data(XT, add_string("true", 4));
-    addr_data(XT2, add_string("false", 5));
+    addr_data(XT, dash_lit("true", 4));
+    addr_data(XT2, dash_lit("false", 5));
     mov_reg(0, XT);
     op_r(0, 1, 0x0F44, 0, XT2);                        /* cmove rax, r10: con 0, "false" */
     wrote(0);
@@ -843,7 +819,14 @@ static void jmp_sym(const char *sym)
 
 /* la cabecera de los literales de los campos (dash_lit), al arrancar */
 static void lit_init_begin(void) { cb(0x55); op_r(0, 1, 0x89, XSP, XBP); }   /* push rbp; mov rbp, rsp */
-static void lit_init_one(uint32_t off) { addr_data(ARG0, off); jsr_sym("_dl_str_lit"); }
+static void lit_init_all(void)
+{
+    if (!n_dash_lits) return;
+    addr_data(ARG1, dash_lits_table());
+    addr_data(ARG0, dash_lits[0].off);
+    mov_imm(arg_reg[2], n_dash_lits);
+    jsr_sym("_dl_str_lits");
+}
 static void lit_init_end(void) { cb(0x5D); cb(0xC3); x0_dirty = 0; }           /* pop rbp; ret */
 
 /* la dirección de un array de n cosas que el recorrido dejó en la pila desde off(sp), cada una en 16 bytes: se

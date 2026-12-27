@@ -8238,10 +8238,9 @@ void gen_program(Program *p, Obj *o)
     gen_struct_types();
     gen_window_descs();
     {
-        int i;
         def_label(lit_init_label);
         lit_init_begin();
-        for (i = 0; i < n_dash_lits; i++) lit_init_one(dash_lits[i].off);
+        lit_init_all();
         lit_init_end();
     }
     if (p->version) {
