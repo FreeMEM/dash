@@ -1,0 +1,71 @@
+# Test: d = {} en una variable que ya dice lo que guarda (un {String: [Int]} que llega de un parámetro, una global, un
+# {Int: String}) lo sigue diciendo. Por C pasaba a ser un diccionario de números: las listas se guardaban sin sostenerlas, sus
+# métodos no compilaban, y con claves Int el programa se caía. Lo encontró Tachyon al compilarse con --gcc.
+# expect-out: 5 1
+# expect-out: 2 5 1
+# expect-out: uno dos
+# expect-out: 2 hola
+# expect-out: 7 9 1
+# expect-out: Ana 1
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+# memcheck
+
+struct Caja
+    nombre: String
+end
+
+var guardadas: {String: [Int]} = {"viejo": [1]}
+
+func apunta(nombres: {String: [Int]}, nombre: String) -> {String: [Int]}
+    var r: {String: [Int]} = nombres
+    if r == nil
+        r = {}
+    end
+    if not r.has(nombre)
+        r[nombre] = [1]
+    end
+    ls = r[nombre]
+    ls.insert(0, 5)
+    return r
+end
+
+func numeros(antes: {Int: String}) -> {Int: String}
+    var r: {Int: String} = antes
+    r = {}
+    r[1] = "uno"
+    r[2] = "dos"
+    return r
+end
+
+func vacia()
+    guardadas = {}
+    guardadas["a"] = [7, 8]
+    guardadas["a"].push(9)
+end
+
+func cajas(antes: {String: Caja}) -> {String: Caja}
+    var r: {String: Caja} = antes
+    r = {}
+    r["x"] = Caja("Ana")
+    return r
+end
+
+Main
+    x = apunta(nil, "z")
+    l = x["z"]
+    Print "#{l[0]} #{l[1]}"
+    x = nil
+    Print "#{l.length} #{l[0]} #{l[1]}"
+    n = numeros({9: "nueve"})
+    Print "#{n[1]} #{n[2]}"
+    t = {"q": "adios"}
+    t = {}
+    t["q"] = "hola"
+    t["r"] = "otro"
+    Print "#{t.length} #{t["q"]}"
+    vacia()
+    g = guardadas["a"]
+    Print "#{g[0]} #{g[2]} #{guardadas.length}"
+    c = cajas(nil)
+    Print "#{c["x"].nombre} #{c.length}"
+end
