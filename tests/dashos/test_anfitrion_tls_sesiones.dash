@@ -1,0 +1,35 @@
+# Test (Linux): la sesión TLS que se guarda en ENV:Dash/tls_sesiones vale al volver a leerla (tras net_release, como otro
+# programa): la conexión se reanuda. En 64 bits, cómo se comprobó el certificado se leía a medias (4 bytes de un long de 8)
+# y uno bueno salía como malo, con motivo "ok" (lo encontró la sesión de Tachyon). Con
+# DASH_CFLAGS=-ftrivial-auto-var-init=pattern, el fallo sale siempre.
+# anfitrion-only: ENV: y el servidor de pruebas, en este PC
+# emu-net-tls: 40877
+# expect-out: 1: nueva, eco: uno
+# expect-out: 2: reanudada, eco: dos
+# expect-out: 3: reanudada, eco: tres
+
+func probar(n: Int, texto: String)
+    s = net_connect("127.0.0.1", 40877, 5000)
+    t = tls_connect(s, "127.0.0.1")
+    if t < 0
+        Print "#{n}: fallo #{net_error()}"
+    else
+        estado = "nueva"
+        if tls_resumed(t)
+            estado = "reanudada"
+        end
+        tls_send(t, texto + "\n")
+        Print "#{n}: #{estado}, #{str_trim(tls_recv(t, 100, 5000))}"
+        tls_close(t)
+    end
+    net_close(s)
+end
+
+Main
+    file_delete("ENV:Dash/tls_sesiones")
+    probar(1, "uno")
+    net_release()
+    probar(2, "dos")
+    net_release()
+    probar(3, "tres")
+end

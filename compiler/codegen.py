@@ -16913,7 +16913,7 @@ static BOOL _dash_tls_sess_read = FALSE;
 
 static void _dash_tls_sess_save(void) {
     BPTR fh, lock;
-    LONG i, n;
+    LONG i, n, vr;
     UBYTE *der, *p, len;
     if (!(lock = Lock((CONST_STRPTR)"ENV:Dash", ACCESS_READ)) && !(lock = CreateDir((CONST_STRPTR)"ENV:Dash"))) return;
     UnLock(lock);
@@ -16932,7 +16932,8 @@ static void _dash_tls_sess_save(void) {
             Write(fh, &len, 1);
             Write(fh, _dash_tls_sess_host[i], len);
             Write(fh, &_dash_tls_sess_port[i], 2);
-            Write(fh, &_dash_tls_sess_vr[i], 4);
+            vr = (LONG)_dash_tls_sess_vr[i];
+            Write(fh, &vr, 4);
             Write(fh, &n, 4);
             Write(fh, der, n);
         }
@@ -16946,7 +16947,7 @@ static void _dash_tls_sess_load(void) {
     char magic[4], host[64];
     UBYTE len, *der;
     UWORD port;
-    long vr;
+    LONG vr;   /* (4 bytes in the file: a long is 8 on Linux, and the other half was whatever there was) */
     LONG n, i;
     if (_dash_tls_sess_read) return;
     _dash_tls_sess_read = TRUE;
