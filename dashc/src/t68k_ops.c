@@ -93,6 +93,8 @@ static void load_var(int reg, Var *v)
     else if (reg == 0 && v->kind == V_AREG && d0_stored == obj->code.n && d0_stored_reg == v->reg &&
              d0_loaded == obj->code.n)
         ;                                              /* (lo último, movea.l d0,aN, con los códigos de d0) */
+    else if (reg == 0 && v->kind == V_LOCAL && d0_stored == obj->code.n && d0_stored_reg == -1 && d0_stored_off == v->off)
+        d0_loaded = (uint32_t)obj->code.n;             /* (lo último, move.l d0,off(a5), con N y Z de d0) */
     else if (!(v->kind == V_REG && v->reg == reg)) {
         uint32_t at = (uint32_t)obj->code.n;
         op_ea(0x2000 | reg << 9, v);                   /* move.l v,dN */
@@ -143,6 +145,9 @@ static void store_d0(Var *v)
     } else if (v->kind == V_LOCAL) {
         w(0x2B40);                                     /* move.l d0,off(a5) */
         w(v->off);
+        d0_stored = (uint32_t)obj->code.n;
+        d0_stored_reg = -1;
+        d0_stored_off = v->off;
     } else if (v->kind == V_STACK) {
         /* un parámetro de una función sin marco (en la pila, sobre sp): antes caía en "global" y el valor iba a
            otra dirección; el parámetro seguía con el de antes (Forja: b = Int(p[2]) en un if no cambiaba b) */
@@ -637,12 +642,12 @@ static void c_bool(void)
 static void arr_get(void)
 {
     w(0x2208);                                         /* move.l a0,d1 */
-    w(0x6710);                                         /* beq.s cero */
+    w(cpu020 ? 0x670E : 0x6710);                       /* beq.s cero */
     w(0xB0A8); w(4);                                   /* cmp.l 4(a0),d0 */
-    w(0x640A);                                         /* bcc.s cero (sin signo: también un índice negativo) */
+    w(cpu020 ? 0x6408 : 0x640A);                       /* bcc.s cero (sin signo: también un índice negativo) */
     w(0x2050);                                         /* movea.l (a0),a0 */
-    w(0xE588);                                         /* lsl.l #2,d0 */
-    w(0x2030); w(0x0800);                              /* move.l 0(a0,d0.l),d0 */
+    if (!cpu020) w(0xE588);                            /* lsl.l #2,d0 */
+    w(0x2030); w(cpu020 ? 0x0C00 : 0x0800);            /* move.l 0(a0,d0.l),d0 (con d0.l*4 en un 68020) */
     w(0x6002);                                         /* bra.s fin */
     w(0x7000);                                         /* cero: moveq #0,d0 */
     d0_loaded = (uint32_t)-1;                          /* fin: */
@@ -918,8 +923,8 @@ static void load_a0_raw(int off)                       /* d0 = off(a0) (sin toca
 
 static void load_elem(void)                            /* d0 = el elemento d0 de los datos de a0 */
 {
-    w(0xD080); w(0xD080);                              /* add.l d0,d0 (x2): bytes */
-    w(0x2030); w(0x0800);                              /* move.l (0,a0,d0.l),d0 */
+    if (!cpu020) { w(0xD080); w(0xD080); }             /* add.l d0,d0 (x2): bytes */
+    w(0x2030); w(cpu020 ? 0x0C00 : 0x0800);            /* move.l (0,a0,d0.l),d0 */
 }
 
 static void load_char(void)                            /* d0 = el byte d0 de a0, con signo (un char de C) */

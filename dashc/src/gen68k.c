@@ -1582,6 +1582,7 @@ static void dbl_value(Node *n)
 static void float_value(Node *n);
 
 static int arg_direct(Node *e, int i);   /* (t68k_opt.c) */
+static int args_pushed(Node **a, int n, const char *str);
 
 static void args_to_stack(Node **a, int n, const char *str)
 {
@@ -1596,6 +1597,7 @@ static void args_to_stack(Node **a, int n, const char *str)
         push_d0();
         return;
     }
+    if (args_pushed(a, n, str)) return;
     int *tys = str ? xmalloc(sizeof(int) * n) : NULL;
     reserve_args(n);
     for (i = 0; i < n; i++) {
@@ -2319,6 +2321,16 @@ static int gen_arr_index(Node *n)
         /* una lista global con un índice que no llama a nada (no la puede cambiar): igual, sin la pila */
         value(n->b);
         load_a0(&va);
+    } else if (field_ready(n->a) && only_reads(n->b)) {
+        value(n->b);
+        field_ea(n->a, &va);
+        load_a0(&va);
+    } else if (simple(n->b, &vi)) {
+        value(n->a);
+        move_d0_a0();
+        simple(n->b, &vi);
+        load_var(0, &vi);
+        keep_alive(n->b);
     } else {
         value(n->a);
         push_d0();

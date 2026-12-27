@@ -191,7 +191,7 @@ static uint32_t dead_at = (uint32_t)-1;       /* después de un bra: hasta la pr
 static uint32_t d0_loaded = (uint32_t)-1;     /* dónde acaba el último move/moveq a d0 */
 static uint32_t d0_load_at, d0_load_end = (uint32_t)-1;   /* el último move.l ea,d0: dónde empieza y dónde acaba */
 static uint32_t d0_stored = (uint32_t)-1;     /* dónde acaba el último move.l d0,dN (store_d0) */
-static int d0_stored_reg;
+static int d0_stored_reg, d0_stored_off;                /* en qué registro, o -1 y dónde del marco */
 /* Los códigos de condición dicen cómo es dN (flags_reg) comparado con 0 si la última
    instrucción, que acaba en flags_at, lo cambió: para todo si flags_full (V = 0) o
    solo para == y != (una suma puede poner V) */
