@@ -39822,7 +39822,7 @@ static {ret_type} {method_name}({params_str}) {{
         """What has its moment in an expression, in the order it is written: the outermost calls, what is read from a
         global, a field or a list, and an and/or whole (its right side may not run)."""
         if isinstance(node, VarRef):
-            return [node] if node.name in self._global_names() and not self.context.is_declared(node.name) else []
+            return [node] if node.name in self._global_names() else []      # (a parameter of that name: a copy too many)
         if isinstance(node, (LambdaFunc, FunctionRef)):
             return []
         if isinstance(node, (MethodCall, MemberAccess, PropertyAccess, ArrayAccess)) or (
@@ -39843,15 +39843,18 @@ static {ret_type} {method_name}({params_str}) {{
 
     def _in_order(self, node, generate, statement: bool = False) -> str:
         """a(n) + b(n), f(a(n), b(n)), n.x + a(n): from left to right, as they are written. They end as arguments of one C
-        call, whose order C leaves open (GCC on the 68000 starts from the last): what goes before the last call is kept
-        first in variables."""
+        call, whose order C leaves open (GCC on the 68000 starts from the last): what goes before the last call, and the
+        call itself if something is read after it, is kept first in variables."""
         if (not self._acts(node) or isinstance(node, (LambdaFunc, MemberAccess, PropertyAccess))
                 or isinstance(node, BinaryOp) and node.operator in ("and", "or")):
             return generate()
         pieces = self._pieces_of(node)
         if isinstance(node, FunctionCall) and get_builtin(node.name):
             pieces = [p for p in pieces if not isinstance(p, VarRef)]      # (some write in the variable they get)
+        # up to the last call; with something read after it (f() + g, g a global), the call too
         last = max((i for i, p in enumerate(pieces) if self._acts(p)), default=0)
+        if last < len(pieces) - 1:
+            last += 1
         if not last:
             return generate()
         first = ""
