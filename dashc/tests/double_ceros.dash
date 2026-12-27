@@ -1,0 +1,40 @@
+# Double con ceros dentro de sus 8 bytes: has, in y como valor de un diccionario
+# solo-dashc
+# expect-out: has: true true true true false
+# expect-out: in: true true
+# expect-out: dicc: 1.0 0.0 -inf 0.1 defecto 1.0 0.0
+# expect-out: dicc copiado: 1.0 0.0 -inf 7.0 | 1.0
+# -0.0 se escribe igual que 0.0; 1 entre él da -inf
+func signo(d: Double) -> String
+    if d == 0.0
+        uno = Double(1.0)
+        q = uno / d
+        if q < 0.0
+            return "-inf"
+        end
+        return "inf"
+    end
+    return "" + d
+end
+
+func menos_cero() -> Double
+    z = Double(0.0)
+    return z * Double(-1.0)
+end
+
+Main
+    var l: [Double] = [1.0, 0.0, 0.5, 0.1]
+    l[2] = menos_cero()
+    Print "has: #{l.has(1.0)} #{l.has(0.0)} #{l.has(menos_cero())} #{l.has(0.1)} #{l.has(2.0)}"
+    Print "in: #{1.0 in l} #{0.0 in l}"
+    var d: {String: Double} = {}
+    d["uno"] = Double(1.0)
+    d["cero"] = Double(0.0)
+    d["menos"] = menos_cero()
+    d["dec"] = Double(0.1)
+    Print "dicc: " + d["uno"] + " " + d["cero"] + " " + signo(d["menos"]) + " " + d["dec"] + " defecto " + d.get("no", 1.0) + " " + d.get("no", 0.0)
+    d2 = d.copy()
+    d2["dec"] = Double(7.0)
+    d["cero"] = Double(1.0)
+    Print "dicc copiado: " + d2["uno"] + " " + d2["cero"] + " " + signo(d2["menos"]) + " " + d2["dec"] + " | " + d["cero"]
+end

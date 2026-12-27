@@ -2567,7 +2567,9 @@ static int gen_dict_method(Node *n)
 {
     int t = expr_type(n->a), ik = dict_ikeys(t);
     Node *a[3];
-    int na = n->args.n;
+    int na = n->args.n, vt = dict_val(t);
+    char conv[3] = {0, 0, 0};
+    conv[2] = vt == TY_FLOAT ? 2 : vt == TY_DOUBLE ? 3 : vt == TY_FIXED ? 4 : 0;   /* el defecto, como los valores */
     a[0] = n->a;
     if (na >= 1) a[1] = n->args.v[0];
     if (na >= 2) a[2] = n->args.v[1];
@@ -2577,7 +2579,7 @@ static int gen_dict_method(Node *n)
         return TY_BOOL;
     }
     if (!strcmp(n->name, "get") && na == 2 && push_key_hash(t, a[1])) {
-        args_to_stack(a, 3, NULL);
+        args_to_stack(a, 3, conv[2] ? conv : NULL);
         rt_call("_dl_dict_get_or_h", 4, 0);
         return dict_val(t);
     }
@@ -2592,7 +2594,7 @@ static int gen_dict_method(Node *n)
         return TY_VOID;
     }
     if (!strcmp(n->name, "get") && na == 2) {
-        args_to_stack(a, 3, NULL);
+        args_to_stack(a, 3, conv[2] ? conv : NULL);
         rt_call(ik ? "_dl_dict_get_ori" : "_dl_dict_get_or", 3, 0);
         return dict_val(t);
     }
