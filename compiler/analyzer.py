@@ -731,8 +731,9 @@ class SemanticAnalyzer(ASTVisitor):
                 self.error(f"'{node.name}' holds a {symbol.dash_type.name.lower()}: "
                            f"nil is only for structs, Arrays and Strings", node)
             return
-        if not symbol:
-            # First assignment - declare the variable
+        if not symbol or symbol.symbol_type in (SymbolType.FUNCTION, SymbolType.NATIVE_FUNC, SymbolType.EXTERN_FUNC):
+            # First assignment - declare the variable. It may hide a function with its name (one of the program
+            # in a module's code, say): it is a new variable of this scope (dashweb D14)
             symbol = Symbol(
                 name=node.name,
                 symbol_type=SymbolType.VARIABLE,
@@ -746,20 +747,6 @@ class SemanticAnalyzer(ASTVisitor):
                 list_type=self._declared_list_type(node.value)
             )
             self.define_symbol(symbol, node)
-        elif symbol.symbol_type in (SymbolType.FUNCTION, SymbolType.NATIVE_FUNC, SymbolType.EXTERN_FUNC):
-            # a variable may hide a function with its name (one of the program in a module's code,
-            # say): it is a new variable of this scope (dashweb D14)
-            self.define_symbol(Symbol(
-                name=node.name,
-                symbol_type=SymbolType.VARIABLE,
-                dash_type=self._infer_type(node.value),
-                node=node,
-                is_initialized=True,
-                struct_name=self._struct_name_of(node.value),
-                elem_struct=self._elem_struct_of(node.value),
-                dict_value=self._dict_value_of(node.value), dict_key=self._dict_key_of(node.value),
-                list_type=self._declared_list_type(node.value)
-            ), node)
         elif symbol.symbol_type not in (SymbolType.VARIABLE, SymbolType.PARAMETER):
             self.error(f"Cannot assign to '{node.name}' - it's not a variable", node)
         else:
