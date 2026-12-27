@@ -97,7 +97,6 @@ typedef struct {
     nlong lo, hi;
     int entry, entry_loops;
     int owned;   /* un texto que es suyo: se libera al salir de su bloque */
-    int loose;   /* for x in lista de textos: el de la lista, que algo del cuerpo puede cambiar (1 + el sitio; efectos.c) */
 } Local;
 static struct { Local *v; int n, cap; } locals;
 static int depth, cur_frame, frame_count;
@@ -464,7 +463,7 @@ static Var declare(const char *name, int type)
     lc.val = 0;
     lc.ranged = 0;
     lc.entry = 0;
-    lc.owned = lc.loose = 0;
+    lc.owned = 0;
     slot_type(lc.slot, type);
     VEC_PUSH(locals, lc);
     use_slot(lc.slot);
@@ -795,6 +794,7 @@ static int simple(Node *n, Var *v)
 {
     nlong k;
     if (repl_var(n, v)) return 1;
+    if (n->kind == E_VAR && n->op) return 0;           /* (una global que otra parte de la expresión cambia: gen_expr) */
     if (fold(n, &k)) {
         v->kind = V_CONST;
         v->val = k;
@@ -828,6 +828,7 @@ static void keep_alive(Node *n)
 }
 
 static int gen_expr(Node *n);
+static int gen_expr_1(Node *n);
 static void gen_in(Node *n);
 static Node *in_const(Node *n);
 static void gen_branch(Node *n, int label, int when_true);
@@ -1584,6 +1585,15 @@ static void float_value(Node *n);
 static int arg_direct(Node *e, int i);   /* (t68k_opt.c) */
 static int args_pushed(Node **a, int n, const char *str);
 
+/* (5: un texto que se va a guardar y es de otro, una copia; 6: un Double) */
+static void kept_value(Node *n, int how)
+{
+    if (how == 6) dbl_value(n);
+    else value(n);
+    push_d0();
+    rt_call("_dl_str_tmpcopy", 1, 1);
+}
+
 static void args_to_stack(Node **a, int n, const char *str)
 {
     int i;
@@ -1591,6 +1601,7 @@ static void args_to_stack(Node **a, int n, const char *str)
         if (str && str[0] == 2) float_value(a[0]);
         else if (str && str[0] == 3) dbl_value(a[0]);
         else if (str && str[0] == 4) fix_value(a[0]);
+        else if (str && str[0] >= 5) kept_value(a[0], str[0]);
         else if (str && str[0]) str_value(a[0]);
         else if (arg_direct(a[0], -1)) return;
         else value(a[0]);
@@ -1604,6 +1615,7 @@ static void args_to_stack(Node **a, int n, const char *str)
         if (str && str[i] == 2) float_value(a[i]);
         else if (str && str[i] == 3) dbl_value(a[i]);
         else if (str && str[i] == 4) fix_value(a[i]);
+        else if (str && str[i] >= 5) kept_value(a[i], str[i]);
         else if (str && str[i] == 1) {
             /* un número que pasa a texto, aún como número: se pasa después (dashweb D88) */
             tys[i] = gen_expr(a[i]);
@@ -1879,9 +1891,18 @@ static void list_hint(Node *e, int t)
 
 static void str_kept(Node *e)
 {
-    if (is_tmp_expr(e) || e->kind == E_NIL) return;
+    if (may_be_tmp(e) || e->kind == E_NIL) return;
     push_d0();
     rt_call("_dl_str_tmpcopy", 1, 1);
+}
+
+/* ¿puede e, sin ser un texto recién hecho, dar un temporal de otro? Un parámetro (de quien llama), o lo que una función
+   devuelve prestado de él. El runtime se queda con los temporales que recibe en [e] y {k: e}, así que va una copia */
+static int others_tmp(Node *e)
+{
+    while (e->kind == E_NN) e = e->a;
+    return e->kind == E_VAR ? find_local(e->name) != NULL :
+           (e->kind == E_CALL || e->kind == E_MCALL) && !may_be_tmp(e);
 }
 
 /* [a, b, c]: fresh, con una referencia para una variable (DashArray_from_new); si no, un
@@ -1912,7 +1933,8 @@ static void gen_list(Node *n, int fresh)
         rt_call(fresh ? "_dl_arr_from_new" : "_dl_arr_from", 2, !fresh);
     } else {
         char *conv = xmalloc(np + 1);
-        memset(conv, et == TY_DOUBLE ? 3 : et == TY_FLOAT ? 2 : et == TY_FIXED ? 4 : 0, np);
+        memset(conv, et == TY_DOUBLE ? 3 : et == TY_FLOAT ? 2 : et == TY_FIXED ? 4 : 0, (unsigned)np);
+        for (i = 0; i < np && kind == 2; i++) if (others_tmp(n->args.v[i])) conv[i] = et == TY_DOUBLE ? 6 : 5;
         args_to_stack(n->args.v, np, conv);
         xfree(conv);
         push_array(0, np, 0);
@@ -2038,7 +2060,7 @@ static int gen_struct_field(Node *n)
 static int field_ready(Node *n)
 {
     int t;
-    if (memcheck || debug || n->kind != E_FIELD || n->a->kind != E_VAR || is_repl(n)) return 0;
+    if (memcheck || debug || n->kind != E_FIELD || n->a->kind != E_VAR || n->op || n->a->op || is_repl(n)) return 0;
     t = expr_type(n->a);
     return IS_STRUCT(t) && !is_repl(n->a) && field_index(&prog->structs.v[t - TY_STRUCT], n->name) >= 0 && not_nil(n->a);
 }
@@ -2182,7 +2204,6 @@ static int field_is_set(int st, const char *name)
 
 static int fx_keeps_arg(Node *a, Node *call, int pos, int idx);   /* (efectos.c) */
 static int fx_lent(int idx);
-static int fx_loose(Node *a, int idx);
 
 /* ¿el valor de a es un objeto recién hecho que aún no es de nadie? (con op, fx_own ya lo ha sostenido) */
 static int obj_is_tmp(Node *a) { return (a->kind == E_BIN || !a->op) && may_be_tmp(a); }
@@ -2210,11 +2231,7 @@ static int lend_needed(Node *a, Node *call, int pos, int idx)
     case E_INDEX:
         break;
     case E_VAR:
-        if (find_local(a->name)) {
-            if (!fx_loose(a, idx)) return 0;
-        } else if (!lookup_global(a->name)) {
-            return 0;
-        }
+        if (find_local(a->name) || !lookup_global(a->name)) return 0;
         break;
     case E_CALL: case E_MCALL:                         /* (lo que devuelve otra sin copiarlo) */
         if (a->op || !fx_borrows(a)) return 0;
@@ -2371,6 +2388,8 @@ static int learn_elem(Node *list, Node *v)
     return t - TY_ARR;
 }
 
+static void value_first(Node **a, int na, int et, int kind);
+
 /* lista.metodo(args): push, insert, pop, remove, clear */
 static int gen_list_method(Node *n)
 {
@@ -2384,7 +2403,9 @@ static int gen_list_method(Node *n)
         a[0] = n->a;
         a[1] = n->args.v[0];
         if (na == 2) a[2] = n->args.v[1];
-        if (kind == 2) {
+        if (n->op) {
+            value_first(a, na + 1, et, kind);
+        } else if (kind == 2) {
             /* el último, como temporal */
             int i;
             reserve_args(na + 1);
@@ -2406,6 +2427,7 @@ static int gen_list_method(Node *n)
             static const char *const insert_sym[] = {"_dl_arr_insert", "_dl_arr_insert_obj", "_dl_arr_insert_str"};
             rt_call((na == 1 ? push_sym : insert_sym)[kind], na + 1, 0);
         }
+        if (n->op) pop_args(1);
         return TY_VOID;
     }
     if (!strcmp(n->name, "sort")) {
@@ -2485,7 +2507,18 @@ static int gen_dict(Node *n)
         vals[i] = n->args.v[2 * i + 1];
     }
     /* los valores y luego las claves, cada lista en su array de la pila */
-    args_to_stack(vals, np, NULL);
+    if (kind == 2) {
+        char *conv = xmalloc(np + 1);
+        int dbl = dict_val(t) == TY_DOUBLE, any = dbl;
+        for (i = 0; i < np; i++) {
+            conv[i] = others_tmp(vals[i]) ? 5 + dbl : dbl ? 3 : 0;
+            any |= conv[i];
+        }
+        args_to_stack(vals, np, any ? conv : NULL);
+        xfree(conv);
+    } else {
+        args_to_stack(vals, np, NULL);
+    }
     if (np == 1) {
         /* (con uno solo, args_to_stack lo mete con push: igual vale como array) */
     }
@@ -2620,7 +2653,7 @@ static int learn_val(Node *d, Node *k, Node *v)
 }
 
 /* d[k] = v: un texto va como temporal (_str_kept de ./dash), un objeto gana una referencia */
-static void gen_dict_set(Node *target, Node *v)
+static void gen_dict_set(Node *target, Node *v, int first)
 {
     int t = expr_type(target->a), vt = learn_val(target->a, target->b, v), kind = elem_kind(vt), i, ik;
     static const char *const sym[2][3] = {{"_dl_dict_set", "_dl_dict_set_obj", "_dl_dict_set_str"},
@@ -2631,6 +2664,12 @@ static void gen_dict_set(Node *target, Node *v)
     a[0] = target->a;
     a[1] = target->b;
     a[2] = v;
+    if (first) {
+        value_first(a, 3, vt, kind);
+        rt_call(sym[ik][kind], 3, 0);
+        pop_args(1);
+        return;
+    }
     reserve_args(3);
     for (i = 0; i < 3; i++) {
         if (i == 2) elem_value(a[i], vt);
@@ -2697,7 +2736,24 @@ static int gen_dict_method(Node *n)
 }
 
 /* a[i] = v */
-static void gen_arr_store(Node *target, Node *v)
+/* l[i] = f(), d[k] = f(), l.push(f()), con una f que puede cambiar dónde va (op, de fx_risks): primero el valor, y luego
+   se busca la lista. Quedan en la pila los na argumentos (el último, el valor) y, detrás, el hueco del valor */
+static void value_first(Node **a, int na, int et, int kind)
+{
+    int i;
+    elem_value(a[na - 1], et);
+    if (kind == 2) str_kept(a[na - 1]);
+    push_d0();
+    reserve_args(na);
+    for (i = 0; i < na - 1; i++) {
+        value(a[i]);
+        store_d0_arg(i);
+    }
+    load_arg_d0(na);
+    store_d0_arg(na - 1);
+}
+
+static void gen_arr_store(Node *target, Node *v, int first)
 {
     int et = learn_elem(target->a, v), kind = elem_kind(et), i;
     Node *a[3];
@@ -2705,6 +2761,12 @@ static void gen_arr_store(Node *target, Node *v)
     a[0] = target->a;
     a[1] = target->b;
     a[2] = v;
+    if (first) {
+        value_first(a, 3, et, kind);
+        rt_call(kind == 2 ? "_dl_arr_set_str" : kind == 1 ? "_dl_arr_set_obj" : "_dl_arr_set", 3, 0);
+        pop_args(1);
+        return;
+    }
     if (kind == 0 && arr_local(a[0], &va)) {
         /* la lista es una variable local: el índice a d1 (simple, o por la pila si no), el valor a d0 y la lista a a0 */
         if (simple(a[1], &vi) && (vi.kind == V_CONST || vi.type == TY_INT || vi.type == TY_CHAR)) {
@@ -3793,14 +3855,14 @@ static int gen_inline(Node *n, Func *f, int idx, int branch_to, int when_true)
         b->val = 0;
         b->ranged = 0;
         b->entry = 0;
-        b->owned = b->loose = 0;
+        b->owned = 0;
         if (!param_set[idx][i] && b->type != TY_DOUBLE && (b->type != TY_FIXED || expr_type(a) != TY_FLOAT) &&
             fold(a, &k)) {
             if (b->type == TY_FIXED && expr_type(a) != TY_FIXED) k = (nlong)(int32_t)((uint32_t)k << 16);
             b->val = b->type == TY_FLOAT ? float_bits((double)(int32_t)k) : k;
             continue;
         }
-        if (!param_set[idx][i] && a->kind == E_VAR && (src = find_local(a->name)) != NULL && !fx_loose(a, idx) &&
+        if (!param_set[idx][i] && a->kind == E_VAR && (src = find_local(a->name)) != NULL &&
             (b->type != TY_FLOAT || src->type == TY_FLOAT) && (b->type != TY_DOUBLE || src->type == TY_DOUBLE) &&
             (b->type != TY_FIXED || src->type == TY_FIXED)) {
             b->slot = src->slot;
@@ -3816,7 +3878,6 @@ static int gen_inline(Node *n, Func *f, int idx, int branch_to, int when_true)
         {
             Var t, sv;
             int simple_arg = a->kind == E_VAR && simple(a, &sv) && sv.kind != V_CONST && find_local(a->name) &&
-                             !fx_loose(a, idx) &&
                              (b->type != TY_FLOAT || expr_type(a) == TY_FLOAT) &&
                              (b->type != TY_DOUBLE || expr_type(a) == TY_DOUBLE) &&
                              (b->type != TY_FIXED || expr_type(a) == TY_FIXED);
@@ -4374,7 +4435,7 @@ static int gen_call(Node *n)
             fix_value(a);                              /* un Int o un literal a un parámetro Fixed */
             push_d0();
         } else if (in->kind == E_FIELD || in->kind == E_INDEX || in->kind == E_CALL || in->kind == E_MCALL ||
-                   (in->kind == E_VAR && (!find_local(in->name) || fx_loose(in, idx)))) {
+                   (in->kind == E_VAR && !find_local(in->name))) {
             if (field_ready(a) && !lend_needed(in, n, i, idx)) {
                 push_value(a);
                 continue;
@@ -4404,7 +4465,19 @@ static int fx_own(Node *n, int t)
     return t;
 }
 
+/* Un texto o un objeto de un campo, una lista, un diccionario o una global que algo que se calcula después en la misma
+   instrucción puede soltar (gl[0] + f(), con f cambiando gl; op, de fx_risks): una copia o una referencia temporales */
 static int gen_expr(Node *n)
+{
+    int t = gen_expr_1(n);
+    if (n->op && (n->kind == E_VAR || n->kind == E_FIELD || n->kind == E_INDEX)) {
+        push_d0();
+        rt_call(IS_STRLIKE(t) ? "_dl_str_tmpcopy" : "_dl_obj_lend", 1, 1);
+    }
+    return t;
+}
+
+static int gen_expr_1(Node *n)
 {
     nlong k;
     Var v;
@@ -4486,7 +4559,7 @@ static int gen_expr(Node *n)
     case E_MCALL:
         if (IS_ARR(expr_type(n->a))) return gen_list_method(n);
         if (IS_STRUCT(expr_type(n->a))) return fx_own(n, gen_method(n, expr_type(n->a)));
-        if (IS_DICT(expr_type(n->a))) return gen_dict_method(n);
+        if (IS_DICT(expr_type(n->a))) return fx_own(n, gen_dict_method(n));
         if (expr_type(n->a) == TY_INT && !strcmp(n->name, "abs") && !n->args.n) {
             /* x.abs(): el abs() de C, como ./dash */
             need_value(n->a, gen_expr(n->a));
@@ -6982,7 +7055,7 @@ static void gen_stmt_1(Node *n)
             lc.val = k;
             lc.ranged = 0;
             lc.entry = 0;
-            lc.owned = lc.loose = 0;
+            lc.owned = 0;
             VEC_PUSH(locals, lc);
             return;
         }
@@ -7093,12 +7166,12 @@ static void gen_stmt_1(Node *n)
         return;
     case S_STORE:
         if (n->b->kind == E_INDEX && IS_ARR(expr_type(n->b->a))) {
-            gen_arr_store(n->b, n->a);
+            gen_arr_store(n->b, n->a, n->op);
             return;
         }
         if (n->b->kind == E_FIELD && gen_field_store(n->b, n->a)) return;
         if (n->b->kind == E_INDEX && IS_DICT(expr_type(n->b->a))) {
-            gen_dict_set(n->b, n->a);
+            gen_dict_set(n->b, n->a, n->op);
             return;
         }
         fatal_node(n, "(sin --gcc) esta asignación aún no está");
@@ -7358,7 +7431,7 @@ static void gen_function_pass(int label, Func *f, NodeList *body)
             lc.val = 0;
             lc.ranged = 0;
             lc.entry = 0;
-            lc.owned = lc.loose = 0;
+            lc.owned = 0;
             VEC_PUSH(locals, lc);
             dbg_var(lc.name, lc.type, lc.slot, f->line);
             if (slot_reg.v[lc.slot] >= 0) load_param(slot_reg.v[lc.slot], i, frameless);

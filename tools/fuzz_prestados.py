@@ -237,8 +237,6 @@ class Gen:
         z, y = f"z{self.tmp}", f"y{self.tmp}"
         ruido = lambda: [self.stmt(ind, 2, bucle) for _ in range(0 if solo else r.randrange(3))]
         texto = lambda: self.expr("String", 0)
-        # (en [x] y {"a": x}, x + "": con x un parámetro que es un temporal de quien llama, la lista se queda con él)
-        suelto = lambda: tuple(f'{x} + ""' for x in texto())
         fijo = self.expr("Int", 0)
         self.fijas |= {z, y}
         k = r.randrange(3)
@@ -280,7 +278,7 @@ class Gen:
             fin = (f"{y}.nombre", f"{y}.nombre") if j == 2 else (y, y)
             self.scope.append((y, "N" if j == 2 else "String"))
         elif k == 1:                      # una lista de textos: en la global, en otra variable o recorrida por otra
-            a, b, e = suelto(), suelto(), texto()
+            a, b, e = texto(), texto(), texto()
             self.out(ind, f"{z} = [{a[0]}, {b[0]}]", f"{z} = [{a[1]}, {b[1]}]")
             m = 1 if solo else r.randrange(4)
             v = ("gl", "G.gl") if m == 0 else ("gls[gls.length - 1]", "G.gls[-1]") if m == 1 else (f"{z}b", f"{z}b")
@@ -302,7 +300,7 @@ class Gen:
             fin = (y, y)
             self.scope.append((y, "String"))
         else:                             # un diccionario: en la global, en un campo o en otra variable
-            a, e, t = suelto(), texto(), self.nodo()
+            a, e, t = texto(), texto(), self.nodo()
             self.out(ind, f'{z} = {{"a": {a[0]}}}', f'{z} = {{"a": {a[1]}}}')
             v = r.choice([("gds[gds.length - 1]", "G.gds[-1]"), ("gd", "G.gd"), (f"{t[0]}.dic", f"nn({t[1]}).dic"),
                           (f"{z}b", f"{z}b")][:1 if solo else 4])
@@ -321,6 +319,48 @@ class Gen:
         self.out(ind, f'{y}r = corta("ruido" + {fijo[0]})', f'{y}r = corta("ruido" + str({fijo[1]}))')
         self.out(ind, f'Print {fin[0]} + "|" + {y}r', f'Print({fin[1]} + "|" + {y}r)')
 
+    # ---- en la misma instrucción, un texto de otro y una llamada que lo puede cambiar. El orden no está fijado: vale el
+    # texto de antes o el de después, y nunca otra cosa
+    def cruce(self, ind):
+        r = self.r
+        self.tmp += 1
+        a, m, b, n = (f"{x}{self.tmp}" for x in ("a", "m", "b", "n"))
+        t = self.nodo()
+        ref = r.choice([("gl[0]", "G.gl[0]"), ("gs", "G.gs"), ("g.nombre", "nn(G.g).nombre"), ('gd.get("a", "-")', 'dget(G.gd, "a", "-")'),
+                        (f"{t[0]}.otro", f"nn({t[1]}).otro"), (f"{t[0]}.nombre", f"nn({t[1]}).nombre"),
+                        (f'{t[0]}.dic.get("a", "-")', f'dget(nn({t[1]}).dic, "a", "-")')])
+        c = self.llamada("String", 1)
+        if not c:
+            c = self.llamada("Int", 1)
+            if not c:
+                return self.out(ind, "k0 = k0", "pass")
+            c = f"{c[0]} + \"\"", f"str({c[1]})"
+        self.out(ind, f'{a} = {ref[0]} + ""', f"{a} = {ref[1]}")
+        k = r.randrange(5)
+        if k == 0:
+            self.out(ind, f"{m} = {ref[0]} + {c[0]}")
+        elif k == 1:
+            self.out(ind, f'{m} = "" + {ref[0]} + "" + {c[0]}')
+        elif k == 2:
+            self.out(ind, f"{m}l = [{ref[0]}, {c[0]}]")
+            self.out(ind, f"{m} = {m}l[0] + {m}l[1]")
+        elif k == 3:
+            self.out(ind, f"{m}n = N({ref[0]}, {c[0]}, nil, [], {{}}, 0, 0)")
+            self.out(ind, f"{m} = {m}n.nombre + {m}n.otro")
+        else:
+            self.out(ind, f"gls.push([{ref[0]}, {c[0]}])")
+            self.out(ind, f"{m} = gls[gls.length - 1][0] + gls[gls.length - 1][1]")
+            self.out(ind, "gls.pop()")
+        self.p.append("    " * ind + f"{n} = {c[1]}")
+        self.p.append("    " * ind + f"{ref[1]}")
+        self.out(ind, f'{b} = {ref[0]} + ""')
+        self.out(ind, f"if str_starts({m}, {a}) or str_starts({m}, {b})")
+        self.out(ind + 1, f'Print "cruce"')
+        self.out(ind, "else")
+        self.out(ind + 1, f'Print "mal: " + {m}')
+        self.out(ind, "end")
+        self.p.append("    " * ind + 'Print("cruce")')
+
     # ---- instrucciones
     def bloque(self, ind, n, depth, bucle):
         base = len(self.scope)
@@ -332,6 +372,8 @@ class Gen:
         r = self.r
         if r.random() < 0.12:
             return self.nuevo_colgado(ind, depth, bucle)
+        if r.random() < 0.1 and self.fns:
+            return self.cruce(ind)
         k = r.randrange(26)
         if k < 3:
             v = self.var("N")
@@ -347,15 +389,17 @@ class Gen:
             f = r.choice(["nombre", "otro"])
             e, t = self.expr("String"), self.nodo()
             return self.out(ind, f"{t[0]}.{f} = {e[0]}", f"pon(lambda: {t[1]}, '{f}', lambda: {e[1]})")
+        if k == 9 and r.random() < 0.3:
+            e = self.expr(r.choice(["N", "String"]))
+            if e[0].isidentifier() or "(" not in e[0]:
+                e = self.llamada("String", 1) or ("gs", "G.gs")
+                return self.out(ind, f"gls.push([{e[0]}])", f"pushe(lambda: G.gls, lambda: [{e[1]}])")
         if k == 9:
             e = self.expr("String")
             return self.out(ind, f"gs = {e[0]}", f"G.gs = {e[1]}")
         if k == 10:
-            # (en una variable antes: con gl[0] = f() y una f que cambia gl entera, la lista es la de antes de llamar)
-            e = self.expr("String")
-            self.tmp += 1
-            self.out(ind, f"e{self.tmp} = {e[0]}", f"e{self.tmp} = {e[1]}")
-            return self.out(ind, f"gl[0] = e{self.tmp}", f"G.gl[0] = e{self.tmp}")
+            e = self.expr("String")       # (primero el valor y luego la lista: e puede cambiar gl entera)
+            return self.out(ind, f"gl[0] = {e[0]}", f"pone(lambda: G.gl, 0, lambda: {e[1]})")
         if k == 11:
             e, t, kk = self.expr("String", 0), self.nodo(), r.choice(["a", "b", "c"])
             return self.out(ind, f'{t[0]}.dic["{kk}"] = {e[0]}', f'pone(lambda: nn({t[1]}).dic, "{kk}", lambda: {e[1]})')
@@ -570,6 +614,10 @@ def modelo(py):
         x = v()
         l()[i] = x
 
+    def pushe(l, v):
+        x = v()
+        l().append(x)
+
     def nuevo(t, v):
         nums[0] += 1
         return N(t, t + "o", None, [], {}, v, nums[0])
@@ -595,7 +643,7 @@ def modelo(py):
     def dget(d, k, v):
         return d.get(k, v)
 
-    env = dict(G=G, N=N, paso=paso, nn=nn, call=call, pon=pon, pone=pone, nuevo=nuevo, corta=corta, dget=dget,
+    env = dict(G=G, N=N, paso=paso, nn=nn, call=call, pon=pon, pone=pone, pushe=pushe, nuevo=nuevo, corta=corta, dget=dget,
                fresco=fresco, corre=corre, cambia=cambia, Print=lambda x: out.append(str(x)))
     exec(py, env)
     try:

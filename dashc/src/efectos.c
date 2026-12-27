@@ -285,29 +285,83 @@ static int fx_borrows(Node *e)
     return (j = fx_method(e)) >= 0 && fx_ret[j].lent;
 }
 
-/* Lo que se calcula a la vez (list, de n, con lo que hace quien los recibe: all, no se sabe): las llamadas que dan algo
-   prestado se apuntan si las otras llaman a algo */
+/* ¿da e algo que puede ser de otro (de una global, un campo, una lista...) y que se usa por su dirección? */
+static int fx_shared(Node *e)
+{
+    int j, t;
+    switch (e->kind) {
+    case E_VAR:
+        if (fx_is_local(e->name) || first_global(e->name, 1) < 0) return 0;
+        break;
+    case E_INDEX:
+        t = expr_type(e->a);
+        if (!IS_ARR(t) && !IS_DICT(t)) return 0;
+        break;
+    case E_FIELD: case E_MCALL:
+        break;
+    case E_CALL:
+        if (!find_func(e->name, &j) || prog->funcs.v[j].native) return 0;
+        break;
+    default:
+        return 0;
+    }
+    t = expr_type(e);
+    return IS_REF(t);
+}
+
+/* si algo de lo de fx_busy desde at puede soltar lo que da e, n lo tiene que saber (op) */
+static void fx_risk(Node *n, Node *e, int at)
+{
+    FxRisk q;
+    if (fx_busy.n <= at) return;
+    q.n = n;
+    q.busy = at;
+    q.nbusy = fx_busy.n - at;
+    q.chain = fx_build(e, expr_type(e));
+    VEC_PUSH(fx_risks, q);
+}
+
+/* Lo que se calcula a la vez (list, de n, con lo que hace quien los recibe: all, no se sabe): lo que es de otro se
+   apunta si las demás partes llaman a algo */
 static void fx_together(Node **list, int n, int all)
 {
-    int i, j, k, t;
+    int i, k;
     for (i = 0; i < n; i++) {
         Node *e = list[i];
         int at = fx_busy.n;
         if (!e) continue;
         while (e->kind == E_NN) e = e->a;
-        if (e->kind == E_CALL ? !find_func(e->name, &j) || prog->funcs.v[j].native : e->kind != E_MCALL) continue;
-        t = expr_type(e);
-        if (!IS_REF(t)) continue;
+        if (!fx_shared(e)) continue;
         if (all) VEC_PUSH(fx_busy, FX_ANY);
         for (k = 0; k < n; k++) if (k != i && list[k]) fx_busy_of(list[k]);
-        if (fx_busy.n > at) {
-            FxRisk q;
-            q.n = e;
-            q.busy = at;
-            q.nbusy = fx_busy.n - at;
-            q.chain = fx_build(e, t);
-            VEC_PUSH(fx_risks, q);
-        }
+        fx_risk(e, e, at);
+    }
+}
+
+/* v se guarda en c[i] (c.push(v), c.insert(i, v)), con n la instrucción o la llamada: si v llama a algo que puede cambiar
+   c o i, primero v (value_first) */
+static void fx_store(Node *n, Node *c, Node *i, Node *v)
+{
+    Node *w = v;
+    int at = fx_busy.n, k;
+    fx_busy_of(v);
+    for (k = 0; k < 2; k++) {
+        Node *e = k ? i : c;
+        while (e && e->kind == E_NN) e = e->a;
+        if (e && (fx_shared(e) || (!k && e->kind != E_VAR))) fx_risk(n, e, at);
+    }
+    while (w->kind == E_NN) w = w->a;
+    if (fx_shared(w)) {
+        at = fx_busy.n;
+        fx_busy_of(c);
+        if (i) fx_busy_of(i);
+        fx_risk(w, w, at);
+    }
+    if (i) {
+        Node *two[2];
+        two[0] = c;
+        two[1] = i;
+        fx_together(two, 2, 0);
     }
 }
 
@@ -335,6 +389,10 @@ static void fx_scan(Node *e)
     } else if (e->kind == E_MCALL) {
         int t = expr_type(e->a);
         if (!IS_ARR(t) && !IS_DICT(t)) all = fx_method(e) >= 0 ? -1 : 1;
+        else if (IS_ARR(t) && e->args.n == 1 + (e->name[0] == 'i') && (!strcmp(e->name, "push") || !strcmp(e->name, "insert"))) {
+            fx_store(e, e->a, e->args.n == 2 ? e->args.v[0] : NULL, e->args.v[e->args.n - 1]);
+            all = -1;
+        }
     }
     if (all >= 0 && e->kind != E_AND && e->kind != E_OR) {
         list[n++] = e->a;
@@ -360,12 +418,13 @@ static void fx_scan(Node *e)
 static void fx_scan_stmt(Node *st)
 {
     int i;
-    if (st->kind == S_STORE) {
-        Node *list[3];
+    if (st->kind == S_STORE && st->b->kind == E_INDEX) {
+        fx_store(st, st->b->a, st->b->b, st->a);
+    } else if (st->kind == S_STORE) {                  /* (en un campo, siempre el valor primero) */
+        Node *list[2];
         list[0] = st->a;
         list[1] = st->b->a;
-        list[2] = st->b->b;
-        fx_together(list, 3, 0);
+        fx_together(list, 2, 0);
     } else if (st->args.n > 1) {
         fx_together(st->args.v, st->args.n, 0);
     }
@@ -627,14 +686,4 @@ static int fx_keeps_arg(Node *a, Node *call, int pos, int idx)
     fx_ca.n = ca;
     fx_busy.n = busy;
     return r;
-}
-
-/* ¿puede la función idx (-1: no se sabe) cambiar el texto de a, la variable de un for? */
-static int fx_loose(Node *a, int idx)
-{
-    Local *lc = find_local(a->name);
-    int p;
-    if (!lc || !lc->loose) return 0;
-    p = lc->loose - 1;
-    return idx < 0 || fx_hits(idx, &p, 1, 0);
 }
