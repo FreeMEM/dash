@@ -5704,6 +5704,9 @@ What there is:
 - A Dash function can go to C as a callback (`Func`): its `Int` and `Bool` parameters arrive with their sign.
 - `@extern("lib", byval)`: the structs of that function go and come back by value, as C's. Structs of 1 to 4 `Int`
   fields are allowed (a C `struct { int x, y; }`). What it returns is a new struct.
+- `@extern("lib", leaf)`: the C of that function never calls a Dash function (neither a callback nor an `@export`).
+  The direct compiler uses it to avoid copying texts and retaining objects just in case around the call. If it is not
+  true, the program may use memory already freed. It can go together with `byval`.
 
 ```dash
 @link "c/geo.c"                       # int area(Rect r); Par doble(int x, int y);
