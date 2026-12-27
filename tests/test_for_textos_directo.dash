@@ -1,4 +1,5 @@
 # dash-direct: --memcheck
+# memcheck
 # for x in lista de textos con un cuerpo que cambia la lista: x es una copia (la lista libera el texto de antes)
 var gl: [String] = []
 

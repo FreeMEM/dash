@@ -17,6 +17,7 @@
 # expect-out: 1.5 2.5
 # expect-out: campo a, otro b
 # expect-out: lista: 2 1
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
 # memcheck
 # Lo que una función devuelve o guarda sin copia ni referencia (efectos.c): cada caso cambia o suelta el original justo
 # cuando el valor prestado sigue en uso
@@ -173,7 +174,8 @@ Main
     end
     Print r
 
-    Print nombre(n) + renombra(n, "Pez")
+    antes_n = nombre(n)
+    Print antes_n + renombra(n, "Pez")
     Print nombre(n) + " " + n.nombre
 
     n.nombre = "vie" + "jo"

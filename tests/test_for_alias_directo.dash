@@ -1,4 +1,5 @@
 # dash-direct: --memcheck
+# memcheck
 # for x in m, con m otra variable de la misma lista: x es una copia si el cuerpo la cambia por la primera
 func ruido(n: Int) -> String
     return "ruido " + n + " largo de sobra"
