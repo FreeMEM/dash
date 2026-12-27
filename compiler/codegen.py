@@ -13113,6 +13113,7 @@ static LONG _dash_net_bg_open_tls(STRPTR host, LONG port, LONG timeout_ms) {
     # Before the graphics runtime: its Text (and the one of @native) with the fonts of font_from_ttf
     FONTWEB_TEXT_RUNTIME = """\
 /* Dash Web Font Text Runtime */
+#include <proto/graphics.h>
 /* The letters of these fonts are drawn the first time they are written: every Text from here on, that of gfx_text and
    that of @native, asks for the ones that are missing. Through a pointer that the first font sets, so that a program
    that writes without them does not carry stb_truetype and Brotli (./dash takes from its runtime what is called) */
