@@ -415,6 +415,7 @@ typedef struct {
     uint32_t bss, chipbss;                       /* y el tamaño de su bss y su bss de chip */
     struct { SecReloc *v; int n, cap; } srelocs;
     struct { Export *v; int n, cap; } exports;   /* las funciones @export */
+    struct { Export *v; int n, cap; } syms;      /* con DASHC_SIMBOLOS: todas, para los perfiles (elf.c) */
     struct { const char **v; int n, cap; } deplibs;   /* las librerías del sistema de @extern (el escritorio: .deplibs) */
 } Obj;
 

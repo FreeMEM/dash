@@ -8297,6 +8297,20 @@ void gen_program(Program *p, Obj *o)
         if (memcmp(&node_no_ext, &zero, sizeof zero)) fatal("interno: se cambió node_no_ext");
     }
     if (debug) debug_text(p);
+    if (getenv("DASHC_SIMBOLOS")) {
+        /* para los perfiles: dónde empieza cada función en el código del programa */
+        FILE *fs = fopen(getenv("DASHC_SIMBOLOS"), "w");
+        for (i = 0; i < p->funcs.n; i++) {
+            Export e;
+            nlong at = labels.v[func_label[i]];
+            if (at < 0 || p->funcs.v[i].native) continue;
+            if (fs) fprintf(fs, "%ld %s\n", (long)at, p->funcs.v[i].name);
+            e.name = p->funcs.v[i].name;
+            e.off = (uint32_t)at;
+            VEC_PUSH(obj->syms, e);
+        }
+        if (fs) fclose(fs);
+    }
     /* las @export, con su nombre de C, para hunk.c */
     for (i = 0; i < p->funcs.n; i++)
         if (p->funcs.v[i].exported) {
