@@ -2032,6 +2032,8 @@ class SemanticAnalyzer(ASTVisitor):
                 if isinstance(p, FunctionParam):
                     self._check_struct_value(p.param_type, a, f"'{p.name}' of '{owner}.{node.method}'")
         if kind is None or self._struct_name_of(node.object):
+            for arg in node.arguments:           # (a d.get(k, v) inside one is still a method call until visited)
+                self.visit(arg)
             return
         if node.method == "has" and len(node.arguments) == 1:
             # l.has(x) is x in l (lo pidió Forja): the node turns into an InExpr, as d.get(k, v) into d[k]
@@ -2240,6 +2242,11 @@ class SemanticAnalyzer(ASTVisitor):
         elif isinstance(node, (MethodCall, FunctionCall)) and (
                 list_elem_type(self._call_type(node)) is not None or dict_value_type(self._call_type(node)) is not None):
             return self._type_annotation_to_dash_type(self._call_type(node))   # a list or dictionary (D49)
+        elif isinstance(node, MethodCall) and node.method == "keys" and self._dict_value_of(node.object) is not None:
+            # l = d.keys(): then l[0] or the k of "for k in l" is a key
+            return DashType.ARRAY_INT if self._dict_key_of(node.object) == "Int" else DashType.ARRAY_STRING
+        elif isinstance(node, MethodCall) and self._call_type(node) == "String":
+            return DashType.STRING               # n.rotulo(): {"a": n.rotulo()} is a dictionary of Strings
         elif isinstance(node, MethodCall) and node.method == "pop":
             if self._num_list(node.object):
                 return self._NUM_TYPES[self._num_list(node.object)]

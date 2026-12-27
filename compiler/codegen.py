@@ -42559,6 +42559,8 @@ static {ret_type} {method_name}({params_str}) {{
             return self.var_types[node.name]
         if isinstance(node, ArraySlice) and isinstance(node.array, VarRef):
             return self.var_types.get(node.array.name) or "array"
+        if isinstance(node, MethodCall) and node.method == "keys" and self._dict_value_kind(node.object) is not None:
+            return "array" if self._dict_int_keys(node.object) else "array:string"
         if isinstance(node, (FunctionCall, MethodCall, PropertyAccess, MemberAccess, ArrayAccess)):
             declared = self._list_var_type(self._declared_type_of(node))
             if declared:

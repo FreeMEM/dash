@@ -967,6 +967,15 @@ class DashASTBuilder(Transformer):
             obj = PropertyAccess(object=obj, property=member)
         return MethodCall(object=obj, method=after[-1], arguments=args)
 
+    def call_method_call_stmt(self, items) -> MethodCall:
+        """f(x).hijos.push(y), f(x).mover(1) as a statement: the object is read like any expression."""
+        obj = items[0]
+        names = [t.value for t in items[1:] if isinstance(t, Token)]
+        args = items[-1] if isinstance(items[-1], list) else []
+        for member in names[:-1]:
+            obj = PropertyAccess(object=obj, property=member)
+        return MethodCall(object=obj, method=names[-1], arguments=args)
+
     @staticmethod
     def _is_args(items, i) -> bool:
         """The argument list of a call is the last item; the index chain comes before it."""
