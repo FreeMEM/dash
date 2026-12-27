@@ -2050,12 +2050,22 @@ static int fx_keeps_arg(Node *a, Node *call, int pos, int idx);   /* (efectos.c)
 static int fx_lent(int idx);
 static int fx_loose(Node *a, int idx);
 
+/* ¿el valor de a es un objeto recién hecho que aún no es de nadie? (con op, fx_own ya lo ha sostenido) */
+static int obj_is_tmp(Node *a) { return (a->kind == E_BIN || !a->op) && may_be_tmp(a); }
+
 /* d0 tiene el valor de a, el argumento pos de call, una llamada a la función idx: si hace falta, prestado */
 static void lend(Node *a, Node *call, int pos, int idx)
 {
     int t = expr_type(a);
     if (!IS_STRLIKE(t) && !IS_OBJ(t)) return;
     while (a->kind == E_NN) a = a->a;                  /* (self de un método: comprobado) */
+    if (IS_OBJ(t) && obj_is_tmp(a)) {
+        /* un objeto recién hecho, aún temporal: el primero que gana una referencia lo saca de los temporales, y si la
+           función lo guarda y luego lo cambia (v = p; v = otro) se liberaba con ella usándolo */
+        push_d0();
+        rt_call("_dl_obj_lend", 1, 1);
+        return;
+    }
     switch (a->kind) {
     case E_FIELD: {
         int ts = expr_type(a->a);
