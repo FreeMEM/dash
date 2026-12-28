@@ -5,7 +5,7 @@
 #
 #   p = partidas_entrar("192.168.1.10", 46510, "titan-kaizark", 1, partidas_pase("titan-kaizark"), "Invitado")
 #   if p.error != ""
-#       Print "no se pudo entrar: " + p.error       # el código del servidor (CADUCADO, LICENCIA...) o uno de red
+#       Print "no se pudo entrar: " + p.error       # el código del servidor (CADUCADO...) o uno de red
 #   end
 #   partidas_crear(p, "1v1", false, "mapa=puerto")  # p.codigo: las 4 letras para dárselas al otro
 #   partidas_listo(p, true)
