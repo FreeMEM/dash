@@ -19,6 +19,8 @@ P384 = 2**384 - 2**128 - 2**96 + 2**32 - 1
 N256 = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551
 N384 = 0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973
 AMIGA = "--amiga" in sys.argv
+import temporales
+temporales.preparar()
 tmp = Path(tempfile.mkdtemp())
 if AMIGA:
     subprocess.run(["/opt/amiga/bin/m68k-amigaos-gcc", "-O2", "-m68020", "-noixemul", f"-I{SRC}", "-o", str(tmp / "prueba68k"),

@@ -2,6 +2,7 @@
 pregunta a Windows, y su respuesta vale para esa conexión y ninguna otra. Con wine: la raíz de prueba en el almacén ROOT
 y la intermedia en el de CA, que solo mira Windows, y servidores que mandan su certificado sin la intermedia (lo que le
 falta a un Windows recién instalado con github.com). Lo vio la sesión de funciones de Tachyon."""
+import contextlib
 import glob
 import os
 import shutil
@@ -16,6 +17,9 @@ import unittest
 ROOT = os.environ.get("DASH_RAIZ") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import anfitrion  # noqa: E402
+import temporales  # noqa: E402
+
+temporales.preparar()      # (su carpeta de wine, 380 MB: que no quede si se corta)
 
 # (nombre del caso, certificado, nombre que se pide, si tiene que entrar; None: da igual)
 CASOS = [
@@ -114,7 +118,7 @@ class TlsWindows(unittest.TestCase):
         return s.getsockname()[1]
 
     def test_cada_conexion_lo_suyo(self):
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d, contextlib.ExitStack() as al_salir:
             self.d = d
             self.cert("raiz", "Raiz de prueba", ca=True)
             self.cert("inter", "Intermedia de prueba", "raiz", ca=True)
@@ -134,6 +138,8 @@ class TlsWindows(unittest.TestCase):
             env = dict(os.environ, WINEPREFIX=os.path.join(d, "wine"), WINEDEBUG="-all", WINEDLLOVERRIDES="mscoree,mshtml=")
             env.pop("DISPLAY", None)
             env.pop("WAYLAND_DISPLAY", None)
+            # (antes de borrar la carpeta, que es la suya)
+            al_salir.callback(subprocess.run, ["wineserver", "-k"], env=env, capture_output=True)
             with open(os.path.join(d, "almacen.c"), "w") as f:
                 f.write(ALMACEN)
             subprocess.run([clang(), "almacen.c", "-o", "almacen.exe", "-lcrypt32"], cwd=d, check=True)
@@ -143,7 +149,6 @@ class TlsWindows(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stderr)
             with open(os.path.join(d, "p.dash"), "w", encoding="utf-8") as f:
                 f.write(PROG.replace("{casos}", "".join(f'    probar("{n}", {p[c]}, "{h}")\n' for n, c, h, _ in CASOS)))
-            self.addCleanup(subprocess.run, ["wineserver", "-k"], env=env, capture_output=True)
             for camino in ([], ["--gcc"]):
                 r = subprocess.run([sys.executable, os.path.join(ROOT, "dash"), "--windows", *camino, "p.dash", "-o", "p.exe"],
                                    cwd=d, capture_output=True, text=True)

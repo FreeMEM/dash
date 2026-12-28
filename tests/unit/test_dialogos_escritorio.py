@@ -14,6 +14,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 DASH = [sys.executable, os.path.join(ROOT, "dash")]
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import anfitrion  # noqa: E402
+import temporales  # noqa: E402
+
+temporales.preparar()      # (su carpeta de wine, 380 MB: que no quede si se corta)
 
 # (el título lleva lo que una shell ejecutaría; el segundo, en Latin-1, como lo guarda un programa del Amiga)
 PROG = """Main

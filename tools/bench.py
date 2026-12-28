@@ -126,4 +126,6 @@ def main():
 
 
 if __name__ == "__main__":
+    import temporales
+    temporales.preparar()
     main()

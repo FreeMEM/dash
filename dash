@@ -87,6 +87,8 @@ def por_c(args, motivo=None):
 def dashos(args):
     """--dashos: directo (dashc-a64) o, con --gcc, por C con clang (tools/dashos_run.py, plataforma de DashOS)"""
     sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import temporales
+    temporales.preparar()
     import dashos_run
     from pathlib import Path
     por_gcc = "--gcc" in args
@@ -126,6 +128,8 @@ def anfitrion(args):
               file=sys.stderr)
         return 1
     sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import temporales
+    temporales.preparar()
     import dashos_run
     from pathlib import Path
     por_gcc = "--gcc" in args
@@ -218,6 +222,8 @@ def powerpc(args):
         print("dash: MorphOS aún no admite --debug (docs/PPC_LOOP.md)", file=sys.stderr)
         return 1
     sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import temporales
+    temporales.preparar()
     import ppc_kit
     from pathlib import Path
     src = Path(srcs[0]).resolve()

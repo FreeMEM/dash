@@ -51,6 +51,7 @@ without --autoclose, a crash) stops the boot: it and the ones after it are repor
 """
 
 import argparse
+import contextlib
 import os
 import re
 import shutil
@@ -61,6 +62,8 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+
+import temporales
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -459,7 +462,8 @@ def run_programs(programs, timeout: float = 60.0, optimize: bool = False,
             for tool in ("dash_shot", "bgdbserver", "dbgserver"):
                 text = text.replace(f"C:{tool} ", f"DH0:C/{tool} ")
             (hd / "Run-Sequence").write_text(text.replace("DH0:", "DASHRUN:"), encoding="latin-1")
-            copy_dir = Path(tempfile.mkdtemp(prefix=".dash_emu_", dir=Path(disk).parent))
+            # (beside the disk, not in /tmp: it is gigabytes; removed even if this program is killed)
+            copy_dir = Path(temporales.carpeta(Path(disk).parent / ".dash_emu"))
             disk_copy = copy_dir / Path(disk).name
             subprocess.run(["cp", "--reflink=auto", str(disk), str(disk_copy)], check=True)
         if on_disk is not None:
@@ -486,6 +490,7 @@ def run_programs(programs, timeout: float = 60.0, optimize: bool = False,
             dict(os.environ, SDL_VIDEODRIVER=os.environ.get("DASH_EMU_SDL_VIDEO", "offscreen"), SDL_AUDIODRIVER="dummy",
                  ALSOFT_DRIVERS="null")
         transcript = []
+        command = ["fs-uae", str(config)]
         if threading.current_thread() is threading.main_thread():   # (tools/emu_preview.py runs it in a thread)
             for sig in (signal.SIGTERM, signal.SIGHUP):
                 signal.signal(sig, _stop_on_signal)
@@ -502,7 +507,7 @@ def run_programs(programs, timeout: float = 60.0, optimize: bool = False,
                     # with SDL's offscreen driver Amiberry leaves out the graphics card (the Workbench stays on AGA):
                     # a virtual X display of its own instead
                     command = ["xvfb-run", "-a", "-s", "-screen 0 1920x1200x24 -nolisten tcp"] + command
-                    env = dict(env, SDL_VIDEODRIVER="x11")
+                    env = dict(env, SDL_VIDEODRIVER="x11", TMPDIR=str(tmp))      # (its own folder: stopped, it stays)
                     env.pop("WAYLAND_DISPLAY", None)
                 elif window and env.get("WAYLAND_DISPLAY") and env.get("DISPLAY"):
                     # Amiberry 8.5 on Wayland also leaves the Workbench on AGA: through X (XWayland), as the video
@@ -518,14 +523,14 @@ def run_programs(programs, timeout: float = 60.0, optimize: bool = False,
                                     cwd=tmp, env=env, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         elif debug is not None:   # the debugger talks on FS-UAE's stdin/stdout
-            proc = subprocess.Popen(["fs-uae", str(config)], cwd=tmp, env=env,
+            proc = subprocess.Popen(command, cwd=tmp, env=env,
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     start_new_session=True)
             reader = threading.Thread(target=_debugger_session, args=(proc, debug, transcript), daemon=True)
             reader.start()
         else:
             # no stdin: a debug_break() without --debug must not wait for commands from the terminal
-            proc = subprocess.Popen(["fs-uae", str(config)], cwd=tmp, env=env, stdin=subprocess.DEVNULL,
+            proc = subprocess.Popen(command, cwd=tmp, env=env, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                     start_new_session=True)
         try:
@@ -560,6 +565,11 @@ def run_programs(programs, timeout: float = 60.0, optimize: bool = False,
                 time.sleep(0.2)
             time.sleep(0.3)  # let the last file be flushed to the host
         finally:
+            if command[0] == "xvfb-run":
+                # with SIGKILL, Xvfb leaves its .X<n>-lock in /tmp, and nobody uses that number again
+                with contextlib.suppress(ProcessLookupError, subprocess.TimeoutExpired):
+                    os.killpg(proc.pid, signal.SIGTERM)
+                    proc.wait(5)
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
@@ -711,4 +721,5 @@ def main():
 
 
 if __name__ == "__main__":
+    temporales.preparar()
     sys.exit(main())
