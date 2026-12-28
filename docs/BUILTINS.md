@@ -1301,7 +1301,8 @@ Ver también: [`input_click`](#input_click).
 
 #### [`input_key(code, qualifiers)`](#siminput_functions_table) · [índice](#indice)
 
-- `code`: el código en bruto de la tecla (0x44 Return, 0x45 Esc, 0x4C arriba...).
+- `code`: el código en bruto de la tecla (0x44 Return, 0x45 Esc, 0x4C arriba...). 0x7A y 0x7B son la rueda del ratón, arriba y
+  abajo.
 - `qualifiers`: las teclas que van pulsadas alrededor: 1 Mayúsculas, 2 Ctrl, 4 Alt, 8 Amiga, sumadas; 0 ninguna.
 
 Pulsa y suelta la tecla en la ventana activa.
