@@ -177,6 +177,8 @@
 #define SSL_set_verify_result(___ssl, ___v) (_dash_tls_v4 ? LP2NR(0x1ae8, SSL_set_verify_result , SSL *, ___ssl, a0, long, ___v, d0, , AMISSL_BASE_NAME) : LP2NR(0x2400, SSL_set_verify_result , SSL *, ___ssl, a0, long, ___v, d0, , AMISSL_BASE_NAME))
 #undef SSL_shutdown
 #define SSL_shutdown(___s) (_dash_tls_v4 ? LP1(0x1a16, int, SSL_shutdown , SSL *, ___s, a0, , AMISSL_BASE_NAME) : LP1(0x2322, int, SSL_shutdown , SSL *, ___s, a0, , AMISSL_BASE_NAME))
+#undef SSL_want
+#define SSL_want(___s) (_dash_tls_v4 ? LP1(0x17dc, int, SSL_want , const SSL *, ___s, a0, , AMISSL_BASE_NAME) : LP1(0x2034, int, SSL_want , const SSL *, ___s, a0, , AMISSL_BASE_NAME))
 #undef SSL_write
 #define SSL_write(___ssl, ___buf, ___num) (_dash_tls_v4 ? LP3(0x19d4, int, SSL_write , SSL *, ___ssl, a0, const void *, ___buf, a1, int, ___num, d0, , AMISSL_BASE_NAME) : LP3(0x2292, int, SSL_write , SSL *, ___ssl, a0, const void *, ___buf, a1, int, ___num, d0, , AMISSL_BASE_NAME))
 #undef TLS_client_method

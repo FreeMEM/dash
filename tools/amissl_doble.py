@@ -7,12 +7,14 @@ el sitio fijo (inline/amissl.h: LPn(0x2250, ...)). Esta cabecera, incluida despu
 cada función que usa el runtime para que llame al sitio de la 6 o al de la 5 según la que abrió _dash_tls_init
 (_dash_tls_v4). Así un programa de Dash funciona con AmiSSL 5 sola y con AmiSSL 6 sola.
 
-Las funciones salen del propio runtime: se preprocesa su TLS con el SDK 5 y se miran los nombres que dejan las
-macros LPn en sus variables (_SSL_new_re...). Si una no está en la 6, la herramienta falla (hay que escribir esa
-parte con otra que esté en las dos).
+Las funciones salen del propio runtime: se preprocesan con el SDK 5 sus trozos que llaman a AmiSSL (el TLS y el de la
+tarea de la red) y se miran los nombres que dejan las macros LPn en sus variables (_SSL_new_re...). Si una no está en la 6,
+la herramienta falla (hay que escribir esa parte con otra que esté en las dos). Una que falte en la cabecera llama, con la 6,
+a otra función: el Amiga se estrella. Lo mira tests/unit/test_amissl_doble.py, con --comprobar.
 
     python3 tools/amissl_doble.py            (SDK 5: DASH_AMISSL_SDK o ~/.cache/dash-amissl/x/AmiSSL/Developer;
                                               SDK 6: DASH_AMISSL6_SDK o ~/.cache/dash-amissl/x6/AmiSSL/Developer)
+    python3 tools/amissl_doble.py --comprobar      no escribe: falla si la cabecera no está al día
 """
 import os
 import re
@@ -56,19 +58,17 @@ def macros(inline: Path) -> dict:
 
 
 def usadas() -> list:
-    """Las funciones de amissl_lib que llama el TLS del runtime (TLS_RUNTIME de compiler/codegen.py)"""
+    """Las funciones de amissl_lib que llama el runtime (compiler/codegen.py: TLS_RUNTIME y los demás trozos que las usan)"""
     sys.path.insert(0, str(ROOT))
     from compiler import codegen
-    tls = None
-    for v in vars(codegen).values():
-        if isinstance(v, type) and isinstance(getattr(v, "TLS_RUNTIME", None), str):
-            tls = v.TLS_RUNTIME
-            break
-    if tls is None:
-        sys.exit("no encuentro TLS_RUNTIME en compiler/codegen.py")
-    # (sin la propia cabecera: se mira lo que pide el código)
-    tls = tls.replace("#include <dash_amissl.h>", "")
     nombres = set(fd_offsets(SDK5 / "fd" / "amissl_lib.fd")) | set(fd_offsets(SDK5 / "fd" / "amisslext_lib.fd"))
+    trozos = {n: v for n, v in vars(codegen.CTemplates).items()
+              if isinstance(v, str) and nombres.intersection(re.findall(r"\b(\w+)\(", v))}
+    if "TLS_RUNTIME" not in trozos:
+        sys.exit("no encuentro TLS_RUNTIME en compiler/codegen.py")
+    # (el primero, que trae las cabeceras; y sin la nuestra: se mira lo que pide el código)
+    tls = trozos.pop("TLS_RUNTIME") + "\n" + "\n".join(trozos.values())
+    tls = tls.replace("#include <dash_amissl.h>", "")
     with tempfile.TemporaryDirectory() as d:
         c = Path(d) / "tls.c"
         c.write_text("#include <exec/types.h>\n#include <proto/exec.h>\n#include <proto/socket.h>\n"
@@ -118,6 +118,12 @@ def main():
         lineas.append(f"#undef {n}")
         lineas.append(f"#define {n}({params}) (_dash_tls_v4 ? {c6} : {cuerpo})")
     lineas += ["", "#endif", ""]
+    if "--comprobar" in sys.argv[1:]:
+        if OUT.read_text() != "\n".join(lineas):
+            tiene = set(re.findall(r"^#undef (\w+)", OUT.read_text(), re.M))
+            sys.exit(f"{OUT.relative_to(ROOT)} no está al día: pasar python3 tools/amissl_doble.py"
+                     + (f" (faltan {', '.join(n for n in lista if n not in tiene)})" if set(lista) - tiene else ""))
+        return
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text("\n".join(lineas))
     print(f"{OUT.relative_to(ROOT)}: {len(lista)} funciones")
