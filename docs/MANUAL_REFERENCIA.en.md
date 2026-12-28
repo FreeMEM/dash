@@ -5359,7 +5359,8 @@ the Material 3 look on DashOS. For now, these: `mui_app_begin`/`end`, `mui_windo
 
 `tr`, `@catalog`, `catalog_open` and `catalog_language` work too. The catalog is looked for in
 `LOCALE:Catalogs/<language>/` (and in `PROGDIR:Catalogs/` on the PC). The language comes from `ENV:Sys/locale.prefs`,
-as on the Amiga; while DashOS has no `ENV:`, it is Spanish (on the PC, with qemu, `DASH_LANGUAGE`). DashOS catalogs
+as on the Amiga; while DashOS has no `ENV:`, it is Spanish (on the PC, with qemu, `DASH_LANGUAGE`). On Linux, Windows
+and macOS it is the system's, the one `locale_language()` gives, unless `DASH_LANGUAGE` names another. DashOS catalogs
 are UTF-8: `tools/catalogo.py catalog x.ct --utf8`. An Amiga one (Latin-1) works too.
 
 ### Files on DashOS

@@ -1,0 +1,17 @@
+# Un sistema en un idioma sin catálogo (aquí, alemán) deja los textos del programa aunque haya otro catálogo, en
+# castellano: antes salía ese
+# anfitrion-only: en DashOS el idioma es el castellano mientras no haya ENV:
+# dashos-catalog: lib/catalogo_dashos_es.ct
+# anfitrion-env: LC_ALL=de_DE.UTF-8
+# windows-skip: el idioma sale del que tenga puesto Windows, no de LC_ALL
+# expect-out: deutsch
+# expect-out: Hello, sir
+# expect-out: idioma:
+
+@catalog "PruebaDashOS.catalog" 1
+
+Main
+    Print locale_language()
+    Print tr(1, "Hello, sir")
+    Print "idioma:" + catalog_language()
+end
