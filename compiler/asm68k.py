@@ -201,6 +201,7 @@ class Block:
     label_sec: Dict[str, str] = field(default_factory=dict)     # name -> its section (code, data, data_c, bss, bss_c)
     fuses: List[str] = field(default_factory=list)              # uses fp0-fp7 (FPU registers)
     sections: bool = False                                      # section, data_c...: its function is not inlined
+    private: Dict[str, str] = field(default_factory=dict)       # _x of its module -> its name in the program (main.py)
 
     def clobbers(self, calls: bool = False) -> List[str]:
         """The registers gcc must take as changed: uses (and, with a call to a function, d0, d1, a0 and a1)."""
@@ -950,14 +951,15 @@ class Translator:
             v = self.expr(ln.operands[0], keep_line=True)
             self._equ_busy.discard(name)
             return v
-        if name in self.consts:
-            return Value(self.consts[name])
+        own = self.block.private.get(name, name)
+        if own in self.consts:
+            return Value(self.consts[own])
         if name in LIBRARY_BASES:
             return Value(0, {"\x00b:" + name: 1})
-        if name in self.funcs:
-            if self.funcs[name] not in self.func_refs:
-                self.func_refs.append(self.funcs[name])
-            return Value(0, {"\x00f:" + self.funcs[name]: 1})
+        if own in self.funcs:
+            if self.funcs[own] not in self.func_refs:
+                self.func_refs.append(self.funcs[own])
+            return Value(0, {"\x00f:" + self.funcs[own]: 1})
         self._error(f"asm: nombre desconocido: {name}")
 
     def expr(self, text: str, keep_line=False) -> Value:

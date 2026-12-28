@@ -271,6 +271,15 @@ class DashCompiler:
                     os.path.join(glob.escape(os.path.dirname(path)), "*-*", glob.escape(os.path.basename(path))))):
                 raise CompilationError(f"@link: file not found: {path}", stage="import")
 
+    @staticmethod
+    def _asm_private(node, names: Dict[str, str]) -> None:
+        """An asm block names its module's private functions and constants as they are in the source"""
+        if type(node).__name__ == "FunctionCall" and node.name == "__dash_asm" and node.arguments:
+            from compiler import asm68k
+            block = asm68k.BLOCKS.get(getattr(node.arguments[0], "value", None))
+            if block is not None:
+                block.private.update(names)
+
     def _rename_private(self, module_ast, full_path: str):
         """Private functions (_x) belong to their module: two modules may both have a _x
         (dashweb D18). Each module's are renamed (_x -> _x_m<n>_<file>) with their calls inside
@@ -297,6 +306,7 @@ class DashCompiler:
             # calls, and the name given as a value (task_start(_f, x), mui_canvas_on_draw(c, _pinta))
             if isinstance(node, (FunctionCall, FunctionRef, VarRef)) and node.name in names:
                 node.name = names[node.name]
+            self._asm_private(node, names)
             for f in fields(node):
                 value = getattr(node, f.name, None)
                 if isinstance(value, list) or is_dataclass(value):
@@ -363,6 +373,7 @@ class DashCompiler:
             if not is_dataclass(node) or id(node) in seen:
                 return
             seen.add(id(node))
+            DashCompiler._asm_private(node, names)
             attr = name_fields.get(type(node))
             if attr and getattr(node, attr, None) in names:
                 if isinstance(node, (ConstDecl, GlobalVarDecl, StructDef, EnumDef)):

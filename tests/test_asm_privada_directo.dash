@@ -1,0 +1,24 @@
+# Una función y una constante privadas (_x), por su nombre en el ensamblador de su módulo, aunque el programa
+# tenga otras iguales: en un módulo importado daba "asm: nombre desconocido" (con ./dash directo a hunk)
+# dash-direct:
+# expect-out: 7
+# expect-out: 12
+# expect-out: 73
+import "lib/asm_privada.dash"
+
+const _CUANTO = 3
+
+func _siete() -> Int
+    return 70
+end
+
+asm func mio() -> Int
+    jsr     _siete
+    addq.l  #_CUANTO,d0
+end
+
+Main
+    Print modulo_siete()
+    Print modulo_puntero()
+    Print mio()
+end
