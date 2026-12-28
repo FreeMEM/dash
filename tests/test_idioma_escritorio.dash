@@ -1,0 +1,27 @@
+# El idioma de los catálogos en el escritorio (Linux, Windows, macOS): el del sistema, el mismo que da locale_language.
+# Antes, sin DASH_LANGUAGE, era siempre el castellano, el de DashOS. Los textos del programa van en un idioma sin
+# catálogo; hay uno en inglés y otro en castellano, para que valga también en un Windows en cualquiera de los dos.
+# anfitrion-only: en DashOS el idioma es el castellano mientras no haya ENV:
+# dashos-catalog: lib/catalogo_dashos_es.ct
+# dashos-catalog: lib/catalogo_english.ct
+# expect-out: el del sistema: true
+# expect-out: con texto: true
+# expect-out: el otro, no: true
+
+@catalog "PruebaDash.catalog" 1 "ninguno"
+
+Main
+    sistema = locale_language()
+    var suyo: String = "PruebaDash.catalog"
+    var otro: String = "PruebaDashOS.catalog"
+    if sistema == "español"
+        suyo = "PruebaDashOS.catalog"
+        otro = "PruebaDash.catalog"
+    end
+    var bien: Bool = catalog_open(suyo, 1) and catalog_language() == sistema
+    Print "el del sistema: #{bien}"
+    bien = tr(1, "propio") != "propio"
+    Print "con texto: #{bien}"
+    bien = not catalog_open(otro, 1) and tr(1, "propio") == "propio"
+    Print "el otro, no: #{bien}"
+end
