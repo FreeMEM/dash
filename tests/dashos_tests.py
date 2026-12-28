@@ -20,6 +20,7 @@ idioma (el castellano de serie). En DashOS los textos son UTF-8 (en el Amiga, La
 línea "# dashos-line N: texto" cambia la línea N de la salida esperada, y "# dashos-skip: motivo" deja fuera el test;
 con --anfitrion, "# anfitrion-line N: texto" y "# anfitrion-skip: motivo" (el escritorio no tiene chip RAM...).
 "# anfitrion-only: motivo" lo deja solo para el escritorio (las librerías del sistema...).
+"# windows-skip: motivo" lo deja fuera solo en Windows.
 En el escritorio, "<DH0:x.txt" en "# emu-args:" (la entrada redirigida en el Shell) es la entrada del programa, desde
 el fichero de "# emu-file:" con ese nombre; sin él, la entrada está vacía.
 "# anfitrion-env: VAR=valor" pone esa variable al ejecutarlo en el escritorio ({dir}: su cajón), p. ej.
@@ -273,6 +274,7 @@ def main():
           if a.k in f.name and "# expect-out:" in (t := f.read_text(encoding="utf-8", errors="replace"))
           and "# dashos-skip:" not in t and not (HOST and "# anfitrion-skip:" in t)
           and not (QEMU and "# qemu-skip:" in t)
+          and not (SISTEMA == "windows" and "# windows-skip:" in t)
           and (HOST or "# anfitrion-only:" not in t)]
     with tempfile.TemporaryDirectory() as tmp, cf.ThreadPoolExecutor(6 if SISTEMA == "windows" else os.cpu_count()) as ex:   # (ssh: pocas a la vez)
         res = dict(zip(fs, ex.map(lambda f: one(f, tmp), fs)))

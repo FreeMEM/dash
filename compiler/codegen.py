@@ -34868,7 +34868,7 @@ static LONG _dash_event_window_handle(void) {{
             program = program.replace("    if (buffer) FreeVec(buffer);\n", "    dash_plat_buffer_free(buffer);\n", 1)
         # Catalogs (tr, @catalog): the file through the platform (runtime/dashos/plat.c) and the user's languages
         if CTemplates.CATALOG_RUNTIME in program:
-            program = program.replace(CTemplates.CATALOG_RUNTIME, self._dashos_catalog(), 1)
+            program = program.replace(CTemplates.CATALOG_RUNTIME, self._dashos_catalog(self.host), 1)
         # The system runtime on a desktop (Dash 3.0): time_unix, run_command, env_get... over its libc
         if self.host and CTemplates.SYSINFO_RUNTIME in program:
             program = program.replace(CTemplates.SYSINFO_RUNTIME, self.HOST_SYSINFO_RUNTIME, 1)
@@ -36121,12 +36121,14 @@ static void _dash_tls_unlock(void) {
             text = text.replace(old, new)
         return text
 
-    @staticmethod
-    def _dashos_catalog() -> str:
+    @classmethod
+    def _dashos_catalog(cls, host: bool = False) -> str:
         """CATALOG_RUNTIME for DashOS (docs/DASHOS_VENTANAS_LOOP.md): the same reading of the .catalog (IFF CTLG), with
         the file from dash_plat_file_load and the user's languages from _dash_dashos_languages instead of
         locale.library. DashOS's texts are UTF-8: a catalog that does not say so in its CSET (106, as AmigaOS 4) is
-        an Amiga one, in Latin-1, and its texts are turned to UTF-8."""
+        an Amiga one, in Latin-1, and its texts are turned to UTF-8. host: on a desktop (Dash 3.0), the language
+        without locale.prefs nor $DASH_LANGUAGE is the system's, not DashOS's Spanish; english if it does not say, as
+        on an Amiga without preferences."""
         text = CTemplates.CATALOG_RUNTIME
         a = text.index("#ifndef _DASH_LOCALE_BASE")
         b = text.index("#endif\n", a) + len("#endif\n")
@@ -36248,6 +36250,11 @@ static LONG _dash_dashos_languages(char langs[10][32]) {
         for old, new in swaps:
             assert text.count(old) == 1, old[:60]
             text = text.replace(old, new, 1)
+        if host:
+            old = r'    if (!n) strcpy(langs[n++], "espa\xc3\xb1ol");'
+            assert text.count(old) == 1
+            text = cls.HOST_LANGUAGE_C + text.replace(
+                old, '    if (!n) { e = _dash_system_language(); strcpy(langs[n++], *e ? e : "english"); }')
         return text
 
     # time_ms on DashOS (docs/AARCH64_LOOP.md, A7): milliseconds since the program started, from the generic timer
@@ -36712,6 +36719,38 @@ static void _dash_dos_requesters(BOOL on) { (void)on; }
 
 """
 
+    # The language of a desktop, for locale_language and for the catalogs (tr, @catalog): in both runtimes, once
+    HOST_LANGUAGE_C = r"""
+#ifndef _DASH_SYSTEM_LANGUAGE
+#define _DASH_SYSTEM_LANGUAGE
+#include <stdlib.h>
+#ifdef _WIN32
+const char *dash_win_language(void);            /* (runtime/anfitrion/win32.c) */
+#endif
+/* The language the desktop is in, with the Amiga's name (in UTF-8): Windows's own, or $LC_ALL, $LC_MESSAGES or $LANG;
+   "" if it does not say or has no name here */
+static const char *_dash_system_language(void) {
+    static const char *names[][2] = { {"es", "espa\xc3\xb1ol"}, {"en", "english"}, {"de", "deutsch"},
+        {"fr", "fran\xc3\xa7" "ais"}, {"it", "italiano"}, {"pt", "portugu\xc3\xaas"}, {"nl", "nederlands"},
+        {"sv", "svenska"}, {"da", "dansk"}, {"no", "norsk"}, {"nb", "norsk"}, {"fi", "suomi"}, {"pl", "polski"},
+        {"cs", "czech"}, {"el", "greek"}, {"ru", "russian"}, {"ca", "catal\xc3\xa0"}, {"eu", "euskara"},
+        {"gl", "galego"}, {NULL, NULL} };
+    const char *l = NULL;
+    int i;
+#ifdef _WIN32
+    l = dash_win_language();                    /* (LANG is of other systems) */
+#endif
+    if (!l || !*l) l = getenv("LC_ALL");
+    if (!l || !*l) l = getenv("LC_MESSAGES");
+    if (!l || !*l) l = getenv("LANG");
+    if (l && *l)
+        for (i = 0; names[i][0]; i++)
+            if (!strncmp(l, names[i][0], 2) && (l[2] == '_' || l[2] == '.' || !l[2])) return names[i][1];
+    return "";
+}
+#endif
+"""
+
     # SYSINFO_RUNTIME on a desktop (Dash 3.0): the same functions over the system's libc. What only an Amiga has
     # (cpu_model, chipset_model, library_version...) answers "not here": 0, "" or -1
     HOST_SYSINFO_RUNTIME = """\
@@ -36721,7 +36760,6 @@ static void _dash_dos_requesters(BOOL on) { (void)on; }
 #include <time.h>
 #include <sys/stat.h>
 #ifdef _WIN32
-const char *dash_win_language(void);            /* (runtime/anfitrion/win32.c) */
 int dash_win_open(const char *path);
 int dash_win_priority(int n);
 #define setenv(n, v, o) _putenv_s(n, v)
@@ -36776,27 +36814,8 @@ static STRPTR _dash_program_path(void) {
     long n = dash_plat_program_path(p, sizeof p);
     return _dash_str_dup((STRPTR)(n > 0 ? p : ""), TRUE);
 }
-/* The user's language as the Amiga names it ("español", "english"...), from $LANG; "" if it does not say */
-static STRPTR _dash_locale_language(void) {
-    static const char *names[][2] = { {"es", "español"}, {"en", "english"}, {"de", "deutsch"}, {"fr", "français"},
-        {"it", "italiano"}, {"pt", "português"}, {"nl", "nederlands"}, {"sv", "svenska"}, {"da", "dansk"},
-        {"no", "norsk"}, {"nb", "norsk"}, {"fi", "suomi"}, {"pl", "polski"}, {"cs", "czech"}, {"el", "greek"},
-        {"ru", "russian"}, {"ca", "català"}, {"eu", "euskara"}, {"gl", "galego"}, {NULL, NULL} };
-#ifdef _WIN32
-    const char *l = dash_win_language();        /* (el de Windows: LANG es de otros sistemas) */
-#else
-    const char *l = getenv("LC_ALL");
-#endif
-    int i;
-    if (!l || !*l) l = getenv("LC_ALL");
-    if (!l || !*l) l = getenv("LC_MESSAGES");
-    if (!l || !*l) l = getenv("LANG");
-    if (l && *l)
-        for (i = 0; names[i][0]; i++)
-            if (!strncmp(l, names[i][0], 2) && (l[2] == '_' || l[2] == '.' || !l[2]))
-                return _dash_str_dup((STRPTR)names[i][1], TRUE);
-    return _dash_str_dup((STRPTR)"", TRUE);
-}
+""" + HOST_LANGUAGE_C + """/* The user's language as the Amiga names it ("español", "english"...), from the system; "" if it does not say */
+static STRPTR _dash_locale_language(void) { return _dash_str_dup((STRPTR)_dash_system_language(), TRUE); }
 static LONG _dash_cpu_model(void) { return 0; }
 static LONG _dash_fpu_model(void) { return 0; }
 static STRPTR _dash_chipset_model(void) { return _dash_str_dup((STRPTR)"", TRUE); }
