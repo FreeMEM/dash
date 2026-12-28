@@ -1,0 +1,40 @@
+# Dos pasadas del optimizador de gcc 6.5.0b (-fbbb) dan código malo, y compiler/cflags.py las quita:
+#   - "p" en 68020 o más: el puntero de un bucle "while (*p) n += *p++" salía sin avanzar, y la longitud
+#     era 0 (la encontró DeltaSoft-Amiga, con su causa; issue 54 de Tachyon).
+#   - "b" con FPU: fabs de una matriz global leía de la dirección 8 (lo encontró Tachyon, 2026-12-28).
+# fpu
+# expect-out: 532 5
+# expect-out: 107
+
+@link "lib/gcc_bbb.c"
+@header "#include \"gcc_bbb.h\""
+
+@native func suma(s: String) -> Int
+"""
+    long n;
+    return bbb_suma((const unsigned char *)s, &n);
+"""
+end
+
+@native func largo(s: String) -> Int
+"""
+    long n;
+    bbb_suma((const unsigned char *)s, &n);
+    return n;
+"""
+end
+
+@native func recta() -> Int
+"""
+    bbb_pon(0, 3.0);
+    bbb_pon(1, -4.0);
+    bbb_pon(2, 1.0);
+    bbb_pon(3, -2.0);
+    return bbb_recta(100);
+"""
+end
+
+Main
+    Print suma("hello") + " " + largo("hello")
+    Print recta()
+end

@@ -3,7 +3,7 @@
 # -O2 by default: tested in FS-UAE (Kickstart 3.1) with the 30 examples and the
 # emu tests, same output as -O0 and about half the size.
 # -fomit-frame-pointer: no link/unlk in every function, one more address register.
-# -fbbb without "e" and "r": bebbo's optimizer (run after GCC's own passes) gave
+# -fbbb without some passes: bebbo's optimizer (run after GCC's own passes) gave
 # wrong code twice, found by tools/fuzz_refcount.py in --memcheck builds on the A1200:
 #   - "r" (register renaming) with "e": a value kept in a1 across calls that change
 #     a1; the list literal [Punto(1, 1), L[2], L[0]] got L[0] as 0.
@@ -16,9 +16,15 @@
 #     box with right: 0 came out 1 pixel wide (test_maqueta_cajas of dashweb, 2026-10-16;
 #     a Print after the call hid it). No small Dash case found: 240 random programs, none
 #     changed by "s".
+#   - "p" (moves a pointer copy out of a loop), for 68020 or more: it corrects the jump out of the loop by the
+#     size of the wrong operand, so after "while (*p) n += *p++" p was still at the start, or one too far.
+#     Found by DeltaSoft-Amiga, with its cause in gcc/bbb-opts.c (Tachyon's issue 54): tests/test_gcc_bbb.dash.
+#   - "b" (base register for several reads of a global), with -m68881: fabs or a change of sign of two or more
+#     global doubles read from address 8 (found in Tachyon, 2026-12-28): 25 of 400 random C programs, none without
+#     it, none for the other CPUs. Same test.
 # The default is "abcefhilmnprsz0"; without "e", "r" and "s" the benchmarks keep their
-# speed and size.
-BBB = "-fbbb=abcfhilmnpz0"
+# speed and size, and "p" and "b" change almost nothing in the runtime.
+BBB = "-fbbb=acfhilmnz0"
 # Address 0 is readable memory on an Amiga, and nil is C NULL. Without these, GCC
 # turns a read through a pointer it knows is NULL ("var n: Nodo = nil" then n.valor)
 # into a trap instruction (the program crashes instead of reading garbage), and drops
