@@ -293,8 +293,14 @@ static BOOL _dash_ppc_lock(struct BitMap *bm, APTR *lock, UBYTE **base, ULONG *b
     *lock = LockBitMapTags(bm, LBM_BaseAddress, (ULONG)base, LBM_BytesPerRow, (ULONG)bpr, LBM_PixelFormat, (ULONG)fmt,
                            TAG_DONE);
 #else
-    *lock = LockBitMapTags(bm, LBMI_BASEADDRESS, (ULONG)base, LBMI_BYTESPERROW, (ULONG)bpr, LBMI_PIXFMT, (ULONG)fmt,
-                           TAG_DONE);
+    /* (los PIXFMT_ de MorphOS, por su número: RGB15, RGB15PC, RGB16, RGB16PC, ARGB32, BGRA32, RGBA32 y ABGR32) */
+    static const UBYTE pixf[15] = { 1, 11, 0, 5, 0, 10, 0, 4, 0, 0, 0, 6, 9, 8, 7 };
+    struct Library *CyberGfxBase = _dash_ppc_cgx();
+    /* (LockBitMapTags es de la biblioteca de enlaces, con la CyberGfxBase del programa, que puede no estar) */
+    ULONG tags[] = { LBMI_BASEADDRESS, (ULONG)base, LBMI_BYTESPERROW, (ULONG)bpr, LBMI_PIXFMT, (ULONG)fmt, TAG_DONE };
+    if (!CyberGfxBase) return FALSE;
+    *lock = LockBitMapTagList(bm, (struct TagItem *)tags);
+    if (*lock && !(*fmt = *fmt < 15 ? pixf[*fmt] : 0)) *base = NULL;
 #endif
     if (*lock && !*base) { _dash_ppc_unlock(bm, *lock); *lock = NULL; }
     return *lock != NULL;
@@ -305,6 +311,7 @@ static void _dash_ppc_unlock(struct BitMap *bm, APTR lock) {
 #ifdef __amigaos4__
     UnlockBitMap(lock);
 #else
+    struct Library *CyberGfxBase = _dash_ppc_cgx();
     UnLockBitMap(lock);
 #endif
 }

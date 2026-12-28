@@ -74,6 +74,13 @@ def puertas(text):
                       lambda m: f"{m[1]}(void (*)())DASH_GATE_{'INPUT' if m[2] in ('_dash_mc_handler', '_dash_ppc_mouse') else 'INT'}({m[2]});", text)
     if n != 4:
         sys.exit(f"adaptar.py: el runtime ha cambiado ({n} interrupciones, y eran 4)")
+    text = once(text, "CreateCxObj(CX_CUSTOM, (LONG)_dash_cx_note, 0)", "CreateCxObj(CX_CUSTOM, (LONG)DASH_GATE_CX(_dash_cx_note), 0)")
+    # (el bitmap de una pantalla pequeña es aquí mayor que ella, el del modo que sí hay: se recorta con el tamaño de la pantalla)
+    text = once(text, "static void _dash_clip_size(struct BitMap *bm) {\n", "static void _dash_clip_size(struct BitMap *bm) {\n"
+                "    if (_dash_screen && bm == _dash_screen->RastPort.BitMap) {\n        _dash_clip_sz.bm = NULL;\n"
+                "        _dash_clip_sz.w = _dash_screen->Width;\n        _dash_clip_sz.h = _dash_screen->Height;\n        return;\n    }\n")
+    # (una ventana escondida: MorphOS no la marca)
+    text = once(text, "if (l->Flags & 0x1000) f |= 256;", "if (_dash_ppc_hidden(s, l)) f |= 256;")
     text = text.replace("CreateNewProcTags(NP_Entry,", "CreateNewProcTags(DASH_NP_PPC, NP_Entry,")
     # (una orden puede ser de cualquiera de los dos procesadores: las dos pilas)
     return re.sub(r"\bNP_StackSize, (\w+)", r"NP_PPCStackSize, \1, NP_StackSize, \1", text)

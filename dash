@@ -41,9 +41,9 @@ Con --windows, un .exe de Windows de 64 bits (10 o más nuevo), directo o, con -
 llvm-mingw (x86_64-w64-mingw32-clang en el PATH, o DASH_MINGW; o dash --preparar windows, que lo baja).
 --macos llegará después.
 
-Con --aos4, un ejecutable de PowerPC para AmigaOS 4.1 (docs/PPC_LOOP.md). Se enlaza con el gcc de OS4: el del PATH
-(ppc-amigaos-gcc), el de DASH_AOS4_GCC o, con podman o docker, el del contenedor walkero/amigagccondocker. --mos, para
-MorphOS, llegará después.
+Con --aos4, un ejecutable de PowerPC para AmigaOS 4.1, y con --mos, para MorphOS (docs/PPC_LOOP.md). Se enlazan con el gcc
+de cada sistema: el del PATH (ppc-amigaos-gcc, ppc-morphos-gcc), el de DASH_AOS4_GCC o DASH_MOS_GCC o, con podman o docker,
+el del contenedor walkero/amigagccondocker.
 
     ./dash --preparar windows       baja llvm-mingw para compilar para Windows
     ./dash --preparar linux-arm64   baja las bibliotecas de Linux ARM64 para compilar para él desde un PC"""

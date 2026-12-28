@@ -19,6 +19,7 @@
 # expect-out: ventana: false 0
 # expect-out: otra vez: true
 # expect-out: fin
+# mos-skip: MorphOS no tiene MiniGL
 import "lib/amiga/gl.dash"
 
 func escribir(nombre: String, datos: Array) -> Bool
