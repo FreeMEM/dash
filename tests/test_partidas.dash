@@ -2,8 +2,10 @@
 # puerto 46510; sin él, el test se salta). Dos jugadores en el mismo programa: entran sin pase, uno crea una 1v1 y el
 # otro se une con el código, se mandan el estado por UDP, un evento seguro y el resultado.
 # emu-partidas: 46510
+# En FS-UAE la difusión a 255.255.255.255 no trae respuesta (29-11-2026): la búsqueda no se compara. Sin probar en un
+# Amiga de verdad; el juego deja siempre escribir la dirección a mano.
+# ignore-out: buscar:
 # expect-out: entrar: abierto 40 Ana Bea
-# expect-out: buscar: 1
 # expect-out: lista: 1v1 1 2 mapa=puerto Ana
 # expect-out: dentro: 0 1 1 2
 # expect-out: jugadores: Ana Bea
@@ -13,7 +15,7 @@
 # expect-out: ev: 0 GOLPE 1 25
 # expect-out: acaba: 1 false
 # expect-out: clasificacion: 0
-# expect-out: fuera:
+# expect-out: fuera: []
 # expect-out: no: CODIGO
 # expect-out: fin
 
