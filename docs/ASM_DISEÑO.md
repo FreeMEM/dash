@@ -115,7 +115,8 @@ así que vale todo lo de los bloques (y el compilador puede copiarla en línea s
 `int_server_remove(servidor)` lo quita, y al salir del programa (también tras un error) se quitan todos. El
 servidor del runtime recibe a1 = sus datos, llama a `f` como a una función de C (`datos` en la pila) y vuelve con
 d0 = 0 y Z puesto: la cadena sigue (el VBlank del sistema también). `f` corre en la interrupción: lo normal es una
-`asm func`; si es de Dash, solo cuentas y peek/poke (ni Print, ni textos, ni listas). Ejemplo:
+`asm func`; si es de Dash, solo cuentas y peek/poke (ni Print, ni textos, ni listas, ni pasar structs a otra
+función: `_dash_obj_lend` pide memoria). Ejemplo:
 `examples/asm_copper.dash` (una lista del copper en `data_c` que un servidor de VBlank en asm mueve en cada imagen).
 Las del audio son manejadores (SetIntVector), no servidores: no están.
 

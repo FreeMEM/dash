@@ -2617,7 +2617,7 @@ SYSTEM_FUNCTIONS = {
         name="peek_long",
         params=["addr"],
         return_type="LONG",
-        c_template="(*((ULONG *)(_DashUP)(ULONG)(${addr})))",
+        c_template="(*((LONG *)(_DashUP)(ULONG)(${addr})))",
         description="Read long from memory address"
     ),
     "poke_byte": BuiltinFunc(

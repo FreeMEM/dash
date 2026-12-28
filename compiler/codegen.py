@@ -28884,9 +28884,10 @@ static void _dash_buffer_set_word(APTR buffer, LONG offset, UWORD value) {
     p[1] = value & 0xFF;
 }
 
-static ULONG _dash_buffer_get_long(APTR buffer, LONG offset) {
+/* (LONG, an Int of Dash: with ULONG, "buffer_get_long(b, 0) < 0" was never true) */
+static LONG _dash_buffer_get_long(APTR buffer, LONG offset) {
     UBYTE *p = (UBYTE *)buffer + offset;
-    return (p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3];  /* Big-endian */
+    return (LONG)(((ULONG)p[0] << 24) | ((ULONG)p[1] << 16) | ((ULONG)p[2] << 8) | p[3]);  /* Big-endian */
 }
 
 static void _dash_buffer_set_long(APTR buffer, LONG offset, ULONG value) {

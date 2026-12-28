@@ -5523,7 +5523,9 @@ end
 Interrupts: `vblank_server(f, data)` puts `f(data)` on the VBlank (50 times a second on PAL);
 `int_server_add(intb, f, data)`, on another exec chain (4 copper, 3 CIA-A, 13 CIA-B). They return the server;
 `int_server_remove(s)` takes it off, and at exit (also after an error) all of them come off. `f` runs in the
-interrupt: normally an `asm func` (in Dash, only sums and peek/poke).
+interrupt: normally an `asm func` (in Dash, only sums and peek/poke). No memory can be asked for there, and giving
+a struct to another function sometimes asks for it without showing: when it comes from a global, a field or a
+list, Dash keeps a reference to it during the call. In the interrupt, use numbers and `peek`/`poke`.
 
 An error in the block comes with the line of the `.dash`: `prog.dash:9:9: Error: asm: instrucción desconocida:
 movx`. On DashOS (AArch64) an `asm` block is an error.

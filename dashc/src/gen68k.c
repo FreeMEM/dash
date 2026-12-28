@@ -4084,11 +4084,15 @@ static int asm_const(const char *name, int file, nlong *val)
 {
     int i;
     char priv[160];
+    /* (primero la privada de su módulo: el programa puede tener otra con el mismo nombre) */
     snprintf(priv, sizeof priv, "%s__m%d", name, file);
+    for (i = 0; name[0] == '_' && i < prog->consts.n; i++) {
+        Const *c = &prog->consts.v[i];
+        if (!strcmp(c->name, priv)) return c->value->kind != E_STR && fold(c->value, val);
+    }
     for (i = 0; i < prog->consts.n; i++) {
         Const *c = &prog->consts.v[i];
-        if (!strcmp(c->name, name) || (name[0] == '_' && !strcmp(c->name, priv)))
-            return c->value->kind != E_STR && fold(c->value, val);
+        if (!strcmp(c->name, name)) return c->value->kind != E_STR && fold(c->value, val);
     }
     return 0;
 }
@@ -4100,11 +4104,15 @@ static const char *const asm_bases[] = {"SysBase", "DOSBase", "GfxBase", "Intuit
 static int asm_sym(const char *name, int file)
 {
     int idx, k;
-    Func *f;
-    (void)file;
+    Func *f = NULL;
     for (k = 0; asm_bases[k]; k++)
         if (!strcmp(name, asm_bases[k])) return ASM_BASE + k;
-    f = find_func(name, &idx);
+    if (name[0] == '_') {                              /* (la privada de su módulo: _x__m2) */
+        char priv[160];
+        snprintf(priv, sizeof priv, "%s__m%d", name, file);
+        f = find_func(priv, &idx);
+    }
+    if (!f) f = find_func(name, &idx);
     if (f && !f->native) return idx + 1;
     return 0;
 }
