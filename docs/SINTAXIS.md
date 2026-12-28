@@ -170,6 +170,8 @@ mismo nombre en un cajón `aos4` a su lado (`@link "lib/libx.a"` usa `lib/aos4/l
 nombre, se compila. Un programa con `@link` necesita el gcc cruzado de AmigaOS 4 (los demás los enlaza Dash solo) y lleva
 dentro trozos de su biblioteca de C, newlib: al repartirlo, su licencia va con él.
 
+En MorphOS (`--mos`), igual, con el cajón `mos` (`lib/mos/libx.a`) y su gcc cruzado, que ahí enlaza todos los programas.
+
 [Volver al índice](#indice)
 
 <a id="ensamblador-en-línea-68000-sintaxis-de-motorola-docsasm_diseñomd"></a>

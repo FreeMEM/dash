@@ -1,7 +1,7 @@
 # Dash para PowerPC: AmigaOS 4 y MorphOS (diseño)
 
-`./dash --aos4 programa.dash -o programa` hace un ejecutable de PowerPC para AmigaOS 4.1. `--mos`, para MorphOS, llegará
-después con el mismo generador. Las notas de antes están en `docs/PPC_PLAN.md`.
+`./dash --aos4 programa.dash -o programa` hace un ejecutable de PowerPC para AmigaOS 4.1, y con `--mos`, para MorphOS, con
+el mismo generador. Las notas de antes están en `docs/PPC_PLAN.md`.
 
 ## Decisiones
 
@@ -19,7 +19,7 @@ después con el mismo generador. Las notas de antes están en `docs/PPC_PLAN.md`
 | Entrada | `_start(args, largo, SysBase)` | registros del 68k en el `EmulHandle` (r2) |
 | Llamar al sistema | interfaces: `IExec->...`, `IDOS->...` | registros del 68k en el `EmulHandle` y salto (cabeceras `ppcinline`) |
 | Registros prohibidos | r2, r13 | r2 (`EmulHandle`), r13 |
-| TLS | AmiSSL 6.1 o posterior, que instala el usuario | la OpenSSL del sistema (`openssl3.library`) |
+| TLS | AmiSSL 6.1 o posterior, que instala el usuario | la OpenSSL del sistema (`openssl4.library`, desde MorphOS 3.20) y sus certificados |
 
 ## Generador
 
@@ -45,6 +45,9 @@ bytes) son las del 68k y no las de los destinos de 64.
 `dashc/src/enlaza_ppc.c` une el programa con ese objeto y escribe el ejecutable, sin gcc: así compila también la orden
 `dash` dentro del propio AmigaOS 4 (`python3 tools/ppc_kit.py aos4 -o dash`), que lleva el runtime dentro.
 
+En MorphOS enlaza el gcc de su SDK, con el runtime en objetos sueltos: su `ld` pone el `__abox__` y las marcas que mira el
+sistema. La orden `dash` dentro de MorphOS está por hacer.
+
 El gcc es el del PATH, el de `DASH_AOS4_GCC` o el de un contenedor (`DASH_AOS4_IMAGEN`). Ni él ni el SDK de cada sistema
 van en este repositorio.
 
@@ -56,12 +59,20 @@ las que en el 68000 van en ensamblador, tocan los chips o dependen de sus regist
 
 - *Librerías*: en OS4 se abren también sus interfaces; `__USE_INLINE__` deja igual las llamadas. `bsdsocket.library` y su
   interfaz son de cada proceso (`dash_isocket`).
+- *Lo que el sistema llama de vuelta* (ganchos, clases de MUI, interrupciones, el manejador de `input.device`, los
+  `CX_CUSTOM` de commodities): MorphOS lo hace como en el 68000, con sus registros o su pila. Cada función va detrás de una
+  puerta (`DASH_GATE*` de `dash_ppc.h`), que `adaptar.py` pone en todas. Una sin puerta para el sistema entero: con la de
+  commodities, el ratón y el teclado se quedaban muertos.
+- *Lo que MorphOS hace de otra forma* está en `mos_rt.c`: leer un punto en una pantalla sin paleta, `Flood` por tramos, las
+  ventanas escondidas, los bitmaps de la tarjeta y TLS.
 - *Los textos*: para saber si un texto es de Dash se miran los 12 bytes de delante, que pueden caer en una página que no
   es de nadie: se pregunta antes a la MMU (`dash_legible`).
 - *Pilas* de los procesos y las órdenes que lanza el runtime: cuatro veces las del 68000.
 - *Ventanas y gadgets*: Intuition no abre una ventana más baja que su barra de título, y GadTools no crea un campo de texto
   más bajo que su letra. Llevan un mínimo.
 - *Menús de MUI*: son objetos de `menuclass` y sus paneles, capas sin ventana; `input_menu` los busca ahí.
+  En MorphOS son ventanas aparte, y las opciones de los de MUI no se sabe dónde caen: con esos, `input_menu` da false. Allí
+  un menú se queda abierto al soltar el botón, y el clic siguiente solo lo cierra: es del sistema.
 - *El depurador* (`--debug`, los `dbg_*`): el NOP de cada línea se cambia por un `bl` a un trozo que el programa lleva para
   eso, y ese salta al depurador, que lo encuentra por una marca en los datos. El código está en páginas de solo lectura:
   mientras se depura, se abren con la MMU.
@@ -86,8 +97,8 @@ las que en el 68000 van en ensamblador, tocan los chips o dependen de sus regist
   mensaje, y las excepciones.
 - **P5.** Forja y sus piezas en AmigaOS 4. En marcha.
 - **P6.** Tachyon en AmigaOS 4, y Trasfondo, que necesita la carga de CPU por tarea (`cpu_*`).
-- **P7.** MorphOS con lo mismo.
-- **P8.** Tachyon en MorphOS.
+- **P7.** MorphOS con lo mismo. Hecha, salvo la orden `dash` dentro de MorphOS y Forja.
+- **P8.** Tachyon en MorphOS. En marcha.
 - **P9.** El cliente de Hangar en los dos.
 
 ## Límites
@@ -95,10 +106,14 @@ las que en el 68000 van en ensamblador, tocan los chips o dependen de sus regist
 - **Lo que toca el chipset del Amiga clásico no vale**: copper, blitter, sprites por hardware, `asm ... end` y los
   `@native` con ensamblador de 68k, lo de PiStorm y las interrupciones. El compilador tiene que decirlo con su línea; aún no
   lo hace en todos los casos.
-- **ReAction** no existe en MorphOS.
+- **ReAction** y **MiniGL** no existen en MorphOS.
+- **`wb`** habla por ARexx con el Workbench, y Ambient tiene otras órdenes. Soltar iconos (`mui_on_drop`) sí va.
 - **Un acceso a memoria mala** lo atiende el sistema, no Dash.
 - **`cpu_start`** devuelve false: aún no se mide la carga por tarea.
+- **MorphOS** no admite aún `--debug`.
+- **Los dispositivos de DOS hechos en Dash** (`handler_*`) se quedan esperando en MorphOS: por hacer.
 - **Nada está probado en una máquina real.**
 
 Marcas para las pruebas (`tests/test_*.dash`): `# ppc-skip: motivo` deja una fuera y `# ppc-line N: texto  (motivo)` cambia
-la línea N de su salida, solo cuando la diferencia es del sistema.
+la línea N de su salida, solo cuando la diferencia es del sistema. `# mos-skip` y `# mos-line`, lo mismo solo en MorphOS; una
+`# mos-line` manda sobre la `# ppc-line` de esa línea.

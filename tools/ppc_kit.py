@@ -32,7 +32,10 @@ SISTEMAS = {
              "lib_cflags": ["-include", "exec/types.h", "-include", "dos/obsolete.h"]},
     "mos": {"env": "DASH_MOS", "gcc": "ppc-morphos-gcc", "dir": "/gg/bin",
             "imagen": "docker.io/walkero/amigagccondocker:mos-gcc11",
-            "cflags": ["-noixemul"], "inc": [], "ldflags": ["-noixemul"], "lib_cflags": []},
+            "cflags": ["-noixemul"], "inc": [], "lib_cflags": [],
+            # (el ld de su SDK pide su marca en cada objeto, y el del programa es de dashc)
+            "ldflags": ["-noixemul", "-Wl,--allow-mixed-sdkid"],
+            "libs": ["-lssl_sharedext", "-lcrypto_sharedext"]},      # (la OpenSSL del sistema: mos_rt.c)
 }
 # (-ffp-contract=off: sin fmadd, para que los decimales den lo mismo que en los otros procesadores)
 CFLAGS = ["-O2", "-std=gnu99", "-fcommon", "-w", "-ffp-contract=off", "-fno-strict-aliasing", "-ffunction-sections",
@@ -94,9 +97,11 @@ def runtime(sistema, memcheck=False):
     from compiler.clibs import LIBRARIES
     s = SISTEMAS[sistema]
     d = build_dir(sistema)
-    fuentes = [HERE / f for f in ("adaptar.py", "ppc_rt.c", "arranque_os4.c", "perfil.c", "dash_ppc.h")] + [Path(__file__), REPO / "compiler" / "clibs.py"]
+    fuentes = [HERE / f for f in ("adaptar.py", "ppc_rt.c", "mos_rt.c", "arranque_os4.c", "perfil.c", "dash_ppc.h")] + [Path(__file__), REPO / "compiler" / "clibs.py"]
     fuentes += list((REPO / "compiler").glob("*.py")) + list((REPO / "dashc" / "runtime").glob("*.[ch]"))
     fuentes += list((REPO / "dashc" / "runtime").glob("*.py")) + list((REPO / "lib" / "amiga").glob("*.dash"))
+    propias = [HERE / "dash_ppc.h", *(sorted((HERE / "mos").rglob("*.h")) if sistema == "mos" else [])]
+    fuentes += propias
     for n in LIBRARIES:
         fuentes += [p for p in (REPO / "runtime" / n).rglob("*.[ch]")]
     marca = hashlib.md5()
@@ -113,7 +118,9 @@ def runtime(sistema, memcheck=False):
         return None, r.stdout + r.stderr
     c = d / f"dashlib{tag}.c"
     c.write_bytes(adaptar.adaptar(gen.read_text(encoding="latin-1"), sistema).encode("latin-1", "replace"))
-    inc = [f"-I{x}" for x in (HERE, REPO / "dashc" / "runtime", mui_inc(), *s["inc"])]
+    # (en MorphOS, MUI y lo demás es de su SDK, y HERE/mos lleva las cabeceras que allí se llaman de otra forma)
+    inc = [f"-I{x}" for x in (*([HERE / "mos"] if sistema == "mos" else []), HERE, REPO / "dashc" / "runtime",
+                              *([mui_inc()] if sistema == "aos4" else []), *s["inc"])]
     ordenes = [["gcc", *CFLAGS, *s["cflags"], *inc, *(["-DDASH_MEMCHECK"] if memcheck else []), "-c", c, "-o",
                 d / f"dashlib{tag}.o"]]
     objs = [d / f"dashlib{tag}.o"]
@@ -129,7 +136,7 @@ def runtime(sistema, memcheck=False):
     for o in ordenes:
         m = hashlib.md5(" ".join(map(str, o)).encode())
         fte = Path(o[o.index("-c") + 1])
-        for f in ([fte, HERE / "dash_ppc.h"] if fte.parent == d else sorted((REPO / "runtime" / fte.relative_to(REPO / "runtime").parts[0]).rglob("*.[ch]"))):
+        for f in ([fte, *propias] if fte.parent == d else sorted((REPO / "runtime" / fte.relative_to(REPO / "runtime").parts[0]).rglob("*.[ch]"))):
             m.update(f.read_bytes())
         h = Path(str(o[-1]) + ".md5")
         if not (Path(o[-1]).exists() and h.exists() and h.read_text() == m.hexdigest()):
@@ -213,7 +220,7 @@ def enlaza_con_c(exe, links, lib, sistema):
         prog = Path(tmp) / "prog.o"
         shutil.move(exe, prog)
         return ejecuta(sistema, [["gcc", *s["ldflags"], *GC, "-Wl,-S", "-Wl,-z,muldefs",
-                                  prog, "-Wl,--start-group", *objs, lib, "-Wl,--end-group", "-lm",
+                                  prog, "-Wl,--start-group", *objs, lib, "-Wl,--end-group", *s.get("libs", ()), "-lm",
                                   "-o", Path(exe).resolve()]])
 
 
@@ -246,14 +253,24 @@ def build_many(pares, sistema, memcheck=False, debug=False, pila=0):
         return mal
     with tempfile.TemporaryDirectory(dir=build_dir(sistema)) as tmp:
         with ThreadPoolExecutor() as ex:
-            res = list(ex.map(lambda p: objeto(p[1][0], Path(tmp) / f"{p[0]}.o", sistema, memcheck, mas), enumerate(pares)))
+            res = list(ex.map(lambda p: objeto(p[1][0], Path(tmp) / f"{p[0]}.o", sistema, memcheck,
+                                               ["--enlaces", f"{tmp}/{p[0]}.txt", *mas]), enumerate(pares)))
         ordenes = []
         for i, ((src, exe), (ok, msg)) in enumerate(zip(pares, res)):
             if not ok:
                 mal[src] = msg
                 continue
             Path(exe).unlink(missing_ok=True)
-            ordenes.append(["gcc", *s["ldflags"], *GC, "-Wl,-S", f"{tmp}/{i}.o", lib, "-lm", "-o", Path(exe).resolve()])
+            e = Path(tmp) / f"{i}.txt"
+            links = [str(REPO / x) for x in e.read_text().splitlines()] if e.exists() else []
+            if links:
+                shutil.copy(f"{tmp}/{i}.o", exe)
+                ok, msg = enlaza_con_c(exe, links, lib, sistema)
+                if not ok:
+                    Path(exe).unlink(missing_ok=True)
+                    mal[src] = msg
+                continue
+            ordenes.append(["gcc", *s["ldflags"], *GC, "-Wl,-S", f"{tmp}/{i}.o", lib, *s.get("libs", ()), "-lm", "-o", Path(exe).resolve()])
         if ordenes:
             ok, msg = ejecuta(sistema, ordenes)
             for src, exe in pares:

@@ -18,6 +18,7 @@
 # expect-out: barra 40
 # expect-out: fin
 # expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+# mos-skip: MorphOS no tiene ReAction
 
 Main
     ra_window_create("Más ReAction", 320, 220)

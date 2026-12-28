@@ -6,6 +6,7 @@
 # expect-c: static BOOL _dash_open_screen_mode(LONG mode, LONG w, LONG h, LONG depth, STRPTR title)
 # expect-out: PAL 320x256x5: true 320 256 5
 # expect-out: modo que no existe: false
+# mos-line 1: PAL 320x256x5: false  (no tiene modos PAL)
 
 Main
     ok = screen_open_mode(0x21000, 320, 256, 5, "PAL")

@@ -3,6 +3,7 @@
 # emu-needs: minigl.library
 # expect-out: dibujado: rojo en el centro
 # expect-out: fin
+# mos-skip: MorphOS no tiene MiniGL
 import "lib/amiga/gl.dash"
 
 Main

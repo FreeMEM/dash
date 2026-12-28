@@ -41,9 +41,9 @@ Con --windows, un .exe de Windows de 64 bits (10 o más nuevo), directo o, con -
 llvm-mingw (x86_64-w64-mingw32-clang en el PATH, o DASH_MINGW; o dash --preparar windows, que lo baja).
 --macos llegará después.
 
-Con --aos4, un ejecutable de PowerPC para AmigaOS 4.1 (docs/PPC_LOOP.md). Se enlaza con el gcc de OS4: el del PATH
-(ppc-amigaos-gcc), el de DASH_AOS4_GCC o, con podman o docker, el del contenedor walkero/amigagccondocker. --mos, para
-MorphOS, llegará después.
+Con --aos4, un ejecutable de PowerPC para AmigaOS 4.1, y con --mos, para MorphOS (docs/PPC_LOOP.md). Se enlazan con el gcc
+de cada sistema: el del PATH (ppc-amigaos-gcc, ppc-morphos-gcc), el de DASH_AOS4_GCC o DASH_MOS_GCC o, con podman o docker,
+el del contenedor walkero/amigagccondocker.
 
     ./dash --preparar windows       baja llvm-mingw para compilar para Windows
     ./dash --preparar linux-arm64   baja las bibliotecas de Linux ARM64 para compilar para él desde un PC"""
@@ -203,19 +203,19 @@ POWERPC = {"--aos4": "aos4", "--mos": "mos"}
 
 
 def powerpc(args):
-    """--aos4 (y más adelante --mos): directo (dashc-ppc), enlazado con el gcc de ese sistema (tools/ppc_kit.py)"""
+    """--aos4 y --mos: directo (dashc-ppc), enlazado con el gcc de ese sistema (tools/ppc_kit.py)"""
     opcion = next(a for a in args if a in POWERPC)
-    if opcion == "--mos":
-        print("dash: --mos aún no está hecho (docs/PPC_LOOP.md); hoy: --aos4", file=sys.stderr)
-        return 1
     opts = [a for a in args if a not in POWERPC]
     out = valor_de(opts, "-o")
     pila = valor_de(opts, "--stack") or "0"
     srcs = [a for a in opts if a.endswith(".dash")]
     otras = [a for a in opts if a.startswith("-") and a not in ("-o", "--memcheck", "--debug", "--stack")]
     if not out or len(srcs) != 1 or otras or not pila.isdigit():
-        print("uso: dash --aos4 programa.dash -o programa [--memcheck] [--debug] [--stack N]" +
-              (f" (AmigaOS 4 aún no admite {' '.join(otras)})" if otras else ""), file=sys.stderr)
+        print(f"uso: dash {opcion} programa.dash -o programa [--memcheck] [--debug] [--stack N]" +
+              (f" ({'AmigaOS 4' if opcion == '--aos4' else 'MorphOS'} aún no admite {' '.join(otras)})" if otras else ""), file=sys.stderr)
+        return 1
+    if opcion == "--mos" and "--debug" in opts:
+        print("dash: MorphOS aún no admite --debug (docs/PPC_LOOP.md)", file=sys.stderr)
         return 1
     sys.path.insert(0, os.path.join(ROOT, "tools"))
     import ppc_kit

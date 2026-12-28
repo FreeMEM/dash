@@ -170,6 +170,8 @@ in an `aos4` drawer next to it (`@link "lib/libx.a"` uses `lib/aos4/libx.a`). If
 is, that is compiled. A program with `@link` needs the AmigaOS 4 cross gcc (Dash links the others on its own) and carries
 parts of its C library, newlib: when you distribute it, include that licence.
 
+On MorphOS (`--mos`), the same with the `mos` drawer (`lib/mos/libx.a`) and its cross gcc, which links every program there.
+
 [Back to the index](#index)
 
 <a id="inline-assembler-68000-motorola-syntax-docsasm_diseñomd"></a>

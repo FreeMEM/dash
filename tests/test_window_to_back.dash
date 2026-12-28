@@ -11,6 +11,7 @@
 # expect-out: fondo al frente Fondo dos
 # expect-out: fondo otra vez Fondo dos
 # expect-out: fin
+# mos-line 5: fondo atras Fondo dos  (WindowToBack no cambia el orden de las de fondo)
 
 Window Uno
     title "Ventana uno"
