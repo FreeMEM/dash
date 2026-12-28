@@ -64,12 +64,13 @@ _IC_EN = "- `icon`: the icon from `icon_load`.\n"
 FUNCS = {
     # ------------------------------------------------------------ simular
     "input_key": _f(f"""\
-- `code`: el código en bruto de la tecla (0x44 Return, 0x45 Esc, 0x4C arriba...).
+- `code`: el código en bruto de la tecla (0x44 Return, 0x45 Esc, 0x4C arriba...). 0x7A y 0x7B son la rueda del ratón, arriba y
+  abajo.
 - `qualifiers`: las teclas que van pulsadas alrededor: {_Q_ES}; 0 ninguna.
 
 Pulsa y suelta la tecla en la ventana activa.
 """, f"""\
-- `code`: the key's raw code (0x44 Return, 0x45 Esc, 0x4C up...).
+- `code`: the key's raw code (0x44 Return, 0x45 Esc, 0x4C up...). 0x7A and 0x7B are the mouse wheel, up and down.
 - `qualifiers`: the keys held around it: {_Q_EN}; 0 none.
 
 Presses and releases the key in the active window.

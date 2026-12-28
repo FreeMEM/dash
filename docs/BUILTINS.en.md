@@ -5336,7 +5336,7 @@ See also: [`input_click`](#input_click).
 
 #### [`input_key(code, qualifiers)`](#siminput_functions_table) · [index](#index)
 
-- `code`: the key's raw code (0x44 Return, 0x45 Esc, 0x4C up...).
+- `code`: the key's raw code (0x44 Return, 0x45 Esc, 0x4C up...). 0x7A and 0x7B are the mouse wheel, up and down.
 - `qualifiers`: the keys held around it: 1 Shift, 2 Ctrl, 4 Alt, 8 Amiga, added up; 0 none.
 
 Presses and releases the key in the active window.

@@ -1,0 +1,64 @@
+# mui_canvas: la rueda del ratón sobre la zona (1 arriba, -1 abajo), y con Mayúsculas. En AmigaOS 4 no llega como una
+# tecla, sino con un aviso propio, y en las páginas de Tachyon no iba (lo contó Javier de las Rivas).
+# emu-needs: muimaster.library
+# autoclose: 20
+# expect-out: rueda: 1 -1 -1 1
+# expect-out: con: 0 0 0 1
+# expect-out: fuera: 0
+# expect-out: fin
+
+Main
+    if mui_app_begin("Rueda", "DASHWHEEL") == 0
+        Print "sin MUI"
+    else
+        win = mui_window_begin("Rueda en la zona", 0)
+        lienzo = mui_canvas(300, 120)
+        mui_window_end()
+        mui_canvas_on_input(lienzo, 5)
+        mui_window_open(win)
+        time_delay(50)
+        w = window_find("Rueda en la zona")
+        window_found_activate(w)
+        time_delay(10)
+        input_move(window_found_box(w, 2) / 2, window_found_box(w, 3) / 2)
+        time_delay(10)
+        input_key(0x7A, 0)
+        input_key(0x7B, 0)
+        input_key(0x7B, 0)
+        input_key(0x7A, 1)
+        time_delay(25)
+        ruedas = ""
+        con = ""
+        n = 0
+        vistas = 0
+        while n < 50 and vistas < 4
+            ev = mui_poll_event()
+            if ev == 5
+                if mui_canvas_wheel(lienzo) != 0
+                    ruedas = ruedas + " #{mui_canvas_wheel(lienzo)}"
+                    con = con + " #{mui_canvas_qualifiers(lienzo)}"
+                    vistas = vistas + 1
+                end
+            elif ev == 0
+                time_delay(2)
+                n = n + 1
+            end
+        end
+        Print "rueda:#{ruedas}"
+        Print "con:#{con}"
+        # con el puntero fuera de la zona (en el título), nada
+        input_move(window_found_box(w, 2) / 2, 3)
+        time_delay(10)
+        input_key(0x7A, 0)
+        time_delay(25)
+        fuera = 0
+        for i in (1..20)
+            if mui_poll_event() == 5
+                fuera = fuera + 1
+            end
+        end
+        Print "fuera: #{fuera}"
+        Print "fin"
+        mui_app_end()
+    end
+end

@@ -15265,8 +15265,20 @@ static void _dash_input_key(LONG code, LONG q) {
     LONG i;
     for (i = 0; i < 4; i++)
         if (q & (1 << i)) { qual |= _dash_input_mods[i][1]; _dash_input_raw(_dash_input_mods[i][0], qual); }
-    _dash_input_raw((UWORD)(code & 0x7F), qual);
-    _dash_input_raw((UWORD)(code & 0x7F) | IECODE_UP_PREFIX, qual);
+#ifdef __amigaos4__
+    if (code == 0x7A || code == 0x7B) {      /* the mouse wheel: there, an event of its own */
+        struct InputEvent ie;
+        memset(&ie, 0, sizeof(ie));
+        ie.ie_Class = IECLASS_MOUSEWHEEL;
+        ie.ie_Qualifier = qual;
+        ie.ie_Y = code == 0x7A ? -1 : 1;
+        _dash_input_send(&ie);
+    } else
+#endif
+    {
+        _dash_input_raw((UWORD)(code & 0x7F), qual);
+        _dash_input_raw((UWORD)(code & 0x7F) | IECODE_UP_PREFIX, qual);
+    }
     for (i = 3; i >= 0; i--)
         if (q & (1 << i)) { qual &= ~_dash_input_mods[i][1]; _dash_input_raw(_dash_input_mods[i][0] | IECODE_UP_PREFIX, qual); }
 }
@@ -32529,6 +32541,12 @@ static LONG _dash_mui_signals(void) {
 #include <proto/layers.h>    /* the buffer's layer (mui_canvas_buffered) */
 #include <intuition/pointerclass.h>
 
+#ifdef __amigaos4__
+#define _DASH_CANVAS_WHEEL IDCMP_EXTENDEDMOUSE   /* the mouse wheel; elsewhere, a key (NM_WHEEL_UP/DOWN) */
+#else
+#define _DASH_CANVAS_WHEEL 0
+#endif
+
 struct _DashCanvas {
     APTR draw;                      /* Dash function (x, y, width, height) or NULL */
     WORD min_width, min_height;
@@ -32784,7 +32802,7 @@ static ULONG _dash_canvas_dispatch(struct IClass *cl __asm("a0"), Object *obj __
             data->handler.ehn_Class = cl;
             /* moves: MOUSEMOVE (with the window's ReportMouse, at MUIM_Show), and the ticks (10 a second) in case
                something turns ReportMouse off; leaving the window (inactive) is leaving the area */
-            data->handler.ehn_Events = (data->input_id ? IDCMP_MOUSEBUTTONS | IDCMP_RAWKEY : 0) |
+            data->handler.ehn_Events = (data->input_id ? IDCMP_MOUSEBUTTONS | IDCMP_RAWKEY | _DASH_CANVAS_WHEEL : 0) |
                 (data->move_id ? IDCMP_MOUSEMOVE | IDCMP_INTUITICKS | IDCMP_INACTIVEWINDOW : 0) |
                 (data->drag_id ? IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_INACTIVEWINDOW : 0) |
                 (data->pointer ? IDCMP_MOUSEMOVE : 0) |
@@ -32889,6 +32907,14 @@ static ULONG _dash_canvas_dispatch(struct IClass *cl __asm("a0"), Object *obj __
             data->mouse_x = x; data->mouse_y = y;
             data->button = 0; data->wheel = im->Code == 0x7A ? 1 : -1; data->key = -1;
             data->qual = im->Qualifier;
+#ifdef __amigaos4__
+        } else if (im->Class == IDCMP_EXTENDEDMOUSE) {   /* there the wheel is not a key */
+            struct IntuiWheelData *wd = (struct IntuiWheelData *)im->IAddress;
+            if (!inside || im->Code != IMSGCODE_INTUIWHEELDATA || !wd || !wd->WheelY) return 0;
+            data->mouse_x = x; data->mouse_y = y;
+            data->button = 0; data->wheel = wd->WheelY < 0 ? 1 : -1; data->key = -1;
+            data->qual = im->Qualifier;
+#endif
         } else if (im->Class == IDCMP_RAWKEY && !(im->Code & IECODE_UP_PREFIX) &&
                    (inside || (data->take_keys && _dash_canvas_keys_free(obj)))) {
             if (im->Code >= 0x60 && im->Code <= 0x67) return 0;   /* Shift, Ctrl, Alt, Amiga alone: they come
