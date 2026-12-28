@@ -7,6 +7,7 @@ que el informe del perfil trae cada función con sus llamadas, por los dos camin
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -50,6 +51,7 @@ ESPERADO = [("doble", 300), ("pequena", 300), ("una_vez", 1)]
 class PerfilCopias(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.src = Path(self.dir) / "perfil_copias.dash"
         self.src.write_text(PROGRAMA)
 

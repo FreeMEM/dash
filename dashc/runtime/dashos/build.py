@@ -288,6 +288,8 @@ def build(memcheck=False, be=False, host=None, gui=False, tls=False):
 
 
 if __name__ == "__main__":
+    import temporales
+    temporales.preparar()
     print(build("--memcheck" in sys.argv, "--be" in sys.argv,
                 sys.argv[sys.argv.index("--anfitrion") + 1] if "--anfitrion" in sys.argv else None, "--gui" in sys.argv,
                 "--tls" in sys.argv))

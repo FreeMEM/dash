@@ -1392,4 +1392,7 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(PROJECT_ROOT / "tools"))
+    import temporales
+    temporales.preparar()
     main()
