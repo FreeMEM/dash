@@ -6,6 +6,7 @@
 # autoclose: 30
 # expect-out: soltado: un volumen (dentro)
 # expect-out: fin
+# mos-skip: busca el icono por el ARexx del Workbench, que Ambient no tiene; a mano, soltarlo va
 
 func wb(q: String) -> String
     return rexx_send("WORKBENCH", "GETATTR " + q + " NAME root")

@@ -13,6 +13,7 @@
 # expect-out: sin Git: false
 # expect-out: menús: true true true true true false
 # expect-out: fin
+# mos-skip: input_menu no sabe elegir en los menús de MUI de MorphOS; a mano, cambian bien
 
 const ID_HECHO = 99
 

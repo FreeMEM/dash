@@ -57,6 +57,35 @@ def once(text, a, b, n=1):
     return text.replace(a, b)
 
 
+def puertas(text):
+    """MorphOS: cada función que llama el sistema, por su puerta (DASH_GATE de dash_ppc.h), y los procesos, de PowerPC"""
+    # los ganchos y el despachador de la clase del lienzo
+    text, n = re.subn(r"(\.h_Entry = )\((?:ULONG \(\*\)\(\)|void \*)\)(\w+);", r"\1(HOOKFUNC)DASH_GATE(\2);", text)
+    if n != 7:
+        sys.exit(f"adaptar.py: el runtime ha cambiado ({n} ganchos, y eran 7)")
+    # los que se declaran ya con su función
+    text, n = re.subn(r"static struct Hook (\w+) = \{\s*\{ ?NULL, NULL ?\},\s*\((?:ULONG \(\*\)\(\)|HOOKFUNC|void \*)\)(\w+),",
+                      r"DASH_GATE_STATIC(\1, \2)\nstatic struct Hook \1 = { { NULL, NULL }, DASH_GATE_OF(\1),", text)
+    if n != 4:
+        sys.exit(f"adaptar.py: el runtime ha cambiado ({n} ganchos declarados con su función, y eran 4)")
+    text = once(text, "(APTR)_dash_canvas_dispatch)", "DASH_GATE(_dash_canvas_dispatch))")
+    # las interrupciones y el manejador de input.device
+    text, n = re.subn(r"(\.is_Code = )\(void \(\*\)\(\)\)(\w+);",
+                      lambda m: f"{m[1]}(void (*)())DASH_GATE_{'INPUT' if m[2] in ('_dash_mc_handler', '_dash_ppc_mouse') else 'INT'}({m[2]});", text)
+    if n != 4:
+        sys.exit(f"adaptar.py: el runtime ha cambiado ({n} interrupciones, y eran 4)")
+    text = once(text, "CreateCxObj(CX_CUSTOM, (LONG)_dash_cx_note, 0)", "CreateCxObj(CX_CUSTOM, (LONG)DASH_GATE_CX(_dash_cx_note), 0)")
+    # (el bitmap de una pantalla pequeña es aquí mayor que ella, el del modo que sí hay: se recorta con el tamaño de la pantalla)
+    text = once(text, "static void _dash_clip_size(struct BitMap *bm) {\n", "static void _dash_clip_size(struct BitMap *bm) {\n"
+                "    if (_dash_screen && bm == _dash_screen->RastPort.BitMap) {\n        _dash_clip_sz.bm = NULL;\n"
+                "        _dash_clip_sz.w = _dash_screen->Width;\n        _dash_clip_sz.h = _dash_screen->Height;\n        return;\n    }\n")
+    # (una ventana escondida: MorphOS no la marca)
+    text = once(text, "if (l->Flags & 0x1000) f |= 256;", "if (_dash_ppc_hidden(s, l)) f |= 256;")
+    text = text.replace("CreateNewProcTags(NP_Entry,", "CreateNewProcTags(DASH_NP_PPC, NP_Entry,")
+    # (una orden puede ser de cualquiera de los dos procesadores: las dos pilas)
+    return re.sub(r"\bNP_StackSize, (\w+)", r"NP_PPCStackSize, \1, NP_StackSize, \1", text)
+
+
 def adaptar(text, sistema="aos4"):
     # los parámetros de los ganchos: en C, como los pasa el sistema (gancho, objeto, mensaje), el orden en que ya están
     text = re.sub(r'\s__asm\("[ad]\d"\)(?=[,)])', "", text)
@@ -186,6 +215,19 @@ def adaptar(text, sistema="aos4"):
                     "    for (n = _ra_node_lists[id].lh_Head; n->ln_Succ && i < 32; n = n->ln_Succ)\n"
                     "        GetRadioButtonNodeAttrs(n, RBNA_Label, (ULONG)&t[id][i++], TAG_DONE);\n"
                     "    t[id][i] = NULL;\n    return t[id];\n}\n\nstatic LONG ra_add_radio(LONG id, STRPTR options) {")
+    if sistema == "mos":
+        # la OpenSSL del sistema, por sus enlaces de "sharedext": preguntan por la base a _fetch_OpenSSL4Base (mos_rt.c)
+        text = once(text, "struct Library *AmiSSLMasterBase = NULL, *AmiSSLBase = NULL, *AmiSSLExtBase = NULL;",
+                    "struct Library *AmiSSLMasterBase = NULL, *OpenSSL4Base = NULL;\n"
+                    "struct Library *_fetch_OpenSSL4Base(void) { return OpenSSL4Base; }\n"
+                    "#define CloseAmiSSL() (CloseLibrary(OpenSSL4Base), OpenSSL4Base = NULL)")
+        # las bases, del tipo que dicen sus cabeceras
+        text = text.replace("struct LocaleBase *LocaleBase", "struct Library *LocaleBase")
+        text = text.replace("LocaleBase = (struct LocaleBase *)", "LocaleBase = (struct Library *)")
+        text = text.replace("struct Device *TimerBase", "struct Library *TimerBase")
+        # la salida de errores de una orden: la etiqueta de CreateNewProc, que SystemTags solo deja pasar sin filtro
+        text = text.replace("SYS_Error, r->out,", "NP_Error, r->out, NP_CloseError, FALSE, SYS_FilterTags, FALSE,")
+        text = text.replace("RBNA_Label,", "RBNA_Labels,")
     # la memoria: aquí no hay chip y AvailMem da la misma cuenta por chip que por fast. Se reparte: 2 MB de chip, como en
     # un Amiga que no la tiene escasa, y el resto fast; la suma, la de verdad
     for n, chip, flags in (("chip_free", 1, "0"), ("chip_total", 1, "MEMF_TOTAL"), ("fast_free", 0, "0"), ("fast_total", 0, "MEMF_TOTAL")):
@@ -211,6 +253,11 @@ def adaptar(text, sistema="aos4"):
     # las funciones de ppc_rt.c
     mine = (HERE / "ppc_rt.c").read_text(encoding="utf-8")
     parte, fin = mine.split("/* ---- al final ---- */\n")
+    if sistema == "mos":                         # (las de mos_rt.c, en vez de las suyas o además)
+        suyas = (HERE / "mos_rt.c").read_text(encoding="utf-8")
+        for n, [(a, b)] in funcs(suyas).items():
+            en = funcs(parte).get(n)
+            parte = parte[:en[0][0]] + suyas[a:b] + parte[en[0][1]:] if en else parte + "\n" + suyas[a:b]
     nuevas = funcs(parte)
     viejas = funcs(text)
     cambios = []
@@ -228,6 +275,8 @@ def adaptar(text, sistema="aos4"):
         ayudas = ""
     for a0, b0, c in sorted(cambios, reverse=True):
         text = text[:a0] + c + text[b0:]
+    if sistema == "mos":
+        text = puertas(text)
     return '#include "dash_ppc.h"\n' + text + "\n" + fin
 
 

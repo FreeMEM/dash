@@ -7,6 +7,7 @@
 # expect-out: ventana 1
 # expect-out: nombre: Amiga, sonido: 1
 # expect-out: fin
+# mos-skip: MorphOS no tiene ReAction
 
 const NOMBRE = 0
 const SONIDO = 1

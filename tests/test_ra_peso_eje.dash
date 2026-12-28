@@ -7,6 +7,7 @@
 # expect-c: CHILD_WeightedWidth, _ra_layout_horiz[_ra_layout_depth] ? weight : 100,
 # expect-out: abierta 1
 # expect-out: cerrada
+# mos-skip: MorphOS no tiene ReAction
 
 Main
     ra_window_create("Peso", 400, 120)

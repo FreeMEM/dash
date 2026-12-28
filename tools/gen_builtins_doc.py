@@ -167,7 +167,7 @@ TEXTS = {
 
 
 # lines of a test that are for the runner, not for the reader
-RUNNER_LINES = ("# expect", "# emu-", "# ignore-", "# memcheck", "# ppc-")
+RUNNER_LINES = ("# expect", "# emu-", "# ignore-", "# memcheck", "# ppc-", "# mos-")
 
 
 def example(path: str) -> str:

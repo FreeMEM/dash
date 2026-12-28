@@ -332,9 +332,10 @@ on the Amiga.
 ### Through C with gcc (`--gcc`)
 
 It needs bebbo's Amiga gcc and the Lark parser, on the same PC where `./dash` already works. Besides programs with
-C, this path looks ahead: gcc can generate PowerPC code, and that is the way to compiling natively for MorphOS
-and AmigaOS 4. Meanwhile, the 68k executables Dash makes (by either path) already run on MorphOS, in its 68k
-emulation: Tolkien tried them, and what he found is fixed.
+C, this is the path for whatever the direct compiler does not take. The 68k executables Dash makes (by either path)
+also run on MorphOS, in its 68k emulation: Tolkien tried them, and what he found is fixed. For native PowerPC
+programs there are `./dash --aos4` (AmigaOS 4.1) and `./dash --mos` (MorphOS), described in `docs/PPC_LOOP.md`; the
+MorphOS one is new and has not been tried on a real machine yet.
 
 #### Ubuntu / Debian
 

@@ -17,6 +17,7 @@
 # expect-out: casilla 1
 # expect-out: casilla 0
 # expect-out: cerrada
+# mos-skip: MorphOS no tiene ReAction
 
 const LISTA = 1
 const CASILLA = 2

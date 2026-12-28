@@ -9,6 +9,7 @@
 # expect-out: cambiado: [Otro texto]
 # expect-out: botón: [Vale]
 # expect-out: fin
+# mos-skip: el MUI de MorphOS guarda en el texto del botón el subrayado de su tecla
 
 Main
     if mui_app_begin("Colores", "DASHCOLORES") == 0
