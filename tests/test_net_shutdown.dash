@@ -16,6 +16,7 @@
 # expect-out: eco: tres
 # expect-out: corte falso: eco: cuatro false
 # expect-out: corte falso, plazo: true true false
+# expect-out: corte falso, sin plazo: eco: cinco false
 # expect-out: ctrl-c: true true
 # expect-out: cx_wait con ctrl-c: -1
 # expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
@@ -124,6 +125,15 @@ Main
     t = net_recv(s, 64, 600)
     ms = time_ms() - antes
     Print "corte falso, plazo: #{t == ""} #{ms > 400 and ms < 2000} #{cerrada()}"
+    net_close(s)
+    s = net_connect("127.0.0.1", 21831, 5000)
+    net_send(s, "cinco\r\n")
+    corte()
+    t = net_recv(s, 64, -1)
+    if t == nil
+        t = net_error()
+    end
+    Print "corte falso, sin plazo: #{str_trim(t)} #{cerrada()}"
     net_close(s)
 
     s = net_connect("127.0.0.1", 21831, 5000)

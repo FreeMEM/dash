@@ -16285,12 +16285,13 @@ static void _dash_net_no_delay(LONG sock) {
 static LONG _dash_net_select(LONG sock, BOOL write, LONG ms) {
     fd_set set;
     struct timeval tv;
-    struct DateStamp t0, t;
+    struct DateStamp t0, t, t1;
     ULONG brk, down;
-    LONG r, left = ms, tries = 0;
+    LONG r, left = ms, tries = 0, idle = 0;
     if (sock < 0 || !_DASH_NET_MINE()) return -1;
     DateStamp(&t0);
     for (;;) {
+        DateStamp(&t1);
         FD_ZERO(&set);
         FD_SET(sock, &set);
         tv.tv_sec = left / 1000;
@@ -16317,6 +16318,10 @@ static LONG _dash_net_select(LONG sock, BOOL write, LONG ms) {
            (Tachyon lost all its connections at once): what is left of the wait goes on */
         if (!down || Errno() != EINTR) { _dash_net_err = "error de red"; break; }
         tries++;
+        DateStamp(&t);
+        /* (without a time limit: a stack that never gets to wait is not a wait. Some 5 s in a row) */
+        idle = t.ds_Tick - t1.ds_Tick <= 2 && t.ds_Minute == t1.ds_Minute ? idle + 1 : 0;
+        if (ms < 0 && idle > 250) { _dash_net_err = "error de red"; break; }
         Delay(1);
         if (ms >= 0) {
             DateStamp(&t);
