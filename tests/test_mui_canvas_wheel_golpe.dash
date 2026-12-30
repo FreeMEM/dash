@@ -1,0 +1,60 @@
+# mui_canvas: girando deprisa, en AmigaOS 4 un solo aviso del sistema trae varias muescas (WheelY = 3); sale uno por
+# muesca, como en los demás. (Donde la rueda es una tecla, se mandan tres.)
+# emu-needs: muimaster.library
+# autoclose: 20
+# expect-out: rueda: -1 -1 -1 1 1
+# expect-out: fin
+
+@native func girar(muescas: Int)
+"""
+#ifdef __amigaos4__
+    struct InputEvent ie;
+    memset(&ie, 0, sizeof(ie));
+    ie.ie_Class = IECLASS_MOUSEWHEEL;
+    ie.ie_Y = muescas;
+    _dash_input_send(&ie);
+#else
+    LONG i;
+    for (i = 0; i < (muescas < 0 ? -muescas : muescas); i++) {
+        _dash_input_raw(muescas < 0 ? 0x7A : 0x7B, 0);
+        _dash_input_raw((muescas < 0 ? 0x7A : 0x7B) | IECODE_UP_PREFIX, 0);
+    }
+#endif
+"""
+end
+
+Main
+    if mui_app_begin("Rueda", "DASHGOLPE") == 0
+        Print "sin MUI"
+    else
+        win = mui_window_begin("Rueda de golpe", 0)
+        lienzo = mui_canvas(300, 120)
+        mui_window_end()
+        mui_canvas_on_input(lienzo, 5)
+        mui_window_open(win)
+        time_delay(50)
+        w = window_find("Rueda de golpe")
+        window_found_activate(w)
+        time_delay(10)
+        input_move(window_found_box(w, 2) / 2, window_found_box(w, 3) / 2)
+        time_delay(10)
+        input_key(0x45, 0)                     # (una tecla de verdad, para que el runtime de input esté)
+        girar(3)
+        girar(-2)
+        time_delay(25)
+        ruedas = ""
+        n = 0
+        while n < 50
+            ev = mui_poll_event()
+            if ev == 5 and mui_canvas_wheel(lienzo) != 0
+                ruedas = ruedas + " #{mui_canvas_wheel(lienzo)}"
+            elif ev == 0
+                time_delay(2)
+                n = n + 1
+            end
+        end
+        Print "rueda:#{ruedas}"
+        Print "fin"
+        mui_app_end()
+    end
+end
