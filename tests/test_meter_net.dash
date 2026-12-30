@@ -1,7 +1,7 @@
 # Trasfondo's network panel with a stack that is not Roadshow (FS-UAE's bsdsocket.library, which has no
 # interface API): net_ifs_read and wifi_read say so (-1), at once, and the program's own connection, open
 # meanwhile, goes on working.
-# emu-net: 40831
+# emu-net: 21831
 # memcheck
 # expect-out: conectado
 # expect-out: red: -1 0 false
@@ -12,7 +12,7 @@
 # ppc-line 2: *  (OS4 sí cuenta el tráfico de la red)
 
 Main
-    s = net_connect("127.0.0.1", 40831, 5000)
+    s = net_connect("127.0.0.1", 21831, 5000)
     if s >= 0
         Print "conectado"
     end

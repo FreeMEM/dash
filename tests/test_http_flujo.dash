@@ -1,7 +1,7 @@
 # An HTTP answer read as it comes (lib/red/http.dash, Dash 2.0: Inferencia with "stream": true): the runner's server
 # sends SSE events chunked in three pieces with pauses; http_flujo_leer gives them without the chunked frame before
 # the end, and c.respuesta stays whole. Without compression asked. An error answer: nothing read, its JSON body kept.
-# emu-http: 40843
+# emu-http: 21843
 # expect-out: trozos antes del final: true
 # expect-out: leído: [data: uno||data: dos||data: tres||]
 # expect-out: respuesta: 200 [text/event-stream] igual: true
@@ -12,7 +12,7 @@
 import "lib/red/http.dash"
 
 Main
-    c = http_empezar_flujo("http://127.0.0.1:40843/flujo", "POST", "{}", "application/json", "", 20000)
+    c = http_empezar_flujo("http://127.0.0.1:21843/flujo", "POST", "{}", "application/json", "", 20000)
     leido = ""
     trozos = 0
     while not http_avanzar(c)
@@ -35,7 +35,7 @@ Main
     end
     Print "compresión pedida: [" + pedida + "]"
 
-    c = http_empezar_flujo("http://127.0.0.1:40843/error", "POST", "{}", "application/json", "", 20000)
+    c = http_empezar_flujo("http://127.0.0.1:21843/error", "POST", "{}", "application/json", "", 20000)
     leido = ""
     while not http_avanzar(c)
         leido = leido + http_flujo_leer(c)

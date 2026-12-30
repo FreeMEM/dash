@@ -1,13 +1,13 @@
 # Test: certificados ya verificados y RSA antes que ECDSA (TLS lento en un 68020). La cadena se comprueba tras
 # la negociación y lo verificado se apunta en ENV:Dash/tls_verificados: el certificado del servidor para su nombre
-# y las CA intermedias. El servidor de eco de 40871 tiene un certificado firmado por una intermedia de la CA de
+# y las CA intermedias. El servidor de eco de 21871 tiene un certificado firmado por una intermedia de la CA de
 # pruebas: tras la primera conexión, "localhost" (otro nombre, el mismo servidor) se comprueba solo hasta la
 # intermedia ya verificada, y un nombre que no es el suyo sigue fallando. Un certificado apuntado en el fichero vale
-# sin su cadena, pero solo para su servidor. El de 40883 solo tiene un certificado ECDSA: en un 68000-68030 se pide
+# sin su cadena, pero solo para su servidor. El de 21883 solo tiene un certificado ECDSA: en un 68000-68030 se pide
 # RSA y, al no tenerlo, se negocia otra vez con ECDSA en una conexión nueva (falla por autofirmado, no al negociar).
-# emu-net-tls: 40871
-# emu-net-tls-cert: 40881 tests/certs/autofirmado_a.pem
-# emu-net-tls-cert: 40883 tests/certs/autofirmado_ec.pem
+# emu-net-tls: 21871
+# emu-net-tls-cert: 21881 tests/certs/autofirmado_a.pem
+# emu-net-tls-cert: 21883 tests/certs/autofirmado_ec.pem
 # emu-needs: amisslmaster.library
 # memcheck
 # expect-out: 127.0.0.1: eco: uno
@@ -62,25 +62,25 @@ func apuntado(fin: String) -> Bool
 end
 
 Main
-    probar("127.0.0.1", 40871, "127.0.0.1", "uno")
+    probar("127.0.0.1", 21871, "127.0.0.1", "uno")
     Print "apuntado 127.0.0.1: " + sino(apuntado("127.0.0.1"))
     Print "apuntada la intermedia: " + sino(apuntado("*"))
-    probar("localhost", 40871, "localhost", "dos")
+    probar("localhost", 21871, "localhost", "dos")
     Print "apuntado localhost: " + sino(apuntado("localhost"))
-    probar("otro nombre", 40871, "otro.ejemplo", "x")
+    probar("otro nombre", 21871, "otro.ejemplo", "x")
 
     # Un certificado autofirmado no se apunta; apuntado a mano (el día, el de las líneas que ya hay), vale sin cadena
-    probar("autofirmado", 40881, "127.0.0.1", "x")
+    probar("autofirmado", 21881, "127.0.0.1", "x")
     texto = file_read_text(FICHERO)
     dia = str_split(texto, " ")[0]
     file_write_text(FICHERO, texto + dia + " 92864c8eed2cac97a77bd4f53c9e523e363b8fd126e2da1371054069cfc4bb77 127.0.0.1\n")
     net_release()   # (lo vuelve a leer la siguiente conexión)
-    probar("autofirmado apuntado", 40881, "127.0.0.1", "tres")
-    probar("apuntado para otro nombre", 40881, "localhost", "x")
+    probar("autofirmado apuntado", 21881, "127.0.0.1", "tres")
+    probar("apuntado para otro nombre", 21881, "localhost", "x")
 
-    probar("ecdsa", 40883, "127.0.0.1", "x")
+    probar("ecdsa", 21883, "127.0.0.1", "x")
     tls_trust("08:38:19:CB:FB:15:11:F5:73:B1:80:9E:5A:4D:B7:49:6E:22:F2:42:2E:81:AF:C1:70:A7:0C:20:AC:62:B5:B4")
-    probar("ecdsa de confianza", 40883, "127.0.0.1", "cuatro")
+    probar("ecdsa de confianza", 21883, "127.0.0.1", "cuatro")
     net_release()
-    probar("ecdsa otra vez", 40883, "127.0.0.1", "cinco")
+    probar("ecdsa otra vez", 21883, "127.0.0.1", "cinco")
 end

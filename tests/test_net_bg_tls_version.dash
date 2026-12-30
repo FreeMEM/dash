@@ -1,7 +1,7 @@
 # Test: library_version("amisslmaster.library") con una conexión TLS abierta en la tarea de la red. En AmigaOS 4 esa
 # librería da una base distinta en cada apertura: contarlas como la misma la cerraba de más, y al volver a abrir una
 # conexión o al acabar el programa caía el sistema.
-# emu-net-tls: 40993
+# emu-net-tls: 21993
 # emu-needs: amisslmaster.library
 # expect-out: abierta: 4
 # expect-out: versión: true true
@@ -10,7 +10,7 @@
 # expect-out: fin
 
 func abre() -> Int
-    c = net_bg_open_tls("127.0.0.1", 40993, 8000)
+    c = net_bg_open_tls("127.0.0.1", 21993, 8000)
     vueltas = 0
     while net_bg_state(c) < 4 and vueltas < 400
         time_delay_ms(40)

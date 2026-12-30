@@ -1,9 +1,9 @@
 # Test: tls_trust_host, la excepción de un certificado solo para su servidor (Tachyon, cambio certificados-por-servidor:
-# el certificado de fábrica de un router aceptado no debe valer para cualquier web). El servidor de eco de 40881 tiene
+# el certificado de fábrica de un router aceptado no debe valer para cualquier web). El servidor de eco de 21881 tiene
 # un certificado autofirmado (tests/certs/autofirmado_a.pem, para localhost). Aceptado para 127.0.0.1, conecta con ese
 # nombre y falla con localhost, el mismo servidor y el mismo certificado; aceptado para localhost, vale con LocalHost
 # (los nombres, sin mayúsculas); tls_untrust lo quita para todos; tls_trust, como siempre, vale para cualquiera.
-# emu-net-tls-cert: 40881 tests/certs/autofirmado_a.pem
+# emu-net-tls-cert: 21881 tests/certs/autofirmado_a.pem
 # emu-needs: amisslmaster.library
 # memcheck
 # expect-out: 127.0.0.1: fallo self-signed certificate
@@ -22,7 +22,7 @@
 # expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
 
 func probar(host: String, texto: String)
-    s = net_connect("127.0.0.1", 40881, 5000)
+    s = net_connect("127.0.0.1", 21881, 5000)
     t = tls_connect(s, host)
     if t < 0
         Print host + ": fallo " + net_error()

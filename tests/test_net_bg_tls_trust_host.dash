@@ -1,8 +1,8 @@
 # Test: tls_trust_host con net_bg_open_tls, por ./dash directo a hunk (el mismo caso que test_tls_trust_host.dash, que
-# va por --gcc; y el camino de Tachyon). El certificado autofirmado de 40881 (autofirmado_a, para localhost), aceptado
+# va por --gcc; y el camino de Tachyon). El certificado autofirmado de 21881 (autofirmado_a, para localhost), aceptado
 # solo para 127.0.0.1: conecta con ese nombre y falla con localhost, el mismo servidor y el mismo certificado (cambio
 # certificados-por-servidor de Tachyon). tls_untrust lo quita.
-# emu-net-tls-cert: 40881 tests/certs/autofirmado_a.pem
+# emu-net-tls-cert: 21881 tests/certs/autofirmado_a.pem
 # emu-needs: amisslmaster.library
 # dash-direct:
 # expect-out: 127.0.0.1: 6 self-signed certificate
@@ -41,7 +41,7 @@ func esperar(c: Int, estado: Int)
 end
 
 func probar(host: String)
-    c = net_bg_open_tls(host, 40881, 8000)
+    c = net_bg_open_tls(host, 21881, 8000)
     esperar(c, 4)
     if net_bg_state(c) == 4
         net_bg_send(c, "hola tls\r\n")

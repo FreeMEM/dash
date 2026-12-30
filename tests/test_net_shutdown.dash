@@ -5,7 +5,7 @@
 # opens something lets it go and fails, and the next one opens the library again. Ctrl-C still ends a wait
 # for data and cx_wait. A wait the stack cuts for another reason (EINTR with none of those signals, as Amiberry's does
 # by itself) is no NetShutdown: it goes on, and the network stays (Tachyon lost all its connections at once).
-# emu-net: 40831
+# emu-net: 21831
 # memcheck
 # expect-out: propia: true
 # expect-out: eco: uno
@@ -87,29 +87,29 @@ func eco(s: Int, texto: String) -> String
 end
 
 Main
-    s = net_connect("127.0.0.1", 40831, 5000)
+    s = net_connect("127.0.0.1", 21831, 5000)
     m = mascara()
     Print "propia: #{m != 0 and m != 4096}"
     Print eco(s, "uno")
 
     # in a wait of the stack: it ends at once, the network stays until a safe point
-    s = net_connect("127.0.0.1", 40831, 5000)
+    s = net_connect("127.0.0.1", 21831, 5000)
     apagar()
     t = net_recv(s, 64, 5000)
     Print "recv: #{t == nil} #{net_error()} #{cerrada()}"
     r = cx_wait(200)
     Print "cx_wait: #{r} suelta: #{cerrada()} #{net_error()}"
 
-    s = net_connect("127.0.0.1", 40831, 5000)
+    s = net_connect("127.0.0.1", 21831, 5000)
     Print eco(s, "dos")
-    s = net_connect("127.0.0.1", 40831, 5000)
+    s = net_connect("127.0.0.1", 21831, 5000)
     apagar()
-    s2 = net_connect("127.0.0.1", 40831, 5000)
+    s2 = net_connect("127.0.0.1", 21831, 5000)
     Print "conecta: #{s2} #{cerrada()} #{net_error()}"
-    s = net_connect("127.0.0.1", 40831, 5000)
+    s = net_connect("127.0.0.1", 21831, 5000)
     Print eco(s, "tres")
 
-    s = net_connect("127.0.0.1", 40831, 5000)
+    s = net_connect("127.0.0.1", 21831, 5000)
     net_send(s, "cuatro\r\n")
     corte()
     t = net_recv(s, 64, 5000)
@@ -118,7 +118,7 @@ Main
     end
     Print "corte falso: #{str_trim(t)} #{cerrada()}"
     net_close(s)
-    s = net_connect("127.0.0.1", 40831, 5000)
+    s = net_connect("127.0.0.1", 21831, 5000)
     corte()
     antes = time_ms()
     t = net_recv(s, 64, 600)
@@ -126,7 +126,7 @@ Main
     Print "corte falso, plazo: #{t == ""} #{ms > 400 and ms < 2000} #{cerrada()}"
     net_close(s)
 
-    s = net_connect("127.0.0.1", 40831, 5000)
+    s = net_connect("127.0.0.1", 21831, 5000)
     ctrl_c()
     t = net_recv(s, 64, 5000)
     b = break_check()

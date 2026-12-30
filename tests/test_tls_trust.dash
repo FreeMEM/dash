@@ -1,10 +1,10 @@
 # Test: aceptar un certificado que no se puede comprobar (tls_trust; lo pidió el usuario). El servidor de eco de
-# 40881 tiene un certificado autofirmado (tests/certs/autofirmado_a.pem): tls_connect falla, net_error dice por qué
+# 21881 tiene un certificado autofirmado (tests/certs/autofirmado_a.pem): tls_connect falla, net_error dice por qué
 # y tls_last_cert / tls_last_fingerprint lo cuentan. Tras tls_trust con su huella conecta, y la siguiente conexión
-# retoma la sesión. Otro certificado (autofirmado_b, en 40882) sigue fallando. Tras tls_untrust o tls_trust_clear,
+# retoma la sesión. Otro certificado (autofirmado_b, en 21882) sigue fallando. Tras tls_untrust o tls_trust_clear,
 # la sesión ya guardada no se salta la comprobación.
-# emu-net-tls-cert: 40881 tests/certs/autofirmado_a.pem
-# emu-net-tls-cert: 40882 tests/certs/autofirmado_b.pem
+# emu-net-tls-cert: 21881 tests/certs/autofirmado_a.pem
+# emu-net-tls-cert: 21882 tests/certs/autofirmado_b.pem
 # emu-needs: amisslmaster.library
 # memcheck
 # expect-out: antes: []
@@ -53,23 +53,23 @@ end
 
 Main
     Print "antes: [" + tls_last_cert("") + "]"
-    probar("a", 40881, "uno")
+    probar("a", 21881, "uno")
     Print tls_last_cert("127.0.0.1")
     huella = tls_last_fingerprint("")
     Print "huella: " + huella
     Print "de localhost: [" + tls_last_fingerprint("localhost") + "]"
     Print "mala: #{tls_trust("12:34")}"
     Print "confia: #{tls_trust(huella)}"
-    probar("a", 40881, "dos")
-    probar("a otra vez", 40881, "tres")
-    probar("b", 40882, "cuatro")
+    probar("a", 21881, "dos")
+    probar("a otra vez", 21881, "tres")
+    probar("b", 21882, "cuatro")
     Print "huella de b: " + tls_last_fingerprint("127.0.0.1")
     Print "quita: #{tls_untrust(huella)}"
-    probar("a sin confianza", 40881, "cinco")
+    probar("a sin confianza", 21881, "cinco")
     Print "quita otra vez: #{tls_untrust(huella)}"
     Print "confia sin dos puntos: #{tls_trust(str_lower(str_replace(huella, ":", "")))}"
-    probar("a otra vez", 40881, "seis")
-    probar("a reanudada", 40881, "siete")
+    probar("a otra vez", 21881, "seis")
+    probar("a reanudada", 21881, "siete")
     tls_trust_clear()
-    probar("a tras borrar", 40881, "ocho")
+    probar("a tras borrar", 21881, "ocho")
 end

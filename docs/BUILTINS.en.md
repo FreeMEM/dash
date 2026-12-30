@@ -5431,7 +5431,7 @@ Main
         Print "no hay pila TCP/IP en marcha"
         return
     end
-    s = net_connect("127.0.0.1", 40831, 5000)  # como mucho 5 segundos
+    s = net_connect("127.0.0.1", 21831, 5000)  # como mucho 5 segundos
     if s < 0
         Print "no se pudo conectar: " + net_error()
         return
@@ -5447,7 +5447,7 @@ Main
     net_close(s)
     Print "respuesta: " + str_trim(respuesta)
 
-    if net_connect("127.0.0.1", 40832, 2000) < 0   # nadie escucha ahí
+    if net_connect("127.0.0.1", 21832, 2000) < 0   # nadie escucha ahí
         Print "otro puerto: " + net_error()
     end
     Print "fin"

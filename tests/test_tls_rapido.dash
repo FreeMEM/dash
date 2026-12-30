@@ -3,9 +3,9 @@
 # siguen con las de AmiSSL. Negociaciones con certificados autofirmados ECDSA de P-256, P-384 y P-521, aceptados con
 # tls_trust. test_tls_rapido_sin hace lo mismo con él apagado (aparte: cada negociación tarda unos 15 s en un 68020,
 # y la batería corta un programa que pasa de 120 s).
-# emu-net-tls-cert: 40883 tests/certs/autofirmado_ec.pem
-# emu-net-tls-cert: 40884 tests/certs/autofirmado_p384.pem
-# emu-net-tls-cert: 40885 tests/certs/autofirmado_p521.pem
+# emu-net-tls-cert: 21883 tests/certs/autofirmado_ec.pem
+# emu-net-tls-cert: 21884 tests/certs/autofirmado_p384.pem
+# emu-net-tls-cert: 21885 tests/certs/autofirmado_p521.pem
 # emu-needs: amisslmaster.library
 # memcheck
 # expect-out: p256: eco: uno
@@ -39,7 +39,7 @@ Main
     file_delete(APAGADO)
     file_delete("ENV:Dash/tls_sesiones")
     confiar()
-    probar("p256", 40883, "uno")
-    probar("p384", 40884, "dos")
-    probar("p521", 40885, "tres")
+    probar("p256", 21883, "uno")
+    probar("p384", 21884, "dos")
+    probar("p521", 21885, "tres")
 end
