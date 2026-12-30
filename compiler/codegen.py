@@ -13196,19 +13196,39 @@ static struct _DashCpuSlot *_dash_cpu_add_in(struct _DashCpuSlot *tab, LONG *use
 }
 #define _dash_cpu_add(t) _dash_cpu_add_in(_dash_cpu_slots, &_dash_cpu_used, (t))
 
-/* A task of the lists: hooked if it has no hooks; seen if it is ours (in Disable) */
+/* The hooks of a task (or the main one) of a Dash program with task_start (TASK_RUNTIME's _dash_hook_code): they
+   swap its heap and then jump through a cell, an rts of its own until we point it at our hook. The cell, or NULL if
+   the code is not that one */
+static ULONG *_dash_cpu_cell(APTR code) {
+    UWORD *c = (UWORD *)code;
+    if (!c || ((ULONG)c & 1) || c[0] != 0x48E7 || c[11] != 0x2F39 || c[18] != 0x4468 || c[19] != 0x486B) return NULL;
+    return (ULONG *)(c + 16);
+}
+#define _DASH_CPU_RTS(code) ((ULONG)((UWORD *)(code) + 15))   /* the cell when nobody counts the task */
+
+/* A task of the lists: hooked if it has no hooks, or chained if it has a program's heap hooks; seen if it is ours (in
+   Disable) */
 static void _dash_cpu_hook(struct Task *t) {
     struct _DashCpuSlot *s;
+    ULONG *sw = NULL, *la = NULL;
     if (t->tc_Flags & (TF_SWITCH | TF_LAUNCH)) {
-        if (t->tc_Switch != (APTR)_dash_cpu_switch) return;     /* another program's */
-        s = _dash_cpu_find(t);
-        if (!s) return;
+        if (t->tc_Switch == (APTR)_dash_cpu_switch
+            || ((sw = _dash_cpu_cell(t->tc_Switch)) && *sw == (ULONG)_dash_cpu_switch)) {
+            s = _dash_cpu_find(t);
+            if (s) s->seen = TRUE;
+            return;
+        }
+        if (!sw || *sw != _DASH_CPU_RTS(t->tc_Switch) || !(la = _dash_cpu_cell(t->tc_Launch))) return;   /* another's */
+    }
+    /* new; a slot of the same address is an ended task whose memory this one took */
+    if (_dash_cpu_used >= _DASH_CPU_SLOTS * 3 / 4) return;
+    s = _dash_cpu_find(t);
+    if (s) s->time = s->before = 0;
+    else s = _dash_cpu_add(t);
+    if (sw) {
+        *la = (ULONG)_dash_cpu_launch;
+        *sw = (ULONG)_dash_cpu_switch;
     } else {
-        /* new; a slot of the same address is an ended task whose memory this one took */
-        if (_dash_cpu_used >= _DASH_CPU_SLOTS * 3 / 4) return;
-        s = _dash_cpu_find(t);
-        if (s) s->time = s->before = 0;
-        else s = _dash_cpu_add(t);
         t->tc_Switch = (APTR)_dash_cpu_switch;
         t->tc_Launch = (APTR)_dash_cpu_launch;
         t->tc_Flags |= TF_SWITCH | TF_LAUNCH;
@@ -13217,10 +13237,16 @@ static void _dash_cpu_hook(struct Task *t) {
 }
 
 static void _dash_cpu_unhook(struct Task *t) {
-    if ((t->tc_Flags & TF_SWITCH) && t->tc_Switch == (APTR)_dash_cpu_switch) {
+    ULONG *sw, *la;
+    if (!(t->tc_Flags & TF_SWITCH)) return;
+    if (t->tc_Switch == (APTR)_dash_cpu_switch) {
         t->tc_Flags &= ~(TF_SWITCH | TF_LAUNCH);
         t->tc_Switch = NULL;
         t->tc_Launch = NULL;
+    } else if ((sw = _dash_cpu_cell(t->tc_Switch)) && *sw == (ULONG)_dash_cpu_switch
+               && (la = _dash_cpu_cell(t->tc_Launch))) {
+        *sw = _DASH_CPU_RTS(t->tc_Switch);
+        *la = _DASH_CPU_RTS(t->tc_Launch);
     }
 }
 
