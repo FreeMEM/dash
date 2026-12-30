@@ -58,7 +58,7 @@ Dash es un lenguaje de programacion de alto nivel disenado para crear aplicacion
 - Sintaxis clara y moderna inspirada en Ruby y Python
 - Integracion nativa con AmigaOS (Intuition, Graphics, DOS, Exec, Commodities, Locale...)
 - Sistema de ventanas y graficos simplificado
-- 1156 funciones built-in (cada una explicada en [BUILTINS.md](BUILTINS.md)) para graficos, audio, archivos, red (TCP, UDP,
+- 1157 funciones built-in (cada una explicada en [BUILTINS.md](BUILTINS.md)) para graficos, audio, archivos, red (TCP, UDP,
   TLS), GUI (GadTools, ReAction, MUI), commodities, catalogos, fecha y hora, discos y WiFi, y mas
 - Structs con metodos (programacion orientada a objetos ligera)
 - Gestion automatica de memoria con Reference Counting
@@ -4223,6 +4223,7 @@ if task_done(t)                            # true cuando la funcion ha vuelto (n
     task_free(t)                           # olvidarla (espera si aun corre)
 end
 t2 = task_start_with(decodificar, buffer, 65536, -1)   # pila en bytes (0: 128 KB) y prioridad
+task_set_priority(t2, 0)               # otra prioridad en marcha: a -1 no corre mientras otro programa calcula a 0
 ev = mui_wait_event_signals(task_signal())  # despierta cuando acaba una (0 si no quedan señales)
 ```
 

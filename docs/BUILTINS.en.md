@@ -7,7 +7,7 @@
 The ones marked **not implemented** are declared but have no C code:
 using them gives the error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1156 functions, 1156 implemented, 0 not implemented.
+Total: 1157 functions, 1157 implemented, 0 not implemented.
 
 <a id="index"></a>
 
@@ -51,7 +51,7 @@ Total: 1156 functions, 1156 implemented, 0 not implemented.
   - [Debugger (the debugged program, built with dash --debug)](#debugger_functions) (32 functions)
   - [System and memory](#system_functions) (32 functions)
   - [System and program](#sysprog_functions) (51 functions)
-  - [Tasks, clock, translations and desktop](#task_functions) (95 functions)
+  - [Tasks, clock, translations and desktop](#task_functions) (96 functions)
 - **[Text](#theme_text)**
   - [Clipboard](#clip_functions) (5 functions)
   - [Regular expressions and wildcards](#regex_functions) (11 functions)
@@ -8902,6 +8902,7 @@ end
 | [`task_done(task)`](#task_done) | Bool | True once the function has returned (does not wait) |  |
 | [`task_free(task)`](#task_free) | — | Forget the task (waits for it if it is still running); the program waits for any left at exit |  |
 | [`task_result(task)`](#task_result) | Int | A copy of what the function returned, in the memory of whoever asks (waits for it if it has not finished); of a Task[R], an R |  |
+| [`task_set_priority(task, priority)`](#task_set_priority) | — | Another priority for a running task, relative to the program's as in task_start_with (at -1 it never runs while another program calculates at 0); on a desktop it changes nothing |  |
 | [`task_signal()`](#task_signal) | Int | Signal mask each task sends to the program when its function returns (for mui_wait_event_signals), 0 if none is free |  |
 | [`task_start(func, arg)`](#task_start) | Int | Run f(value) in another task with its own memory: a Dash function (the value and the result travel as copies: numbers, strings, lists, dictionaries, structs; no globals, windows or builtins not checked for tasks, the compiler checks it) or a C one (@extern, @native: f(arg: Int) -> Int; malloc/free yes, Dash strings and lists no); 128 KB of stack, the program's priority: the task (a Task[R], R what f returns), or 0 |  |
 | [`task_start_with(func, arg, stack, priority)`](#task_start_with) | Int | task_start with its stack in bytes (0: 128 KB) and its priority relative to the program's (-1: it only runs when the program waits) |  |
@@ -9640,6 +9641,19 @@ Returns what the function returned; if it has not finished, it waits.
 
 See also: [`task_done`](#task_done).
 
+<a id="task_set_priority"></a>
+
+#### [`task_set_priority(task, priority)`](#task_functions_table) · [index](#index)
+
+- `task`: the number from `task_start`.
+- `priority`: relative to the program's, as in `task_start_with`.
+
+Changes the priority of a running task; it works for the one of `image_decode_start` too, which goes at -1. At -1 the
+task never runs while another program calculates at priority 0: if it has not moved on for a while, raise it to 0. If it
+has ended it does nothing, nor on Linux, Windows and macOS: there the system shares the cores.
+
+See also: [`task_start_with`](#task_start_with), [`image_decode_start`](#image_decode_start).
+
 <a id="task_signal"></a>
 
 #### [`task_signal()`](#task_functions_table) → `Int` · [index](#index)
@@ -9670,7 +9684,7 @@ See also: [`task_done`](#task_done), [`task_result`](#task_result), [`task_free`
 - `stack`: the stack in bytes; 0 = 128 KB.
 - `priority`: relative to the program's; -1 = it only runs while the program waits.
 
-See also: [`task_start`](#task_start).
+See also: [`task_start`](#task_start), [`task_set_priority`](#task_set_priority).
 
 <a id="tooltype"></a>
 

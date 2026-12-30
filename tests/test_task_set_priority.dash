@@ -1,0 +1,33 @@
+# task_set_priority: a task at -1 does not run while somebody calculates at 0 (Israel Ortuño's thumbnails in Tachyon:
+# another program took all the CPU); raised above the program it runs at once. On a desktop the cores are shared and it
+# changes nothing.
+# expect-out: a -1, parada: true
+# expect-out: a 1, acaba ya: true
+# expect-out: resultado: 60000
+# expect-out: acabada y 0, nada: true
+
+func cuenta(n: Int) -> Int
+    s = 0
+    for i in (1..n)
+        s = s + 1 + (i - i)
+    end
+    return s
+end
+
+Main
+    varias = cpu_cores() > 1
+    t = task_start_with(cuenta, 60000, 0, -1)
+    fin = time_ms() + 600
+    n = 0
+    while time_ms() < fin
+        n = n + 1
+    end
+    Print "a -1, parada: #{varias or not task_done(t)}"
+    task_set_priority(t, 1)
+    Print "a 1, acaba ya: #{varias or task_done(t)}"
+    Print "resultado: #{task_result(t)}"
+    task_set_priority(t, 5)
+    task_free(t)
+    task_set_priority(0, 1)
+    Print "acabada y 0, nada: #{n > 0}"
+end

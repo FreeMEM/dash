@@ -5376,6 +5376,11 @@ TASK_FUNCTIONS = {
         name="cpu_cores", params=[], return_type="LONG",
         c_template="1",
         description="How many tasks can run at the same time: the cores of the computer (1 on the Amiga, one CPU)"),
+    "task_set_priority": BuiltinFunc(
+        name="task_set_priority", params=["task", "priority"], return_type="void",
+        c_template="_dash_task_set_priority(${task}, ${priority})",
+        description="Another priority for a running task, relative to the program's as in task_start_with (at -1 it "
+                    "never runs while another program calculates at 0); on a desktop it changes nothing"),
     "task_done": BuiltinFunc(
         name="task_done", params=["task"], return_type="BOOL",
         c_template="_dash_task_done(${task})",

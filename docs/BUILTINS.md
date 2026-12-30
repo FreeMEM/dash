@@ -7,7 +7,7 @@
 Las marcadas **sin implementar** están declaradas pero no tienen código C:
 usarlas da el error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1156 funciones, 1156 implementadas, 0 sin implementar.
+Total: 1157 funciones, 1157 implementadas, 0 sin implementar.
 
 <a id="indice"></a>
 
@@ -58,7 +58,7 @@ Total: 1156 funciones, 1156 implementadas, 0 sin implementar.
   - [Depurador (el programa depurado, con dash --debug)](#debugger_functions) (32 funciones)
   - [Sistema y memoria](#system_functions) (32 funciones)
   - [Sistema y programa](#sysprog_functions) (51 funciones)
-  - [Tareas, reloj, traducciones y escritorio](#task_functions) (95 funciones)
+  - [Tareas, reloj, traducciones y escritorio](#task_functions) (96 funciones)
 - **[Sonido](#tema_sonido)**
   - [Audio](#audio_functions) (27 funciones)
 - **[Texto](#tema_texto)**
@@ -13022,6 +13022,7 @@ end
 | [`task_done(task)`](#task_done) | Bool | True cuando la función ha acabado (no espera) |  |
 | [`task_free(task)`](#task_free) | — | Olvida la tarea (la espera si sigue en marcha); al acabar, el programa espera a las que queden |  |
 | [`task_result(task)`](#task_result) | Int | Una copia de lo que devolvió la función, en la memoria de quien la pide (la espera si no ha acabado); de un Task[R], un R |  |
+| [`task_set_priority(task, priority)`](#task_set_priority) | — | Cambia la prioridad de una tarea en marcha, respecto a la del programa como en task_start_with (a -1 no corre nunca mientras otro programa calcula a 0); en un escritorio no cambia nada |  |
 | [`task_signal()`](#task_signal) | Int | La máscara de señal que cada tarea envía al programa cuando acaba su función (para mui_wait_event_signals); 0 si no queda ninguna libre |  |
 | [`task_start(func, arg)`](#task_start) | Int | Ejecuta f(valor) en otra tarea con su propia memoria: una función de Dash (el valor y el resultado viajan copiados: números, textos, listas, diccionarios, structs; sin globales, ventanas ni builtins sin revisar para tareas, el compilador lo comprueba) o una de C (@extern, @native: f(arg: Int) -> Int; malloc/free sí, textos y listas de Dash no); 128 KB de pila, la prioridad del programa: la tarea (un Task[R], R lo que devuelve f), o 0 |  |
 | [`task_start_with(func, arg, stack, priority)`](#task_start_with) | Int | task_start con su pila en bytes (0: 128 KB) y su prioridad respecto a la del programa (-1: solo corre cuando el programa espera) |  |
@@ -13757,6 +13758,19 @@ Devuelve lo que devolvió la función; si no ha acabado, espera.
 
 Ver también: [`task_done`](#task_done).
 
+<a id="task_set_priority"></a>
+
+#### [`task_set_priority(task, priority)`](#task_functions_table) · [índice](#indice)
+
+- `task`: el número de `task_start`.
+- `priority`: respecto a la del programa, como en `task_start_with`.
+
+Cambia la prioridad de una tarea en marcha; vale también para la de `image_decode_start`, que va a -1. A -1 la tarea no
+corre nunca mientras otro programa calcula a prioridad 0: si lleva un rato sin avanzar, súbela a 0. Si ya ha acabado no
+hace nada, y en Linux, Windows y macOS tampoco: allí el sistema reparte los núcleos.
+
+Ver también: [`task_start_with`](#task_start_with), [`image_decode_start`](#image_decode_start).
+
 <a id="task_signal"></a>
 
 #### [`task_signal()`](#task_functions_table) → `Int` · [índice](#indice)
@@ -13787,7 +13801,7 @@ Ver también: [`task_done`](#task_done), [`task_result`](#task_result), [`task_f
 - `stack`: la pila en bytes; 0 = 128 KB.
 - `priority`: respecto a la del programa; -1 = solo corre cuando el programa espera.
 
-Ver también: [`task_start`](#task_start).
+Ver también: [`task_start`](#task_start), [`task_set_priority`](#task_set_priority).
 
 <a id="tooltype"></a>
 

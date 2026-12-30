@@ -3795,6 +3795,20 @@ static LONG _dash_task_start(APTR func, LONG arg) {
     return _dash_task_start_with(func, arg, 0, 0);
 }
 
+/* Another priority for a running task (lo pidió Tachyon, por lo que contó Israel Ortuño), from the program's as in
+   task_start_with: at -1 it never runs while another program calculates at 0 */
+static void _dash_task_set_priority(LONG h, LONG pri) {
+    struct _DashTask *t = (struct _DashTask *)h;
+    if (!t) return;
+    Forbid();                        /* (it does not end meanwhile) */
+    if (!t->done) {
+        pri += t->owner->tc_Node.ln_Pri;
+        t->pri = pri < -128 ? -128 : pri > 127 ? 127 : pri;
+        if (t->self) SetTaskPri(t->self, t->pri);    /* (NULL: just starting, it takes t->pri itself) */
+    }
+    Permit();
+}
+
 static LONG _dash_task_done(LONG h) {
 #ifdef _DASH_TURN_RUNTIME
     _dash_turn_yield();
@@ -12716,7 +12730,7 @@ static BOOL _dash_nbg_rest(void) {
 #else
     fd_set rd, wr;
     struct timeval tv;
-    ULONG sig;
+    ULONG sig, brk;
     LONG i, r, top = -1;
     /* (no signal left, or a socket that wakes it again and again for nothing: it never turns without a wait) */
     if (_dash_nbg_sigbit < 0 || _dash_nbg_empty > 8) { _dash_nbg_empty = 0; Delay(1); return TRUE; }
@@ -12743,17 +12757,16 @@ static BOOL _dash_nbg_rest(void) {
     if (top < 0) { Delay(1); return TRUE; }
     tv.tv_sec = 0;
     tv.tv_usec = 20000;
-    sig = 1UL << _dash_nbg_sigbit;
+    /* the stack's signal (NetShutdown) or, without it, Ctrl-C, among the wait's own: posted again for the turn that
+       comes, where _dash_net_select sees it on each connection, as when this was a Delay */
+    brk = _DASH_NET_DOWN_MASK();
+    if (!brk) brk = SIGBREAKF_CTRL_C;
+    sig = 1UL << _dash_nbg_sigbit | brk;
     r = WaitSelect(top + 1, &rd, &wr, NULL, &tv, &sig);
-    if (r < 0) {
-        /* the stack's signal (NetShutdown) or, without it, Ctrl-C: posted again for the turn that comes, where
-           _dash_net_select sees it on each connection, as when this was a Delay; or a socket that is no more, which that
-           turn sees too. A tick in any case: what makes it fail may still be there */
-        if (Errno() == EINTR) {
-            ULONG brk = _DASH_NET_DOWN_MASK();
-            if (!brk) brk = SIGBREAKF_CTRL_C;
-            SetSignal(brk, brk);
-        }
+    if (r < 0 || (sig & brk)) {
+        /* (r < 0: that signal, still there; EINTR for nothing, in Amiberry; or a socket that is no more, which that turn
+           sees too.) A tick in any case: what makes it fail may still be there */
+        if (r >= 0) SetSignal(sig & brk, sig & brk);
         Delay(1);
         return TRUE;
     }
@@ -16272,27 +16285,47 @@ static void _dash_net_no_delay(LONG sock) {
 static LONG _dash_net_select(LONG sock, BOOL write, LONG ms) {
     fd_set set;
     struct timeval tv;
-    ULONG brk;
-    LONG r;
+    struct DateStamp t0, t;
+    ULONG brk, down;
+    LONG r, left = ms, tries = 0;
     if (sock < 0 || !_DASH_NET_MINE()) return -1;
-    FD_ZERO(&set);
-    FD_SET(sock, &set);
-    tv.tv_sec = ms / 1000;
-    tv.tv_usec = (ms % 1000) * 1000;
-    /* with the break mask of NetShutdown (_dash_net_init), Ctrl-C as one of the wait's own signals; it is
-       taken from the task when it comes, and posted again for the program to see */
-    brk = _dash_net_downbit >= 0 ? SIGBREAKF_CTRL_C : 0;
-    r = WaitSelect(sock + 1, write ? NULL : &set, write ? &set : NULL, NULL, ms < 0 ? NULL : &tv, brk ? &brk : NULL);
-    if (r >= 0 && (brk & SIGBREAKF_CTRL_C)) {
-        SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
-        if (r == 0) r = -1;
-    }
-    if (r < 0) {
-        ULONG down = _DASH_NET_DOWN_MASK();
-        if (down && (Errno() == EINTR || (SetSignal(0L, 0L) & down))) {
-            SetSignal(down, down);     /* (Roadshow leaves it, FS-UAE's stack takes it): for the next safe point */
-            _dash_net_err = "la red se ha apagado";
-        } else _dash_net_err = "error de red";
+    DateStamp(&t0);
+    for (;;) {
+        FD_ZERO(&set);
+        FD_SET(sock, &set);
+        tv.tv_sec = left / 1000;
+        tv.tv_usec = (left % 1000) * 1000;
+        /* with the break mask of NetShutdown (_dash_net_init), it and Ctrl-C as the wait's own signals, so that it
+           says which one came; it is taken from the task when it comes, and posted again: NetShutdown's for the next
+           safe point, Ctrl-C for the program to see */
+        down = _DASH_NET_DOWN_MASK();
+        brk = down ? down | SIGBREAKF_CTRL_C : 0;
+        r = WaitSelect(sock + 1, write ? NULL : &set, write ? &set : NULL, NULL, ms < 0 ? NULL : &tv, brk ? &brk : NULL);
+        if (r >= 0) {
+            if (brk) SetSignal(brk, brk);
+            if (r == 0 && brk) {
+                if (brk & down) _dash_net_err = "la red se ha apagado";
+                r = -1;
+            }
+            break;
+        }
+        if (down && (SetSignal(0L, 0L) & (down | SIGBREAKF_CTRL_C))) {     /* (Roadshow leaves it) */
+            _dash_net_err = SetSignal(0L, 0L) & down ? "la red se ha apagado" : "error de red";
+            break;
+        }
+        /* EINTR without that signal is no NetShutdown: Amiberry's stack answers it when the PC interrupts its own wait
+           (Tachyon lost all its connections at once): what is left of the wait goes on */
+        if (!down || Errno() != EINTR) { _dash_net_err = "error de red"; break; }
+        tries++;
+        Delay(1);
+        if (ms >= 0) {
+            DateStamp(&t);
+            left = ms - (((t.ds_Days - t0.ds_Days) * 1440 + t.ds_Minute - t0.ds_Minute) * 60000 +
+                         (t.ds_Tick - t0.ds_Tick) * 20);
+            if (left < 0) left = 0;
+            if (left > ms) left = ms;                  /* (the clock was set back) */
+            if (left == 0 && tries > 1) { r = 0; break; }
+        }
     }
     return r > 0 ? 1 : r;
 }
@@ -36602,6 +36635,12 @@ static LONG _dash_task_start_with(APTR func, LONG arg, LONG stack, LONG pri) {
 
 static LONG _dash_task_start(APTR func, LONG arg) {
     return _dash_task_start_with(func, arg, 0, 0);
+}
+
+/* (here the system shares the cores among the threads: nobody is left without its turn) */
+static void _dash_task_set_priority(LONG h, LONG pri) {
+    (void)h;
+    (void)pri;
 }
 
 static LONG _dash_task_done(LONG h) {
