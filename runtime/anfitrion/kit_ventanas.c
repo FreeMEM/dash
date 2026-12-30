@@ -49,6 +49,7 @@ typedef struct Kv {
 } Kv;
 
 #include "senal_fin.h"
+#include "rueda.h"
 
 static Kv *ventanas;
 static int iniciado, con_sdl;
@@ -236,9 +237,16 @@ static void guion_leer(const char *s)
         guion[n_guion].tipo = !strcmp(tipo, "close") ? 'c' : !strcmp(tipo, "click") ? 'p' : !strcmp(tipo, "rclick") ? 'd' :
                               !strcmp(tipo, "move") ? 'm' : !strcmp(tipo, "down") ? '1' : !strcmp(tipo, "up") ? '2' :
                               !strcmp(tipo, "rdown") ? '3' : !strcmp(tipo, "rup") ? '4' :
-                              !strcmp(tipo, "raw") ? 'r' : !strcmp(tipo, "wheel") ? 'w' : !strcmp(tipo, "size") ? 's' : '?';
+                              !strcmp(tipo, "raw") ? 'r' : !strcmp(tipo, "wheel") ? 'w' : !strcmp(tipo, "wheelpart") ? 'W' : !strcmp(tipo, "size") ? 's' : '?';
         n_guion++;
     }
+}
+
+/* la rueda: un aviso por muesca entera (rueda.h) */
+static void rueda(Kv *v, float y)
+{
+    int n = rueda_muescas(y, (unsigned long)SDL_GetTicks());
+    for (; n; n += n > 0 ? -1 : 1) meter(EV_RUEDA, v->id, n > 0 ? 1 : -1, 0, 0);
 }
 
 static void guion_mirar(void)
@@ -261,7 +269,8 @@ static void guion_mirar(void)
         case '1': meter(EV_MUEVE, v->id, p->a, p->b, 0); meter(EV_BOTON, v->id, 1, 1, 0); break;
         case '2': meter(EV_MUEVE, v->id, p->a, p->b, 0); meter(EV_BOTON, v->id, 1, 0, 0); break;
         case '3': case '4': meter(EV_MUEVE, v->id, p->a, p->b, 0); meter(EV_BOTON, v->id, 3, p->tipo == '3', 0); break;
-        case 'w': meter(EV_RUEDA, v->id, p->a, 0, 0); break;
+        case 'w': rueda(v, (float)p->a); break;
+        case 'W': rueda(v, (float)p->a / 100.0f); break;   /* (wheelpart: en centésimas de muesca) */
         case 's':                                  /* (size@ms:ancho,alto: como si se agrandara la ventana) */
             if (v->sdl) SDL_SetWindowSize(v->sdl, p->a, p->b);
             meter(EV_TAMANO, v->id, p->a, p->b, 0);
@@ -981,7 +990,7 @@ static void de_sdl_evento(const SDL_Event *e)
         }
         break;
     case SDL_EVENT_MOUSE_WHEEL:
-        if ((v = de_sdl(e->wheel.windowID)) && e->wheel.y != 0) meter(EV_RUEDA, v->id, e->wheel.y > 0 ? 1 : -1, 0, 0);
+        if ((v = de_sdl(e->wheel.windowID))) rueda(v, e->wheel.y);
         break;
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP: {

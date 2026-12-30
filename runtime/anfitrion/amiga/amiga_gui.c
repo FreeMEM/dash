@@ -16,8 +16,9 @@
    Sin pantalla (SDL no arranca, o SDL_VIDEO_DRIVER=dummy) todo sigue igual, sin enseñar nada.
 
    Para las pruebas:
-   - DASH_EVENTS="close@500,key@600:a,raw@650:0x45,click@700:10,20,rclick@750:5,5,move@800:30,40": eventos
-     metidos en la ventana activa, en milisegundos desde que se abrió la primera ventana (coordenadas del interior);
+   - DASH_EVENTS="close@500,key@600:a,raw@650:0x45,click@700:10,20,rclick@750:5,5,move@800:30,40,wheel@850:-1,wheelpart@900:10": eventos
+     metidos en la ventana activa, en milisegundos desde que se abrió la primera ventana (coordenadas del interior; la
+     rueda, en muescas, hacia arriba las positivas, y wheelpart, en centésimas de muesca);
    - DASH_SHOT=fichero.png: el interior de la primera ventana, en PNG, al cerrarla; con DASH_SHOT_MS=n, la primera
      vez que se enseña algo pasados n ms desde que se abrió. */
 #ifdef DASH_SIN_SDL
@@ -41,6 +42,7 @@
 #include "amiga_motor.h"
 #include "fuente8.h"
 #include "../senal_fin.h"
+#include "../rueda.h"
 
 #undef Delay
 
@@ -1725,7 +1727,8 @@ static void guion_leer(const char *s)
                               !strcmp(tipo, "click") ? 'p' : !strcmp(tipo, "rclick") ? 'd' : !strcmp(tipo, "move") ? 'm' :
                               !strcmp(tipo, "down") ? '1' : !strcmp(tipo, "up") ? '2' : !strcmp(tipo, "rdown") ? '3' :
                               !strcmp(tipo, "rup") ? '4' : !strcmp(tipo, "mdown") ? '5' : !strcmp(tipo, "mup") ? '6' :
-                              !strcmp(tipo, "rawdown") ? 'K' : !strcmp(tipo, "rawup") ? 'U' : 0;
+                              !strcmp(tipo, "rawdown") ? 'K' : !strcmp(tipo, "rawup") ? 'U' :
+                              !strcmp(tipo, "wheel") ? 'w' : !strcmp(tipo, "wheelpart") ? 'W' : 0;
         if (guion[n_guion].tipo) n_guion++;
     }
 }
@@ -2138,6 +2141,17 @@ void dash_gui_mensaje(struct Window *w, ULONG clase, UWORD code, APTR iaddr)
     mensaje((struct Ventana *)w, clase, code, iaddr);
 }
 
+/* la rueda, como NewMouse: RAWKEY 0x7A arriba y 0x7B abajo, una por muesca (rueda.h) */
+static void rueda(struct Ventana *v, float y)
+{
+    int n;
+    if (!v) return;
+    for (n = rueda_muescas(y, ahora_ms()); n; n += n > 0 ? -1 : 1) {
+        mensaje(v, IDCMP_RAWKEY, n > 0 ? 0x7A : 0x7B, NULL);
+        mensaje(v, IDCMP_RAWKEY, n > 0 ? 0xFA : 0xFB, NULL);
+    }
+}
+
 static struct Pantalla *pantalla_de_sdl(SDL_WindowID id)
 {
     struct Pantalla *p;
@@ -2472,10 +2486,7 @@ static int evento_pantalla(SDL_Event *e)
         else raton_boton(v, e->button.button, e->type == SDL_EVENT_MOUSE_BUTTON_DOWN, x, y);
         return 1;
     case SDL_EVENT_MOUSE_WHEEL:
-        if ((v = ventana_en(p, p->s.MouseX, p->s.MouseY, 1)) && e->wheel.y != 0) {
-            mensaje(v, IDCMP_RAWKEY, e->wheel.y > 0 ? 0x7A : 0x7B, NULL);
-            mensaje(v, IDCMP_RAWKEY, e->wheel.y > 0 ? 0xFA : 0xFB, NULL);
-        }
+        rueda(ventana_en(p, p->s.MouseX, p->s.MouseY, 1), e->wheel.y);
         return 1;
     }
     return 0;
@@ -2592,11 +2603,8 @@ static void evento(SDL_Event *e)
             raton_boton(v, e->button.button, e->type == SDL_EVENT_MOUSE_BUTTON_DOWN, A_AMIGA(v, e->button.x),
                         A_AMIGA(v, e->button.y));
         break;
-    case SDL_EVENT_MOUSE_WHEEL:                     /* (la rueda, como NewMouse: RAWKEY 0x7A arriba, 0x7B abajo) */
-        if ((v = de_sdl(e->wheel.windowID)) && e->wheel.y != 0) {
-            mensaje(v, IDCMP_RAWKEY, e->wheel.y > 0 ? 0x7A : 0x7B, NULL);
-            mensaje(v, IDCMP_RAWKEY, e->wheel.y > 0 ? 0xFA : 0xFB, NULL);
-        }
+    case SDL_EVENT_MOUSE_WHEEL:
+        rueda(de_sdl(e->wheel.windowID), e->wheel.y);
         break;
     }
 }
@@ -2649,6 +2657,8 @@ static void guion_mirar(void)
             raton_cy += b - v->w.GZZMouseY;
             raton_mueve(v, a, b);
             break;
+        case 'w': rueda(v, (float)a); break;
+        case 'W': rueda(v, (float)a / 100.0f); break;
         case '5': case '6': raton_boton(v, 2, guion[i_guion].tipo == '5', a, b); break;
         case 'K': case 'U':                       /* (mantenida: key_down la ve, también sin ventanas) */
             if (v) tecla(v, (int)(a & 0x7F), guion[i_guion].tipo == 'K', 0);

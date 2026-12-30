@@ -32886,7 +32886,7 @@ static ULONG _dash_canvas_dispatch(struct IClass *cl __asm("a0"), Object *obj __
         break;
     case MUIM_HandleEvent: {
         struct IntuiMessage *im = ((struct MUIP_HandleEvent *)msg)->imsg;
-        LONG x, y, inside;
+        LONG x, y, inside, times = 1;
         data = INST_DATA(cl, obj);
         if (!im) return 0;
         x = im->MouseX - _DASH_MLEFT(obj);
@@ -32946,6 +32946,8 @@ static ULONG _dash_canvas_dispatch(struct IClass *cl __asm("a0"), Object *obj __
             if (!inside || im->Code != IMSGCODE_INTUIWHEELDATA || !wd || !wd->WheelY) return 0;
             data->mouse_x = x; data->mouse_y = y;
             data->button = 0; data->wheel = wd->WheelY < 0 ? 1 : -1; data->key = -1;
+            times = wd->WheelY < 0 ? -wd->WheelY : wd->WheelY;   /* turned fast, several notches come at once */
+            if (times > 20) times = 20;
             data->qual = im->Qualifier;
 #endif
         } else if (im->Class == IDCMP_RAWKEY && !(im->Code & IECODE_UP_PREFIX) &&
@@ -32962,7 +32964,7 @@ static ULONG _dash_canvas_dispatch(struct IClass *cl __asm("a0"), Object *obj __
         } else {
             return 0;
         }
-        _DASH_MUI_DO(_dash_mui_app, MUIM_Application_ReturnID, data->input_id);
+        while (times-- > 0) _DASH_MUI_DO(_dash_mui_app, MUIM_Application_ReturnID, data->input_id);
         return MUI_EventHandlerRC_Eat;
     }
     }

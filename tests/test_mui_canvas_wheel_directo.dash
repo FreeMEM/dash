@@ -6,6 +6,7 @@
 # autoclose: 20
 # expect-out: rueda: 1 -1 -1 1
 # expect-out: con: 0 0 0 1
+# expect-out: mezcla: 1 clic -1
 # expect-out: fuera: 0
 # expect-out: fin
 
@@ -48,6 +49,27 @@ Main
         end
         Print "rueda:#{ruedas}"
         Print "con:#{con}"
+        # la rueda, un clic y la rueda al revés, seguidos: cada aviso con lo suyo
+        input_key(0x7A, 0)
+        input_click(window_found_box(w, 2) / 2, window_found_box(w, 3) / 2, 0)
+        input_key(0x7B, 0)
+        time_delay(25)
+        mezcla = ""
+        n = 0
+        while n < 50 and mezcla.length < 10
+            ev = mui_poll_event()
+            if ev == 5
+                if mui_canvas_wheel(lienzo) != 0
+                    mezcla = mezcla + " #{mui_canvas_wheel(lienzo)}"
+                elif mui_canvas_button(lienzo) == 1
+                    mezcla = mezcla + " clic"
+                end
+            elif ev == 0
+                time_delay(2)
+                n = n + 1
+            end
+        end
+        Print "mezcla:#{mezcla}"
         # con el puntero fuera de la zona (en el título), nada
         input_move(window_found_box(w, 2) / 2, 3)
         time_delay(10)
