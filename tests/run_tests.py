@@ -574,7 +574,8 @@ def expected_output(test_file: Path) -> Optional[List[str]]:
 # Emulated machines: option, result prefix, label, Kickstart and Workbench files
 # variables (None: FS-UAE's defaults), FS-UAE options, timeout for the whole boot (all
 # the tests of a machine run in one boot; --memcheck builds are slower, and other
-# sessions may be running emulators at the same time) and stall, the most seconds one test
+# sessions may be running emulators at the same time; it is for 250 tests, and grows with
+# more of them: with 557 it was not enough on a busy PC, and the one of the moment failed) and stall, the most seconds one test
 # may take: past it, it counts as hung and the machine boots again with the ones after it
 EMU_MACHINES = [
     dict(option="emu", prefix="emu", label="FS-UAE A1200", rom_env=None, sys_env="DASH_EMU_SYS",
@@ -1228,7 +1229,7 @@ def run_emu_boot(tests: List[Path], machine: dict, rom: Optional[str], system: O
         try:
             batch = run_programs([PROJECT_ROOT / "bin" / f"test_{t.stem}" for t, _ in todo],
                                  args=[emu_args(t) for t, _ in todo],
-                                 timeout=machine["timeout"], kickstart=rom,
+                                 timeout=machine["timeout"] * max(1, len(todo) / 250), kickstart=rom,
                                  extra_config=machine["config"] + extra_config,
                                  system=system, workbench=machine["workbench"],
                                  screenshot=[(s[0], f) for s, f in zip(shots, shot_files)] or None,
