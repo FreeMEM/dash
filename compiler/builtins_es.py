@@ -32,6 +32,7 @@ DESC_ES = {
     "gfx_poly_begin": "Empieza un polígono en un punto",
     "gfx_poly_add": "Añade un vértice al polígono",
     "gfx_poly_end": "Cierra y rellena el polígono",
+    "gfx_bits_draw": "Dibuja una imagen de un bit por píxel en x, y en una llamada: los unos con gfx_pen, los ceros según gfx_mode (BltTemplate)",
     "gfx_pens_draw": "Dibuja una imagen de lápices (un byte por píxel, fila tras fila) en x, y, cada píxel de zoom x zoom: una imagen entera en una llamada (3.1: WriteChunkyPixels)",
     "gfx_copy": "Copia una zona dentro de la ventana",
     # Gráficos avanzados
@@ -1348,6 +1349,7 @@ DESC_ES = {
     "mui_on_change": "mui_wait_event da id cuando cambia el valor o el texto",
     "mui_on_ack": "mui_wait_event da id cuando se pulsa Return en un campo de texto (en un mui_combo, también al elegir "
                   "una línea)",
+    "mui_list_no_hbar": "Una mui_list que nunca enseña la barra horizontal de abajo (MUI 5; los MUI anteriores no la tienen)",
     "mui_list": "Una lista de textos con barra de desplazamiento; su valor es la línea elegida (-1 ninguna)",
     "mui_list_add": "Añade una línea al final",
     "mui_list_add_lines": "Añade al final cada línea de text (separadas por saltos de línea), todas de una vez: mucho "

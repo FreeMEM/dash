@@ -7,7 +7,7 @@
 Las marcadas **sin implementar** están declaradas pero no tienen código C:
 usarlas da el error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1157 funciones, 1157 implementadas, 0 sin implementar.
+Total: 1159 funciones, 1159 implementadas, 0 sin implementar.
 
 <a id="indice"></a>
 
@@ -29,7 +29,7 @@ Total: 1157 funciones, 1157 implementadas, 0 sin implementar.
   - [Fuentes TrueType, WOFF y WOFF2](#ttf_functions) (4 funciones)
   - [Fuentes y colores](#font_functions) (10 funciones)
   - [Gráficos avanzados](#graphics_advanced) (113 funciones)
-  - [Gráficos básicos](#graphics_basic) (30 funciones)
+  - [Gráficos básicos](#graphics_basic) (31 funciones)
   - [RTG (CyberGraphX / Picasso96)](#rtg_functions) (21 funciones)
   - [Transparencia y degradados](#blend_functions) (3 funciones)
 - **[Imágenes](#tema_imagenes)**
@@ -41,7 +41,7 @@ Total: 1157 funciones, 1157 implementadas, 0 sin implementar.
   - [Gestor de ventanas (las de todos los programas)](#wm_functions) (39 funciones)
   - [Intuition](#intuition_expanded) (61 funciones)
   - [Menús](#menu_functions) (10 funciones)
-  - [MUI](#mui_functions) (126 funciones)
+  - [MUI](#mui_functions) (127 funciones)
   - [ReAction](#reaction_functions) (80 funciones)
   - [Requesters ASL](#asl_functions) (5 funciones)
   - [Ventanas de otros programas (pruebas)](#otherwin_functions) (12 funciones)
@@ -4396,6 +4396,7 @@ end
 
 | Función | Devuelve | Descripción | Estado |
 |---|---|---|---|
+| [`gfx_bits_draw(buffer, row, width, height, x, y)`](#gfx_bits_draw) | — | Dibuja una imagen de un bit por píxel en x, y en una llamada: los unos con gfx_pen, los ceros según gfx_mode (BltTemplate) |  |
 | [`gfx_box(x1, y1, x2, y2)`](#gfx_box) | — | Dibuja el contorno de un rectángulo |  |
 | [`gfx_circle(cx, cy, r)`](#gfx_circle) | — | Dibuja el contorno de un círculo |  |
 | [`gfx_circle_fill(cx, cy, r)`](#gfx_circle_fill) | — | Dibuja un círculo relleno |  |
@@ -4426,6 +4427,25 @@ end
 | [`gfx_text(str)`](#gfx_text) | — | Escribe un texto en el cursor |  |
 | [`gfx_text_at(x, y, str)`](#gfx_text_at) | — | Escribe un texto en una posición |  |
 | [`gfx_text_len(str)`](#gfx_text_len) | Int | El ancho de un texto en píxeles |  |
+
+<a id="gfx_bits_draw"></a>
+
+#### [`gfx_bits_draw(buffer, row, width, height, x, y)`](#graphics_basic_table) · [índice](#indice)
+
+- `buffer`: un búfer (`buffer_alloc`) con un bit por píxel; el de la izquierda, en el bit más alto de cada byte.
+- `row`: los bytes de cada fila, al menos `(width + 7) / 8`.
+- `width`, `height`: el tamaño del dibujo en píxeles.
+- `x`, `y`: dónde va la esquina de arriba a la izquierda.
+
+Dibuja la imagen entera en una llamada. Los unos salen con el color de `gfx_pen`. Los ceros, con `gfx_mode(0)` no se
+tocan, y con `gfx_mode(1)` salen con el de `gfx_pen_bg`. Va bien para algo de pocos colores que cambia a menudo, como
+un espectro o una onda: se compone en el búfer y se vuelca una vez por color, en vez de un `gfx_rect` o un `gfx_draw`
+por cada barra o tramo.
+
+El búfer vale en cualquier memoria. En una pantalla planar el blitter lo lee de la chip: si no está en ella, Dash hace
+una copia para cada llamada. Con el búfer en chip y `row` par, esa copia no hace falta.
+
+Ver también: [`gfx_pens_draw`](#gfx_pens_draw), [`gfx_mode`](#gfx_mode), [`gfx_pen_bg`](#gfx_pen_bg), [`buffer_alloc`](#buffer_alloc).
 
 <a id="gfx_box"></a>
 
@@ -7287,6 +7307,7 @@ end
 | [`mui_list_count(list)`](#mui_list_count) | Int | Cuántas líneas hay |  |
 | [`mui_list_get(list, pos)`](#mui_list_get) | String | El texto de la línea de pos ("" fuera de la lista) |  |
 | [`mui_list_insert(list, pos, text)`](#mui_list_insert) | — | Mete una línea en pos (0 = la primera) |  |
+| [`mui_list_no_hbar()`](#mui_list_no_hbar) | Int (dirección) | Una mui_list que nunca enseña la barra horizontal de abajo (MUI 5; los MUI anteriores no la tienen) |  |
 | [`mui_list_quiet(list, quiet)`](#mui_list_quiet) | — | Mientras está callada, la lista no se redibuja (para añadir muchas líneas) |  |
 | [`mui_list_remove(list, pos)`](#mui_list_remove) | — | Quita la línea de pos |  |
 | [`mui_list_stripes(list, on)`](#mui_list_stripes) | — | Filas de colores alternos, los de las preferencias de MUI (MUI 5; uno anterior no hace nada) |  |
@@ -7927,7 +7948,7 @@ Ver también: [`mui_columns_begin`](#mui_columns_begin), [`mui_text`](#mui_text)
 Una lista de textos con su barra de desplazamiento. Su valor (`mui_get_value`) es la línea elegida, desde 0, o -1
 si no hay ninguna; `mui_on_change` avisa al elegir y `mui_on_double` con un doble clic.
 
-Ver también: [`mui_list_add`](#mui_list_add), [`mui_on_double`](#mui_on_double).
+Ver también: [`mui_list_add`](#mui_list_add), [`mui_on_double`](#mui_on_double), [`mui_list_no_hbar`](#mui_list_no_hbar).
 
 <a id="mui_list_add"></a>
 
@@ -7995,6 +8016,16 @@ Ver también: [`mui_list_count`](#mui_list_count), [`mui_get_value`](#mui_get_va
 - `text`: la línea.
 
 Ver también: [`mui_list_add`](#mui_list_add).
+
+<a id="mui_list_no_hbar"></a>
+
+#### [`mui_list_no_hbar()`](#mui_functions_table) → `Int (dirección)` · [índice](#indice)
+
+Como `mui_list`, pero sin la barra horizontal que MUI 5 pone abajo cuando una línea no cabe a lo ancho. Se elige al
+crear la lista: después MUI no deja cambiarlo. Los MUI anteriores no tienen esa barra. En Linux y Windows es igual que
+`mui_list`.
+
+Ver también: [`mui_list`](#mui_list).
 
 <a id="mui_list_quiet"></a>
 

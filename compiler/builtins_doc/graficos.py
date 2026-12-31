@@ -507,6 +507,37 @@ computes (a fractal, a map) or reads from a file.
 """,
         "see": ["gfx_pixel", "buffer_alloc", "gfx_rgb_draw"],
     },
+    "gfx_bits_draw": {
+        "es": """\
+- `buffer`: un búfer (`buffer_alloc`) con un bit por píxel; el de la izquierda, en el bit más alto de cada byte.
+- `row`: los bytes de cada fila, al menos `(width + 7) / 8`.
+- `width`, `height`: el tamaño del dibujo en píxeles.
+- `x`, `y`: dónde va la esquina de arriba a la izquierda.
+
+Dibuja la imagen entera en una llamada. Los unos salen con el color de `gfx_pen`. Los ceros, con `gfx_mode(0)` no se
+tocan, y con `gfx_mode(1)` salen con el de `gfx_pen_bg`. Va bien para algo de pocos colores que cambia a menudo, como
+un espectro o una onda: se compone en el búfer y se vuelca una vez por color, en vez de un `gfx_rect` o un `gfx_draw`
+por cada barra o tramo.
+
+El búfer vale en cualquier memoria. En una pantalla planar el blitter lo lee de la chip: si no está en ella, Dash hace
+una copia para cada llamada. Con el búfer en chip y `row` par, esa copia no hace falta.
+""",
+        "en": """\
+- `buffer`: a buffer (`buffer_alloc`) with one bit per pixel; the leftmost one, in the highest bit of each byte.
+- `row`: the bytes of each row, at least `(width + 7) / 8`.
+- `width`, `height`: the drawing's size in pixels.
+- `x`, `y`: where the top left corner goes.
+
+Draws the whole picture in one call. The ones come out in the colour of `gfx_pen`. The zeros are left alone with
+`gfx_mode(0)`, and come out in that of `gfx_pen_bg` with `gfx_mode(1)`. Good for something of few colours that changes
+often, such as a spectrum or a waveform: it is made up in the buffer and drawn once per colour, instead of one
+`gfx_rect` or `gfx_draw` for each bar or stretch.
+
+The buffer can be in any memory. On a planar screen the blitter reads it from chip memory: if it is not there, Dash
+makes a copy for each call. With the buffer in chip memory and an even `row`, that copy is not needed.
+""",
+        "see": ["gfx_pens_draw", "gfx_mode", "gfx_pen_bg", "buffer_alloc"],
+    },
     "gfx_copy": {
         "es": """\
 - `sx`, `sy`: la esquina de arriba a la izquierda de la zona que se copia.

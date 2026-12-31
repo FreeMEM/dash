@@ -593,6 +593,8 @@ const BuiltinInfo builtin_info[] = {
     {"gadget_x", 2, 1, 1, 0, 0, 0u, 0u, 0},
     {"gadget_y", 2, 1, 1, 0, 0, 0u, 0u, 0},
     {"gadget_y", 2, 1, 1, 0, 0, 0u, 0u, 0},
+    {"gfx_bits_draw", 6, 0, 1, 0, 0, 0u, 0u, 0},
+    {"gfx_bits_draw", 6, 0, 1, 0, 0, 0u, 0u, 0},
     {"gfx_blend_rect", 6, 0, 0, 0, 0, 0u, 0u, 0},
     {"gfx_blend_rect", 6, 0, 0, 0, 0, 0u, 0u, 0},
     {"gfx_box", 4, 0, 1, 0, 0, 0u, 0u, 0},
@@ -1185,6 +1187,8 @@ const BuiltinInfo builtin_info[] = {
     {"mui_list_get", 2, 3, 1, 0, 0, 0u, 0u, 0},
     {"mui_list_insert", 3, 0, 0, 0, 0, 4u, 0u, 0},
     {"mui_list_insert", 3, 0, 0, 0, 0, 4u, 0u, 0},
+    {"mui_list_no_hbar", 0, 1, 1, 0, 0, 0u, 0u, 0},
+    {"mui_list_no_hbar", 0, 1, 1, 0, 0, 0u, 0u, 0},
     {"mui_list_quiet", 2, 0, 1, 0, 2, 0u, 0u, 0},
     {"mui_list_quiet", 2, 0, 1, 0, 2, 0u, 0u, 0},
     {"mui_list_remove", 2, 0, 1, 0, 0, 0u, 0u, 0},
@@ -2316,7 +2320,7 @@ const BuiltinInfo builtin_info[] = {
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u, 0},
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u, 0},
 };
-const int builtin_count = 2314;
+const int builtin_count = 2318;
 /* On Key "NOMBRE": su código de tecla (compiler/ast_nodes.py KEY_NAMES) */
 const KeyName key_names[] = {
     {"BACKSPACE", 65},

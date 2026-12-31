@@ -1,0 +1,132 @@
+# Test: gfx_bits_draw draws an image of one bit a pixel in one call. Every pixel is read back and compared: the zeros
+# untouched (gfx_mode 0) and with the background pen (gfx_mode 1), an odd row, cut by the window's edges, and in a
+# bitmap (no layer), also wider than one blit (1008).
+#
+# expect-c: static void _dash_gfx_bits_draw(LONG buffer, LONG row, LONG w, LONG h, LONG x, LONG y)
+# expect-out: ceros sin tocar: 0 distintos
+# expect-out: ceros con el fondo: 0 distintos
+# expect-out: fila impar: 0 distintos
+# expect-out: cortado por la ventana: 0 distintos
+# expect-out: fila corta, nada: 0 distintos
+# expect-out: en un bitmap, cortado: 0 distintos
+# expect-out: más ancho que un paso: 0 distintos
+# expect-out: fin
+
+Window W
+    title "Bits"
+    width 200
+    height 100
+end
+
+# el bit de (x, y) de un dibujo
+func bit(b: Int, fila: Int, x: Int, y: Int) -> Int
+    return (buffer_get_byte(b, y * fila + x / 8) >> (7 - x % 8)) & 1
+end
+
+# Cuenta los puntos de la zona (x0, y0, ancho, alto) que no son los que tocan: el dibujo de w x h en (px, py) con
+# el lápiz 1; los ceros, "cero"; fuera del dibujo, 3 (el color con el que se ha borrado)
+func distintos(b: Int, fila: Int, w: Int, h: Int, px: Int, py: Int, cero: Int, x0: Int, y0: Int, ancho: Int, alto: Int) -> Int
+    mal = 0
+    for y in (y0..y0 + alto - 1)
+        for x in (x0..x0 + ancho - 1)
+            c = 3
+            if x >= px and x < px + w and y >= py and y < py + h
+                c = cero
+                if bit(b, fila, x - px, y - py) == 1
+                    c = 1
+                end
+            end
+            if gfx_pixel_read(x, y) != c
+                mal = mal + 1
+            end
+        end
+    end
+    return mal
+end
+
+func llena(b: Int, n: Int)
+    v = 77
+    for i in (0..n - 1)
+        v = (v * 73 + 41) & 255
+        buffer_set_byte(b, i, v)
+    end
+end
+
+# (en dos partes: el RectFill de un A500 no pinta nada de más de 1024 de ancho)
+func borra(x: Int, y: Int, w: Int, h: Int)
+    gfx_mode(0)
+    gfx_pen(3)
+    gfx_rect(x, y, x + w / 2, y + h - 1)
+    gfx_rect(x + w / 2, y, x + w - 1, y + h - 1)
+    gfx_pen(1)
+    gfx_pen_bg(2)
+end
+
+Main
+    W.open
+    b = buffer_alloc(8 * 12)
+    llena(b, 8 * 12)
+
+    borra(20, 20, 64, 16)
+    gfx_bits_draw(b, 6, 45, 12, 27, 22)
+    Print "ceros sin tocar: #{distintos(b, 6, 45, 12, 27, 22, 3, 20, 20, 64, 16)} distintos"
+
+    borra(20, 20, 64, 16)
+    gfx_mode(1)
+    gfx_bits_draw(b, 6, 45, 12, 27, 22)
+    Print "ceros con el fondo: #{distintos(b, 6, 45, 12, 27, 22, 2, 20, 20, 64, 16)} distintos"
+
+    borra(20, 20, 64, 16)
+    gfx_mode(1)
+    gfx_bits_draw(b, 5, 37, 12, 24, 22)
+    Print "fila impar: #{distintos(b, 5, 37, 12, 24, 22, 2, 20, 20, 64, 16)} distintos"
+
+    # por la derecha y por abajo se sale de la ventana, que acaba donde gfx_pixel_read da -1
+    ancho = 0
+    while ancho < 1000 and gfx_pixel_read(ancho, 5) >= 0
+        ancho = ancho + 1
+    end
+    alto = 0
+    while alto < 1000 and gfx_pixel_read(5, alto) >= 0
+        alto = alto + 1
+    end
+    borra(ancho - 40, alto - 20, 80, 40)
+    gfx_mode(1)
+    gfx_bits_draw(b, 6, 45, 12, ancho - 30, alto - 8)
+    Print "cortado por la ventana: #{distintos(b, 6, 45, 12, ancho - 30, alto - 8, 2, ancho - 40, alto - 20, 40, 20)} distintos"
+
+    borra(20, 20, 64, 16)
+    gfx_bits_draw(b, 3, 45, 12, 27, 22)
+    gfx_bits_draw(b, 6, 0, 12, 27, 22)
+    gfx_bits_draw(b, 6, 45, 0, 27, 22)
+    gfx_bits_draw(0, 6, 45, 12, 27, 22)
+    Print "fila corta, nada: #{distintos(b, 6, 0, 0, 0, 0, 3, 20, 20, 64, 16)} distintos"
+
+    # un bitmap no tiene capa que recorte: el dibujo se sale por los cuatro lados
+    if bitmap_create(1, 1100, 8, 2)
+        bitmap_draw_to(1)
+        borra(0, 0, 1100, 8)
+        gfx_mode(1)
+        gfx_bits_draw(b, 6, 45, 12, -7, -3)
+        mal = distintos(b, 6, 45, 12, -7, -3, 2, 0, 0, 48, 8)
+        gfx_bits_draw(b, 6, 45, 12, 1080, 5)
+        mal = mal + distintos(b, 6, 45, 12, 1080, 5, 2, 1070, 5, 30, 3)
+        Print "en un bitmap, cortado: #{mal} distintos"
+        largo = buffer_alloc(136 * 3)
+        llena(largo, 136 * 3)
+        borra(0, 0, 1100, 8)
+        gfx_mode(1)
+        gfx_bits_draw(largo, 136, 1085, 3, 5, 2)
+        mal = distintos(largo, 136, 1085, 3, 5, 2, 2, 0, 1, 40, 5)
+        mal = mal + distintos(largo, 136, 1085, 3, 5, 2, 2, 990, 1, 110, 5)
+        Print "más ancho que un paso: #{mal} distintos"
+        buffer_free(largo)
+        bitmap_draw_screen()
+        bitmap_free(1)
+    else
+        Print "sin bitmap"
+    end
+    buffer_free(b)
+    W.close
+    Print "fin"
+end

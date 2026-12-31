@@ -725,7 +725,16 @@ si no hay ninguna; `mui_on_change` avisa al elegir y `mui_on_double` con un dobl
 """, """\
 A list of texts with its scroll bar. Its value (`mui_get_value`) is the chosen line, from 0, or -1 if there is none;
 `mui_on_change` fires on a choice and `mui_on_double` on a double click.
-""", ["mui_list_add", "mui_on_double"]),
+""", ["mui_list_add", "mui_on_double", "mui_list_no_hbar"]),
+    "mui_list_no_hbar": _f("""\
+Como `mui_list`, pero sin la barra horizontal que MUI 5 pone abajo cuando una línea no cabe a lo ancho. Se elige al
+crear la lista: después MUI no deja cambiarlo. Los MUI anteriores no tienen esa barra. En Linux y Windows es igual que
+`mui_list`.
+""", """\
+As `mui_list`, but without the horizontal scroll bar MUI 5 puts at the bottom when a line does not fit across. It is
+chosen when the list is made: MUI does not let it change afterwards. Older MUI versions have no such bar. On Linux and
+Windows it is the same as `mui_list`.
+""", ["mui_list"]),
     "mui_list_add": _f("""\
 - `list`: la lista (o un `mui_combo`).
 - `text`: la línea; la lista guarda su copia.

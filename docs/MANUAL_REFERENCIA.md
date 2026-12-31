@@ -58,7 +58,7 @@ Dash es un lenguaje de programacion de alto nivel disenado para crear aplicacion
 - Sintaxis clara y moderna inspirada en Ruby y Python
 - Integracion nativa con AmigaOS (Intuition, Graphics, DOS, Exec, Commodities, Locale...)
 - Sistema de ventanas y graficos simplificado
-- 1157 funciones built-in (cada una explicada en [BUILTINS.md](BUILTINS.md)) para graficos, audio, archivos, red (TCP, UDP,
+- 1159 funciones built-in (cada una explicada en [BUILTINS.md](BUILTINS.md)) para graficos, audio, archivos, red (TCP, UDP,
   TLS), GUI (GadTools, ReAction, MUI), commodities, catalogos, fecha y hora, discos y WiFi, y mas
 - Structs con metodos (programacion orientada a objetos ligera)
 - Gestion automatica de memoria con Reference Counting
@@ -1826,6 +1826,7 @@ gfx_clear()                     # Limpiar con color 0
 gfx_clear_color(color)          # Limpiar con color
 gfx_scroll(dx, dy, x1, y1, x2, y2)  # Scroll de region
 gfx_copy(sx, sy, ancho, alto, dx, dy)   # Copia un trozo de la ventana a otro sitio de ella
+gfx_bits_draw(bufer, fila, ancho, alto, x, y)   # Vuelca de una vez un dibujo de un bit por pixel (fila: bytes de cada linea)
 ```
 
 ### Iconos del Workbench
@@ -3876,6 +3877,7 @@ Cada una explicada, con sus parámetros y dos ejemplos que se prueban: [BUILTINS
 | `mui_get_text(obj)`, `mui_set_text(obj, texto)` | Texto de un campo, texto, botón o título de ventana. |
 | `mui_set_enabled(obj, si)` | Activa o desactiva (en gris). |
 | `mui_list()` | Lista de textos con barra de desplazamiento. Su valor es la línea elegida (-1 = ninguna). |
+| `mui_list_no_hbar()` | Como `mui_list()`, pero sin la barra horizontal que MUI 5 pone abajo cuando una línea no cabe. |
 | `mui_list_add(l, texto)`, `mui_list_insert(l, pos, texto)` | Añade al final o en `pos` (0 = primera). |
 | `mui_list_add_lines(l, texto)` | Añade al final cada línea del texto (separadas por saltos de línea) de una vez: para cientos de líneas, mucho más rápido que `mui_list_add` una a una (300 líneas en un A1200: 0,6 s en vez de 10,6 s). |
 | `mui_list_remove(l, pos)`, `mui_list_clear(l)` | Borra una línea o todas. |

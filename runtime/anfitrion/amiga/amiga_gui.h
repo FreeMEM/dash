@@ -534,6 +534,7 @@ void BltBitMapRastPort(const struct BitMap *src, LONG sx, LONG sy, struct RastPo
                        LONG h, ULONG minterm);
 void BltMaskBitMapRastPort(const struct BitMap *src, LONG sx, LONG sy, struct RastPort *dst, LONG dx, LONG dy,
                            LONG w, LONG h, ULONG minterm, PLANEPTR mask);
+void BltTemplate(const UBYTE *src, LONG sx, LONG mod, struct RastPort *rp, LONG dx, LONG dy, LONG w, LONG h);
 void ClipBlit(struct RastPort *src, LONG sx, LONG sy, struct RastPort *dst, LONG dx, LONG dy, LONG w, LONG h,
               ULONG minterm);
 void BltClear(PLANEPTR p, ULONG bytes, ULONG flags);
