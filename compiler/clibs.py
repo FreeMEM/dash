@@ -99,7 +99,7 @@ def library(name: str, gcc: str, cpu_flags: list = (), build_dir: Path = ROOT / 
     tag = hashlib.md5(" ".join(flags).encode()).hexdigest()[:8]
     lib = build_dir / f"dash_{name}_{tag}.a"
     sources = [src_dir / s for s in spec["sources"]]
-    newest = max(p.stat().st_mtime for p in sources + list(src_dir.rglob("*.h")) + [Path(__file__)])
+    newest = max(p.stat().st_mtime for p in list(src_dir.rglob("*.[ch]")) + [Path(__file__)])
     if lib.exists() and lib.stat().st_mtime >= newest:
         return str(lib)
     objs = []

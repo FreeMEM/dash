@@ -3,7 +3,8 @@ Decodificar imágenes para `image_decode` (Dash 2.0: lo que Tachyon hacía con @
 - stb_image v2.30 (Sean Barrett), https://github.com/nothings/stb, commit f58f558c120e9b32c217290b80bad1a0729fbb2c.
   `stb_image.h` con dos cambios: `stbi__gif_load` toma su estado (unos 35 KB) de la memoria y no de la pila
   (un programa de Dash tiene 16 KB: el GIF se colgaba), y los bucles largos de JPEG y PNG miran `STBI__DASH_STOP()`
-  (`dash_imgdec_stopped`: al acabar el programa, la decodificación de `image_decode_start` se para). Y un JPEG
+  (`dash_imgdec_stopped`: al acabar el programa, la decodificación de `image_decode_start` se para). Un progresivo cortado antes de su final hace
+  igualmente sus píxeles (`stbi__jpeg_finish`): se leían sin haberlos hecho y en Linux y Windows se cerraba el programa. Y un JPEG
   progresivo toma la memoria de los píxeles de cada componente al final, tras sus coeficientes, y suelta cada uno al
   usarlo: uno de 780x942 pedía unos 9 MB a la vez y no cabía en un A1200 con 8 MB de fast (lo contó Ferrán García:
   una imagen de Ko-fi salía rota en Tachyon). Licencia: dominio público o MIT (al final del fichero). PNG, GIF, BMP y los JPEG
@@ -21,7 +22,10 @@ Decodificar imágenes para `image_decode` (Dash 2.0: lo que Tachyon hacía con @
   cuelga) y su memoria a exec; ./dash enlaza con él el fdlibm y el float por software (compiler/clibs.py,
   compiler/softfloat.py).
 
-Los de Dash: `stb_image_dash.c` (stb_image solo desde memoria, sin stdio, SIMD ni HDR, y su memoria de exec) y
+Los de Dash: `jprog_dash.c` (lo incluye `dash_imgdec.c`; 2026-12-31): un JPEG progresivo que se va a ver a 6/8 de su tamaño o
+menos sale ya reducido a N/8, y solo se leen las pasadas que hacen falta para ese tamaño. Uno de 1900x1425 visto a 187:
+de 24 MB y 739 ms a 1,5 MB y 133 ms (040 con JIT). Lo que no lleva (más grande, CMYK, 12 bits) sigue con stb_image.
+`stb_image_dash.c` (stb_image solo desde memoria, sin stdio, SIMD ni HDR, y su memoria de exec) y
 `dash_imgdec.c` (el fichero entero en memoria, el formato por sus primeros bytes, reducido hasta caber en
 maxw x maxh). Toda la memoria es de exec (AllocVec): vale también dentro de una tarea (task_start).
 En un escritorio (Dash 3.0, `DASH_PLAT_POSIX`) la imagen y sus píxeles van en memoria de búferes (por debajo de 2 GB:
