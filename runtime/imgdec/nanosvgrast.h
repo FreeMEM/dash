@@ -342,6 +342,9 @@ static void nsvg__flattenCubicBez(NSVGrasterizer* r,
 	float dx,dy,d2,d3;
 
 	if (level > 10) return;
+	// Dash: the four points in the same place (what closes a path that already ended where it began: most icons) never
+	// passed the test below (0 < 0), so it was halved ten times over: 2047 calls to add no point
+	if (x1 == x4 && y1 == y4 && x1 == x2 && y1 == y2 && x1 == x3 && y1 == y3) return;
 
 	x12 = (x1+x2)*0.5f;
 	y12 = (y1+y2)*0.5f;

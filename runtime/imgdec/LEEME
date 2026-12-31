@@ -17,7 +17,8 @@ Decodificar imágenes para `image_decode` (Dash 2.0: lo que Tachyon hacía con @
   cambios. Licencia BSD de 3 cláusulas (`libwebp/COPYING`, con `PATENTS` y `AUTHORS`). WebP con y sin pérdida, con
   alfa (no animado), ya reducido al decodificar. Su malloc, calloc y free van a los de `dash_imgdec.c` (de exec).
 - nanosvg (Mikko Mononen), https://github.com/memononen/nanosvg: la copia de Tachyon (`third_party/nanosvg`), con su
-  cambio para `stroke-dashoffset` con `pathLength`. Licencia zlib (`nanosvg_LICENSE.txt`). SVG analizado y dibujado
+  cambio para `stroke-dashoffset` con `pathLength` y otro en `nsvg__flattenCubicBez`: la curva de longitud cero que
+  cierra casi todos los trazos se partía 2047 veces para nada (un pincel de 57 KB, de 2,2 a 0,5 ms). Licencia zlib (`nanosvg_LICENSE.txt`). SVG analizado y dibujado
   (RGBA). `nanosvg_dash.c` lleva sus cuentas a `dash_imgdec_mathf.c` (el fdlibm de Dash, no la ROM: sin FPU se
   cuelga) y su memoria a exec; ./dash enlaza con él el fdlibm y el float por software (compiler/clibs.py,
   compiler/softfloat.py).

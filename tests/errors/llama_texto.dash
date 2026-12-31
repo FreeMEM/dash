@@ -1,0 +1,8 @@
+# Test: un texto usado como si fuera una función
+# expect: 's' is not a function
+# expect-dash: s no es una función: es un String
+Main
+    s = "hola"
+    s(1)
+    Print s
+end
