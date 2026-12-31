@@ -116,6 +116,7 @@ typedef struct NSVGmemPage {
 typedef struct NSVGcachedPaint {
 	signed char type;
 	char spread;
+	float ffx, ffy;	/* dashweb: the focus of a radial gradient */
 	float xform[6];
 	unsigned int colors[256];
 } NSVGcachedPaint;
@@ -225,7 +226,9 @@ static unsigned char* nsvg__alloc(NSVGrasterizer* r, int size)
 	unsigned char* buf;
 	if (size > NSVG__MEMPAGE_SIZE) return NULL;
 	if (r->curpage == NULL || r->curpage->size+size > NSVG__MEMPAGE_SIZE) {
-		r->curpage = nsvg__nextPage(r, r->curpage);
+		NSVGmemPage* page = nsvg__nextPage(r, r->curpage);
+		if (page == NULL) return NULL;	/* Dash: it was used all the same */
+		r->curpage = page;
 	}
 	buf = &r->curpage->mem[r->curpage->size];
 	r->curpage->size += size;
@@ -252,9 +255,11 @@ static void nsvg__addPathPoint(NSVGrasterizer* r, float x, float y, int flags)
 	}
 
 	if (r->npoints+1 > r->cpoints) {
-		r->cpoints = r->cpoints > 0 ? r->cpoints * 2 : 64;
-		r->points = (NSVGpoint*)realloc(r->points, sizeof(NSVGpoint) * r->cpoints);
-		if (r->points == NULL) return;
+		int more = r->cpoints > 0 ? r->cpoints * 2 : 64;
+		NSVGpoint* points = (NSVGpoint*)realloc(r->points, sizeof(NSVGpoint) * more);
+		if (points == NULL) return;	/* Dash: what there was stays (nsvg__addPoint) */
+		r->points = points;
+		r->cpoints = more;
 	}
 
 	pt = &r->points[r->npoints];
@@ -267,9 +272,11 @@ static void nsvg__addPathPoint(NSVGrasterizer* r, float x, float y, int flags)
 static void nsvg__appendPathPoint(NSVGrasterizer* r, NSVGpoint pt)
 {
 	if (r->npoints+1 > r->cpoints) {
-		r->cpoints = r->cpoints > 0 ? r->cpoints * 2 : 64;
-		r->points = (NSVGpoint*)realloc(r->points, sizeof(NSVGpoint) * r->cpoints);
-		if (r->points == NULL) return;
+		int more = r->cpoints > 0 ? r->cpoints * 2 : 64;
+		NSVGpoint* points = (NSVGpoint*)realloc(r->points, sizeof(NSVGpoint) * more);
+		if (points == NULL) return;	/* Dash: what there was stays (nsvg__addPoint) */
+		r->points = points;
+		r->cpoints = more;
 	}
 	r->points[r->npoints] = pt;
 	r->npoints++;
@@ -278,9 +285,11 @@ static void nsvg__appendPathPoint(NSVGrasterizer* r, NSVGpoint pt)
 static void nsvg__duplicatePoints(NSVGrasterizer* r)
 {
 	if (r->npoints > r->cpoints2) {
+		NSVGpoint* points = (NSVGpoint*)realloc(r->points2, sizeof(NSVGpoint) * r->npoints);
+		r->npoints2 = 0;
+		if (points == NULL) return;	/* Dash: and there is no copy (npoints2) */
+		r->points2 = points;
 		r->cpoints2 = r->npoints;
-		r->points2 = (NSVGpoint*)realloc(r->points2, sizeof(NSVGpoint) * r->cpoints2);
-		if (r->points2 == NULL) return;
 	}
 
 	memcpy(r->points2, r->points, sizeof(NSVGpoint) * r->npoints);
@@ -296,9 +305,11 @@ static void nsvg__addEdge(NSVGrasterizer* r, float x0, float y0, float x1, float
 		return;
 
 	if (r->nedges+1 > r->cedges) {
-		r->cedges = r->cedges > 0 ? r->cedges * 2 : 64;
-		r->edges = (NSVGedge*)realloc(r->edges, sizeof(NSVGedge) * r->cedges);
-		if (r->edges == NULL) return;
+		int more = r->cedges > 0 ? r->cedges * 2 : 64;
+		NSVGedge* edges = (NSVGedge*)realloc(r->edges, sizeof(NSVGedge) * more);
+		if (edges == NULL) return;	/* Dash: what there was stays */
+		r->edges = edges;
+		r->cedges = more;
 	}
 
 	e = &r->edges[r->nedges];
@@ -776,25 +787,37 @@ static void nsvg__flattenShapeStroke(NSVGrasterizer* r, NSVGshape* shape, float 
 			float dashes[8], dashOff;
 			NSVGpoint cur;
 
+			int whole = r->npoints;
+
 			if (closed)
 				nsvg__appendPathPoint(r, r->points[0]);
 
 			// Duplicate points -> points2.
 			nsvg__duplicatePoints(r);
+			if (r->npoints2 == 0) continue;	/* Dash: no memory for it */
 
 			/* dashweb: pathLength makes the dashes relative to it: scaled by the real length over it */
 			{
 				float largo = 0.0f, f = 1.0f;
 				for (j = 0; j < shape->strokeDashCount; j++) dashes[j] = shape->strokeDashArray[j];
 				dashOff = shape->strokeDashOffset;
+				for (j = 1; j < r->npoints2; j++) {
+					float ddx = r->points2[j].x - r->points2[j-1].x, ddy = r->points2[j].y - r->points2[j-1].y;
+					largo += sqrtf(ddx*ddx + ddy*ddy);
+				}
 				if (shape->pathLength > 0.0f) {
-					for (j = 1; j < r->npoints2; j++) {
-						float ddx = r->points2[j].x - r->points2[j-1].x, ddy = r->points2[j].y - r->points2[j-1].y;
-						largo += sqrtf(ddx*ddx + ddy*ddy);
-					}
 					f = largo / (shape->pathLength * scale);
 					for (j = 0; j < shape->strokeDashCount; j++) dashes[j] *= f;
 					dashOff *= f;
+				}
+				allDashLen = 0;
+				for (j = 0; j < shape->strokeDashCount; j++) allDashLen += dashes[j];
+				/* Dash: more dashes than can be seen, a solid line, as in the browsers */
+				if (!(largo < allDashLen * scale * 20000.0f)) {
+					r->npoints = whole;
+					nsvg__prepareStroke(r, miterLimit, lineJoin);
+					nsvg__expandStroke(r, r->points, r->npoints, closed, lineJoin, lineCap, lineWidth);
+					continue;
 				}
 			}
 
@@ -812,6 +835,8 @@ static void nsvg__flattenShapeStroke(NSVGrasterizer* r, NSVGshape* shape, float 
 			/* dashweb: without fmodf (from -lm: in the Amiga build it gave a wrong value and the dashes did nothing) */
 			dashOffset = dashOff;
 			if (allDashLen > 0.0f) {
+				/* Dash: only what can be brought back to the pattern */
+				if (!(dashOffset < allDashLen*1000.0f && dashOffset > allDashLen*-1000.0f)) dashOffset = 0;
 				while (dashOffset >= allDashLen) dashOffset -= allDashLen;
 				while (dashOffset < 0.0f) dashOffset += allDashLen;
 			}
@@ -1016,42 +1041,58 @@ static inline int nsvg__div255(int x)
     return ((x+1) * 257) >> 16;
 }
 
+/* dashweb: the color of a position in a gradient, with its spreadMethod */
+static int nsvg__spreadIndex(float t, char spread)
+{
+	if (spread != NSVG_SPREAD_PAD && (t < 0.0f || t > 1.0f) && t > -30000.0f && t < 30000.0f) {
+		int k = (int)t;
+		if (t < (float)k) k--;
+		t -= (float)k;
+		if (spread == NSVG_SPREAD_REFLECT && (k & 1)) t = 1.0f - t;
+	}
+	return (int)nsvg__clampf(t*255.0f, 0, 255.0f);
+}
+
+/* dashweb: one color over a line. What is not covered stays as it is, and what is covered with nothing below, or in full, is just
+   written: the same as the blend of the original, without its products */
+static void nsvg__blendColor(unsigned char* dst, int count, unsigned char* cover, unsigned int c)
+{
+	int i, cr = c & 0xff, cg = (c >> 8) & 0xff, cb = (c >> 16) & 0xff, ca = (c >> 24) & 0xff;
+	int last = -1, a = 0, ia = 0;
+	unsigned char p[4] = { 0, 0, 0, 0 };
+
+	for (i = 0; i < count; i++, dst += 4) {
+		if (cover[i] == 0) continue;
+		if (cover[i] != last) {
+			last = cover[i];
+			a = nsvg__div255(last * ca);
+			ia = 255 - a;
+			// Premultiply
+			p[0] = (unsigned char)nsvg__div255(cr * a);
+			p[1] = (unsigned char)nsvg__div255(cg * a);
+			p[2] = (unsigned char)nsvg__div255(cb * a);
+			p[3] = (unsigned char)a;
+		}
+		if (a == 0) continue;
+		if (ia == 0 || dst[3] == 0) {
+			memcpy(dst, p, 4);
+			continue;
+		}
+		// Blend over
+		dst[0] = (unsigned char)(p[0] + nsvg__div255(ia * (int)dst[0]));
+		dst[1] = (unsigned char)(p[1] + nsvg__div255(ia * (int)dst[1]));
+		dst[2] = (unsigned char)(p[2] + nsvg__div255(ia * (int)dst[2]));
+		dst[3] = (unsigned char)(p[3] + nsvg__div255(ia * (int)dst[3]));
+	}
+}
+
 static void nsvg__scanlineSolid(unsigned char* dst, int count, unsigned char* cover, int x, int y,
 								float tx, float ty, float scale, NSVGcachedPaint* cache)
 {
 
 	if (cache->type == NSVG_PAINT_COLOR) {
-		int i, cr, cg, cb, ca;
-		cr = cache->colors[0] & 0xff;
-		cg = (cache->colors[0] >> 8) & 0xff;
-		cb = (cache->colors[0] >> 16) & 0xff;
-		ca = (cache->colors[0] >> 24) & 0xff;
-
-		for (i = 0; i < count; i++) {
-			int r,g,b;
-			int a = nsvg__div255((int)cover[0] * ca);
-			int ia = 255 - a;
-			// Premultiply
-			r = nsvg__div255(cr * a);
-			g = nsvg__div255(cg * a);
-			b = nsvg__div255(cb * a);
-
-			// Blend over
-			r += nsvg__div255(ia * (int)dst[0]);
-			g += nsvg__div255(ia * (int)dst[1]);
-			b += nsvg__div255(ia * (int)dst[2]);
-			a += nsvg__div255(ia * (int)dst[3]);
-
-			dst[0] = (unsigned char)r;
-			dst[1] = (unsigned char)g;
-			dst[2] = (unsigned char)b;
-			dst[3] = (unsigned char)a;
-
-			cover++;
-			dst += 4;
-		}
+		nsvg__blendColor(dst, count, cover, cache->colors[0]);
 	} else if (cache->type == NSVG_PAINT_LINEAR_GRADIENT) {
-		// TODO: spread modes.
 		// TODO: plenty of opportunities to optimize.
 		float fx, fy, dx, gy;
 		float* t = cache->xform;
@@ -1062,10 +1103,17 @@ static void nsvg__scanlineSolid(unsigned char* dst, int count, unsigned char* co
 		fy = ((float)y - ty) / scale;
 		dx = 1.0f / scale;
 
+		if (t[1] == 0) {
+			/* dashweb: a vertical one has one color in each line */
+			gy = fy*t[3] + t[5];
+			nsvg__blendColor(dst, count, cover, cache->colors[nsvg__spreadIndex(gy, cache->spread)]);
+			return;
+		}
 		for (i = 0; i < count; i++) {
 			int r,g,b,a,ia;
+			if (cover[0] == 0) { cover++; dst += 4; fx += dx; continue; }
 			gy = fx*t[1] + fy*t[3] + t[5];
-			c = cache->colors[(int)nsvg__clampf(gy*255.0f, 0, 255.0f)];
+			c = cache->colors[nsvg__spreadIndex(gy, cache->spread)];
 			cr = (c) & 0xff;
 			cg = (c >> 8) & 0xff;
 			cb = (c >> 16) & 0xff;
@@ -1095,9 +1143,7 @@ static void nsvg__scanlineSolid(unsigned char* dst, int count, unsigned char* co
 			fx += dx;
 		}
 	} else if (cache->type == NSVG_PAINT_RADIAL_GRADIENT) {
-		// TODO: spread modes.
 		// TODO: plenty of opportunities to optimize.
-		// TODO: focus (fx,fy)
 		float fx, fy, dx, gx, gy, gd;
 		float* t = cache->xform;
 		int i, cr, cg, cb, ca;
@@ -1109,10 +1155,19 @@ static void nsvg__scanlineSolid(unsigned char* dst, int count, unsigned char* co
 
 		for (i = 0; i < count; i++) {
 			int r,g,b,a,ia;
+			if (cover[0] == 0) { cover++; dst += 4; fx += dx; continue; }
 			gx = fx*t[0] + fy*t[2] + t[4];
 			gy = fx*t[1] + fy*t[3] + t[5];
-			gd = sqrtf(gx*gx + gy*gy);
-			c = cache->colors[(int)nsvg__clampf(gd*255.0f, 0, 255.0f)];
+			if (cache->ffx != 0 || cache->ffy != 0) {
+				/* dashweb: how far from the focus to the circle, through the point */
+				float ex = gx - cache->ffx, ey = gy - cache->ffy;
+				float ea = ex*ex + ey*ey, eb = cache->ffx*ex + cache->ffy*ey;
+				float ec = 1.0f - cache->ffx*cache->ffx - cache->ffy*cache->ffy;
+				float es = -eb + sqrtf(eb*eb + ea*ec);
+				gd = es > 0.000001f ? ea / es : 0.0f;
+			} else
+				gd = sqrtf(gx*gx + gy*gy);
+			c = cache->colors[nsvg__spreadIndex(gd, cache->spread)];
 			cr = (c) & 0xff;
 			cg = (c >> 8) & 0xff;
 			cb = (c >> 16) & 0xff;
@@ -1150,12 +1205,24 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
 	int y, s;
 	int e = 0;
 	int maxWeight = (255 / NSVG__SUBSAMPLES);  // weight per vertical scanline
-	int xmin, xmax;
+	int xmin = r->width, xmax = -1;
+	/* dashweb: lines whose center is before this are like the last one. A grid, or any rectangle, has all its lines equal, and out
+	   of the shape there is nothing */
+	float same = r->nedges > 0 ? r->edges[0].y0 : (float)(r->height * NSVG__SUBSAMPLES);
+	int moved;
 
+	memset(r->scanline, 0, r->width);
 	for (y = 0; y < r->height; y++) {
-		memset(r->scanline, 0, r->width);
+		if ((float)(y*NSVG__SUBSAMPLES + NSVG__SUBSAMPLES-1) + 0.5f < same) {
+			if (xmin <= xmax)
+				nsvg__scanlineSolid(&r->bitmap[y * r->stride] + xmin*4, xmax-xmin+1, &r->scanline[xmin], xmin, y, tx,ty, scale, cache);
+			continue;
+		}
+		if (active == NULL && e >= r->nedges) break;
+		if (xmin <= xmax) memset(&r->scanline[xmin], 0, xmax-xmin+1);
 		xmin = r->width;
 		xmax = 0;
+		moved = 0;
 		for (s = 0; s < NSVG__SUBSAMPLES; ++s) {
 			// find center of pixel for this scanline
 			float scany = (float)(y*NSVG__SUBSAMPLES + s) + 0.5f;
@@ -1166,6 +1233,7 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
 			while (*step) {
 				NSVGactiveEdge *z = *step;
 				if (z->ey <= scany) {
+					moved = 1;
 					*step = z->next; // delete from list
 //					NSVG__assert(z->valid);
 					nsvg__freeActive(r, z);
@@ -1198,6 +1266,7 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
 				if (r->edges[e].y1 > scany) {
 					NSVGactiveEdge* z = nsvg__addActive(r, &r->edges[e], scany);
 					if (z == NULL) break;
+					moved = 1;
 					// find insertion point
 					if (active == NULL) {
 						active = z;
@@ -1228,6 +1297,15 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
 		if (xmin <= xmax) {
 			nsvg__scanlineSolid(&r->bitmap[y * r->stride] + xmin*4, xmax-xmin+1, &r->scanline[xmin], xmin, y, tx,ty, scale, cache);
 		}
+		same = 0;
+		if (!moved) {
+			NSVGactiveEdge* z;
+			same = e < r->nedges ? r->edges[e].y0 : (float)((r->height + 1) * NSVG__SUBSAMPLES);
+			for (z = active; z != NULL; z = z->next) {
+				if (z->dx != 0) { same = 0; break; }
+				if (z->ey < same) same = z->ey;
+			}
+		}
 	}
 
 }
@@ -1241,7 +1319,7 @@ static void nsvg__unpremultiplyAlpha(unsigned char* image, int w, int h, int str
 		unsigned char *row = &image[y*stride];
 		for (x = 0; x < w; x++) {
 			int r = row[0], g = row[1], b = row[2], a = row[3];
-			if (a != 0) {
+			if (a != 0 && a != 255) {
 				row[0] = (unsigned char)(r*255/a);
 				row[1] = (unsigned char)(g*255/a);
 				row[2] = (unsigned char)(b*255/a);
@@ -1307,6 +1385,8 @@ static void nsvg__initPaint(NSVGcachedPaint* cache, NSVGpaint* paint, float opac
 	grad = paint->gradient;
 
 	cache->spread = grad->spread;
+	cache->ffx = cache->ffy = 0;
+	if (paint->type == NSVG_PAINT_RADIAL_GRADIENT) { cache->ffx = grad->fx; cache->ffy = grad->fy; }
 	memcpy(cache->xform, grad->xform, sizeof(float)*6);
 
 	if (grad->nstops == 0) {
@@ -1412,9 +1492,10 @@ void nsvgRasterize(NSVGrasterizer* r,
 	r->stride = stride;
 
 	if (w > r->cscanline) {
+		unsigned char* line = (unsigned char*)realloc(r->scanline, w);
+		if (line == NULL) return;
+		r->scanline = line;
 		r->cscanline = w;
-		r->scanline = (unsigned char*)realloc(r->scanline, w);
-		if (r->scanline == NULL) return;
 	}
 
 	for (i = 0; i < h; i++)

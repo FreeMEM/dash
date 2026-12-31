@@ -146,6 +146,7 @@ typedef struct {
     UBYTE *data;
     LONG len, pos;
     DashImgDec *img;
+    LONG fila;                   /* where the last row of blocks begins */
 } DashJpeg;
 
 static size_t dash_jpeg_in(JDEC *jd, uint8_t *buf, size_t n)
@@ -164,6 +165,7 @@ static int dash_jpeg_out(JDEC *jd, void *bitmap, JRECT *r)
     UBYTE *src = (UBYTE *)bitmap;
     LONG width = r->right - r->left + 1, y, x0 = r->left, x1 = r->right;
     if (x1 >= img->w) x1 = img->w - 1;
+    j->fila = r->top;
     for (y = r->top; y <= r->bottom; y++, src += width * 3)
         if (y < img->h && x0 <= x1) memcpy(img->px + (y * img->w + x0) * 3, src, (x1 - x0 + 1) * 3);
     return !dash_imgdec_stopped;   /* (0: TJpgDec stops, JDR_INTR) */
@@ -185,9 +187,16 @@ static DashImgDec *dash_imgdec_jpeg(UBYTE *data, LONG len, LONG maxw, LONG maxh)
         while (s < 3 && (jd.width >> (s + 1)) >= maxw && (jd.height >> (s + 1)) >= maxh) s++;
         img = dash_imgdec_new((jd.width + (1 << s) - 1) >> s, (jd.height + (1 << s) - 1) >> s, 0);
         j.img = img;
-        if (img && jd_decomp(&jd, dash_jpeg_out, s) != JDR_OK) {
-            dash_imgdec_free(img);
-            img = NULL;
+        j.fila = 0;
+        if (img) {
+            JRESULT r = jd_decomp(&jd, dash_jpeg_out, s);
+            if (r == JDR_INP && !dash_imgdec_stopped) {
+                /* cut short: what came, and white from the row it was in */
+                if (j.fila < img->h) memset(img->px + j.fila * img->w * 3, 255, (img->h - j.fila) * img->w * 3);
+            } else if (r != JDR_OK) {
+                dash_imgdec_free(img);
+                img = NULL;
+            }
         }
     }
     FreeVec(work);
