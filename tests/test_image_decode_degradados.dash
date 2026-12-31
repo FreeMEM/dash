@@ -1,0 +1,49 @@
+# Test: image_decode of an SVG with gradients: spreadMethod, the focus of a radial one (fx, fy), objectBoundingBox on a shape that is
+# not square, a gradientTransform on it, href without xlink:, and paint-order with one word. Colours by thirds, so that the last bit of
+# the maths does not matter.
+# expect-out: repetido: true
+# expect-out: reflejado: true
+# expect-out: foco: true
+# expect-out: caja: true
+# expect-out: href: true
+# expect-out: orden: true
+
+func dibujar(dentro: String) -> Int
+    file_write_text("T:degradado.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='40' viewBox='0 0 80 40'>" + dentro + "</svg>")
+    return image_decode("T:degradado.svg", 80, 40)
+end
+
+func rojo(d: Int, x: Int, y: Int) -> Int
+    return buffer_get_byte(image_decoded_pixels(d), (y * image_decoded_width(d) + x) * 4)
+end
+
+func cerca(a: Int, b: Int) -> Bool
+    return a - b < 14 and b - a < 14
+end
+
+Main
+    # de negro a rojo en 20 px, cuatro veces
+    paradas = "<stop offset='0' stop-color='#000'/><stop offset='1' stop-color='#f00'/>"
+    d = dibujar("<linearGradient id='a' gradientUnits='userSpaceOnUse' x1='0' x2='20' spreadMethod='repeat'>" + paradas + "</linearGradient><rect width='80' height='40' fill='url(#a)'/>")
+    Print "repetido: #{cerca(rojo(d, 5, 9), rojo(d, 45, 9)) and cerca(rojo(d, 65, 30), 70) and rojo(d, 37, 2) > 200}"
+    image_decoded_free(d)
+    d = dibujar("<linearGradient id='a' gradientUnits='userSpaceOnUse' x1='0' x2='20' spreadMethod='reflect'>" + paradas + "</linearGradient><rect width='80' height='40' fill='url(#a)'/>")
+    Print "reflejado: #{cerca(rojo(d, 5, 9), rojo(d, 34, 9)) and rojo(d, 38, 30) < 40 and cerca(rojo(d, 45, 9), 70)}"
+    image_decoded_free(d)
+    # el foco a la derecha: allí es negro, y el centro ya no
+    d = dibujar("<radialGradient id='a' gradientUnits='userSpaceOnUse' cx='40' cy='20' r='20' fx='52' fy='20'>" + paradas + "</radialGradient><rect width='80' height='40' fill='url(#a)'/>")
+    Print "foco: #{rojo(d, 52, 20) < 20 and rojo(d, 40, 20) > 60 and rojo(d, 40, 20) < 130 and rojo(d, 2, 2) > 240}"
+    image_decoded_free(d)
+    # en una caja de 80 x 40 es una elipse: a mitad de camino en los dos ejes, lo mismo
+    d = dibujar("<radialGradient id='a'>" + paradas + "</radialGradient><rect width='80' height='40' fill='url(#a)'/>")
+    Print "caja: #{cerca(rojo(d, 60, 20), 128) and cerca(rojo(d, 40, 30), 134) and rojo(d, 40, 20) < 14}"
+    image_decoded_free(d)
+    d = dibujar("<linearGradient id='b'>" + paradas + "</linearGradient><linearGradient id='a' href='#b'/><rect width='80' height='40' fill='url(#a)'/>")
+    Print "href: #{cerca(rojo(d, 40, 5), 128) and rojo(d, 78, 5) > 240}"
+    image_decoded_free(d)
+    # (el trazo antes que el relleno: el relleno le tapa la mitad de dentro)
+    d = dibujar("<rect x='20' y='10' width='40' height='20' fill='#000' stroke='#f00' stroke-width='10' paint-order='stroke'/>")
+    Print "orden: #{rojo(d, 17, 20) > 240 and rojo(d, 22, 20) < 10}"
+    image_decoded_free(d)
+    file_delete("T:degradado.svg")
+end

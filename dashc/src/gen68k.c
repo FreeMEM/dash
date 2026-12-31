@@ -4432,6 +4432,8 @@ static void byval_ret(int si, int nf, int big)
 }
 #endif
 
+static const char *type_word(int t);
+
 static int gen_call(Node *n)
 {
     int i, idx;
@@ -4441,7 +4443,9 @@ static int gen_call(Node *n)
     if (!f && (idx = find_struct(n->name)) >= 0) return gen_new(n, idx, 0);
     if (!f && lookup(n->name).kind != V_NONE) {
         /* g(4) con g una variable Func: la función a la que apunta, como una de C (Int) */
-        Var v;
+        Var v = lookup(n->name);
+        if (v.type != TY_INT && v.type != TY_VOID && v.type != TY_NIL)   /* (Func es un Int: un número no se distingue) */
+            fatal_node(n, "%s no es una función: es %s", n->name, type_word(v.type));
         for (i = n->args.n - 1; i >= 0; i--) {
             value(n->args.v[i]);
             lend(n->args.v[i], n, i, -1);
@@ -7065,7 +7069,7 @@ static const char *type_word(int t)
         snprintf(buf, sizeof buf, "un %s", prog->structs.v[t - TY_STRUCT].name);
         return buf;
     }
-    return IS_DICT(t) ? "un diccionario" : "una lista";
+    return IS_APTR(t) ? "un puntero" : IS_DICT(t) ? "un diccionario" : "una lista";
 }
 
 /* v = expr con v ya guardando algo: los mismos tipos que admite ./dash --gcc (analyzer.py, visit_Assignment).

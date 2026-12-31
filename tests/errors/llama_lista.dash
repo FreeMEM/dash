@@ -1,0 +1,10 @@
+# Test: una lista usada como si fuera una función: el compilador directo la daba por buena y el programa reventaba
+# expect: 'l' is not a function
+# expect-dash: l no es una función: es una lista
+func primero(l: Array) -> Int
+    return l(0)
+end
+
+Main
+    Print primero([1, 2, 3])
+end

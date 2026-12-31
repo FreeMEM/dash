@@ -7,7 +7,10 @@ Decodificar imágenes para `image_decode` (Dash 2.0: lo que Tachyon hacía con @
   igualmente sus píxeles (`stbi__jpeg_finish`): se leían sin haberlos hecho y en Linux y Windows se cerraba el programa. Y un JPEG
   progresivo toma la memoria de los píxeles de cada componente al final, tras sus coeficientes, y suelta cada uno al
   usarlo: uno de 780x942 pedía unos 9 MB a la vez y no cabía en un A1200 con 8 MB de fast (lo contó Ferrán García:
-  una imagen de Ko-fi salía rota en Tachyon). Licencia: dominio público o MIT (al final del fichero). PNG, GIF, BMP y los JPEG
+  una imagen de Ko-fi salía rota en Tachyon). Uno cortado se para donde se acaba el fichero (`stbi__dash_cut`): decodificaba ceros y
+  salía un punteado; ahora, blanco debajo si es de una pasada, y con lo que tiene si es progresivo, que también se ve si se rompe tras
+  alguna pasada. Y la memoria de los píxeles y de los coeficientes empieza limpia: lo que un fichero roto no llena no es de otro.
+  Licencia: dominio público o MIT (al final del fichero). PNG, GIF, BMP y los JPEG
   que TJpgDec no lee (progresivos).
 - TJpgDec R0.03 (ChaN, 2021), http://elm-chan.org/fsw/tjpgd/ (arc/tjpgd3.zip, src/). `tjpgd.c` sin cambios; `tjpgd.h`
   con un cambio (mingw, Dash 3.0: su `stdint.h` vale, no los tipos propios de VC++); `tjpgdcnf.h` con JD_SZBUF 4096 y JD_FASTDECODE 2. Licencia: libre para cualquier uso, conservando el
@@ -16,8 +19,12 @@ Decodificar imágenes para `image_decode` (Dash 2.0: lo que Tachyon hacía con @
   `src/dsp` y `src/utils` en C, sin SSE, NEON ni MIPS; las cabeceras de `src/webp` y `src/enc` que incluye), sin
   cambios. Licencia BSD de 3 cláusulas (`libwebp/COPYING`, con `PATENTS` y `AUTHORS`). WebP con y sin pérdida, con
   alfa (no animado), ya reducido al decodificar. Su malloc, calloc y free van a los de `dash_imgdec.c` (de exec).
-- nanosvg (Mikko Mononen), https://github.com/memononen/nanosvg: la copia de Tachyon (`third_party/nanosvg`), con su
-  cambio para `stroke-dashoffset` con `pathLength`. Licencia zlib (`nanosvg_LICENSE.txt`). SVG analizado y dibujado
+- nanosvg (Mikko Mononen), https://github.com/memononen/nanosvg, con cambios (dicen dashweb, los que vienen de Tachyon, o Dash):
+  `stroke-dashoffset` con `pathLength`; `spreadMethod`, foco de los radiales, `objectBoundingBox` en cajas no cuadradas (con
+  `gradientTransform`), `href` sin `xlink:` y `paint-order` de una palabra; las filas iguales no se calculan otra vez y las vacías no se
+  recorren; y en `nsvg__flattenCubicBez`, la curva de longitud cero que cierra casi todos los trazos se partía 2047 veces para nada
+  (un pincel de 57 KB, de 2,2 a 0,5 ms). Y más firme con un SVG mal hecho: más guiones de los que se ven son una línea continua,
+  las transformaciones sin números no hacen nada y, sin memoria a medio dibujo, se queda sin esa parte. Licencia zlib (`nanosvg_LICENSE.txt`). SVG analizado y dibujado
   (RGBA). `nanosvg_dash.c` lleva sus cuentas a `dash_imgdec_mathf.c` (el fdlibm de Dash, no la ROM: sin FPU se
   cuelga) y su memoria a exec; ./dash enlaza con él el fdlibm y el float por software (compiler/clibs.py,
   compiler/softfloat.py).
