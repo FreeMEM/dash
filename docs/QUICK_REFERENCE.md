@@ -624,6 +624,7 @@ c = channel(T)              # Channel[T]; channel(T, n) con tope; c.send(v), c.r
                             # c.pending(), c.close(), c.closed(), c.signal(); for m in c; On Message c (EventLoop)
 cpu_cores()                 # los núcleos (1 en el Amiga)
 task_start_with(f, arg, stack, pri)   # pila en bytes (0: 128 KB), prioridad relativa a la del programa
+task_set_priority(t, pri)   # la cambia con la tarea en marcha (a -1 no corre mientras otro programa calcula a 0)
 task_done(t)                # true cuando ya ha vuelto (no espera)
 task_result(t)              # una copia de lo que devolvió (espera)
 task_free(t)                # la olvida (espera); task_signal(): máscara para mui_wait_event_signals

@@ -77,7 +77,20 @@ or 0 if it could not. The program waits for any still running when it ends.
 - `func`, `arg`: as in `task_start`.
 - `stack`: the stack in bytes; 0 = 128 KB.
 - `priority`: relative to the program's; -1 = it only runs while the program waits.
-""", ["task_start"]),
+""", ["task_start", "task_set_priority"]),
+    "task_set_priority": _f(_T_ES + """\
+- `priority`: respecto a la del programa, como en `task_start_with`.
+
+Cambia la prioridad de una tarea en marcha; vale también para la de `image_decode_start`, que va a -1. A -1 la tarea no
+corre nunca mientras otro programa calcula a prioridad 0: si lleva un rato sin avanzar, súbela a 0. Si ya ha acabado no
+hace nada, y en Linux, Windows y macOS tampoco: allí el sistema reparte los núcleos.
+""", _T_EN + """\
+- `priority`: relative to the program's, as in `task_start_with`.
+
+Changes the priority of a running task; it works for the one of `image_decode_start` too, which goes at -1. At -1 the
+task never runs while another program calculates at priority 0: if it has not moved on for a while, raise it to 0. If it
+has ended it does nothing, nor on Linux, Windows and macOS: there the system shares the cores.
+""", ["task_start_with", "image_decode_start"]),
     "task_done": _f(_T_ES + "\nDevuelve `true` cuando la función ha acabado, sin esperar.\n",
                     _T_EN + "\nReturns `true` once the function has finished, without waiting.\n", ["task_result", "task_signal"]),
     "task_result": _f(_T_ES + "\nDevuelve lo que devolvió la función; si no ha acabado, espera.\n",

@@ -2043,6 +2043,8 @@ const BuiltinInfo builtin_info[] = {
     {"task_priority", 1, 1, 1, 0, 0, 0u, 0u, 0},
     {"task_result", 1, 1, 1, 0, 0, 0u, 0u, 0},
     {"task_result", 1, 1, 1, 0, 0, 0u, 0u, 0},
+    {"task_set_priority", 2, 0, 1, 0, 0, 0u, 0u, 0},
+    {"task_set_priority", 2, 0, 1, 0, 0, 0u, 0u, 0},
     {"task_signal", 0, 1, 1, 0, 0, 0u, 0u, 0},
     {"task_signal", 0, 1, 1, 0, 0, 0u, 0u, 0},
     {"task_start", 2, 1, 1, 0, 0, 0u, 0u, 0},
@@ -2314,7 +2316,7 @@ const BuiltinInfo builtin_info[] = {
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u, 0},
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u, 0},
 };
-const int builtin_count = 2312;
+const int builtin_count = 2314;
 /* On Key "NOMBRE": su código de tecla (compiler/ast_nodes.py KEY_NAMES) */
 const KeyName key_names[] = {
     {"BACKSPACE", 65},

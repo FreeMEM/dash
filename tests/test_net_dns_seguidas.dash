@@ -1,7 +1,7 @@
 # Test: several names looked up at once, asked for without a pause. Each one has a helper process that takes its
 # lookup from a queue: on AmigaOS 4 the program goes on before the helper begins, and with only one place for the
 # lookup two helpers took the last one: the first never ended and the last was freed twice.
-# emu-net: 40831
+# emu-net: 21831
 # memcheck
 # expect-out: sin resolver en 8 s: 0
 # expect-out: conectadas 1, sin encontrar 5
@@ -9,12 +9,12 @@
 
 Main
     var socks: [Int] = []
-    socks.push(net_connect_start("a.invalid", 40831, 8000))
-    socks.push(net_connect_start("b.invalid", 40831, 8000))
-    socks.push(net_connect_start("c.invalid", 40831, 8000))
-    socks.push(net_connect_start("localhost", 40831, 8000))
-    socks.push(net_connect_start("d.invalid", 40831, 8000))
-    socks.push(net_connect_start("e.invalid", 40831, 8000))
+    socks.push(net_connect_start("a.invalid", 21831, 8000))
+    socks.push(net_connect_start("b.invalid", 21831, 8000))
+    socks.push(net_connect_start("c.invalid", 21831, 8000))
+    socks.push(net_connect_start("localhost", 21831, 8000))
+    socks.push(net_connect_start("d.invalid", 21831, 8000))
+    socks.push(net_connect_start("e.invalid", 21831, 8000))
     conectadas = 0
     sin_encontrar = 0
     agotadas = 0

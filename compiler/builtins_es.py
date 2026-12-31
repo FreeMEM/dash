@@ -851,6 +851,9 @@ DESC_ES = {
     "task_start_with": "task_start con su pila en bytes (0: 128 KB) y su prioridad respecto a la del programa (-1: solo "
                        "corre cuando el programa espera)",
     "cpu_cores": "Cuántas tareas pueden correr a la vez: los núcleos del ordenador (1 en el Amiga, una CPU)",
+    "task_set_priority": "Cambia la prioridad de una tarea en marcha, respecto a la del programa como en "
+                         "task_start_with (a -1 no corre nunca mientras otro programa calcula a 0); en un escritorio no "
+                         "cambia nada",
     "task_done": "True cuando la función ha acabado (no espera)",
     "int_server_add": "Pone f(datos) en una cadena de interrupciones de exec (AddIntServer): 5 VBlank, 4 copper, "
                       "3 CIA-A, 13 CIA-B. f corre en la interrupción: una asm func, o código de Dash que solo hace "

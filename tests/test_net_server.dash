@@ -1,9 +1,9 @@
 # A TCP server and UDP (FS-UAE's bsdsocket.library: the PC's network). The program is its own server and
 # client: net_listen, net_connect to it, net_accept, both ways, and the end of the connection; a port that
 # is taken. UDP: two sockets on 127.0.0.1 send each other a datagram and the answer goes to who sent it.
-# emu-net: 40831
+# emu-net: 21831
 # memcheck
-# expect-out: servidor: true 40841
+# expect-out: servidor: true 21841
 # expect-out: nadie: -1 nadie se conectó a tiempo
 # expect-out: aceptada: true 127.0.0.1
 # expect-out: al servidor: hola servidor
@@ -18,12 +18,12 @@
 # expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
 
 Main
-    srv = net_listen(40841)
+    srv = net_listen(21841)
     Print "servidor: #{srv >= 0} #{net_port(srv)}"
     nadie = net_accept(srv, 0)
     Print "nadie: #{nadie} " + net_error()
 
-    cli = net_connect("127.0.0.1", 40841, 3000)
+    cli = net_connect("127.0.0.1", 21841, 3000)
     c = net_accept(srv, 3000)
     quien = net_peer(c)
     Print "aceptada: #{c >= 0} " + quien
@@ -36,17 +36,17 @@ Main
     Print "cerrada: #{fin == nil}"
     net_close(c)
 
-    otro = net_listen(40841)
+    otro = net_listen(21841)
     Print "ocupado: #{otro} " + net_error()
     net_close(srv)
-    srv = net_listen(40841)
+    srv = net_listen(21841)
     Print "otra vez: #{srv >= 0}"
     net_close(srv)
 
-    u1 = net_udp_open(40851)
+    u1 = net_udp_open(21851)
     u2 = net_udp_open(0)
     Print "udp: #{u1 >= 0} #{net_port(u2) > 0}"
-    net_udp_send(u2, "127.0.0.1", 40851, "ping")
+    net_udp_send(u2, "127.0.0.1", 21851, "ping")
     m = net_udp_recv(u1, 100, 3000)
     de = net_udp_from()
     Print m + " " + de + " #{net_udp_from_port() == net_port(u2)}"

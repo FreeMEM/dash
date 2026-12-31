@@ -1,8 +1,8 @@
 # Test: como test_tls_rapido, con ENV:Dash/tls_rapido "0", que apaga las curvas propias de Dash: las negociaciones
 # tienen que salir igual. Y al quitar la variable, otra vez con ellas.
-# emu-net-tls-cert: 40883 tests/certs/autofirmado_ec.pem
-# emu-net-tls-cert: 40884 tests/certs/autofirmado_p384.pem
-# emu-net-tls-cert: 40885 tests/certs/autofirmado_p521.pem
+# emu-net-tls-cert: 21883 tests/certs/autofirmado_ec.pem
+# emu-net-tls-cert: 21884 tests/certs/autofirmado_p384.pem
+# emu-net-tls-cert: 21885 tests/certs/autofirmado_p521.pem
 # emu-needs: amisslmaster.library
 # memcheck
 # expect-out: p256 sin: eco: cuatro
@@ -39,12 +39,12 @@ Main
     file_write_text(APAGADO, "0")
     file_delete("ENV:Dash/tls_sesiones")
     confiar()
-    probar("p256 sin", 40883, "cuatro")
-    probar("p384 sin", 40884, "cinco")
-    probar("p521 sin", 40885, "seis")
+    probar("p256 sin", 21883, "cuatro")
+    probar("p384 sin", 21884, "cinco")
+    probar("p521 sin", 21885, "seis")
 
     file_delete(APAGADO)
     file_delete("ENV:Dash/tls_sesiones")
     net_release()
-    probar("p256 otra vez", 40883, "siete")
+    probar("p256 otra vez", 21883, "siete")
 end

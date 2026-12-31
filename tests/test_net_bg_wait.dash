@@ -1,7 +1,7 @@
 # Test: net_bg_wait (lo pidió la sesión de Tachyon): el programa espera a que la tarea de net_bg_* mueva algo, sin
 # contar vueltas ni perder lo que llegó antes de esperar. El servidor del runner contesta una línea con "eco: " y
 # cierra. En el Amiga mira cada tic; en el escritorio vuelve en el momento (tests/dashos/test_anfitrion_net_bg_wait).
-# emu-net: 40833
+# emu-net: 21833
 # expect-out: abierta: 4
 # expect-out: eco: hola
 # expect-out: cerrada: 5
@@ -10,7 +10,7 @@
 # expect-out: fin
 
 Main
-    c = net_bg_open("127.0.0.1", 40833, 5000)
+    c = net_bg_open("127.0.0.1", 21833, 5000)
     t0 = time_ms()
     while net_bg_state(c) < 4 and time_ms() - t0 < 10000
         net_bg_wait(1000)

@@ -1,7 +1,7 @@
 # Test: net_bg_open_tls (Dash 2.0): a TLS connection in the network task to the runner's echo server, which speaks
 # TLS with a certificate for 127.0.0.1 signed by the test CA of the emulated AmiSSL:Certs; and one to
 # "localhost.invalid" (a name no server has) gives an error.
-# emu-net-tls: 40874
+# emu-net-tls: 21874
 # emu-needs: amisslmaster.library
 # expect-out: abierta: 4
 # expect-out: eco: hola tls
@@ -36,14 +36,14 @@ func esperar(c: Int, estado: Int)
 end
 
 Main
-    c = net_bg_open_tls("127.0.0.1", 40874, 8000)
+    c = net_bg_open_tls("127.0.0.1", 21874, 8000)
     esperar(c, 4)
     Print "abierta: #{net_bg_state(c)}"
     net_bg_send(c, "hola tls\r\n")
     t = todo(c)
     Print t
     net_bg_close(c)
-    m = net_bg_open_tls("localhost.invalid", 40874, 8000)
+    m = net_bg_open_tls("localhost.invalid", 21874, 8000)
     esperar(m, 5)
     e = net_bg_error(m)
     Print "otro nombre: #{net_bg_state(m)} #{e.length > 0}"

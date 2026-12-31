@@ -4,7 +4,7 @@
 # else, leaves what it got behind a semaphore and wakes the program (task_wake) before it ends. Meanwhile
 # the program gets "la red es de otra tarea"; once the task has ended, the program takes the network, and
 # then a second task is the one turned away.
-# emu-net: 40831
+# emu-net: 21831
 # memcheck
 # expect-out: desde el programa: -1 la red es de otra tarea
 # expect-out: despertado antes de acabar: true
@@ -23,7 +23,7 @@
     char got[128];
     LONG s, r, n = 0, i;
     while (!t_go) Delay(1);                 /* (the program is looking first) */
-    s = _dash_net_connect_start((STRPTR)"localhost", 40831, 5000);
+    s = _dash_net_connect_start((STRPTR)"localhost", 21831, 5000);
     if (s < 0) return -1;
     while ((r = _dash_net_connect_poll(s)) == 0) Delay(1);
     if (r < 0) return -2;
@@ -43,7 +43,7 @@ end
 
 @native func otra_tarea(arg: Int) -> Int
 """
-    return _dash_net_connect_start((STRPTR)"127.0.0.1", 40831, 2000);
+    return _dash_net_connect_start((STRPTR)"127.0.0.1", 21831, 2000);
 """
 end
 
@@ -94,7 +94,7 @@ end
 end
 
 func eco(texto: String) -> String
-    s = net_connect("127.0.0.1", 40831, 5000)
+    s = net_connect("127.0.0.1", 21831, 5000)
     if s < 0
         return "fallo: " + net_error()
     end
@@ -114,7 +114,7 @@ Main
     preparar()
     t = task_start(red_tarea, 0)
     empezar()
-    s = net_connect("127.0.0.1", 40831, 2000)
+    s = net_connect("127.0.0.1", 21831, 2000)
     Print "desde el programa: #{s} " + net_error()
     ocupado()
     despierto = esperar_senal(sig)

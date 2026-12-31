@@ -3,8 +3,8 @@
 # sin sesiones en memoria) la conexión al mismo servidor se reanuda. La sesión lleva cómo se comprobó su cadena:
 # la de un certificado autofirmado aceptado con tls_trust no vale en un programa que no lo acepta. Un fichero roto
 # no estorba.
-# emu-net-tls: 40871
-# emu-net-tls-cert: 40881 tests/certs/autofirmado_a.pem
+# emu-net-tls: 21871
+# emu-net-tls-cert: 21881 tests/certs/autofirmado_a.pem
 # emu-needs: amisslmaster.library
 # memcheck
 # expect-out: primera: nueva, eco: uno
@@ -37,22 +37,22 @@ end
 
 Main
     file_delete(FICHERO)
-    probar("primera", 40871, "uno")
+    probar("primera", 21871, "uno")
     if file_exists(FICHERO)
         Print "fichero: true"
     else
         Print "fichero: false"
     end
     net_release()   # (lo que haría otro programa: sin sesiones en memoria)
-    probar("otro programa", 40871, "dos")
+    probar("otro programa", 21871, "dos")
 
     tls_trust("92:86:4C:8E:ED:2C:AC:97:A7:7B:D4:F5:3C:9E:52:3E:36:3B:8F:D1:26:E2:DA:13:71:05:40:69:CF:C4:BB:77")
-    probar("autofirmado aceptado", 40881, "tres")
+    probar("autofirmado aceptado", 21881, "tres")
     net_release()
     tls_trust_clear()
-    probar("otro programa sin aceptarlo", 40881, "x")
+    probar("otro programa sin aceptarlo", 21881, "x")
 
     file_write_text(FICHERO, "DTS1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")
     net_release()
-    probar("fichero roto", 40871, "cuatro")
+    probar("fichero roto", 21871, "cuatro")
 end

@@ -3,13 +3,13 @@
 # y uno bueno salía como malo, con motivo "ok" (lo encontró la sesión de Tachyon). Con
 # DASH_CFLAGS=-ftrivial-auto-var-init=pattern, el fallo sale siempre.
 # anfitrion-only: ENV: y el servidor de pruebas, en este PC
-# emu-net-tls: 40877
+# emu-net-tls: 21877
 # expect-out: 1: nueva, eco: uno
 # expect-out: 2: reanudada, eco: dos
 # expect-out: 3: reanudada, eco: tres
 
 func probar(n: Int, texto: String)
-    s = net_connect("127.0.0.1", 40877, 5000)
+    s = net_connect("127.0.0.1", 21877, 5000)
     t = tls_connect(s, "127.0.0.1")
     if t < 0
         Print "#{n}: fallo #{net_error()}"

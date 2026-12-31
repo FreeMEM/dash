@@ -1,6 +1,6 @@
 # Test: TCP over bsdsocket.library (FS-UAE's, the PC's network). The runner starts an
-# echo server on 127.0.0.1:40831 of the PC that answers one line with "eco: <line>".
-# emu-net: 40831
+# echo server on 127.0.0.1:21831 of the PC that answers one line with "eco: <line>".
+# emu-net: 21831
 # memcheck
 # expect-out: 127.0.0.1
 # expect-out: conectado
@@ -13,7 +13,7 @@
 
 Main
     Print net_resolve("127.0.0.1")
-    s = net_connect("127.0.0.1", 40831, 5000)
+    s = net_connect("127.0.0.1", 21831, 5000)
     if s >= 0
         Print "conectado"
     end
