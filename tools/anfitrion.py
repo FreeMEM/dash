@@ -308,7 +308,7 @@ def library(name, sistema="linux", cpu="x64"):
         out.mkdir(parents=True, exist_ok=True)
         lib = out / f"{name}.a"
         sources = [src_dir / s for s in spec["sources"]]
-        newest = max(p.stat().st_mtime for p in sources + list(src_dir.rglob("*.h")) + list(RT.rglob("*.h")) +
+        newest = max(p.stat().st_mtime for p in list(src_dir.rglob("*.[ch]")) + list(RT.rglob("*.h")) +
                      [Path(__file__)])
         if lib.exists() and lib.stat().st_mtime >= newest:
             return lib

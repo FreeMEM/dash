@@ -3461,7 +3461,8 @@ static int stbi__decode_jpeg_image(stbi__jpeg *j)
          if (NL != j->s->img_y) return stbi__err("bad DNL height", "Corrupt JPEG");
          m = stbi__get_marker(j);
       } else {
-         if (!stbi__process_marker(j, m)) return 1;
+         // (Dash: not return 1: a progressive one cut short still has to make its pixels, stbi__jpeg_finish)
+         if (!stbi__process_marker(j, m)) break;
          m = stbi__get_marker(j);
       }
    }

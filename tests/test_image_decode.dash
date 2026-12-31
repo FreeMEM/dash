@@ -1,7 +1,7 @@
 # Test: image_decode (Dash 2.0, what Tachyon did with @native): small pictures made on the PC with PIL (16 x 8:
 # the left half red, the right half blue, the last row green; the JPEGs and a WebP at 64 x 32; an SVG, drawn), written to RAM: and decoded
 # by the program itself, without datatypes. The JPEGs are reduced while they decode (TJpgDec: 1/2, 1/4), a
-# progressive JPEG goes through stb_image, and the sizes and corner colours are checked (JPEG: near enough).
+# progressive JPEG comes out already reduced (jprog_dash.c), and the sizes and corner colours are checked (JPEG: near enough).
 # expect-out: png: 16x8 false rojo azul verde
 # expect-out: png con alfa: 16x8 true rojo azul verde
 # expect-out: gif: 16x8 true rojo azul verde
