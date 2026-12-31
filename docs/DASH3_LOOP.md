@@ -422,8 +422,9 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
   pintarla al verse y con cada tamaño). Dash: `DASHOS_MUI_CANVAS_RUNTIME`, los `mui_canvas_*` sobre ella; la función
   de dibujo pinta con `gfx_` en un RastPort de E4 (bitmap de 8 bits del tamaño de la zona, paleta de la pantalla
   pública) que se pasa a ARGB; las teclas, de Linux a códigos de Amiga; soltar el botón no es evento, como en MUI. Solo
-  en el escritorio (`HOST_MUI_CANVAS`): DashOS no tiene gráficos aún (C3). Sin barras de desplazamiento ni arrastre ni
-  forma del puntero todavía. De paso: una función sin tipo de vuelta que no devuelve nada, usada como Func en 64
+  en el escritorio (`HOST_MUI_CANVAS`): DashOS no tiene gráficos aún (C3). Sin barras de desplazamiento ni
+  arrastre ni forma del puntero todavía (el arrastre, desde el 2026-12-31: clase 7 de `dash_ui_on` e info 15 de la
+  zona, con el kit de ese día o posterior). De paso: una función sin tipo de vuelta que no devuelve nada, usada como Func en 64
   bits, ya compila (`_func_value`). Test nuevo `tests/dashos/test_anfitrion_canvas.dash`, por los dos caminos. Batería
   del escritorio: por C 226 bien, directo 204, 0 fallos. DashOS lo fusionó en main (PR #93, 6ddfdbaa) tras sus
   baterías arranque-x86 y arranque-virt, las dos bien.

@@ -37958,8 +37958,8 @@ static void _dash_mui_canvas_on_input(APTR obj, LONG id) {
     dash_ui_on(z->h, 4, id);
 }
 static void _dash_mui_canvas_on_move(APTR obj, LONG id) { if (_dash_kz_de(obj)) dash_ui_on(_DASH_UI_H(obj), 5, id); }
-/* (no drags in the kit yet: a click and the pointer's moves) */
-static void _dash_mui_canvas_on_drag(APTR obj, LONG id) { (void)obj; (void)id; }
+/* (a kit from before 2026-12-31 has no class 7: then no drag comes) */
+static void _dash_mui_canvas_on_drag(APTR obj, LONG id) { if (_dash_kz_de(obj)) dash_ui_on(_DASH_UI_H(obj), 7, id); }
 static LONG _dash_mui_canvas_pointer(APTR obj, LONG what) {
     if (!_dash_kz_de(obj)) return 0;
     return dash_ui_canvas_info(_DASH_UI_H(obj), what == 2 ? 5 : what ? 4 : 3);
@@ -38012,6 +38012,7 @@ static LONG _dash_mui_canvas_input(APTR obj, LONG what) {
     case 5:                                                     /* 1 Shift, 2 Ctrl, 4 Alt (Amiga: none here) */
         m = dash_ui_canvas_info(h, 11);
         return (m & 1 ? 1 : 0) | (m & 8 ? 2 : 0) | (m & 2 ? 4 : 0);
+    case 6: return dash_ui_canvas_info(h, 15);                  /* 1 dragging, 2 let go, 0 no drag yet */
     }
     return 0;
 }

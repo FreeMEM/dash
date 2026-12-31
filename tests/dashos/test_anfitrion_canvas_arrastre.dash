@@ -1,0 +1,54 @@
+# mui_canvas_on_drag en el escritorio, con el kit de DashOS: el guion pulsa en la zona, mueve el ratón con el botón
+# pulsado y suelta 60 puntos a la derecha y 30 abajo. Llega el clic, los movimientos (juntos o no) y uno de soltar.
+# Lo pidió la sesión de Tachyon. Con un kit sin la clase 7 de dash_ui_on no llega ningún arrastre.
+# anfitrion-only: ventanas de SDL3, solo en el escritorio
+# anfitrion-env: DASH_EVENTS=down@800:30,30,move@900:50,40,move@1000:70,50,move@1100:90,60,up@1300:90,60,close@1900
+# expect-out: antes: 0
+# expect-out: clic, botón 1
+# expect-out: movido: true, soltado a 60, 30
+# expect-out: después: 2
+# expect-out: fin
+
+const ID_CLIC = 10
+const ID_ARRASTRE = 11
+
+func pinta(x, y, ancho, alto)
+    gfx_pen(2)
+    gfx_rect(x, y, x + ancho - 1, y + alto - 1)
+end
+
+Main
+    if mui_app_begin("Arrastre", "ARRASTRE") == 0
+        Print "sin ventanas"
+        return
+    end
+    win = mui_window_begin("Arrastre", 0)
+        lienzo = mui_canvas(160, 100)
+    mui_window_end()
+    mui_canvas_on_draw(lienzo, pinta)
+    mui_canvas_on_input(lienzo, ID_CLIC)
+    mui_canvas_on_drag(lienzo, ID_ARRASTRE)
+    mui_window_open(win)
+    Print "antes: #{mui_canvas_drag(lienzo)}"
+    x0 = 0
+    y0 = 0
+    movidas = 0
+    seguir = true
+    while seguir
+        ev = mui_wait_event()
+        if ev == ID_CLIC
+            x0 = mui_canvas_mouse_x(lienzo)
+            y0 = mui_canvas_mouse_y(lienzo)
+            Print "clic, botón #{mui_canvas_button(lienzo)}"
+        elif ev == ID_ARRASTRE and mui_canvas_drag(lienzo) == 1
+            movidas = movidas + 1
+        elif ev == ID_ARRASTRE
+            Print "movido: #{movidas > 0}, soltado a #{mui_canvas_mouse_x(lienzo) - x0}, #{mui_canvas_mouse_y(lienzo) - y0}"
+        elif ev == -1
+            seguir = false
+        end
+    end
+    Print "después: #{mui_canvas_drag(lienzo)}"
+    mui_app_end()
+    Print "fin"
+end
