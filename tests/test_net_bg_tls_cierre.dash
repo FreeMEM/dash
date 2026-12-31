@@ -1,0 +1,40 @@
+# Test: net_bg_open_tls sees that the server closed the connection, as net_bg_open does: cut without a word, or with
+# TLS's own goodbye (close_notify; the runner's server says it when the line starts with "adios"). net_bg_state gives
+# 5 and net_bg_recv, once what came is read, -1. It stayed in 4 for ever, and the program waited for its own limit.
+# emu-net-tls: 21892
+# emu-needs: amisslmaster.library
+# expect-out: cortada: eco: hola, estado 5, recv -1, a tiempo: true
+# expect-out: con adiós: eco: adios, estado 5, recv -1, a tiempo: true
+# expect-out: fin
+
+func prueba(que: String, linea: String)
+    c = net_bg_open_tls("127.0.0.1", 21892, 20000)
+    t0 = time_ms()
+    while net_bg_state(c) < 4 and time_ms() - t0 < 30000
+        time_delay_ms(20)
+    end
+    net_bg_send(c, linea + "\r\n")
+    buf = buffer_alloc(256)
+    t = ""
+    n = 0
+    t0 = time_ms()
+    while n >= 0 and time_ms() - t0 < 8000
+        n = net_bg_recv(c, buf, 256)
+        if n > 0
+            t = t + str_from_buffer(buf, 0, n)
+        elif n == 0
+            time_delay_ms(20)
+        end
+    end
+    a_tiempo = time_ms() - t0 < 6000
+    buffer_free(buf)
+    Print que + ": " + str_trim(t) + ", estado #{net_bg_state(c)}, recv #{n}, a tiempo: #{a_tiempo}"
+    net_bg_close(c)
+end
+
+Main
+    prueba("cortada", "hola")
+    prueba("con adiós", "adios")
+    net_bg_stop()
+    Print "fin"
+end

@@ -13216,6 +13216,9 @@ static LONG _dash_nbg_tls_read_nb(LONG t, APTR buf, LONG max) {
         if (!_dash_tls_saved[t]) _dash_tls_sess_keep(t);
         return n;
     }
+#ifndef _DASH_HOST
+    if (e == SSL_ERROR_WANT_READ && _dash_tls_cut(fd)) return -1;
+#endif
     return (e == SSL_ERROR_WANT_READ || e == SSL_ERROR_WANT_WRITE) ? 0 : -1;
 }
 
@@ -18242,6 +18245,16 @@ static LONG _dash_tls_connect_start(LONG sock, STRPTR host, LONG timeout_ms) {
     return slot;
 }
 
+#ifndef _DASH_HOST
+/* TRUE if the server closed the connection and there is nothing left to read. OpenSSL takes that end for "nothing yet"
+   (WANT_READ, for ever) if the error code of the stack says EWOULDBLOCK: it looks at it also when recv gives 0, and it may
+   be an old one (the bsdsocket.library of FS-UAE and its family writes it after each call). Only the socket tells */
+static BOOL _dash_tls_cut(LONG fd) {
+    char b;
+    return _dash_net_select(fd, FALSE, 0) > 0 && recv(fd, &b, 1, MSG_PEEK) == 0;
+}
+#endif
+
 /* 1 done (the socket waits again), 0 not yet, -1 failed: the TLS connection is freed (the socket
    stays open) and net_error() says why. The time limit counts from the last step of the handshake,
    and the time the program did not poll does not count (dashweb D41): a busy program polls seldom,
@@ -18297,8 +18310,14 @@ static LONG _dash_tls_connect_poll(LONG t) {
             _dash_tls_state[t] = state;
             _dash_tls_deadline[t] = _dash_net_now() + _dash_tls_timeout[t];
         }
-        if (_dash_net_now() - _dash_tls_deadline[t] < 0) return 0;
-        _dash_net_err = "tiempo agotado al negociar TLS";
+#ifndef _DASH_HOST
+        if (e == SSL_ERROR_WANT_READ && _dash_tls_cut(SSL_get_fd(ssl))) _dash_net_err = _dash_tls_failed(t, ssl);
+        else
+#endif
+        {
+            if (_dash_net_now() - _dash_tls_deadline[t] < 0) return 0;
+            _dash_net_err = "tiempo agotado al negociar TLS";
+        }
     } else _dash_net_err = _dash_tls_failed(t, ssl);
     _dash_tls_forget(t, FALSE);
     SSL_free(ssl);

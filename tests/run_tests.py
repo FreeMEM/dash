@@ -872,6 +872,13 @@ class _EchoServer:
             def handle(self):
                 line = self.rfile.readline()
                 self.wfile.write(b"eco: " + line)
+                if line.startswith(b"adios") and hasattr(self.connection, "unwrap"):
+                    # (TLS that says it closes, close_notify; without this, the connection is just cut)
+                    self.connection.settimeout(10)
+                    try:
+                        self.connection.unwrap()
+                    except OSError:
+                        pass
 
         class TLSServer(socketserver.ThreadingTCPServer):
             context = None
