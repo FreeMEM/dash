@@ -13824,7 +13824,7 @@ Ver también: [`arg`](#arg).
 - `text`: el texto en el idioma del programa.
 
 Devuelve la traducción del catálogo del programa al idioma del usuario, o `text` si no hay catálogo, no tiene ese
-número o falta `locale.library`.
+número o falta `locale.library`. Sin catálogo en ninguno de los idiomas del usuario, vale el inglés.
 
 Ver también: [`catalog_open`](#catalog_open), [`catalog_language`](#catalog_language).
 

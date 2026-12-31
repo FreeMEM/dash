@@ -1,0 +1,49 @@
+# Test: lib/red/http.dash, http_max_inflado: an answer of 1 KB of gzip that grows to 600 KB gives an error when it is
+# over the limit, with http_get and with http_empezar, and comes whole without one. http_baja_a_http: only a step from
+# https to http, and only with http_solo_https.
+# emu-http: 21890
+# expect-out: con tope: [too big once decompressed] 0
+# expect-out: con tope, sin esperar: [too big once decompressed] 0
+# expect-out: tope justo: [] 614400
+# expect-out: de serie: [] 614400
+# expect-out: https a http, de serie: false
+# expect-out: https a http: true
+# expect-out: https a https: false
+# expect-out: http a http: false
+# expect-out: relativa: false
+# expect-out: fin
+
+import "lib/red/http.dash"
+
+func baja(despues: String) -> Bool
+    antes = url_parse("https://uno.example/a")
+    return http_baja_a_http(antes, url_resolve(antes, despues))
+end
+
+Main
+    base = "http://127.0.0.1:21890/gzip-bomba"
+    de_serie = http_max_inflado
+    http_max_inflado = 262144
+    r = http_get(base, 20000)
+    Print "con tope: [" + r.error + "] #{r.cuerpo.length}"
+    c = http_empezar(base, 20000)
+    while not http_avanzar(c)
+        time_delay(2)
+    end
+    Print "con tope, sin esperar: [" + c.respuesta.error + "] #{c.respuesta.cuerpo.length}"
+    http_max_inflado = 614401
+    r = http_get(base, 20000)
+    Print "tope justo: [" + r.error + "] #{r.cuerpo.length}"
+    http_max_inflado = de_serie
+    r = http_get(base, 20000)
+    Print "de serie: [" + r.error + "] #{r.cuerpo.length}"
+    Print "https a http, de serie: #{baja("http://dos.example/")}"
+    http_solo_https = true
+    Print "https a http: #{baja("http://uno.example/a")}"
+    Print "https a https: #{baja("https://dos.example/")}"
+    u = url_parse("http://uno.example/")
+    Print "http a http: #{http_baja_a_http(u, u)}"
+    Print "relativa: #{baja("/b")}"
+    red_terminar()
+    Print "fin"
+end

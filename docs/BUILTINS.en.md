@@ -9707,7 +9707,7 @@ See also: [`arg`](#arg).
 - `text`: the text in the program's language.
 
 Returns the translation from the program's catalog into the user's language, or `text` if there is no catalog, it
-lacks that number or `locale.library` is missing.
+lacks that number or `locale.library` is missing. Without a catalog in any of the user's languages, the English one.
 
 See also: [`catalog_open`](#catalog_open), [`catalog_language`](#catalog_language).
 

@@ -1,0 +1,28 @@
+# Test: lib/red/http.dash, http_solo_https: an HTTPS server that redirects to http is not followed, with http_get
+# and with http_empezar: the answer ends with an error and nothing goes out without TLS. (/redir-mismo of the runner's
+# server gives http://127.0.0.1:21891/eco)
+# emu-http: 21891
+# emu-net-tls: 21891
+# emu-needs: amisslmaster.library
+# expect-out: eco: 200 []
+# expect-out: redirigida: 302 [redirected from https to http]
+# expect-out: sin esperar: 302 [redirected from https to http]
+# expect-out: fin
+
+import "lib/red/http.dash"
+
+Main
+    http_solo_https = true
+    base = "https://127.0.0.1:21891"
+    r = http_get(base + "/eco", 30000)
+    Print "eco: #{r.estado} [" + r.error + "]"
+    r = http_get(base + "/redir-mismo", 30000)
+    Print "redirigida: #{r.estado} [" + r.error + "]"
+    c = http_empezar(base + "/redir-mismo", 30000)
+    while not http_avanzar(c)
+        time_delay(2)
+    end
+    Print "sin esperar: #{c.respuesta.estado} [" + c.respuesta.error + "]"
+    red_terminar()
+    Print "fin"
+end

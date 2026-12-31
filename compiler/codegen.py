@@ -7973,15 +7973,32 @@ static BOOL _dash_cat_same(STRPTR a, STRPTR b) {
     return *a == *b;
 }
 
+/* The catalog name in one language, beside the program or in LOCALE: */
+static BOOL _dash_catalog_in(STRPTR name, LONG version, STRPTR lang) {
+    char path[256];
+    LONG k;
+    BOOL found = FALSE;
+    if (strlen((char *)lang) > 100) return FALSE;
+    for (k = 0; k < 2 && !found; k++) {
+        strcpy(path, k ? "LOCALE:Catalogs/" : "PROGDIR:Catalogs/");
+        strcat(path, (char *)lang);
+        strcat(path, "/");
+        strcat(path, (char *)name);
+        found = _dash_catalog_read((STRPTR)path, version);
+    }
+    if (found && !_dash_cat_lang[0]) { strncpy(_dash_cat_lang, (char *)lang, 31); _dash_cat_lang[31] = 0; }
+    return found;
+}
+
 /* The catalog name (version 0: any) in the user's languages; builtin: the language of the program's own
-   texts ("español"), for which no catalog is looked for (NULL: "english", as locale.library says).
+   texts ("español"), for which no catalog is looked for (NULL: "english", as locale.library says). With none of
+   the user's languages, the English one: a French user reads English rather than the program's Spanish.
    FALSE without one (the texts stay the program's own) */
 static BOOL _dash_catalog_open_v(STRPTR name, LONG version, STRPTR builtin) {
     static BOOL at_exit = FALSE;
     struct Locale *loc;
-    char path[256];
-    LONG i, k;
-    BOOL found = FALSE;
+    LONG i;
+    BOOL found = FALSE, own = FALSE;
     _dash_catalog_tried = TRUE;
     if (!at_exit) at_exit = _dash_atexit(_dash_catalog_cleanup) == 0;
     _dash_catalog_cleanup();
@@ -7989,18 +8006,12 @@ static BOOL _dash_catalog_open_v(STRPTR name, LONG version, STRPTR builtin) {
     if (!_dash_locale_open() || !(loc = OpenLocale(NULL))) return FALSE;
     for (i = 0; i < 10 && !found && loc->loc_PrefLanguages[i]; i++) {
         STRPTR lang = loc->loc_PrefLanguages[i];
-        if (_dash_cat_same(lang, builtin && *builtin ? builtin : (STRPTR)"english")) break;
-        if (strlen((char *)lang) > 100) continue;
-        for (k = 0; k < 2 && !found; k++) {
-            strcpy(path, k ? "LOCALE:Catalogs/" : "PROGDIR:Catalogs/");
-            strcat(path, (char *)lang);
-            strcat(path, "/");
-            strcat(path, (char *)name);
-            found = _dash_catalog_read((STRPTR)path, version);
-        }
-        if (found && !_dash_cat_lang[0]) { strncpy(_dash_cat_lang, (char *)lang, 31); _dash_cat_lang[31] = 0; }
+        if ((own = _dash_cat_same(lang, builtin && *builtin ? builtin : (STRPTR)"english"))) break;
+        found = _dash_catalog_in(name, version, lang);
     }
     CloseLocale(loc);
+    if (!found && !own && builtin && *builtin && !_dash_cat_same(builtin, (STRPTR)"english"))
+        found = _dash_catalog_in(name, version, (STRPTR)"english");
     return found;
 }
 
@@ -36261,7 +36272,7 @@ static void _dash_tls_unlock(void) {
         STRPTR lang = (STRPTR)langs[i];
 """),
             ("""    CloseLocale(loc);
-    return found;""", """    return found;"""),
+    if (!found""", """    if (!found"""),
             ("""/* The same language, without telling capitals apart""", r"""/* A language name to UTF-8 (the Amiga's are Latin-1; a valid UTF-8 one stays), at most 31 bytes */
 static void _dash_cat_lang_utf8(char *out, const UBYTE *s, LONG max) {
     LONG i, j = 0;

@@ -30,6 +30,12 @@ import "traza.dash"
 import "cookies.dash"
 
 const HTTP_MAX_REDIRECCIONES = 5
+# true: una redirección de https a http no se sigue, y la respuesta acaba con error. De serie se sigue, como hacen los
+# navegadores
+var http_solo_https: Bool = false
+# Lo más que puede ocupar un cuerpo gzip o deflate ya descomprimido, en bytes: una respuesta de pocos KB puede inflarse
+# mil veces. red_max_bytes solo cuenta lo que llega por la red
+var http_max_inflado: Int = 67108864
 # User-Agent de cada petición (un programa pone el suyo: "Tachyon/0.7 (AmigaOS)"; http_con_agente lo cambia para una carga)
 var http_agente: String = "Dash (AmigaOS)"
 
@@ -84,7 +90,12 @@ func _http_get(direccion: String, espera_ms: Int, fichero: String) -> Respuesta
         if not es_redireccion or not r.cabeceras.has("location")
             return r
         end
+        antes = actual
         actual = url_resolve(actual, r.cabeceras["location"])
+        if http_baja_a_http(antes, actual)
+            r.error = tr(411, "redirected from https to http")
+            return r
+        end
     end
     r = _respuesta_vacia(url_text(actual))
     r.error = tr(400, "too many redirects")
@@ -100,6 +111,11 @@ func _http_una(u: Url, espera_ms: Int, fichero: String) -> Respuesta
     _http_leer(c, r, fichero)
     _http_cookies(u, r)
     return r
+end
+
+# true si pasar de "antes" a "despues" deja https y el programa no lo quiere (http_solo_https)
+func http_baja_a_http(antes: Url, despues: Url) -> Bool
+    return http_solo_https and antes.esquema == "https" and despues.esquema != "https"
 end
 
 # Las cabeceras extra que siguen tras redirigir de "antes" a "despues": a otro origen (esquema, host o puerto
@@ -402,9 +418,12 @@ func _leer_cuerpo(c: Conexion, r: Respuesta, f: Int)
 end
 
 # Un cuerpo gzip (RFC 1952) o deflate (zlib, RFC 1950, o sin cabecera) descomprimido con inflate_auto a r.cuerpo;
-# si no se puede, r.error. El destino crece mientras no quepa (-2)
+# si no se puede, r.error. El destino crece mientras no quepa (-2), hasta http_max_inflado
 func _http_inflar(r: Respuesta, datos: Int, n: Int)
-    max = n * 4 + 1024
+    max = http_max_inflado
+    if n < (max - 1024) / 4
+        max = n * 4 + 1024
+    end
     while datos != 0 and n > 0
         dest = buffer_alloc(max)
         if dest == 0
@@ -420,7 +439,15 @@ func _http_inflar(r: Respuesta, datos: Int, n: Int)
         if k != -2
             break
         end
-        max = max * 2
+        if max >= http_max_inflado
+            r.error = tr(412, "too big once decompressed")
+            return
+        end
+        if max > http_max_inflado / 2
+            max = http_max_inflado
+        else
+            max = max * 2
+        end
     end
     r.error = tr(406, "could not decompress")
 end
@@ -885,12 +912,15 @@ func http_avanzar(c: Carga) -> Bool
     _http_soltar(c.conexion, r, n < 0)
     redireccion = r.estado == 301 or r.estado == 302 or r.estado == 303 or r.estado == 307 or r.estado == 308
     if r.error == "" and redireccion and r.cabeceras.has("location")
+        antes = c.actual
+        destino = url_resolve(antes, r.cabeceras["location"])
         if c.redirecciones >= HTTP_MAX_REDIRECCIONES
             r.error = tr(400, "too many redirects")
+        elif http_baja_a_http(antes, destino)
+            r.error = tr(411, "redirected from https to http")
         else
             c.redirecciones = c.redirecciones + 1
-            antes = c.actual
-            c.actual = url_resolve(c.actual, r.cabeceras["location"])
+            c.actual = destino
             c.extra = http_extra_tras_redireccion(antes, c.actual, c.extra)
             if r.estado != 307 and r.estado != 308
                 # tras un POST, la redirección se sigue con GET (como los navegadores)
