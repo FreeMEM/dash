@@ -211,13 +211,13 @@ out (0). A watched file that changes gives 7.
 - `text`: el texto en el idioma del programa.
 
 Devuelve la traducción del catálogo del programa al idioma del usuario, o `text` si no hay catálogo, no tiene ese
-número o falta `locale.library`.
+número o falta `locale.library`. Sin catálogo en ninguno de los idiomas del usuario, vale el inglés.
 """, """\
 - `id`: the text's number in the catalog.
 - `text`: the text in the program's language.
 
 Returns the translation from the program's catalog into the user's language, or `text` if there is no catalog, it
-lacks that number or `locale.library` is missing.
+lacks that number or `locale.library` is missing. Without a catalog in any of the user's languages, the English one.
 """, ["catalog_open", "catalog_language"]),
     "catalog_open": _f("- `name`: el catálogo: `\"X.catalog\"`.\n- `version`: la versión; 0 cualquiera.\n\nUsa ese catálogo en vez del del programa. Devuelve `false` si no hay.\n",
                        "- `name`: the catalog: `\"X.catalog\"`.\n- `version`: the version; 0 any.\n\nUses that catalog instead of the program's. Returns `false` if there is none.\n",

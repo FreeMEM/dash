@@ -4593,7 +4593,8 @@ end
 - `@catalog "X.catalog" versión "idioma"` (at function level; the language is optional, by default
   `english`): the catalog is opened by the first `tr` (including one in a global) from `PROGDIR:Catalogs/<idioma>/` or
   `LOCALE:Catalogs/<idioma>/`, in the languages the user chose in Preferences. No catalog is looked up for the language of the
-  program's own strings. It is closed automatically on exit. With a version other than 0, only a catalog of that
+  program's own strings. If there is no catalog in any of the user's languages, and the program's own is not one of them,
+  the English one (`Catalogs/english/`) is used if it is there. It is closed automatically on exit. With a version other than 0, only a catalog of that
   version is accepted.
 - `tr(número, "texto")`: the string for that number in the catalog; the program's one if there is no catalog, it does not have that
   number or there is no `locale.library`. Without `@catalog`, always the program's one.

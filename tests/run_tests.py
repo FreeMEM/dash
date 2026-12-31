@@ -689,7 +689,7 @@ def emu_http(test_file: Path) -> bool:
     """'# emu-http: PORT' (lib/red/http.dash): the server on PORT speaks HTTP/1.1 and answers each request with
     JSON of what it got ({"method", "path", "type", "x", "auth", "body"}), Content-Length and Connection: close;
     /redir-mismo and /redir-fuera redirect to /eco on 127.0.0.1 and on localhost; /trozo-falso and /grande, answers
-    that a client must not swallow (a chunk size that wraps round, 300 KB)."""
+    that a client must not swallow (a chunk size that wraps round, 300 KB); /gzip-bomba, 600 KB in 1 KB of gzip."""
     return any(l.startswith("# emu-http:") for l in test_file.read_text().splitlines())
 
 
@@ -822,6 +822,17 @@ class _EchoServer:
                         pass
                     self.close_connection = True
                     return
+                if self.path.startswith("/gzip-bomba"):
+                    # 600 KB of zeros in less than 1 KB of gzip, for a client with a small http_max_inflado
+                    import gzip
+                    out = gzip.compress(b"0" * 614400)
+                    self.send_response(200)
+                    self.send_header("Content-Encoding", "gzip")
+                    self.send_header("Content-Length", str(len(out)))
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(out)
+                    return
                 if self.path.startswith("/redir-"):
                     # a redirect to this server (/redir-mismo) or to the same port by another name (/redir-fuera,
                     # localhost: another origin, where Authorization must not go)
@@ -861,6 +872,13 @@ class _EchoServer:
             def handle(self):
                 line = self.rfile.readline()
                 self.wfile.write(b"eco: " + line)
+                if line.startswith(b"adios") and hasattr(self.connection, "unwrap"):
+                    # (TLS that says it closes, close_notify; without this, the connection is just cut)
+                    self.connection.settimeout(10)
+                    try:
+                        self.connection.unwrap()
+                    except OSError:
+                        pass
 
         class TLSServer(socketserver.ThreadingTCPServer):
             context = None

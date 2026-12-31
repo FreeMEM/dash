@@ -4595,7 +4595,8 @@ end
 - `@catalog "X.catalog" versión "idioma"` (al nivel de las funciones; el idioma es opcional, por omisión
   `english`): el catálogo se abre con el primer `tr` (también el de una global) desde `PROGDIR:Catalogs/<idioma>/` o
   `LOCALE:Catalogs/<idioma>/`, en los idiomas que el usuario eligió en Preferencias. Para el idioma de los textos del
-  programa no se busca catálogo. Se cierra solo al acabar. Con versión distinta de 0, solo vale un catálogo de esa
+  programa no se busca catálogo. Si no hay catálogo en ninguno de los idiomas del usuario ni está entre ellos el del
+  programa, se usa el inglés (`Catalogs/english/`), si lo hay. Se cierra solo al acabar. Con versión distinta de 0, solo vale un catálogo de esa
   versión.
 - `tr(número, "texto")`: el texto de ese número en el catálogo; el del programa si no hay catálogo, no tiene ese
   número o no hay `locale.library`. Sin `@catalog`, siempre el del programa.
