@@ -1568,6 +1568,26 @@ void BltMaskBitMapRastPort(const struct BitMap *src, LONG sx, LONG sy, struct Ra
     blit(src, sx, sy, &l, dx + l.ox, dy + l.oy, w, h, minterm, mask, mbpr);
 }
 
+/* Un dibujo de un bit por punto: los unos con el color de frente; los ceros, nada (JAM1) o el de fondo (JAM2) */
+void BltTemplate(const UBYTE *src, LONG sx, LONG mod, struct RastPort *rp, LONG dx, LONG dy, LONG w, LONG h)
+{
+    Lienzo l;
+    LONG x, y, e;
+    int comp, inv;
+    if (!src || !lienzo(rp, &l)) return;
+    comp = (rp->DrawMode & COMPLEMENT) != 0;
+    inv = (rp->DrawMode & INVERSVID) != 0;
+    for (y = 0; y < h; y++, src += mod) {
+        if (dy + y + l.oy < l.y0 || dy + y + l.oy > l.y1) continue;
+        for (x = 0; x < w; x = e) {                                 /* cada tramo de bits iguales, de una vez */
+            int b = (src[(sx + x) >> 3] >> (7 - ((sx + x) & 7))) & 1;
+            for (e = x + 1; e < w && ((src[(sx + e) >> 3] >> (7 - ((sx + e) & 7))) & 1) == b; e++) ;
+            if (b != inv) tramo(&l, dx + x, dx + e - 1, dy + y, (UBYTE)rp->FgPen, comp);
+            else if (l.jam2) tramo(&l, dx + x, dx + e - 1, dy + y, l.fondo, 0);
+        }
+    }
+}
+
 void ClipBlit(struct RastPort *srp, LONG sx, LONG sy, struct RastPort *drp, LONG dx, LONG dy, LONG w, LONG h,
               ULONG minterm)
 {

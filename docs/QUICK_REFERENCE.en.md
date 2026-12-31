@@ -330,6 +330,7 @@ bar = mui_gauge(100)                    # mui_slider(min, max, v)
 mui_set_value(bar, 40)                  # mui_get_value; mui_get_text/mui_set_text; mui_set_enabled
 mui_on_change(url, 2)                   # mui_on_ack(url, id): Return in a text field
 l = mui_list()                          # value = selected line (-1); mui_on_double(l, id)
+l = mui_list_no_hbar()                  # the same, without the horizontal bar MUI 5 puts at the bottom
 mui_list_add(l, "x")                    # _insert(l, pos, s) _remove(l, pos) _clear _count _get(l, pos) _quiet
 c = mui_canvas(320, 200)                # drawing area; sb = mui_scrollbar(true), mui_set_range(sb, total, vis)
 mui_canvas_on_draw(c, paint)            # func paint(x, y, w, h) draws with gfx_; mui_canvas_redraw(c)
@@ -380,6 +381,7 @@ gfx_poly_end()              # Close & fill
 gfx_move(x, y)  gfx_draw(x, y)          # line from the cursor; gfx_text("t") at the cursor
 gfx_pixel_read(x, y)        # pen of a pixel; gfx_flood(x, y, mode)
 gfx_scroll(dx, dy, x1, y1, x2, y2)  gfx_copy(sx, sy, w, h, dx, dy)   # move or copy an area
+gfx_bits_draw(buf, row, w, h, x, y)     # a picture of one bit per pixel, at once: the ones with gfx_pen
 gfx_pen_bg(c)  gfx_pen_outline(c)  gfx_mode(m)  gfx_pattern(0xF0F0)  gfx_rgb8(idx, r, g, b)   # 0-255 (AGA)
 
 gfx_text_at(x, y, "text")   # Draw text

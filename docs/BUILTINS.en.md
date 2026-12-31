@@ -7,7 +7,7 @@
 The ones marked **not implemented** are declared but have no C code:
 using them gives the error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1157 functions, 1157 implemented, 0 not implemented.
+Total: 1159 functions, 1159 implemented, 0 not implemented.
 
 <a id="index"></a>
 
@@ -24,7 +24,7 @@ Total: 1157 functions, 1157 implemented, 0 not implemented.
 - **[Graphics](#theme_graphics)**
   - [3D with MiniGL](#gl_functions) (48 functions)
   - [Advanced graphics](#graphics_advanced) (113 functions)
-  - [Basic graphics](#graphics_basic) (30 functions)
+  - [Basic graphics](#graphics_basic) (31 functions)
   - [Fonts and colors](#font_functions) (10 functions)
   - [RTG (CyberGraphX / Picasso96)](#rtg_functions) (21 functions)
   - [Transparency and gradients](#blend_functions) (3 functions)
@@ -63,7 +63,7 @@ Total: 1157 functions, 1157 implemented, 0 not implemented.
   - [GadTools](#gadtools_functions) (19 functions)
   - [Intuition](#intuition_expanded) (61 functions)
   - [Menus](#menu_functions) (10 functions)
-  - [MUI](#mui_functions) (126 functions)
+  - [MUI](#mui_functions) (127 functions)
   - [Other programs' windows (tests)](#otherwin_functions) (12 functions)
   - [ReAction](#reaction_functions) (80 functions)
   - [Window manager (every program's windows)](#wm_functions) (39 functions)
@@ -3427,6 +3427,7 @@ end
 
 | Function | Returns | Description | Status |
 |---|---|---|---|
+| [`gfx_bits_draw(buffer, row, width, height, x, y)`](#gfx_bits_draw) | — | Draw an image of one bit a pixel at x, y in one call: the ones with gfx_pen, the zeros as gfx_mode says (BltTemplate) |  |
 | [`gfx_box(x1, y1, x2, y2)`](#gfx_box) | — | Draw rectangle outline |  |
 | [`gfx_circle(cx, cy, r)`](#gfx_circle) | — | Draw circle outline |  |
 | [`gfx_circle_fill(cx, cy, r)`](#gfx_circle_fill) | — | Draw filled circle |  |
@@ -3457,6 +3458,25 @@ end
 | [`gfx_text(str)`](#gfx_text) | — | Draw text at cursor |  |
 | [`gfx_text_at(x, y, str)`](#gfx_text_at) | — | Draw text at position |  |
 | [`gfx_text_len(str)`](#gfx_text_len) | Int | Get text width in pixels |  |
+
+<a id="gfx_bits_draw"></a>
+
+#### [`gfx_bits_draw(buffer, row, width, height, x, y)`](#graphics_basic_table) · [index](#index)
+
+- `buffer`: a buffer (`buffer_alloc`) with one bit per pixel; the leftmost one, in the highest bit of each byte.
+- `row`: the bytes of each row, at least `(width + 7) / 8`.
+- `width`, `height`: the drawing's size in pixels.
+- `x`, `y`: where the top left corner goes.
+
+Draws the whole picture in one call. The ones come out in the colour of `gfx_pen`. The zeros are left alone with
+`gfx_mode(0)`, and come out in that of `gfx_pen_bg` with `gfx_mode(1)`. Good for something of few colours that changes
+often, such as a spectrum or a waveform: it is made up in the buffer and drawn once per colour, instead of one
+`gfx_rect` or `gfx_draw` for each bar or stretch.
+
+The buffer can be in any memory. On a planar screen the blitter reads it from chip memory: if it is not there, Dash
+makes a copy for each call. With the buffer in chip memory and an even `row`, that copy is not needed.
+
+See also: [`gfx_pens_draw`](#gfx_pens_draw), [`gfx_mode`](#gfx_mode), [`gfx_pen_bg`](#gfx_pen_bg), [`buffer_alloc`](#buffer_alloc).
 
 <a id="gfx_box"></a>
 
@@ -12000,6 +12020,7 @@ end
 | [`mui_list_count(list)`](#mui_list_count) | Int | Number of lines |  |
 | [`mui_list_get(list, pos)`](#mui_list_get) | String | Text of the line at pos ("" outside the list) |  |
 | [`mui_list_insert(list, pos, text)`](#mui_list_insert) | — | Insert a line at pos (0 = first) |  |
+| [`mui_list_no_hbar()`](#mui_list_no_hbar) | Int (address) | A mui_list that never shows the horizontal scrollbar at the bottom (MUI 5; older MUI has none) |  |
 | [`mui_list_quiet(list, quiet)`](#mui_list_quiet) | — | While quiet the list is not redrawn (adding many lines) |  |
 | [`mui_list_remove(list, pos)`](#mui_list_remove) | — | Remove the line at pos |  |
 | [`mui_list_stripes(list, on)`](#mui_list_stripes) | — | Rows in alternate colours, as set in the MUI prefs (MUI 5; older MUI ignores it) |  |
@@ -12639,7 +12660,7 @@ See also: [`mui_columns_begin`](#mui_columns_begin), [`mui_text`](#mui_text).
 A list of texts with its scroll bar. Its value (`mui_get_value`) is the chosen line, from 0, or -1 if there is none;
 `mui_on_change` fires on a choice and `mui_on_double` on a double click.
 
-See also: [`mui_list_add`](#mui_list_add), [`mui_on_double`](#mui_on_double).
+See also: [`mui_list_add`](#mui_list_add), [`mui_on_double`](#mui_on_double), [`mui_list_no_hbar`](#mui_list_no_hbar).
 
 <a id="mui_list_add"></a>
 
@@ -12706,6 +12727,16 @@ See also: [`mui_list_count`](#mui_list_count), [`mui_get_value`](#mui_get_value)
 - `text`: the line.
 
 See also: [`mui_list_add`](#mui_list_add).
+
+<a id="mui_list_no_hbar"></a>
+
+#### [`mui_list_no_hbar()`](#mui_functions_table) → `Int (address)` · [index](#index)
+
+As `mui_list`, but without the horizontal scroll bar MUI 5 puts at the bottom when a line does not fit across. It is
+chosen when the list is made: MUI does not let it change afterwards. Older MUI versions have no such bar. On Linux and
+Windows it is the same as `mui_list`.
+
+See also: [`mui_list`](#mui_list).
 
 <a id="mui_list_quiet"></a>
 

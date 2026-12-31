@@ -24046,6 +24046,53 @@ static void _dash_gfx_rect(LONG x1, LONG y1, LONG x2, LONG y2) {
         RectFill(_dash_rp, x1, y1, x2, y2);
 }
 
+/* gfx_bits_draw: an image of one bit a pixel in one call, the ones with the pen and the zeros as the
+   drawing mode says. BltTemplate; on a planar bitmap the blitter reads the bits, so they have to be in chip memory, in
+   words, and go in pieces of 1008 x 1024 at most (the older Agnus). What is not like that is copied first, in bands of
+   fewer rows if there is not that much chip memory free. */
+static void _dash_gfx_bits_draw(LONG buffer, LONG row, LONG w, LONG h, LONG x, LONG y) {
+    struct RastPort *rp;
+    UBYTE *bits = (UBYTE *)buffer, *tmp = NULL;
+    LONG sx, sy, i, n, r, dx, dy, nb, bpr = row, rows = h < 1024 ? h : 1024;
+    BOOL planar, copy;
+    if (!bits || w <= 0 || h <= 0 || row < ((w + 7) >> 3)) return;
+    if (!_DASH_CLIP_RP(rp, x, y, x + w - 1, y + h - 1)) return;
+    planar = rp->BitMap && (GetBitMapAttr(rp->BitMap, BMA_FLAGS) & BMF_STANDARD) != 0;
+    copy = (row & 1) || ((ULONG)bits & 1) || (planar && !(TypeOfMem(bits) & MEMF_CHIP));
+    if (copy) {
+        bpr = w < 1008 ? ((w + 15) >> 4) << 1 : 126;
+        while (rows > 0) {
+            n = bpr * rows;
+            if ((tmp = (UBYTE *)_dash_vec_alloc(n, planar ? MEMF_CHIP : MEMF_ANY)) != NULL) break;
+            rows >>= 1;
+        }
+    }
+    if (rows > 0) {
+        for (sx = 0; sx < w; sx += 1008) {
+            n = w - sx < 1008 ? w - sx : 1008;
+            nb = (n + 7) >> 3;
+            dx = x + sx;
+            for (sy = 0; sy < h; sy += rows) {
+                UBYTE *src = bits + sy * row + (sx >> 3);
+                r = h - sy < rows ? h - sy : rows;
+                dy = y + sy;
+                if (copy) {
+                    UBYTE *d = tmp;
+                    if (row == bpr && nb == bpr) {
+                        i = r * bpr;
+                        CopyMem(src, d, i);
+                    } else for (i = 0; i < r; i++, src += row, d += bpr) CopyMem(src, d, nb);
+                    src = tmp;
+                }
+                BltTemplate((PLANEPTR)src, 0, bpr, rp, dx, dy, n, r);
+                if (planar) WaitBlit();                  /* it may still be reading the bits */
+            }
+        }
+    }
+    if (tmp) FreeVec(tmp);
+    _DASH_CLIP_END(rp);
+}
+
 static void _dash_gfx_ellipse(LONG cx, LONG cy, LONG rx, LONG ry) {
     struct RastPort *rp;
     if (!_DASH_CLIP_RP(rp, cx - rx, cy - ry, cx + rx, cy + ry)) return;
@@ -31637,9 +31684,13 @@ static void _dash_mui_set_value(APTR obj, LONG value) {
 
 /* List of texts; MUI keeps its own copy of each line. Lines count from 0; the
    value (mui_get_value) is the selected line, -1 when none */
-static APTR _dash_mui_list(void) {
+#ifndef MUIA_List_HScrollerVisibility
+#define MUIA_List_HScrollerVisibility 0x804280a6
+#endif
+static APTR _dash_mui_list_bar(LONG hbar) {             /* 0: the bar at the bottom when it is needed; 2: never */
     Object *list = _DASH_MUI_NEW(MUIC_List,
         MUIA_Frame, MUIV_Frame_InputList,
+        MUIA_List_HScrollerVisibility, hbar,
         MUIA_List_ConstructHook, MUIV_List_ConstructHook_String,
         MUIA_List_DestructHook, MUIV_List_DestructHook_String);
     if (!list) return _dash_mui_add(NULL);
@@ -31648,6 +31699,9 @@ static APTR _dash_mui_list(void) {
         MUIA_CycleChain, 1,
         MUIA_Listview_List, (IPTR)list), _DASH_MUI_LIST);
 }
+
+static APTR _dash_mui_list(void) { return _dash_mui_list_bar(0); }
+static APTR _dash_mui_list_no_hbar(void) { return _dash_mui_list_bar(2); }
 
 static void _dash_mui_list_insert(APTR obj, LONG pos, STRPTR text) {
     Object *list = _dash_mui_list_of(obj);
@@ -36154,7 +36208,7 @@ static void _dash_tls_unlock(void) {
         # Fonts, images and RGB buffers travel as an Int (32 bits): their memory is under 2 GB here, like a
         # buffer_alloc (amiga_gui.c gives its font from there; an image comes from dash_plat_buffer_alloc)
         program = self._HOST_HANDLE_FN.sub(self._host_handle_body, program)
-        program = re.sub(r"(\b_dash_(?:font|img|image|gfx_pens|rgb_draw|pens_rgb)\w*\()\(APTR\)", r"\1(APTR)(_DashP)",
+        program = re.sub(r"(\b_dash_(?:font|img|image|gfx_pens|gfx_bits|rgb_draw|pens_rgb)\w*\()\(APTR\)", r"\1(APTR)(_DashP)",
                          program)
         program = program.replace("(APTR)(LONG)", "(APTR)(_DashP)")      # (GadTools: an Int in nm_UserData)
         # An image from pixels is of direct colour even if the screen is not (the one imitated is of 8 bits): the
@@ -36166,7 +36220,7 @@ static void _dash_tls_unlock(void) {
             "    if (!bm) return 0;\n", 1)
         return program
 
-    _HOST_HANDLE_FN = re.compile(r"^(?:static |)[^\n;{}()]*\b_dash_(?:font|img|image|gfx_pens|rgb_draw|pens_rgb|"
+    _HOST_HANDLE_FN = re.compile(r"^(?:static |)[^\n;{}()]*\b_dash_(?:font|img|image|gfx_pens|gfx_bits|rgb_draw|pens_rgb|"
                                  r"window_find|window_found|wm|gadget_(?:nth|index|xy|selected))\w*\([^;{}]*\)\s*\{(?:[^\n]*\}\n|\n.*?^\}\n)",
                                  re.M | re.S)
 
@@ -37452,6 +37506,7 @@ static _DashP _dash_mui_string(STRPTR initial, LONG maxlen) { return dash_ui_str
 static _DashP _dash_mui_checkbox(LONG checked) { return dash_ui_checkbox(checked); }
 static _DashP _dash_mui_cycle(STRPTR options) { return dash_ui_cycle(_DASH_UI_S(options)); }
 static _DashP _dash_mui_list(void) { return dash_ui_list(); }
+static _DashP _dash_mui_list_no_hbar(void) { return dash_ui_list(); }
 static void _dash_mui_list_insert(APTR list, LONG pos, STRPTR text) { dash_ui_list_insert(_DASH_UI_H(list), pos, _DASH_UI_S(text)); }
 /* (DashOS: line by line; kit-c has no insert of many) */
 static void _dash_mui_list_add_lines(APTR list, STRPTR text) {
