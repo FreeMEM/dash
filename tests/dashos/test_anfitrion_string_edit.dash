@@ -1,0 +1,54 @@
+# mui_string_edit en el escritorio: se hace en la siguiente espera de eventos, así que cada paso mira lo del anterior.
+# anfitrion-only: ventanas de SDL3, solo en el escritorio
+# expect-out: marcar y copiar: true true
+# expect-out: copiado, el campo [Un texto], cortar: true
+# expect-out: cortado, el campo [], pegar: true true
+# expect-out: pegado dos veces: [Un textoUn texto]
+# expect-out: otro campo: true true
+# expect-out: el otro: [Un texto]
+# expect-out: lo que no es: false false false false
+# expect-out: fin
+
+const PASO = 1
+
+Main
+    mui_app_begin("Edición", "EDICION")
+    win = mui_window_begin("Edición", 0)
+        boton = mui_button("Un botón")
+        campo = mui_string("Un texto", 60)
+        otro = mui_string("viejo", 60)
+    mui_window_end()
+    mui_window_open(win)
+    mui_timer(300, PASO)
+    paso = 0
+    ev = 0
+    while paso < 6 and ev != -1
+        ev = mui_wait_event()
+        if ev == PASO
+            paso = paso + 1
+            if paso == 1
+                a = mui_string_edit(campo, 3)
+                Print "marcar y copiar: #{a} #{mui_string_edit(campo, 1)}"
+            elif paso == 2
+                a = mui_get_text(campo)
+                Print "copiado, el campo [#{a}], cortar: #{mui_string_edit(campo, 0)}"
+            elif paso == 3
+                t = mui_get_text(campo)
+                a = mui_string_edit(campo, 2)
+                Print "cortado, el campo [#{t}], pegar: #{a} #{mui_string_edit(campo, 2)}"
+            elif paso == 4
+                Print "pegado dos veces: [#{mui_get_text(campo)}]"
+                a = mui_string_edit(otro, 3)
+                Print "otro campo: #{a} #{mui_string_edit(otro, 2)}"
+            elif paso == 5
+                Print "el otro: [#{mui_get_text(otro)}]"
+                a = mui_string_edit(campo, 4)
+                b = mui_string_edit(campo, -1)
+                Print "lo que no es: #{a} #{b} #{mui_string_edit(boton, 1)} #{mui_string_edit(0, 1)}"
+            end
+            mui_timer(200, PASO)
+        end
+    end
+    mui_app_end()
+    Print "fin"
+end

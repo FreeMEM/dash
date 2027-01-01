@@ -636,6 +636,33 @@ Pone el cursor ahí. `mui_set_text` lo deja al final del texto nuevo, así que p
 
 Puts the cursor there. `mui_set_text` leaves it at the end of the new text, so to paste in the middle it goes after.
 """, ["mui_string_pos", "mui_set_text"]),
+    "mui_string_edit": _f("""\
+- `obj`: un campo de texto o un desplegable con texto.
+- `what`: 0 cortar, 1 copiar, 2 pegar, 3 marcarlo todo.
+
+Hace en el campo lo mismo que sus teclas, con lo que el usuario tiene marcado: es para las opciones de un menú, como el de
+`mui_set_context_menu`. Si el campo no era el activo, lo hace activo. Devuelve si se ha podido: `false` con MUI 3.8, que no
+marca texto, con la ventana cerrada, con otro objeto o si no había nada que copiar o pegar. Con MUI 3.8 se puede copiar
+el campo entero con `mui_get_text` y `clip_write_text`.
+
+Sin nada marcado, copia o corta el texto entero.
+
+En el Amiga, al volver ya está hecho. En Linux y Windows se hace en la siguiente espera de eventos, y devuelve `true` si el
+campo lo va a recibir. En DashOS todavía da `false`.
+""", """\
+- `obj`: a text field or a drop-down with text.
+- `what`: 0 cut, 1 copy, 2 paste, 3 mark it all.
+
+Does in the field what its keys do, on what the user has marked: it is for the items of a menu, like that of
+`mui_set_context_menu`. If the field was not the active one, it becomes it. Returns whether it could: `false` with MUI 3.8,
+which marks no text, with the window closed, with another object, or with nothing to copy or paste. With MUI 3.8 the whole
+field can be copied with `mui_get_text` and `clip_write_text`.
+
+With nothing marked, it copies or cuts the whole text.
+
+On the Amiga it is done when it returns. On Linux and Windows it is done in the next wait for events, and it returns `true`
+if the field is going to get it. On DashOS it gives `false` yet.
+""", ["mui_set_context_menu", "mui_string_pos", "mui_get_text", "clip_write_text"]),
     "mui_set_enabled": _f("""\
 - `obj`: un objeto, una opción de menú o un menú entero.
 - `enabled`: `false` lo desactiva (en gris, no responde); `true` lo vuelve a activar.

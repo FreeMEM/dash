@@ -58,7 +58,7 @@ Dash is a high-level programming language designed for writing applications and 
 - Clear, modern syntax inspired by Ruby and Python
 - Native integration with AmigaOS (Intuition, Graphics, DOS, Exec, Commodities, Locale...)
 - Simplified window and graphics system
-- 1163 built-in functions (each one explained in [BUILTINS.en.md](BUILTINS.en.md)) for graphics, audio, files, networking (TCP, UDP,
+- 1164 built-in functions (each one explained in [BUILTINS.en.md](BUILTINS.en.md)) for graphics, audio, files, networking (TCP, UDP,
   TLS), GUI (GadTools, ReAction, MUI), commodities, catalogs, date and time, disks and WiFi, and more
 - Structs with methods (lightweight object-oriented programming)
 - Automatic memory management with Reference Counting
@@ -3846,6 +3846,7 @@ Each one explained, with its parameters and two examples run by the tests: [BUIL
 | `mui_menu_radio(text, key, id, checked)` | Option of a group: the options one after another, with nothing between them (not even a bar), are a group of up to 16, and choosing one checks it and unchecks the others. It gives its `id`; `mui_get_value`/`mui_set_value` as in `mui_menu_check` (checking one unchecks the rest of its group). |
 | `mui_submenu_begin(title)` ... `mui_submenu_end()` | Submenu inside the menu (one level, as in Intuition). |
 | `mui_context_menu_begin(title)` ... `mui_menu_end()` | Context menu (right button), inside or outside a window: its items as in a menu. `mui_set_context_menu(obj, menu)` makes the right button over `obj` open it; each item gives its `id`. On a canvas, `mui_canvas_mouse_x`/`_y` say where it was pressed and `mui_canvas_button` is 2. The program goes on while it is open. |
+| `mui_string_edit(field, what)` | In a text field or a drop-down with text: 0 cuts, 1 copies, 2 pastes and 3 marks it all, as its keys do (with nothing marked, it cuts or copies the whole text). For the context menu of a field. `false` if it cannot, as with MUI 3.8, which marks no text. |
 | `mui_menu_add(window, title)` ... `mui_menu_end()` | A new menu at the end of the bar of a window already made, also open (an extension's menu). Returns the menu. |
 | `mui_menu_extend(menu)` ... `mui_menu_end()` | More items at the end of a menu or submenu already made, also with the window open. |
 | `mui_menu_remove(obj)` | Takes away an item, a submenu or a whole menu, and frees it. With the window open, MUI 4 and 5 just change the menus; with MUI 3.8, Dash closes the window and opens it again. |

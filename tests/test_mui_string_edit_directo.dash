@@ -1,0 +1,95 @@
+# test_mui_string_edit.dash por el directo (./dash sin --gcc) en el Amiga
+# dash-direct:
+# emu-needs: muimaster.library
+# anfitrion-skip: allí se hace en la siguiente espera: tests/dashos/test_anfitrion_string_edit.dash
+# autoclose: 60
+# expect-out: marcarlo todo: true
+# expect-out: copiar: true [Un texto]
+# expect-out: marcarlo y cortar: true [Un texto] campo []
+# expect-out: cortar sin marcar: true [sin marcar] campo []
+# expect-out: pegar: true campo [pegado ]
+# expect-out: otra vez: true campo [pegado pegado ] cursor 14
+# expect-out: cortar un trozo: true, lo copia y lo quita: true
+# expect-out: pegarlo otra vez: true, como estaba: true
+# expect-out: desplegable: true [uno]
+# expect-out: pegar en el desplegable: true [Dos]
+# expect-out: lo que no es: false false false false
+# expect-out: cerrada: false
+# expect-out: fin
+
+const PASO = 1
+
+Main
+    if mui_app_begin("Edición", "DASHEDIT") == 0
+        Print "sin MUI"
+    else
+        win = mui_window_begin("Campo de prueba", 0)
+        campo = mui_string("Un texto", 60)
+        varios = mui_combo("uno", "uno|dos")
+        etiqueta = mui_text("una etiqueta larga para que la ventana sea ancha")
+        mui_window_end()
+        mui_window_open(win)
+        time_delay(50)
+        w = window_find("Campo de prueba")
+        window_found_activate(w)
+        x = window_found_box(w, 0) + 20
+        y = window_found_box(w, 1) + window_found_box(w, 5) + 16
+        entero = "0123456789abcdefghij"
+        mui_timer(300, PASO)
+        paso = 0
+        ev = 0
+        while paso < 7 and ev != -1
+            ev = mui_wait_event()
+            if ev == PASO
+                paso = paso + 1
+                if paso == 1
+                    clip_write_text("nada")
+                    Print "marcarlo todo: #{mui_string_edit(campo, 3)}"
+                    Print "copiar: #{mui_string_edit(campo, 1)} [#{clip_read_text()}]"
+                    clip_write_text("nada")
+                    b = mui_string_edit(campo, 3) and mui_string_edit(campo, 0)
+                    Print "marcarlo y cortar: #{b} [#{clip_read_text()}] campo [#{mui_get_text(campo)}]"
+                    mui_set_text(campo, "sin marcar")
+                    b = mui_string_edit(campo, 0)
+                    Print "cortar sin marcar: #{b} [#{clip_read_text()}] campo [#{mui_get_text(campo)}]"
+                elif paso == 2
+                    clip_write_text("pegado ")
+                    Print "pegar: #{mui_string_edit(campo, 2)} campo [#{mui_get_text(campo)}]"
+                    b = mui_string_edit(campo, 2)
+                    Print "otra vez: #{b} campo [#{mui_get_text(campo)}] cursor #{mui_string_pos(campo)}"
+                    mui_set_text(campo, entero)
+                    input_move_screen(x, y, 0)
+                    input_button(1, true)
+                elif paso == 3
+                    input_move_screen(x + 20, y, 1)
+                    input_move_screen(x + 40, y, 1)
+                    input_button(1, false)
+                elif paso == 4
+                    b = mui_string_edit(campo, 0)
+                    trozo = clip_read_text()
+                    queda = mui_get_text(campo)
+                    d = trozo != "" and str_find(entero, trozo) >= 0 and queda.length == entero.length - trozo.length
+                    Print "cortar un trozo: #{b}, lo copia y lo quita: #{d and queda != ""}"
+                    b = mui_string_edit(campo, 2)
+                    Print "pegarlo otra vez: #{b}, como estaba: #{mui_get_text(campo) == entero}"
+                elif paso == 5
+                    b = mui_string_edit(varios, 3) and mui_string_edit(varios, 1)
+                    Print "desplegable: #{b} [#{clip_read_text()}]"
+                    clip_write_text("Dos")
+                    b = mui_string_edit(varios, 3) and mui_string_edit(varios, 2)
+                    Print "pegar en el desplegable: #{b} [#{mui_get_text(varios)}]"
+                    a = mui_string_edit(campo, 4)
+                    b = mui_string_edit(campo, -1)
+                    c = mui_string_edit(etiqueta, 1)
+                    Print "lo que no es: #{a} #{b} #{c} #{mui_string_edit(0, 1)}"
+                elif paso == 6
+                    mui_window_close(win)
+                    Print "cerrada: #{mui_string_edit(campo, 1)}"
+                end
+                mui_timer(300, PASO)
+            end
+        end
+        mui_app_end()
+        Print "fin"
+    end
+end

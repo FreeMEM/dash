@@ -32901,6 +32901,67 @@ static LONG _dash_mui_signals(void) {
 
 """
 
+    # mui_string_edit (Tachyon: the menu of the address bar)
+    MUI_STREDIT_RUNTIME = """\
+/* Cut, copy, paste and mark it all in a text field, as its keys do: MUI gives a key to the active object with
+   MUIM_HandleEvent, and the field of MUI 4 and 5 knows them (22, 23 and 24 are MUIKEY_CUT, _COPY and _PASTE, only in the
+   mui.h of MUI 4 and later). Marking it all: to the start, and to the end with Shift and Alt, the keys that mark (Amiga+A
+   only works in the first field of a window, in MUI 5.0). MUI 3.8 marks nothing */
+#include <devices/inputevent.h>
+
+static BOOL _dash_mui_string_key(Object *str, struct Window *w, LONG key, UWORD qual) {
+    struct IntuiMessage im;
+    memset(&im, 0, sizeof(im));
+    im.Class = IDCMP_RAWKEY;
+    im.Code = 0x7F;                                   /* (no key of its own: the MUI key says it all) */
+    im.Qualifier = qual;
+    im.IDCMPWindow = w;
+    return _DASH_MUI_DO(str, MUIM_HandleEvent, (IPTR)&im, key, 0) != 0;
+}
+
+/* With nothing marked, MUI copies the whole field, but cutting empties it and copies nothing: the text would be lost.
+   So a cut that empties the field puts the text back, copies it all and empties it again (copying first is no use:
+   copying takes the mark away) */
+static BOOL _dash_mui_string_cut(Object *str, struct Window *w) {
+    IPTR text = 0;
+    STRPTR was;
+    BOOL ok;
+    GetAttr(MUIA_String_Contents, str, &text);
+    if (!text || !*(STRPTR)text) return FALSE;
+    was = (STRPTR)AllocVec(strlen((char *)text) + 1, MEMF_ANY);
+    if (!was) return FALSE;
+    strcpy((char *)was, (char *)text);
+    ok = _dash_mui_string_key(str, w, 22, 0);
+    text = 0;
+    GetAttr(MUIA_String_Contents, str, &text);
+    if (ok && (!text || !*(STRPTR)text)) {
+        SetAttrs(str, MUIA_NoNotify, TRUE, MUIA_String_Contents, (IPTR)was, TAG_DONE);
+        ok = _dash_mui_string_key(str, w, 23, 0);
+        if (ok) SetAttrs(str, MUIA_NoNotify, TRUE, MUIA_String_Contents, (IPTR)"", TAG_DONE);
+    }
+    FreeVec(was);
+    return ok;
+}
+
+static BOOL _dash_mui_string_edit(APTR obj, LONG what) {
+    IPTR win = 0, open = 0, active = 0;
+    Object *str = _dash_mui_combo_str(obj);
+    if (!str || what < 0 || what > 3 || MUIMasterBase->lib_Version < 20 ||
+        _dash_mui_text_attr(obj) != MUIA_String_Contents) return FALSE;
+    GetAttr(MUIA_WindowObject, str, &win);
+    if (!win) return FALSE;
+    GetAttr(MUIA_Window_Window, (Object *)win, &open);
+    if (!open) return FALSE;
+    GetAttr(MUIA_Window_ActiveObject, (Object *)win, &active);
+    if ((Object *)active != str) SetAttrs((Object *)win, MUIA_Window_ActiveObject, (IPTR)str, TAG_DONE);
+    if (what == 0) return _dash_mui_string_cut(str, (struct Window *)open);
+    if (what < 3) return _dash_mui_string_key(str, (struct Window *)open, 22 + what, 0);
+    _dash_mui_string_key(str, (struct Window *)open, MUIKEY_LINESTART, 0);
+    return _dash_mui_string_key(str, (struct Window *)open, MUIKEY_LINEEND, IEQUALIFIER_LSHIFT | IEQUALIFIER_LALT);
+}
+
+"""
+
     # Context menus without stopping the program (Tachyon, asked by Anubis); made by the session of Tachyon
     MUI_POPUP_RUNTIME = """\
 /* Context menus that do not stop the program (Tachyon, asked by Anubis): MUI's (MUIA_ContextMenu) does not come back
@@ -34695,6 +34756,7 @@ _RUNTIME_FLAGS = [
     ("RTG_RUNTIME", "needs_rtg"),
     ("MUI_RUNTIME", "needs_mui"),
     ("MUI_APPDROP_RUNTIME", "uses_mui_drop"),   # dashweb D83: icons dropped on a MUI window
+    ("MUI_STREDIT_RUNTIME", "uses_mui_stredit"),
     ("MUI_POPUP_RUNTIME", "uses_mui_popup"),
     ("MUI_CANVAS_RUNTIME", "uses_mui_canvas"),
     ("MUI_TIMER_RUNTIME", "uses_mui_timer"),
@@ -35069,6 +35131,7 @@ class CodeGenerator(ASTVisitor):
         self.needs_reaction: bool = False  # Track if ReAction is used
         self.needs_mui: bool = False  # MUI builtins (mui_*)
         self.uses_menu_handler: bool = False  # EventLoop On Menu
+        self.uses_mui_stredit: bool = False  # mui_string_edit
         self.uses_mui_popup: bool = False  # mui_set_context_menu
         self.uses_mui_canvas: bool = False  # MUI drawing area / scrollbar
         self.uses_mui_timer: bool = False  # mui_timer (timer.device)
@@ -35534,6 +35597,8 @@ class CodeGenerator(ASTVisitor):
         # (on DashOS and a desktop, the timer and dropping are in DASHOS_MUI_RUNTIME: E12a C4)
         if self.uses_mui_drop and self.target != "dashos":
             parts.append(CTemplates.MUI_APPDROP_RUNTIME)
+        if self.uses_mui_stredit and self.target != "dashos":
+            parts.append(CTemplates.MUI_STREDIT_RUNTIME)
         if self.uses_mui_popup and self.target != "dashos":
             parts.append(CTemplates.MUI_POPUP_RUNTIME)
         if self.uses_mui_canvas:
@@ -38316,6 +38381,8 @@ extern _DASH_UI int dash_kit_menu_pide(int *, int *);
 extern _DASH_UI int dash_kit_menu_abre(void);
 extern _DASH_UI int dash_kit_menu_elegido(void);
 extern _DASH_UI void dash_kit_abre_de(int);
+extern _DASH_UI int dash_kit_edita(int, int);
+extern _DASH_UI void dash_kit_campo(int);
 extern _DASH_UI void dash_ctx_empieza(void);
 extern _DASH_UI void dash_ctx_opcion(int, int, const char *, const char *, int, int);
 extern _DASH_UI void dash_ctx_separador(int);
@@ -38461,7 +38528,14 @@ static void _dash_mui_window_close(APTR win) { dash_ui_window_close(_DASH_UI_H(w
 static _DashP _dash_mui_text(STRPTR text) { return dash_ui_text(_DASH_UI_S(text)); }
 static _DashP _dash_mui_label(STRPTR text) { return dash_ui_label(_DASH_UI_S(text)); }
 static _DashP _dash_mui_button(STRPTR text) { return dash_ui_button(_DASH_UI_S(text)); }
-static _DashP _dash_mui_string(STRPTR initial, LONG maxlen) { return dash_ui_string(_DASH_UI_S(initial), maxlen); }
+/* (on a desktop, kit_ventanas.c notes which objects are text fields, for mui_string_edit: the kit does not say) */
+static int _dash_mui_field(int h) {
+#ifdef _DASH_HOST
+    if (dash_kit_campo) dash_kit_campo(h);
+#endif
+    return h;
+}
+static _DashP _dash_mui_string(STRPTR initial, LONG maxlen) { return _dash_mui_field(dash_ui_string(_DASH_UI_S(initial), maxlen)); }
 static _DashP _dash_mui_checkbox(LONG checked) { return dash_ui_checkbox(checked); }
 static _DashP _dash_mui_cycle(STRPTR options) { return dash_ui_cycle(_DASH_UI_S(options)); }
 static _DashP _dash_mui_list(void) { return dash_ui_list(); }
@@ -38637,6 +38711,17 @@ static APTR _dash_mui_active_object(APTR win) { return dash_ui_active ? (APTR)(_
 static LONG _dash_mui_string_pos(APTR obj) { return dash_ui_get_cursor ? dash_ui_get_cursor(_DASH_UI_H(obj)) : 0; }
 static void _dash_mui_set_string_pos(APTR obj, LONG pos) {
     if (dash_ui_set_cursor) dash_ui_set_cursor(_DASH_UI_H(obj), pos);
+}
+/* (on a desktop, Ctrl and its letter for the field, in the next wait; the kit of DashOS has nothing for it yet) */
+static BOOL _dash_mui_string_edit(APTR obj, LONG what) {
+#ifdef _DASH_HOST
+    if (what < 0 || what > 3 || !dash_kit_edita || !dash_ui_set_active || !dash_ui_active) return FALSE;
+    return dash_kit_edita(_DASH_UI_H(obj), what) != 0;
+#else
+    (void)obj;
+    (void)what;
+    return FALSE;
+#endif
 }
 /* (C4: the one timer, a button pressed by the program, the active window, the bar between two parts; what the kit
    has not yet (bubble help, dropped files, moving a window, full screen, other screens, iconifying, signals) does
@@ -38839,7 +38924,8 @@ static void _dash_mui_group_end(void) {
     dash_ui_group_end();
 }
 static _DashP _dash_mui_combo(STRPTR text, STRPTR options) {
-    return dash_ui_combo ? dash_ui_combo(_DASH_UI_S(text), _DASH_UI_S(options)) : dash_ui_string(_DASH_UI_S(text), 255);
+    return _dash_mui_field(dash_ui_combo ? dash_ui_combo(_DASH_UI_S(text), _DASH_UI_S(options))
+                                         : dash_ui_string(_DASH_UI_S(text), 255));
 }
 /* (the kit repaints once per wait, so there is nothing to hold back; its lists have no stripes; and a window comes to the
    front when the user says so: Wayland) */
@@ -42666,7 +42752,7 @@ static {ret_type} {method_name}({params_str}) {{
         if self.uses_mui_canvas:
             self.needs_gfx = True
             self.needs_mui = True
-        if self.uses_mui_timer or self.uses_mui_popup:
+        if self.uses_mui_timer or self.uses_mui_popup or self.uses_mui_stredit:
             self.needs_mui = True
 
         # Track arena usage

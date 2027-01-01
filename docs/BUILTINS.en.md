@@ -7,7 +7,7 @@
 The ones marked **not implemented** are declared but have no C code:
 using them gives the error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1163 functions, 1163 implemented, 0 not implemented.
+Total: 1164 functions, 1164 implemented, 0 not implemented.
 
 <a id="index"></a>
 
@@ -63,7 +63,7 @@ Total: 1163 functions, 1163 implemented, 0 not implemented.
   - [GadTools](#gadtools_functions) (19 functions)
   - [Intuition](#intuition_expanded) (61 functions)
   - [Menus](#menu_functions) (10 functions)
-  - [MUI](#mui_functions) (127 functions)
+  - [MUI](#mui_functions) (128 functions)
   - [Other programs' windows (tests)](#otherwin_functions) (12 functions)
   - [ReAction](#reaction_functions) (80 functions)
   - [Window manager (every program's windows)](#wm_functions) (39 functions)
@@ -12109,6 +12109,7 @@ end
 | [`mui_slider(min, max, value)`](#mui_slider) | Int (address) | Horizontal slider |  |
 | [`mui_space()`](#mui_space) | Int (address) | Empty space that takes what is left |  |
 | [`mui_string(initial, maxlen)`](#mui_string) | Int (address) | Text field with up to maxlen characters |  |
+| [`mui_string_edit(obj, what)`](#mui_string_edit) | Bool | In a text field, on what is marked: 0 cut, 1 copy, 2 paste, 3 mark it all. False if it cannot (MUI 3.8 marks nothing); for a menu of the field (Tachyon) |  |
 | [`mui_string_pos(obj)`](#mui_string_pos) | Int | Where the cursor of a text field is: 0 before the first character, its length at the end |  |
 | [`mui_submenu_begin(title)`](#mui_submenu_begin) | Int (address) | Start a submenu in the menu being built (one level): its items go in until mui_submenu_end |  |
 | [`mui_submenu_end()`](#mui_submenu_end) | — | End the submenu |  |
@@ -13276,6 +13277,25 @@ Ctrl or Amiga with V paste at the cursor; with MUI 3.8, which does not, Dash add
 text and X cuts it (reported by Alex Agauser and Ferrán García).
 
 See also: [`mui_get_text`](#mui_get_text), [`mui_on_ack`](#mui_on_ack), [`mui_text_editor`](#mui_text_editor).
+
+<a id="mui_string_edit"></a>
+
+#### [`mui_string_edit(obj, what)`](#mui_functions_table) → `Bool` · [index](#index)
+
+- `obj`: a text field or a drop-down with text.
+- `what`: 0 cut, 1 copy, 2 paste, 3 mark it all.
+
+Does in the field what its keys do, on what the user has marked: it is for the items of a menu, like that of
+`mui_set_context_menu`. If the field was not the active one, it becomes it. Returns whether it could: `false` with MUI 3.8,
+which marks no text, with the window closed, with another object, or with nothing to copy or paste. With MUI 3.8 the whole
+field can be copied with `mui_get_text` and `clip_write_text`.
+
+With nothing marked, it copies or cuts the whole text.
+
+On the Amiga it is done when it returns. On Linux and Windows it is done in the next wait for events, and it returns `true`
+if the field is going to get it. On DashOS it gives `false` yet.
+
+See also: [`mui_set_context_menu`](#mui_set_context_menu), [`mui_string_pos`](#mui_string_pos), [`mui_get_text`](#mui_get_text), [`clip_write_text`](#clip_write_text).
 
 <a id="mui_string_pos"></a>
 

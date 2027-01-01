@@ -7,7 +7,7 @@
 Las marcadas **sin implementar** están declaradas pero no tienen código C:
 usarlas da el error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1163 funciones, 1163 implementadas, 0 sin implementar.
+Total: 1164 funciones, 1164 implementadas, 0 sin implementar.
 
 <a id="indice"></a>
 
@@ -41,7 +41,7 @@ Total: 1163 funciones, 1163 implementadas, 0 sin implementar.
   - [Gestor de ventanas (las de todos los programas)](#wm_functions) (39 funciones)
   - [Intuition](#intuition_expanded) (61 funciones)
   - [Menús](#menu_functions) (10 funciones)
-  - [MUI](#mui_functions) (127 funciones)
+  - [MUI](#mui_functions) (128 funciones)
   - [ReAction](#reaction_functions) (80 funciones)
   - [Requesters ASL](#asl_functions) (5 funciones)
   - [Ventanas de otros programas (pruebas)](#otherwin_functions) (12 funciones)
@@ -7352,6 +7352,7 @@ end
 | [`mui_slider(min, max, value)`](#mui_slider) | Int (dirección) | Un deslizador horizontal |  |
 | [`mui_space()`](#mui_space) | Int (dirección) | Un espacio vacío que ocupa lo que sobra |  |
 | [`mui_string(initial, maxlen)`](#mui_string) | Int (dirección) | Un campo de texto de hasta maxlen caracteres |  |
+| [`mui_string_edit(obj, what)`](#mui_string_edit) | Bool | En un campo de texto, con lo marcado: 0 cortar, 1 copiar, 2 pegar, 3 marcarlo todo. False si no puede (MUI 3.8 no marca nada); para un menú del campo (Tachyon) |  |
 | [`mui_string_pos(obj)`](#mui_string_pos) | Int | Dónde está el cursor de un campo de texto: 0 delante del primer carácter, su largo al final |  |
 | [`mui_submenu_begin(title)`](#mui_submenu_begin) | Int (dirección) | Empieza un submenú en el menú que se está haciendo (un nivel): sus opciones van dentro hasta mui_submenu_end |  |
 | [`mui_submenu_end()`](#mui_submenu_end) | — | Acaba el submenú |  |
@@ -8521,6 +8522,25 @@ cada cambio. Ctrl o Amiga con V pegan donde está el cursor; con MUI 3.8, que no
 copia todo el texto y X lo corta (lo contaron Alex Agauser y Ferrán García).
 
 Ver también: [`mui_get_text`](#mui_get_text), [`mui_on_ack`](#mui_on_ack), [`mui_text_editor`](#mui_text_editor).
+
+<a id="mui_string_edit"></a>
+
+#### [`mui_string_edit(obj, what)`](#mui_functions_table) → `Bool` · [índice](#indice)
+
+- `obj`: un campo de texto o un desplegable con texto.
+- `what`: 0 cortar, 1 copiar, 2 pegar, 3 marcarlo todo.
+
+Hace en el campo lo mismo que sus teclas, con lo que el usuario tiene marcado: es para las opciones de un menú, como el de
+`mui_set_context_menu`. Si el campo no era el activo, lo hace activo. Devuelve si se ha podido: `false` con MUI 3.8, que no
+marca texto, con la ventana cerrada, con otro objeto o si no había nada que copiar o pegar. Con MUI 3.8 se puede copiar
+el campo entero con `mui_get_text` y `clip_write_text`.
+
+Sin nada marcado, copia o corta el texto entero.
+
+En el Amiga, al volver ya está hecho. En Linux y Windows se hace en la siguiente espera de eventos, y devuelve `true` si el
+campo lo va a recibir. En DashOS todavía da `false`.
+
+Ver también: [`mui_set_context_menu`](#mui_set_context_menu), [`mui_string_pos`](#mui_string_pos), [`mui_get_text`](#mui_get_text), [`clip_write_text`](#clip_write_text).
 
 <a id="mui_string_pos"></a>
 

@@ -316,6 +316,7 @@ win = mui_window_begin("Title", 1)      # vertical root group; 1 = remember plac
         q = mui_menu_item("Quit", "Q", 9)   # mui_menu_separator()
         g = mui_menu_check("Grid", "G", 10, true)   # mui_get_value(g); mui_submenu_begin("Recent") ... mui_submenu_end()
         m = mui_context_menu_begin("Cells")   # items as above, mui_menu_end(); mui_set_context_menu(canvas, m): right button
+        # mui_string_edit(field, n): 0 cut, 1 copy, 2 paste, 3 mark it all
     mui_menu_end()
     tabs = mui_register_begin("A|B")    # pages; value = page. Also mui_frame_begin("T", false),
     ...                                 # mui_columns_begin(2), mui_scroll_begin(); mui_group_end()

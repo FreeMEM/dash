@@ -58,7 +58,7 @@ Dash es un lenguaje de programacion de alto nivel disenado para crear aplicacion
 - Sintaxis clara y moderna inspirada en Ruby y Python
 - Integracion nativa con AmigaOS (Intuition, Graphics, DOS, Exec, Commodities, Locale...)
 - Sistema de ventanas y graficos simplificado
-- 1163 funciones built-in (cada una explicada en [BUILTINS.md](BUILTINS.md)) para graficos, audio, archivos, red (TCP, UDP,
+- 1164 funciones built-in (cada una explicada en [BUILTINS.md](BUILTINS.md)) para graficos, audio, archivos, red (TCP, UDP,
   TLS), GUI (GadTools, ReAction, MUI), commodities, catalogos, fecha y hora, discos y WiFi, y mas
 - Structs con metodos (programacion orientada a objetos ligera)
 - Gestion automatica de memoria con Reference Counting
@@ -3846,6 +3846,7 @@ Cada una explicada, con sus parámetros y dos ejemplos que se prueban: [BUILTINS
 | `mui_menu_radio(texto, tecla, id, marcada)` | Opción de un grupo: las opciones seguidas, sin nada entre medias (ni una raya), son un grupo de hasta 16, y elegir una la marca y desmarca las otras. Da su `id`; `mui_get_value`/`mui_set_value` como en `mui_menu_check` (marcar una desmarca las de su grupo). |
 | `mui_submenu_begin(titulo)` ... `mui_submenu_end()` | Submenú dentro del menú (un nivel, como Intuition). |
 | `mui_context_menu_begin(titulo)` ... `mui_menu_end()` | Menú contextual (del botón derecho), dentro o fuera de una ventana: sus opciones como las de un menú. `mui_set_context_menu(obj, menu)` hace que el botón derecho sobre `obj` lo abra; cada opción da su `id`. En un lienzo, `mui_canvas_mouse_x`/`_y` dicen dónde se pulsó y `mui_canvas_button` es 2. El programa sigue mientras está abierto. |
+| `mui_string_edit(campo, que)` | En un campo de texto o un desplegable con texto: 0 corta, 1 copia, 2 pega y 3 lo marca todo, como sus teclas (sin nada marcado, corta o copia el texto entero). Para el menú contextual de un campo. `false` si no se puede, como con MUI 3.8, que no marca texto. |
 | `mui_menu_add(ventana, titulo)` ... `mui_menu_end()` | Un menú nuevo al final de la barra de una ventana ya hecha, también abierta (el menú de una extensión). Devuelve el menú. |
 | `mui_menu_extend(menu)` ... `mui_menu_end()` | Más opciones al final de un menú o submenú ya hecho, también con la ventana abierta. |
 | `mui_menu_remove(obj)` | Quita una opción, un submenú o un menú entero, y lo libera. Con la ventana abierta, MUI 4 y 5 cambian los menús sin más; con MUI 3.8, Dash cierra la ventana y la vuelve a abrir. |

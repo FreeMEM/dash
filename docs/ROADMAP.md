@@ -1304,6 +1304,16 @@ Lorraine (suite ofimática en Dash, `~/Projects/lorraine`) encarga lo que le fal
       `MUIM_Application_AddInputHandler` y un `MUI_EventHandlerNode` por objeto, que vale también para un `mui_string`.
       La API y los `.dashui` no cambian. De más de 40 opciones, o si no cabe, el de MUI. Probado con MUI 3.8 y 5, en
       AmigaOS 3.1, 3.2 y 4.1. `tests/test_mui_menu_vivo*.dash`
+- [x] `mui_string_edit` (2027-01-01, lo pidió Anubis para la barra de direcciones de Tachyon): cortar, copiar, pegar y
+      marcarlo todo en un campo de MUI, con las teclas de MUI por `MUIM_HandleEvent`. Cortar sin nada marcado vaciaba el
+      campo sin copiarlo: ahora lo copia entero. En Linux y Windows, con Ctrl y su letra en la siguiente espera. Con MUI
+      3.8, y de momento en DashOS, `false`. 1164 funciones. `tests/test_mui_string_edit*.dash`
+- [x] Llamar como función a un número es un error al compilar también por el directo: el programa reventaba.
+      `tests/errors/llama_*int.dash`
+- [x] Arrastrar en un `mui_canvas` con el botón pulsado, en Linux y Windows (PR #360). `tests/dashos/test_anfitrion_canvas*.dash`
+- [x] Dos compilaciones a la vez desde la misma copia ya no se pisan las bibliotecas que se guardan
+      (`tools/temporales.py`, `cerrojo`). Y las pruebas: las de red esperan su turno, `run_tests.py --parte I/N` reparte la
+      batería, y las de Windows van en una pantalla virtual
 - [x] Tres arreglos para Trasfondo (2026-12-26). `desktop_canvas` ya no toma por el escritorio el panel de un programa
       (fxPaint): solo la ventana de fondo que empieza en la barra de título (lo contó Ferrán García). `wm_show`, con
       PowerWindows en marcha, dejaba la ventana por encima de todas para siempre (lo contó Ferrán García). Y
