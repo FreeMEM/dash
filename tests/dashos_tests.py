@@ -91,6 +91,14 @@ import threading  # noqa: E402
 _NET_LOCK = threading.Lock()
 
 
+def _turno_de_red():
+    """El turno de los puertos de red, el mismo que espera tests/run_tests.py con el Amiga emulado: sin él, estas
+    pruebas salían como "puerto" (sin pasar) si había otra tanda a la vez"""
+    sys.path.insert(0, str(REPO / "tests"))
+    import run_tests
+    return run_tests.net_lock()
+
+
 def _servers(f):
     """En Linux, los servidores de "# emu-net:" y compañía (los del Amiga emulado, tests/run_tests.py: eco, eco con TLS,
     HTTP, certificados autofirmados) en 127.0.0.1 de este PC, para la red del escritorio (E12c); None si no lleva"""
@@ -205,8 +213,8 @@ def _one(f, tmp):
                 name = a[1:].split(":")[-1]
                 stdin = next((f.parent / e for e in marks(text, "# emu-file:") if Path(e).name == name), None)
             if SISTEMA == "linux" and "# emu-net" in text or "# emu-http:" in text:
-                # (los puertos son fijos: un test de red a la vez; la CA de las pruebas, la del Amiga emulado)
-                with _NET_LOCK:
+                # (los puertos son fijos: un test de red a la vez, también con las demás baterías del PC; la CA de las pruebas, la del Amiga emulado)
+                with _NET_LOCK, _turno_de_red():
                     try:
                         servers = _servers(f)
                     except OSError as e:     # (los usa otra batería, como los del Amiga emulado: no es un fallo)

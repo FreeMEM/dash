@@ -781,18 +781,25 @@ def _net_lock_is_ours(path) -> bool:
 
 
 @contextlib.contextmanager
-def net_turn(tests):
-    """The servers of these network tests, while it lasts. Their ports of the PC are fixed: only one run at a time has
-    them (the lock is a file, the one the other sessions use too), and the others wait for their turn. Gives None, or what
-    went wrong if another program keeps a port"""
+def net_lock():
+    """The turn for the ports of the network tests, which are fixed: only one run of the PC at a time has it (the lock is a
+    file, the one the other sessions use too), and the others wait. tests/dashos_tests.py uses it too"""
     user = Path(f"/run/user/{os.getuid()}") if hasattr(os, "getuid") else None
     path = (user if user and user.is_dir() else Path(tempfile.gettempdir())) / "dash-emu-red.lock"
-    ours = _net_lock_is_ours(path)
-    lock = open(path, "a")
-    started, problem = [], None
-    try:
-        if fcntl and not ours:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+    if not fcntl or _net_lock_is_ours(path):
+        yield
+        return
+    with open(path, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+@contextlib.contextmanager
+def net_turn(tests):
+    """The servers of these network tests, while it lasts, in their turn (net_lock). Gives None, or what went wrong if
+    another program keeps a port"""
+    with net_lock():
+        started, problem = [], None
         limit, told = time.time() + NET_WAIT, False
         while True:
             try:
@@ -806,11 +813,11 @@ def net_turn(tests):
                     print(f"  (waiting for a port another program has: {e})", flush=True)
                     told = True
             time.sleep(3)
-        yield problem
-    finally:
-        for server in started:
-            server.close()
-        lock.close()
+        try:
+            yield problem
+        finally:
+            for server in started:
+                server.close()
 
 
 class _EchoServer:
