@@ -1435,6 +1435,20 @@ LONG NameFromLock(BPTR lock, STRPTR buf, LONG len)
     return dos_sitio("", &s) && ds_nombre(&s, (char *)buf, len);
 }
 
+/* file_real_path: el nombre de un fichero o cajón como lo da su sistema de ficheros, o "" si no está. Vale hasta la
+   llamada siguiente */
+const char *dash_dos_real_path(const char *name)
+{
+    static char path[512];
+    BPTR l = name && *name ? Lock((CONST_STRPTR)name, ACCESS_READ) : 0;
+    path[0] = 0;
+    if (l) {
+        if (!NameFromLock(l, (STRPTR)path, sizeof(path))) path[0] = 0;
+        UnLock(l);
+    }
+    return path;
+}
+
 BPTR CreateDir(CONST_STRPTR name)
 {
     DSitio s;

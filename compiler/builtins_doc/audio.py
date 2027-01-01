@@ -117,6 +117,38 @@ plays with `sound_play`, `sound_loop` or `tone_play` is never taken. Returns the
     "sound_stop": _f(_CH_ES + "\nCalla ese canal.\n", _CH_EN + "\nSilences that channel.\n", ["sound_play"]),
     "sound_playing": _f(_CH_ES + "\nDevuelve `true` si el canal sigue sonando.\n",
                         _CH_EN + "\nReturns `true` if the channel is still playing.\n", ["sound_play"]),
+    "sound_stream_open": _f("""\
+- `rate`: cuadros por segundo, de 4000 a 96000 (48000 es lo normal). Un cuadro son dos muestras: izquierda y derecha.
+
+Para programas que calculan su sonido: un reproductor, un sintetizador, un emulador. Se abre una sola y suena junto a los
+cuatro canales. Cabe un segundo de sonido. Da `false` si no hay sonido o el sistema no tiene esta salida: en el Amiga, de
+momento, siempre (allí, `sound_play` o AHI).
+""", """\
+- `rate`: frames per second, 4000 to 96000 (48000 is the usual). A frame is two samples: left and right.
+
+For programs that compute their sound: a player, a synthesizer, an emulator. There is only one and it plays along with the
+four channels. It holds one second of sound. Returns `false` if there is no sound or the system does not have this output:
+on the Amiga, for now, always (there, `sound_play` or AHI).
+""", ["sound_stream_write", "sound_stream_close"]),
+    "sound_stream_write": _f("""\
+- `buffer`: las muestras, de 16 bits con signo, como las deja `buffer_set_word`: izquierda, derecha, izquierda...
+- `frames`: cuántos cuadros (4 bytes cada uno).
+
+Los copia al final de lo que falta por sonar y vuelve enseguida. Devuelve cuántos han cabido. Si se acaba lo que había, hay
+silencio hasta que se escriba más: mira `sound_stream_pending` a menudo y ten siempre una o dos décimas por delante.
+""", """\
+- `buffer`: the samples, 16 bits signed, as `buffer_set_word` leaves them: left, right, left...
+- `frames`: how many frames (4 bytes each).
+
+Copies them after what is still to be played and returns at once. Returns how many fitted. If it runs out there is silence
+until more is written: check `sound_stream_pending` often and always keep a tenth or two of a second ahead.
+""", ["sound_stream_pending"]),
+    "sound_stream_pending": _f("Los cuadros escritos con `sound_stream_write` que aún no han sonado. 0 si no está abierta.\n",
+                               "The frames written with `sound_stream_write` not played yet. 0 if it is not open.\n",
+                               ["sound_stream_write"]),
+    "sound_stream_close": _f("Calla y cierra la salida seguida. Al acabar el programa se cierra sola.\n",
+                             "Silences and closes the stream. It closes by itself when the program ends.\n",
+                             ["sound_stream_open"]),
     "sound_volume": _f(_CH_ES + "- `vol`: de 0 (nada) a 64 (todo).\n\nEl volumen de ese canal, también para lo que ya suena.\n",
                        _CH_EN + "- `vol`: 0 (silent) to 64 (full).\n\nThat channel's volume, also for what is already playing.\n",
                        ["sound_period"]),

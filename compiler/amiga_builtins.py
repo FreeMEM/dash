@@ -3309,6 +3309,41 @@ AUDIO_FUNCTIONS = {
         description="Check if channel is playing"
     ),
 
+    # A stream: the sound the program computes as it goes
+    "sound_stream_open": BuiltinFunc(
+        name="sound_stream_open",
+        params=["rate"],
+        return_type="BOOL",
+        c_template="_dash_sound_stream_open(${rate})",
+        needs_audio=True,
+        description="Opens a stereo 16-bit stream at that rate, for sound the program computes as it goes; false if the "
+                    "system has none (on the Amiga, always for now)"
+    ),
+    "sound_stream_write": BuiltinFunc(
+        name="sound_stream_write",
+        params=["buffer", "frames"],
+        return_type="LONG",
+        c_template="_dash_sound_stream_write(${buffer}, ${frames})",
+        needs_audio=True,
+        description="Puts frames (left and right, two words each) at the end of the stream; how many fitted"
+    ),
+    "sound_stream_pending": BuiltinFunc(
+        name="sound_stream_pending",
+        params=[],
+        return_type="LONG",
+        c_template="_dash_sound_stream_pending()",
+        needs_audio=True,
+        description="The frames of the stream still to be played"
+    ),
+    "sound_stream_close": BuiltinFunc(
+        name="sound_stream_close",
+        params=[],
+        return_type="void",
+        c_template="_dash_sound_stream_close()",
+        needs_audio=True,
+        description="Closes the stream; what was still to be played is not"
+    ),
+
     # Channel Control
     "sound_volume": BuiltinFunc(
         name="sound_volume",
@@ -6840,6 +6875,9 @@ DASHOS_FUNCTIONS = {
 DASHOS_TEMPLATES = {
     "cpu_cores": "dash_plat_cpu_cores()",
     "program_exit": "_dash_exit((int)(${rc}))",
+    # (Ctrl-C, there, ends the program: it never gets to see it)
+    "break_check": "FALSE",
+    "file_real_path": "_dash_str_dup((STRPTR)dash_dos_real_path((const char *)(${path})), TRUE)",
     # The file requesters: DashOS's file selector (docs/DASHOS_VENTANAS_LOOP.md, phase 2; DASHOS_ASL_RUNTIME)
     "file_open_dialog": "_dash_dos_choose(${title}, ${pattern}, FALSE, NULL, NULL)",
     "file_save_dialog": "_dash_dos_choose(${title}, ${pattern}, TRUE, NULL, NULL)",
@@ -6876,6 +6914,9 @@ DASHOS_MUI = {
     # (Tachyon's toolbar: an image button is a button with the file's name, a space an empty label, until the kit has them)
     "mui_image_button", "mui_space", "mui_image", "mui_gauge", "mui_weight", "mui_window_size", "mui_on_ack",
     "mui_context_menu_begin", "mui_set_context_menu",
+    # (with a DashOS kit that does not have them yet: a plain group, an empty label, a text field)
+    "mui_slider", "mui_frame_begin", "mui_columns_begin", "mui_register_begin", "mui_combo", "mui_list_quiet",
+    "mui_list_stripes", "mui_window_activate",
 }
 
 

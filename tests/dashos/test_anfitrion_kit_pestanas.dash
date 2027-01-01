@@ -1,0 +1,85 @@
+# MUI en el escritorio con el kit de DashOS: pestañas, marcos, columnas, deslizador, barra de progreso y
+# desplegable. Con un kit de antes de tenerlos, un grupo normal, una etiqueta vacía y un campo: la ventana se
+# abre igual y sus botones van.
+# anfitrion-only: ventanas de SDL3, solo en el escritorio
+# expect-out: valores: bien
+# expect-out: desplegable: bien
+# expect-out: pulsado el de dentro del marco
+# expect-out: pulsado el de la segunda página
+# expect-out: fin
+
+const ID_TIC = 5
+const ID_MARCO = 6
+const ID_PAGINA = 7
+
+Main
+    mui_app_begin("Prueba", "PRUEBA")
+    win = mui_window_begin("Pestañas", 0)
+        paginas = mui_register_begin("Una|Dos|Tres")
+            mui_vgroup_begin()
+                mui_frame_begin("Un marco en fila", 1)
+                    en_marco = mui_button("_Dentro")
+                    vol = mui_slider(0, 64, 30)
+                mui_group_end()
+                mui_frame_begin("", 0)
+                    barra = mui_gauge(200)
+                mui_group_end()
+            mui_group_end()
+            mui_columns_begin(2)
+                mui_label("Ritmo:")
+                ritmo = mui_combo("44100", "22050|44100|48000")
+                mui_label("Otro:")
+                en_pagina = mui_button("_Página")
+            mui_group_end()
+            lista = mui_list()
+        mui_group_end()
+    mui_window_end()
+    mui_list_stripes(lista, 1)
+    mui_list_quiet(lista, 1)
+    mui_list_add(lista, "una línea")
+    mui_list_quiet(lista, 0)
+    mui_on_press(en_marco, ID_MARCO)
+    mui_on_press(en_pagina, ID_PAGINA)
+    mui_window_open(win)
+    mui_window_activate(win)
+
+    # (el deslizador dice si el kit los tiene: su valor es el que se le dio)
+    valores = "bien"
+    if mui_get_value(vol) == 30
+        mui_set_value(vol, 50)
+        mui_set_value(barra, 120)
+        mui_set_value(paginas, 1)
+        if mui_get_value(vol) != 50 or mui_get_value(barra) != 120 or mui_get_value(paginas) != 1
+            valores = "#{mui_get_value(vol)} #{mui_get_value(barra)} #{mui_get_value(paginas)}"
+        end
+        mui_set_value(vol, 1000)
+        if mui_get_value(vol) > 64
+            valores = "el deslizador se sale: #{mui_get_value(vol)}"
+        end
+    end
+    Print "valores: " + valores
+    antes = mui_get_text(ritmo)
+    mui_set_text(ritmo, "48000")
+    if antes == "44100" and mui_get_text(ritmo) == "48000"
+        Print "desplegable: bien"
+    else
+        Print "desplegable: #{antes}, #{mui_get_text(ritmo)}"
+    end
+
+    mui_timer(100, ID_TIC)
+    ev = mui_wait_event()
+    while ev != -1
+        if ev == ID_TIC
+            mui_press(en_marco)
+        elif ev == ID_MARCO
+            Print "pulsado el de dentro del marco"
+            mui_press(en_pagina)
+        elif ev == ID_PAGINA
+            Print "pulsado el de la segunda página"
+            break
+        end
+        ev = mui_wait_event()
+    end
+    mui_app_end()
+    Print "fin"
+end
