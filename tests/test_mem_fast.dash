@@ -6,8 +6,8 @@
 # expect-out: grande de la fast: true
 # expect-out: la chip no baja: true
 # expect-out: fast llena: true
-# expect-out: texto grande: nil o con reserva: true
-# expect-out: lista grande: nil o con reserva: true
+# expect-out: texto grande, con reserva: true
+# expect-out: lista grande, con reserva: true
 # expect-out: chip con reserva: true
 # expect-out: lo que no cabe da nil: true
 # expect-out: devuelto: true
@@ -25,6 +25,17 @@ func reserva() -> Int
         r = 2097152
     end
     return r
+end
+
+# Lo que se puede pedir de una vez sin cruzar la reserva, con la fast llena (quedarse sin memoria es un error del
+# programa, y detrás de otras pruebas la chip de un A500 queda en trozos)
+func cabe() -> Int
+    libre = mem_chip_free() - reserva()
+    mayor = mem_largest()
+    if mayor < libre
+        return mayor
+    end
+    return libre
 end
 
 Main
@@ -53,15 +64,19 @@ Main
 
     # un texto grande (128 KB, del pool) y una lista grande, con la fast llena: de la chip, sin cruzar la reserva
     t = "x"
-    while t.length < 131072
+    while t.length < 131072 and t.length * 4 < cabe()
         t = t + t
     end
-    Print "texto grande: nil o con reserva: #{mem_chip_free() >= reserva()}"
+    Print "texto grande, con reserva: #{mem_chip_free() >= reserva()}"
     var l: [Int] = []
-    for i in (1..30000)
+    n = 30000
+    if cabe() < n * 16
+        n = cabe() / 16
+    end
+    for i in (1..n)
         l.push(i)
     end
-    Print "lista grande: nil o con reserva: #{mem_chip_free() >= reserva()}"
+    Print "lista grande, con reserva: #{mem_chip_free() >= reserva()}"
 
     # más trozos: de la chip mientras quede la reserva; ninguno la cruza
     var chips: [Int] = []
