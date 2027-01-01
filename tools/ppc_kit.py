@@ -75,7 +75,9 @@ def ejecuta(sistema, ordenes):
                 montados |= {str(Path(a).parent) for a in map(str, o[1:]) if a.startswith("/") and Path(a).parent.is_dir()
                              and Path(a).parent != Path("/")}
             montados = [m for m in montados if os.path.isdir(m) and not m.startswith((s["dir"].rsplit("/", 1)[0], "/usr"))]
+            # (DASH_CONTENEDOR: más opciones para él, como "--cpus 4": no hereda el tope de quien lo lanza)
             cmd = [motor, "run", "--rm", "--network=none", "--security-opt", "label=disable",
+                   *shlex.split(os.environ.get("DASH_CONTENEDOR", "")),
                    *[x for m in sorted(montados) for x in ("-v", f"{m}:{m}")], "-w", str(REPO), "--entrypoint", "sh",
                    os.environ.get(s["env"] + "_IMAGEN") or s["imagen"], "-c", guion]
         r = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
