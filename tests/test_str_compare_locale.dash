@@ -8,6 +8,7 @@
 # expect-out: b a: 1
 # expect-out: euro: 0
 # anfitrion-line 7: euro: -1
+# dashos-line 7: euro: 1
 # expect-out: largo: -1
 # expect-out: ordenada: Ábaco Árbol barco casa Zeta zorro
 # expect-c: /* Dash date runtime

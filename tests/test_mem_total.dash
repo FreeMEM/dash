@@ -5,6 +5,7 @@
 # expect-out: suma: true
 # ppc-skip: AmigaOS 4 no distingue la chip RAM
 # anfitrion-line 1: chip: false
+# dashos-line 1: chip: false
 
 Main
     c = mem_chip_total()

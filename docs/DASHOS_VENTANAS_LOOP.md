@@ -116,8 +116,12 @@ escribir en Dash un editor de catálogos para `SYS:Utilities` de DashOS. Plan ap
   Y el Shell: `dash_plat_write` y `dash_plat_exit` van por `dash_con_escribir` y `dash_con_salir` de kit-c, que se enlaza
   también en los programas sin ventanas (`_kit_c_con`; con `--gc-sections`, 69 KB uno de consola) con 256 KB de pila: con
   16, `env_set` se salía. Antes el Shell daba a todo programa de Dash por caído (código 20). Probado en DashOS de PC
-  (QEMU): los argumentos, lo escrito, el código, el selector (abrir) y un programa grande, con su ventana
-  y su sonido. En ARM, solo los tests.
+  (QEMU): los argumentos, lo escrito, el código, el selector (abrir) y un programa grande, con su ventana y su sonido.
+  En ARM, solo los tests.
+  Y el ratón en una pantalla propia sin ventanas (`rtg_open_screen`): `mouse_dx` y `mouse_dy` daban siempre 0, porque
+  kit-c dice dónde está el puntero y no cuánto se ha movido (ahora lo cuenta `sdl_kit.c`), y `mouse_button` no veía los
+  botones, tampoco en el escritorio. `mouse_x` y `mouse_y` ahí son 0, como en el Amiga: son de la ventana. Con
+  `mouse_hide` el puntero no se queda dentro de la ventana, como en el escritorio: kit-c no lo tiene. Probado en QEMU.
 
 ### Qué toca después
 

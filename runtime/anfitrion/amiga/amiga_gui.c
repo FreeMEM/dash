@@ -2407,13 +2407,19 @@ static void raton_mueve(struct Ventana *v, LONG x, LONG y)
     if ((v->w.Flags & WFLG_REPORTMOUSE) || qual_raton) mensaje(v, IDCMP_MOUSEMOVE, IECODE_NOBUTTON, NULL);
 }
 
-static void raton_boton(struct Ventana *v, int boton, int abajo, LONG x, LONG y)
+/* apunta que un botón (1 izquierdo, 2 medio, 3 derecho) está pulsado o no */
+static void boton_pulsado(int boton, int abajo)
 {
     UWORD q = boton == 1 ? IEQUALIFIER_LEFTBUTTON : boton == 3 ? IEQUALIFIER_RBUTTON : IEQUALIFIER_MIDBUTTON;
+    if (abajo) qual_raton |= q; else qual_raton &= (UWORD)~q;
+}
+
+static void raton_boton(struct Ventana *v, int boton, int abajo, LONG x, LONG y)
+{
     UWORD code = boton == 1 ? IECODE_LBUTTON : boton == 3 ? IECODE_RBUTTON : IECODE_MBUTTON;
     raton_en(v, x, y);
-    if (abajo) { qual_raton |= q; activar(v); }
-    else qual_raton &= ~q;
+    boton_pulsado(boton, abajo);
+    if (abajo) activar(v);
     if (dash_gt_motor && dash_gt_motor->boton && dash_gt_motor->boton(&v->w, boton, abajo)) return;
     if (boton == 3 && !(v->w.Flags & WFLG_RMBTRAP)) {
         if (!abajo) mensaje(v, IDCMP_MENUPICK, 0xFFFF, NULL);   /* (MENUNULL: el botón de los menús, sin menú) */
@@ -2518,7 +2524,11 @@ static int evento_pantalla(SDL_Event *e)
         if (y < 0) y = 0; else if (y >= p->s.Height) y = p->s.Height - 1;
         p->s.MouseX = (WORD)x;
         p->s.MouseY = (WORD)y;
-        if (!(v = ventana_en(p, x, y, 1))) return 1;
+        if (!(v = ventana_en(p, x, y, 1))) {        /* (una pantalla sin ventanas: los botones, para mouse_button, que
+                                                        en el Amiga los lee de sus registros) */
+            if (e->type != SDL_EVENT_MOUSE_MOTION) boton_pulsado(e->button.button, e->type == SDL_EVENT_MOUSE_BUTTON_DOWN);
+            return 1;
+        }
         x -= v->w.LeftEdge + v->w.BorderLeft;
         y -= v->w.TopEdge + v->w.BorderTop;
         if (e->type == SDL_EVENT_MOUSE_MOTION) raton_mueve(v, x, y);
