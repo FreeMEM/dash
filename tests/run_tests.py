@@ -53,19 +53,27 @@ Picasso96) and the files of $DASH_EMU_SYS_32_RTG (a 3.2 Workbench on a 16-bit RT
 tools/emu_sys_rtg.sh); skipped without it.
 """
 
+import contextlib
 import os
 import sys
 import re
 import shutil
 import subprocess
 import argparse
+import tempfile
 from pathlib import Path
 from dataclasses import dataclass
 from typing import List, Optional
 import time
 
+try:
+    import fcntl
+except ImportError:
+    fcntl = None        # (Windows: no emulated Amiga tests there)
+
 # Add project root to path
 PROJECT_ROOT = Path(__file__).parent.parent
+NET_WAIT = 600          # seconds a run waits for a port of the network tests that another program has
 sys.path.insert(0, str(PROJECT_ROOT))
 
 
@@ -718,7 +726,6 @@ def partidas_binary() -> Optional[str]:
 class _PartidasServer:
     """The servers of '# emu-partidas:' tests, while the emulator runs."""
     def __init__(self, ports):
-        import tempfile
         self.dir = tempfile.TemporaryDirectory(prefix="dash-partidas-")
         self.procs = []
         for port in ports:
@@ -749,8 +756,61 @@ def net_servers(tests) -> list:
                                {emu_net_port(t) for t in echo if emu_http(t)}, emu_cert_ports(echo),
                                emu_hurry_ports(echo)))
     if games:
-        out.append(_PartidasServer(games))
+        try:
+            out.append(_PartidasServer(games))
+        except OSError:
+            for server in out:
+                server.close()
+            raise
     return out
+
+
+def _net_lock_is_ours(path) -> bool:
+    """Whether a program this one comes from already holds the lock: `flock FILE python3 tests/run_tests.py ...`"""
+    pid = os.getpid()
+    while pid > 1:
+        try:
+            for fd in os.listdir(f"/proc/{pid}/fd"):
+                with contextlib.suppress(OSError):
+                    if os.path.samefile(f"/proc/{pid}/fd/{fd}", path):
+                        return True
+            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError):
+            return False
+    return False
+
+
+@contextlib.contextmanager
+def net_turn(tests):
+    """The servers of these network tests, while it lasts. Their ports of the PC are fixed: only one run at a time has
+    them (the lock is a file, the one the other sessions use too), and the others wait for their turn. Gives None, or what
+    went wrong if another program keeps a port"""
+    user = Path(f"/run/user/{os.getuid()}") if hasattr(os, "getuid") else None
+    path = (user if user and user.is_dir() else Path(tempfile.gettempdir())) / "dash-emu-red.lock"
+    ours = _net_lock_is_ours(path)
+    lock = open(path, "a")
+    started, problem = [], None
+    try:
+        if fcntl and not ours:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        limit, told = time.time() + NET_WAIT, False
+        while True:
+            try:
+                started = net_servers(tests)
+                break
+            except OSError as e:
+                if time.time() > limit:
+                    problem = f"the servers of the network tests: {e}"
+                    break
+                if not told:
+                    print(f"  (waiting for a port another program has: {e})", flush=True)
+                    told = True
+            time.sleep(3)
+        yield problem
+    finally:
+        for server in started:
+            server.close()
+        lock.close()
 
 
 class _EchoServer:
@@ -921,7 +981,6 @@ class _EchoServer:
         both."""
         import ssl
         import subprocess
-        import tempfile
         ca = Path(os.path.expanduser("~/.cache/dash-amissl/testca"))
         tmp = Path(tempfile.mkdtemp(prefix="dash_tls_"))
         subprocess.run(["openssl", "req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=Dash pruebas intermedia",
@@ -1041,17 +1100,17 @@ def run_emu_tests(tests: List[Path], compiled: set, machine: dict = EMU_MACHINES
             plain = [t for t in plain if not emu_partidas(t)]
         servers = plain + ssl_tests
         if servers:
-            started = net_servers(servers)
-            try:
+            with net_turn(servers) as problem:
+                if problem:
+                    results += show([TestResult(name=f"{prefix}/{t.stem}", passed=False, transpile_ok=True,
+                                                compile_ok=True, error_message=problem) for t in servers])
+                    plain = ssl_tests = []
                 if plain:
                     results += run_emu_boot(plain, machine, rom, os.environ.get(machine["sys_env"]), memcheck,
                                             extra_config="bsdsocket_library = 1\n")
                 if ssl_tests:
                     results += run_emu_boot(ssl_tests, machine, rom, ssl_system, memcheck,
                                             extra_config="bsdsocket_library = 1\n")
-            finally:
-                for server in started:
-                    server.close()
     if mui and not machine["mui_sys_env"]:
         for t in mui:   # MUI 5 for AmigaOS 3 is built for the 68020
             print(f"  {prefix}/{t.stem}: SKIP (MUI needs a 68020)")
@@ -1174,12 +1233,22 @@ def run_disk_tests(runnable: List[Path], machine: dict, rom: Optional[str], memc
             print(f"  {prefix}/{t.stem}: SKIP (needs the partidas server: $DASH_PARTIDAS)")
         runnable = [t for t in runnable if not emu_partidas(t)]
     net = [t for t in runnable if emu_net_port(t) is not None]
-    started = net_servers(net)
-    try:
+    if not net:
         return run_emu_boot(runnable, machine, rom, None, memcheck, disk=disk)
-    finally:
-        for server in started:
-            server.close()
+    results = []
+    with net_turn(net) as problem:
+        if problem:
+            results = show([TestResult(name=f"{prefix}/{t.stem}", passed=False, transpile_ok=True, compile_ok=True,
+                                       error_message=problem) for t in net])
+            runnable = [t for t in runnable if t not in net]
+        return results + run_emu_boot(runnable, machine, rom, None, memcheck, disk=disk)
+
+
+def show(results: List[TestResult]) -> List[TestResult]:
+    """Print these results of the emulator as soon as they are known: a run cut short keeps them"""
+    for r in results:
+        print(f"  {r.name}: {'OK' if r.passed else 'FAIL  ' + (r.error_message or '')[:200]}", flush=True)
+    return results
 
 
 def run_emu_boot(tests: List[Path], machine: dict, rom: Optional[str], system: Optional[str],
@@ -1235,8 +1304,8 @@ def run_emu_boot(tests: List[Path], machine: dict, rom: Optional[str], system: O
                                  screenshot=[(s[0], f) for s, f in zip(shots, shot_files)] or None,
                                  on_disk=lambda hd, todo=todo: catalogs(hd, todo), disk=disk, stall=stall)
         except RuntimeError as e:
-            return [TestResult(name=prefix, passed=False, transpile_ok=True, compile_ok=True,
-                               error_message=str(e))]
+            return show([TestResult(name=prefix, passed=False, transpile_ok=True, compile_ok=True,
+                                    error_message=str(e))])
         hung = next((i for i, r in enumerate(batch) if r.timed_out), None)
         # (one that never started: the machine did not boot, and would not boot the next time either)
         if hung is None or hung == len(batch) - 1 or batch[hung].output is None:
@@ -1280,7 +1349,7 @@ def run_emu_boot(tests: List[Path], machine: dict, rom: Optional[str], system: O
         results.append(TestResult(name=f"{prefix}/{test_file.stem}", passed=error is None,
                                   transpile_ok=True, compile_ok=True,
                                   error_message=error, duration=duration))
-    return results
+    return show(results)
 
 
 def print_results(results: List[TestResult]):
@@ -1461,9 +1530,7 @@ def main():
         if not getattr(args, machine["option"]):
             continue
         print(f"Testing: emu ({machine['label']})...", flush=True)
-        for result in run_emu_tests(tests, compiled, machine, args.memcheck):
-            results.append(result)
-            print(f"  {result.name}: {'OK' if result.passed else 'FAIL'}")
+        results += run_emu_tests(tests, compiled, machine, args.memcheck)
 
     success = print_results(results)
     sys.exit(0 if success else 1)
