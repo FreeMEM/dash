@@ -283,8 +283,8 @@ Dibuja solo esa parte: para una imagen con varias piezas (iconos, letras).
 
 Draws only that part: for a picture holding several pieces (icons, letters).
 """, ["image_draw"]),
-    "image_scale": _f(_IMG_ES + "- `w`, `h`: el tamaño nuevo.\n\nDevuelve una copia de ese tamaño, otra imagen que también hay que liberar, o 0.\n",
-                      _IMG_EN + "- `w`, `h`: the new size.\n\nReturns a copy at that size, another picture to free too, or 0.\n",
+    "image_scale": _f(_IMG_ES + "- `w`, `h`: el tamaño nuevo.\n\nDevuelve una copia de ese tamaño, otra imagen que también hay que liberar, o 0. En Linux, Windows y macOS, al reducir\npromedia los puntos; en el Amiga coge el más cercano.\n",
+                      _IMG_EN + "- `w`, `h`: the new size.\n\nReturns a copy at that size, another picture to free too, or 0. On Linux, Windows and macOS a reduction averages the\npixels; on the Amiga it takes the nearest one.\n",
                       ["image_draw"]),
     "image_free": _f(_IMG_ES + "\nLa libera. Las que queden se liberan al acabar.\n", _IMG_EN + "\nFrees it. Those left are freed at the end.\n",
                      ["image_load"]),

@@ -5221,7 +5221,8 @@ Ver también: [`image_draw`](#image_draw), [`image_free`](#image_free), [`image_
 - `image`: la imagen.
 - `w`, `h`: el tamaño nuevo.
 
-Devuelve una copia de ese tamaño, otra imagen que también hay que liberar, o 0.
+Devuelve una copia de ese tamaño, otra imagen que también hay que liberar, o 0. En Linux, Windows y macOS, al reducir
+promedia los puntos; en el Amiga coge el más cercano.
 
 Ver también: [`image_draw`](#image_draw).
 

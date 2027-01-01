@@ -5277,7 +5277,8 @@ static LONG _dash_image_from_rgb_direct(UBYTE *pixels, LONG w, LONG h, LONG alph
 
 /* image_from_decoded_size: the pixels made w x h first (Trasfondo's dock: the PNG pictures of a dock, at the size
    of its boxes). Each pixel of the new size is the average of the ones it covers (a box filter), with the colour
-   weighted by the alpha so the edges do not darken; then image_from_rgb. 0 if there is no memory. */
+   weighted by the alpha so the edges do not darken; then image_from_rgb. 0 if there is no memory. On a PC a pixel
+   that is only partly under the new one counts for that part: reducing to 2/3, some averaged two and others one. */
 static LONG _dash_image_from_rgb(APTR pixels, LONG w, LONG h, LONG alpha);
 static LONG _dash_image_from_rgb_sized(APTR pixels, LONG sw, LONG sh, LONG alpha, LONG w, LONG h) {
     UBYTE *src = (UBYTE *)pixels, *dst, *o;
@@ -5286,6 +5287,31 @@ static LONG _dash_image_from_rgb_sized(APTR pixels, LONG sw, LONG sh, LONG alpha
     if (w <= 0 || h <= 0 || (w == sw && h == sh)) return _dash_image_from_rgb(pixels, sw, sh, alpha);
     if (!(dst = (UBYTE *)_dash_vec_alloc(w * h * bpp, MEMF_ANY))) return 0;
     o = dst;
+#ifdef _DASH_HOST
+    if (w <= sw && h <= sh) {
+        for (y = 0; y < h; y++) {
+            double ya = (double)y * sh / h, yb = (double)(y + 1) * sh / h;
+            for (x = 0; x < w; x++, o += bpp) {
+                double xa = (double)x * sw / w, xb = (double)(x + 1) * sw / w, sr = 0, sg = 0, sb = 0, sa = 0, n = 0;
+                LONG i, j;
+                for (j = (LONG)ya; j < sh && j < yb; j++) {
+                    double fy = (j + 1 < yb ? j + 1 : yb) - (j > ya ? j : ya);
+                    UBYTE *p = src + ((size_t)j * sw + (LONG)xa) * bpp;
+                    for (i = (LONG)xa; i < sw && i < xb; i++, p += bpp) {
+                        double f = fy * ((i + 1 < xb ? i + 1 : xb) - (i > xa ? i : xa)), a = alpha ? f * p[3] : f * 255;
+                        sr += p[0] * a; sg += p[1] * a; sb += p[2] * a; sa += a; n += f;
+                    }
+                }
+                if (sa > 0) { o[0] = (UBYTE)(sr / sa + 0.5); o[1] = (UBYTE)(sg / sa + 0.5); o[2] = (UBYTE)(sb / sa + 0.5); }
+                else o[0] = o[1] = o[2] = 0;
+                if (alpha) o[3] = (UBYTE)(sa / n + 0.5);
+            }
+        }
+        r = _dash_image_from_rgb(dst, w, h, alpha);
+        FreeVec(dst);
+        return r;
+    }
+#endif
     for (y = 0; y < h; y++) {
         LONG y0 = y * sh / h, y1 = (y + 1) * sh / h;
         if (y1 <= y0) y1 = y0 + 1;
@@ -5429,12 +5455,39 @@ static void _dash_image_draw(LONG image, LONG x, LONG y) {
     if (img) _dash_image_draw_part(image, 0, 0, x, y, img->w, img->h);
 }
 
+#ifdef _DASH_HOST
+/* On a PC an image is reduced like image_from_decoded_size, averaging: with the nearest pixel a photo came out with jagged
+   edges. 0 if it is not a reduction, or not in true colour: BitMapScale, as on the Amiga */
+static LONG _dash_image_reduce(_DashImg *src, LONG w, LONG h) {
+    LONG sw = src->w, sh = src->h, x, y, r;
+    int clear = src->alpha || src->mask;
+    struct RastPort rp;
+    UBYTE *pix;
+    if (w > sw || h > sh || (w == sw && h == sh) || GetBitMapAttr(src->bm, BMA_DEPTH) < 24) return 0;
+    if (!(pix = (UBYTE *)malloc((size_t)sw * sh * 4))) return 0;
+    InitRastPort(&rp);
+    rp.BitMap = src->bm;
+    ReadPixelArray(pix, 0, 0, sw * (clear ? 4 : 3), &rp, 0, 0, sw, sh, clear ? RECTFMT_RGBA : RECTFMT_RGB);
+    if (clear)
+        for (y = 0; y < sh; y++)
+            for (x = 0; x < sw; x++)
+                pix[((size_t)y * sw + x) * 4 + 3] = src->alpha ? src->alpha[(size_t)y * sw + x]
+                    : (src->mask[y * src->mmod + (x >> 3)] & (0x80 >> (x & 7))) ? 255 : 0;
+    r = _dash_image_from_rgb_sized(pix, sw, sh, clear, w, h);
+    free(pix);
+    return r;
+}
+#endif
+
 /* A copy of the image at w x h (BitMapScale; its mask and alphas too): a new image, 0 if there is no memory */
 static LONG _dash_image_scale(LONG image, LONG w, LONG h) {
     _DashImg *src = _dash_img(image), *img;
     struct BitScaleArgs bsa;
     UWORD *xs;
     if (!src || w <= 0 || h <= 0 || w > 16383 || h > 16383) return 0;
+#ifdef _DASH_HOST
+    { LONG soft = _dash_image_reduce(src, w, h); if (soft) return soft; }
+#endif
     img = (_DashImg *)AllocVec(sizeof(_DashImg), MEMF_CLEAR);
     if (!img) return 0;
     img->w = w;

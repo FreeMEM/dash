@@ -1293,6 +1293,10 @@ Lorraine (suite ofimática en Dash, `~/Projects/lorraine`) encarga lo que le fal
       `tests/test_sin_memoria*.dash`, `tests/test_tarea_error*.dash`, `tests/test_tarea_excepcion*.dash`. Las
       pruebas de canales y tareas de valores vuelven a pasarse en el Amiga: su marca (`# anfitrion-only`) las saltaba
       allí desde el 8-12; ahora es `# no-dashos`
+- [x] `image_scale` promedia al reducir en el PC (2026-12-31, para Tachyon): cogía un punto de cada tantos y las fotos
+      salían con los bordes dentados. En el Amiga sigue `BitMapScale`. Y `image_from_decoded_size` cuenta la parte de
+      cada punto que cae dentro: a dos tercios, unos puntos mezclaban dos y otros uno.
+      `tests/test_image_scale_suave.dash`
 - [x] Tres arreglos para Trasfondo (2026-12-26). `desktop_canvas` ya no toma por el escritorio el panel de un programa
       (fxPaint): solo la ventana de fondo que empieza en la barra de título (lo contó Ferrán García). `wm_show`, con
       PowerWindows en marcha, dejaba la ventana por encima de todas para siempre (lo contó Ferrán García). Y

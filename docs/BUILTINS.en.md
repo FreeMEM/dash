@@ -4501,7 +4501,8 @@ See also: [`image_draw`](#image_draw), [`image_free`](#image_free), [`image_deco
 - `image`: the picture.
 - `w`, `h`: the new size.
 
-Returns a copy at that size, another picture to free too, or 0.
+Returns a copy at that size, another picture to free too, or 0. On Linux, Windows and macOS a reduction averages the
+pixels; on the Amiga it takes the nearest one.
 
 See also: [`image_draw`](#image_draw).
 

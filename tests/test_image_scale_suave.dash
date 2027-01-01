@@ -1,0 +1,82 @@
+# Test: en el PC, image_scale promedia al reducir en vez de coger un punto de cada tantos (las fotos salían con los bordes dentados), y lo
+# transparente no oscurece los bordes; al ampliar sigue cogiendo el más cercano
+# anfitrion-only: en el Amiga reduce BitMapScale, con el punto más cercano
+# expect-out: a rayas, a la mitad: ok ok
+# expect-out: de tres a dos: ok ok
+# expect-out: rojo junto a transparente, alfa 250: ok
+# expect-out: rojo junto a transparente, alfa 255: ok
+# expect-out: ampliada: ok ok
+# expect-out: fin
+
+Window W
+    title "Suave"
+    width 200
+    height 100
+end
+
+func pone(b: Int, i: Int, r: Int, g: Int, a: Int)
+    buffer_set_byte(b, i * 4, r)
+    buffer_set_byte(b, i * 4 + 1, g)
+    buffer_set_byte(b, i * 4 + 2, g)
+    buffer_set_byte(b, i * 4 + 3, a)
+end
+
+# Un punto de ese color en x, 0
+func punto(x: Int, r: Int, g: Int)
+    c = buffer_alloc(4)
+    pone(c, 0, r, g, 255)
+    i = image_from_rgb(c, 1, 1, true)
+    image_draw(i, x, 0)
+    image_free(i)
+    buffer_free(c)
+end
+
+# ¿Se ve en x, 0 como ese color? (en la pantalla que haya, también en una de 256)
+func como(x: Int, r: Int, g: Int) -> String
+    v = gfx_pixel_rgb(x, 0)
+    punto(100, r, g)
+    if v == gfx_pixel_rgb(100, 0)
+        return "ok"
+    end
+    return "" + ((v >> 16) & 255) + "," + ((v >> 8) & 255)
+end
+
+func pinta(b: Int, n: Int, ancho: Int)
+    punto(0, 255, 255)
+    i = image_from_rgb(b, n, 1, true)
+    q = image_scale(i, ancho, 1)
+    image_draw(q, 0, 0)
+    image_free(q)
+    image_free(i)
+end
+
+Main
+    W.open
+    b = buffer_alloc(64)
+    for i in (0..15)
+        pone(b, i, (i % 2) * 210, (i % 2) * 210, 255)
+    end
+    pinta(b, 16, 8)
+    Print "a rayas, a la mitad: " + como(0, 105, 105) + " " + como(7, 105, 105)
+    pinta(b, 3, 2)
+    Print "de tres a dos: " + como(0, 70, 70) + " " + como(1, 70, 70)
+    # (dos de rojo y uno transparente, negro: rojo a dos tercios, o entero donde no se mezcla)
+    for a in [250, 255]
+        pone(b, 0, 255, 0, a)
+        pone(b, 1, 255, 0, a)
+        pone(b, 2, 0, 0, 0)
+        pinta(b, 3, 1)
+        r = como(0, 255, 0)
+        if r != "ok"
+            pinta(b, 3, 1)
+            r = como(0, 255, 255 - a * 2 / 3)
+        end
+        Print "rojo junto a transparente, alfa " + a + ": " + r
+    end
+    pone(b, 0, 0, 0, 255)
+    pone(b, 1, 255, 255, 255)
+    pinta(b, 2, 8)
+    Print "ampliada: " + como(3, 0, 0) + " " + como(4, 255, 255)
+    buffer_free(b)
+    Print "fin"
+end
