@@ -111,6 +111,7 @@ void FreeDosObject(ULONG type, APTR p);
 LONG Examine(BPTR lock, struct FileInfoBlock *fib);
 LONG ExNext(BPTR lock, struct FileInfoBlock *fib);
 LONG NameFromLock(BPTR lock, STRPTR buf, LONG len);
+const char *dash_dos_real_path(const char *name);       /* file_real_path */
 BPTR CreateDir(CONST_STRPTR name);
 LONG DeleteFile(CONST_STRPTR name);
 LONG Rename(CONST_STRPTR a, CONST_STRPTR b);

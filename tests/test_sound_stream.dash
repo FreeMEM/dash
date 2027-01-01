@@ -1,0 +1,56 @@
+# Test: sound_stream_*, la salida seguida del sonido que calcula el programa. En el Amiga aún no la hay y da false; donde
+# la hay, caben los cuadros que se dicen, suenan a su ritmo y al cerrarla no queda nada.
+#
+# expect-out: 0 0
+# expect-out: bien
+# expect-out: 0 0
+
+const RITMO = 22050
+
+func prueba() -> String
+    if not sound_stream_open(RITMO)
+        return "bien"
+    end
+    b = buffer_alloc(RITMO * 4)
+    i = 0
+    while i < RITMO
+        v = ((i % 50) - 25) * 300
+        buffer_set_word(b, i * 4, v)
+        buffer_set_word(b, i * 4 + 2, 0 - v)
+        i = i + 1
+    end
+    r = "bien"
+    if sound_stream_write(b, 4410) != 4410
+        r = "no caben dos décimas"
+    end
+    n = sound_stream_pending()
+    if n < 1 or n > 4410
+        r = "pendientes: #{n}"
+    end
+    # Dos décimas suenan en dos décimas, más lo que tarde el dispositivo.
+    antes = time_ms()
+    while sound_stream_pending() > 0 and time_ms() - antes < 3000
+        time_delay(1)
+    end
+    ms = time_ms() - antes
+    if ms < 60 or ms >= 3000
+        r = "ha tardado #{ms} ms"
+    end
+    # Lo que no cabe no entra.
+    n = sound_stream_write(b, RITMO)
+    m = sound_stream_write(b, RITMO)
+    if n != RITMO or m >= RITMO
+        r = "caben #{n} y #{m}"
+    end
+    sound_stream_close()
+    buffer_free(b)
+    return r
+end
+
+Main
+    b = buffer_alloc(16)
+    Print "#{sound_stream_pending()} #{sound_stream_write(b, 4)}"
+    Print prueba()
+    Print "#{sound_stream_pending()} #{sound_stream_write(b, 4)}"
+    buffer_free(b)
+end

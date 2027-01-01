@@ -41,8 +41,16 @@ DIV64 = ["_udivdi3.o", "_umoddi3.o", "_divdi3.o", "_moddi3.o", "_udivmoddi4.o", 
          "_ffssi2.o", "_ffsdi2.o"]
 
 
+def relativa(cmd):
+    """La orden con sus rutas de este repositorio contadas desde dashc/ (desde donde se ejecuta): el ensamblador deja
+    escrito en cada objeto el nombre con que se le pide, y los .o van en git, que no tiene que decir dónde está la copia"""
+    casa = str(REPO) + os.sep
+    return [os.path.relpath(a, DASHC) if a.startswith(casa) else
+            "-I" + os.path.relpath(a[2:], DASHC) if a.startswith("-I" + casa) else a for a in cmd]
+
+
 def run(cmd):
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = subprocess.run(relativa(cmd), capture_output=True, text=True, cwd=DASHC)
     if r.returncode:
         sys.exit(f"falla: {' '.join(cmd)}\n{r.stdout}{r.stderr}")
 
@@ -53,7 +61,7 @@ PENDING = []
 
 
 def later(cmd):
-    PENDING.append(POOL.submit(subprocess.run, cmd, capture_output=True, text=True))
+    PENDING.append(POOL.submit(subprocess.run, relativa(cmd), capture_output=True, text=True, cwd=DASHC))
 
 
 def wait_all():
