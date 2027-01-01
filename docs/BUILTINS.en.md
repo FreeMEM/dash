@@ -13107,6 +13107,9 @@ The program goes on while the menu is open: the timer, the signals and the rest 
 picks; letting go without moving leaves the menu open. Esc or a click outside close it. On the Amiga a menu of more than 40
 items, or one that does not fit on the screen, is opened by MUI, and that one does stop the program until it closes.
 
+On the Amiga the item's event may come before the window is active again. With several windows, do not look at
+`mui_window_active` then: remember the last one with `mui_on_activate`.
+
 On Linux and Windows the menu opens inside the window. If it does not fit, the wheel and the arrow keys scroll it. On
 DashOS it does not open yet.
 

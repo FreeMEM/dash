@@ -8396,6 +8396,9 @@ El programa sigue con el menú abierto: le llegan el temporizador, las señales 
 elige al soltar; si se suelta sin mover, el menú se queda abierto. Esc o un clic fuera lo cierran. En el Amiga, un menú de
 más de 40 opciones, o que no cabe en la pantalla, lo abre MUI, y ese sí para el programa hasta que se cierra.
 
+En el Amiga, el evento de la opción puede llegar antes de que la ventana vuelva a estar activa. Con varias ventanas,
+no mires entonces `mui_window_active`: recuerda la última con `mui_on_activate`.
+
 En Linux y Windows el menú sale dentro de la ventana. Si no cabe entero, la rueda y las flechas lo desplazan. En DashOS
 todavía no se abre.
 
