@@ -8,6 +8,7 @@ clang del sistema y su libc (runtime/anfitrion: DASH_PLAT_POSIX), y lo ejecuta.
 El C es el mismo que el de DashOS (DASH_TARGET=dashos: punteros de 64 bits, textos en UTF-8); cambia la plataforma
 de debajo: Linux (x86-64 y ARM64; desde un PC, ARM64 con tools/sysroot_linux.py) y Windows."""
 import argparse
+import atexit
 import os
 import re
 import shutil
@@ -852,9 +853,52 @@ def _dlls(exe):
     return sorted(Path(exe).parent.glob("*.dll"))
 
 
+# Quien cuida la pantalla de wine: la abre, dice su número y espera. Cuando este programa acaba (también si lo matan, que
+# su tubería se cierra igual) para los programas de ese wine que queden, la pantalla, y borra la carpeta
+_GUARDA_WINE = """Xvfb -displayfd "$1" -screen 0 1920x1200x24 -nolisten tcp >/dev/null 2>&1 &
+x=$!
+read fin
+wineserver -k >/dev/null 2>&1
+kill $x 2>/dev/null
+wait $x 2>/dev/null
+rm -rf "$WINEPREFIX"
+"""
+_wine = {}
+_wine_uno = threading.Lock()
+
+
+def entorno_wine():
+    """El entorno para wine, sin enseñar nada en la pantalla del usuario: una pantalla virtual (Xvfb) y una carpeta de wine
+    propias, las mismas para todo lo que lance este programa (un wineserver que ya esté en marcha en ~/.wine abriría las
+    ventanas en la suya). Sin Xvfb, sin pantalla"""
+    with _wine_uno:
+        if not _wine:
+            env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+            cajon = Path("~/.cache/dash-anfitrion/wine").expanduser()
+            cajon.mkdir(parents=True, exist_ok=True)
+            # (mscoree y mshtml: que no pregunte si instala Mono y Gecko)
+            env.update(WINEPREFIX=tempfile.mkdtemp(prefix="w-", dir=cajon), WINEDEBUG="-all", WINEDLLOVERRIDES="mscoree,mshtml=")
+            if shutil.which("Xvfb"):
+                r, w = os.pipe()
+                # (en su propia sesión: el Ctrl+C de la terminal no lo para antes de limpiar)
+                guarda = subprocess.Popen(["sh", "-c", _GUARDA_WINE, "sh", str(w)], env=env, stdin=subprocess.PIPE, pass_fds=(w,),
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                os.close(w)
+                with os.fdopen(r) as f:
+                    env["DISPLAY"] = ":" + f.readline().strip()
+                atexit.register(lambda: (guarda.stdin.close(), guarda.wait()))
+            else:
+                atexit.register(shutil.rmtree, env["WINEPREFIX"], ignore_errors=True)
+                atexit.register(subprocess.run, ["wineserver", "-k"], env=env, capture_output=True)
+            # (hecha de una vez, antes de que la usen varios)
+            subprocess.run(["wineboot", "-i"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
+            _wine.update(env)
+        return dict(_wine)
+
+
 def run_windows(exe, timeout=30, cwd=None, env=None, args=(), stdin=None):
-    """Un .exe con wine: el de este PC o, si no hay, el de $DASH_WINE_HOST por ssh (pegaso); (código, salida,
-    errores). Por ssh, el cajón cwd se copia allí (y vuelve) y sus rutas en env se cambian por las de allí: wine ve
+    """Un .exe con wine: el de este PC (en una pantalla virtual: entorno_wine) o, si no hay, el de $DASH_WINE_HOST por ssh
+    (pegaso); (código, salida, errores). Por ssh, el cajón cwd se copia allí (y vuelve) y sus rutas en env se cambian por las de allí: wine ve
     las rutas de Unix por la unidad Z:"""
     env = dict(env or {})
     # (stdin: lo que va a la entrada del programa; por ssh, por la de ssh)
@@ -863,7 +907,7 @@ def run_windows(exe, timeout=30, cwd=None, env=None, args=(), stdin=None):
         return run_windows_ssh(exe, timeout, cwd, env, args, data)
     if shutil.which("wine"):
         r = subprocess.run(["wine", str(Path(exe).resolve()), *args], capture_output=True, timeout=timeout,
-                           cwd=cwd, env=dict(os.environ, WINEDEBUG="-all", **env), input=data)
+                           cwd=cwd, env=dict(entorno_wine(), **env), input=data)
     else:
         host = os.environ.get("DASH_WINE_HOST")
         if not host:
