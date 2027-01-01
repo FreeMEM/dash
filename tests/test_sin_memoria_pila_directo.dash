@@ -19,5 +19,5 @@ func honda(n) -> Int
 end
 
 Main
-    Print "no debe llegar: {honda(3000)}"
+    Print "no debe llegar: #{honda(3000)}"
 end

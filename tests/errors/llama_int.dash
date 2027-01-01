@@ -1,0 +1,8 @@
+# Test: un número usado como si fuera una función: el compilador directo lo daba por bueno (Func es también un Int)
+# expect: 'cuenta' is not a function
+# expect-dash: cuenta no es una función: es un Int
+Main
+    cuenta = 5
+    cuenta = cuenta * 2
+    Print cuenta(3)
+end

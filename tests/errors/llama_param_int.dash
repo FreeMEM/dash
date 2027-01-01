@@ -1,0 +1,10 @@
+# Test: llamar a un parámetro ": Int"; el que recibe una función se declara ": Func"
+# expect: must be declared 'n: Func'
+# expect-dash: un parámetro que recibe una función se declara n: Func
+func haz(n: Int) -> Int
+    return n(1)
+end
+
+Main
+    Print haz(2)
+end

@@ -4433,6 +4433,40 @@ static void byval_ret(int si, int nf, int big)
 #endif
 
 static const char *type_word(int t);
+static int count_assigns(NodeList *l, const char *name);
+
+/* ¿todo lo que se asigna a name en el cuerpo es un número escrito o una cuenta? (un for cuenta números) */
+static int only_numbers(NodeList *l, const char *name)
+{
+    int i;
+    for (i = 0; i < l->n; i++) {
+        Node *n = l->v[i];
+        if ((n->kind == S_ASSIGN || n->kind == S_VAR) && !strcmp(n->name, name) &&
+            (!n->a || (n->a->kind != E_INT && n->a->kind != E_BIN && n->a->kind != E_NEG))) return 0;
+        if (!only_numbers(&n->x->body, name) || !only_numbers(&n->x->els, name)) return 0;
+    }
+    return 1;
+}
+
+/* g(4) con g un Int. Una función guardada en una variable es también un Int (su dirección), así que solo es un error lo
+   que seguro que es un número: una constante, un parámetro ": Int" o una variable que solo recibe números. El analizador de
+   --gcc sabe cuál es Func y lo dice siempre */
+static void check_callable(Node *n, Var v)
+{
+    int i, idx = inl_stack.n ? inl_stack.v[inl_stack.n - 1] : -1;
+    Func *f = idx >= 0 ? &prog->funcs.v[idx] : NULL;
+    NodeList *body = f ? &f->body : &prog->main;
+    if (v.type != TY_INT) return;
+    for (i = 0; f && i < f->params.n; i++)
+        if (!strcmp(f->params.v[i].name, n->name)) {
+            if (f->params.v[i].sext)
+                fatal_node(n, "%s no es una función: es un Int; un parámetro que recibe una función se declara %s: Func",
+                           n->name, n->name);
+            return;
+        }
+    if (find_local(n->name) ? count_assigns(body, n->name) && only_numbers(body, n->name) : v.kind == V_CONST)
+        fatal_node(n, "%s no es una función: es un Int", n->name);
+}
 
 static int gen_call(Node *n)
 {
@@ -4446,6 +4480,7 @@ static int gen_call(Node *n)
         Var v = lookup(n->name);
         if (v.type != TY_INT && v.type != TY_VOID && v.type != TY_NIL)   /* (Func es un Int: un número no se distingue) */
             fatal_node(n, "%s no es una función: es %s", n->name, type_word(v.type));
+        check_callable(n, v);
         for (i = n->args.n - 1; i >= 0; i--) {
             value(n->args.v[i]);
             lend(n->args.v[i], n, i, -1);
