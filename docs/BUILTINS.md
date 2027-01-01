@@ -13785,7 +13785,7 @@ Ver también: [`task_start`](#task_start).
 
 - `task`: el número de `task_start`.
 
-Devuelve lo que devolvió la función; si no ha acabado, espera.
+Devuelve lo que devolvió la función; si no ha acabado, espera. Da 0 (o `nil`) si la tarea acabó con un error.
 
 Ver también: [`task_done`](#task_done).
 
@@ -14683,8 +14683,8 @@ end
 
 - `filename`: la ruta.
 
-Devuelve el fichero entero como un texto, o `nil` si no se puede leer. Los bytes 0 se vuelven espacios. Para
-ficheros grandes hace falta memoria para todo el texto.
+Devuelve el fichero entero como un texto, o `nil` si no se puede leer, no cabe en la memoria o pasa de
+16 MB. Los bytes 0 se vuelven espacios.
 
 Ver también: [`file_write_text`](#file_write_text), [`str_split`](#str_split).
 

@@ -9657,7 +9657,7 @@ See also: [`task_start`](#task_start).
 
 - `task`: the number from `task_start`.
 
-Returns what the function returned; if it has not finished, it waits.
+Returns what the function returned; if it has not finished, it waits. Gives 0 (or `nil`) if the task ended with an error.
 
 See also: [`task_done`](#task_done).
 
@@ -10190,8 +10190,8 @@ end
 
 - `filename`: the path.
 
-Returns the whole file as a text, or `nil` if it cannot be read. 0 bytes turn into spaces. Large files need memory
-for the whole text.
+Returns the whole file as a text, or `nil` if it cannot be read, does not fit in memory or is over 16 MB. 0
+bytes turn into spaces.
 
 See also: [`file_write_text`](#file_write_text), [`str_split`](#str_split).
 
