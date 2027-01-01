@@ -872,18 +872,27 @@ static void _dash_oom_drop(void) {
 #endif
 
 static __attribute__((noinline)) APTR _dash_oom(ULONG n) {
+#if !defined(_DASH_DASHOS) || defined(DASH_PLAT_POSIX)
     ULONG all, big, t;
+#endif
     if (_dash_mem_quiet) return NULL;
+#if !defined(_DASH_DASHOS) || defined(DASH_PLAT_POSIX)
     t = _dash_mem_type();
     all = AvailMem(t) >> 10;
     big = AvailMem(t | MEMF_LARGEST) >> 10;
+#endif
     _dash_oom_drop();
 #ifdef _dash_debug_trap
     _dash_debug_trap("no hay memoria");
 #endif
+#if defined(_DASH_DASHOS) && !defined(DASH_PLAT_POSIX)     /* (DashOS does not say how much is free) */
+    if (n) _dash_fail_say("Error: no hay memoria\\npedidos %ld KB", (LONG)(((n - 1) >> 10) + 1), 0, 0, 0);
+    else _dash_fail_say("Error: no hay memoria", 0, 0, 0, 0);
+#else
     if (n) _dash_fail_say("Error: no hay memoria\\npedidos %ld KB, libres %ld KB (el trozo mayor, %ld KB)",
                           (LONG)(((n - 1) >> 10) + 1), (LONG)all, (LONG)big, 0);
     else _dash_fail_say("Error: no hay memoria\\nlibres %ld KB (el trozo mayor, %ld KB)", (LONG)all, (LONG)big, 0, 0);
+#endif
 #ifdef DASH_MEMCHECK
     if (_dash_mc_where) _dash_fail_say("en %s", (_DashP)_dash_mc_where, 0, 0, 0);
 #endif
