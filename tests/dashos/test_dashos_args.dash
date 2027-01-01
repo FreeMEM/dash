@@ -1,0 +1,21 @@
+# DashOS: los argumentos del programa (arg, arg_count) se parten como en AmigaDOS: por espacios, y entre comillas con *", *n
+# y **. Un argumento vacío entre comillas cuenta; unas comillas sin cerrar llegan hasta el final.
+# anfitrion-skip: los argumentos de un escritorio los parte su Shell
+# emu-args:   uno	"dos tres"  a*b "di *"hola*" **" "" con"comilla "sin cerrar
+# expect-out: 7
+# expect-out: [uno]
+# expect-out: [dos tres]
+# expect-out: [a*b]
+# expect-out: [di "hola" *]
+# expect-out: []
+# expect-out: [con"comilla]
+# expect-out: [sin cerrar]
+# expect-out: [] []
+
+Main
+    Print arg_count()
+    for i in (0..arg_count() - 1)
+        Print "[" + arg(i) + "]"
+    end
+    Print "[" + arg(-1) + "] [" + arg(7) + "]"
+end

@@ -36,7 +36,8 @@ def try_one(name, b, tmp):
     # y todos pedirían libssl; en el Amiga lo evita hunk.c. Va en un runtime aparte, el de los que la usan: 3. En
     # Windows, con el OpenSSL de MSYS2 si está: anfitrion.openssl_mingw)
     tls = name.startswith("tls_") or name == "net_bg_open_tls"
-    if tls and (not HOST or (HOST.startswith("windows") and not anfitrion.openssl_mingw())):
+    # (en DashOS mismo aún no hay: tls_connect da -1, codegen.DASHOS_STUBBED, y va con los demás)
+    if tls and HOST.startswith("windows") and not anfitrion.openssl_mingw():
         return 0
     # (las fuentes web, en DashOS mismo no: runtime/fontweb aún no compila para él, y su limpieza al salir las pediría
     # en todos los programas)
@@ -58,7 +59,7 @@ def try_one(name, b, tmp):
     gui = GUI_INCLUDE in text or GL_INCLUDE in text or AUDIO_INCLUDE in text
     extra = ["-I" + str(REPO / "runtime" / "anfitrion")] if gui else []
     r = subprocess.run([cc, *flags, *extra, "-c", str(c), "-o", str(d / "p.o")], capture_output=True)
-    return 0 if r.returncode else 3 if tls else 2 if gui else 1
+    return 0 if r.returncode else 3 if tls and HOST else 2 if gui else 1
 
 
 def main():

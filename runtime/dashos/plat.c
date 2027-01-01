@@ -358,10 +358,27 @@ void *dash_plat_pages(unsigned long bytes)
     return (void *)r;
 }
 #else
-/* escribir toma como mucho 256 bytes por llamada (DashOS C35) y dice cuántos tomó: se repite con el resto */
+/* Con un Shell al otro lado, lo que escribe el programa y el código con que acaba son cosa suya: van por su canal
+   (dash_con_* de kit-c; sin el código, el Shell da al programa por caído). Sin Shell, kit-c lo escribe en el registro del
+   sistema; sin kit-c, igual, con la llamada 1, que toma como mucho 256 bytes (DashOS C35) y dice cuántos tomó. */
+int dash_con_escribir(const char *datos, int largo, int errores) __attribute__((weak));
+void dash_con_salir(int codigo) __attribute__((weak));
+static int saliendo = 0;
+void dash_plat_exit(int code)
+{
+    saliendo = 1;
+    if (dash_con_salir) dash_con_salir(code);
+    for (;;) _svc(2, code, 0, 0, 0, 0, 0);
+}
 long dash_plat_write(const void *buf, long len)
 {
     long done = 0, r;
+    if (dash_con_escribir && len > 0) {
+        r = dash_con_escribir((const char *)buf, (int)len, 0);
+        /* (-2, Ctrl-C en el Shell; -3, la orden siguiente de la tubería ya acabó: no hay para quién seguir) */
+        if ((r == -2 || r == -3) && !saliendo) { saliendo = 1; exit(r == -2 ? 20 : 0); }
+        return len;
+    }
     while (done < len) {
         r = _svc(1, (long)buf + done, len - done, 0, 0, 0, 0);
         if (r <= 0) return done ? done : r;
@@ -369,7 +386,6 @@ long dash_plat_write(const void *buf, long len)
     }
     return done;
 }
-void dash_plat_exit(int code) { for (;;) _svc(2, code, 0, 0, 0, 0, 0); }
 /* (DashOS aún no da una entrada a los programas: console_read y console_read_line son DASHOS_NOT_YET) */
 long dash_plat_read(void *buf, long len) { (void)buf; (void)len; return 0; }
 
@@ -475,6 +491,42 @@ unsigned long long dash_plat_now_us(void)
     return f ? (unsigned long long)(c / f * 1000000u + c % f * 1000000u / f) : 0;
 }
 #endif
+#endif
+
+/* La hora del calendario, en segundos desde 1970 (UTC). En DashOS la da el kernel (llamada 39, en ns) y es 0 mientras no
+   la sepa: una máquina sin reloj, hasta que la ponga la red */
+#ifndef DASH_PLAT_POSIX
+long dash_plat_time_unix(void)
+{
+#ifdef DASH_PLAT_LINUX
+    long ts[2] = { 0, 0 };
+    _svc(LX_CLOCK_GETTIME, 0, (long)ts, 0, 0, 0, 0);   /* clock_gettime(CLOCK_REALTIME) */
+    return ts[0];
+#else
+    return (long)((unsigned long)_svc(39, 0, 0, 0, 0, 0, 0) / 1000000000UL);
+#endif
+}
+
+/* La memoria de la máquina (mem_total...): la de Linux, o la que cuenta el kernel de DashOS (llamada 29, medir: 15, la
+   libre para programas; 16, la que había al arrancar) */
+ULONG AvailMem(ULONG flags)
+{
+    unsigned long n;
+    if (flags & MEMF_CHIP) return 0;
+#ifdef DASH_PLAT_LINUX
+    {
+        unsigned long s[16] = { 0 };        /* struct sysinfo: 4, totalram; 5, freeram; mem_unit es 1 en 64 bits */
+        _svc(LX_SYSINFO, (long)s, 0, 0, 0, 0, 0);
+        n = flags & MEMF_TOTAL ? s[4] : s[5];
+    }
+#else
+    {
+        long r = _svc(29, flags & MEMF_TOTAL ? 16 : 15, 0, 0, 0, 0, 0);
+        n = r > 0 ? (unsigned long)r : 0;
+    }
+#endif
+    return n > 0x7FFFFFFFUL ? 0x7FFFFFFFUL : (ULONG)n;
+}
 #endif
 
 /* ---- memoria de la caja Amiga (amiga_alloc): por debajo de 4 GB, desde 1 GB. Provisional: sin devolverla (en

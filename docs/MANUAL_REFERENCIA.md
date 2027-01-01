@@ -5394,13 +5394,21 @@ Las asignaciones de DashOS (`ENV:`, `RAM:`, `Work:`...) llegarán después.
 
 `file_open_dialog`, `file_save_dialog`, `dialog_file` y `dialog_file_at` abren el selector de ficheros de DashOS:
 
-- Para abrir, el usuario elige un fichero y el programa lo puede leer como `Elegido:`, que es lo que da
-  `file_fullpath()`. El nombre del fichero no lo sabe el programa.
-- Para guardar, el usuario elige una carpeta, que es `Carpeta:`. El fichero se llama como el que se pasa a
-  `dialog_file_at` (o "Sin título"). Se elige una sola carpeta por ejecución: las veces siguientes no se pregunta.
-  `dialog_drawer` también elige esa carpeta y devuelve `"Carpeta:"`.
-- De momento el selector solo lo tiene un programa que lo traiga en su cuarta llave. `sesiones` aún no lo da a los
-  programas que lanza; sin él, el diálogo da false (o `""`).
+- El programa recibe solo lo que elige el usuario, con su nombre pero sin el camino: un fichero es
+  `"Elegido:3/cancion.mod"` y un cajón (`dialog_drawer`) es `"Carpeta:4/Musica"`. El número es el de esa elección: con
+  ese nombre se abre mientras dure el programa, y ya no vale la próxima vez que arranque.
+- Al abrir, el fichero es solo para leer. Al guardar, el usuario pone el nombre en el selector (propone el que se pasa a
+  `dialog_file_at`) y, si ya existe, el selector pregunta.
+- El patrón vale si es sencillo (`#?.mod`); con alternativas (`#?.(mod|med)`) se enseña todo. El título y el cajón no se
+  usan: el selector empieza donde él dice y enseña quién lo pide.
+- Sin selector (los programas del sistema, los de otra persona) o si se cancela, el diálogo da false (o `""`).
+
+Lanzado desde el Shell de DashOS, los argumentos (`arg_count`, `arg`) son los que se escriben allí, partidos como en
+AmigaDOS; lo que escribe `Print` sale en su ventana y el Shell ve el código con que acaba el programa. Ctrl-C lo para
+cuando escribe. Sin Shell (la barra, el dock), lo escrito va al registro del sistema.
+
+Aún no hay red, TLS ni ARexx: `net_connect`, `net_bg_open` y `tls_connect` dan -1 y `rexx_port` da false, sin parar
+el programa. `time_unix` da 0 mientras la máquina no sepa la hora.
 
 En el PC, con qemu, los ficheros son los de Linux: `X:` es el cajón de la variable `DASH_X_DIR` (`DASH_RAM_DIR`,
 `DASH_T_DIR`...) y no hay selector.

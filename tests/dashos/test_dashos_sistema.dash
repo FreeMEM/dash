@@ -1,0 +1,43 @@
+# DashOS: lo del sistema que pide un programa grande: la hora, las variables de ENV:, la memoria y el orden
+# alfabético. Y lo que aún no hay (ARexx, la red, TLS) dice que no, sin parar el programa.
+# anfitrion-skip: la red y el orden son los del escritorio
+# expect-out: DashOS
+# expect-out: hora: true true
+# expect-out: memoria: true
+# expect-out: variable: [dos palabras] [] [true]
+# expect-out: [una|dos]
+# expect-out: orden: -1 1 0 -1 -1 1 -1
+# expect-out: sin distinguir: 0 0 -1
+# expect-out: ARexx: false 0 20
+# expect-out: red: -1 -1 -1 6 true
+# expect-out: programa: true
+# expect-out: orden del Shell: -1
+
+Main
+    dos_requesters(false)
+    Print os_name()
+    t = time_unix()
+    # (del 1/1/2026 al 2038, y los días desde 1978 que le tocan)
+    Print "hora: #{t > 1767225600} #{clock_days() == (t - 252460800) / 86400}"
+    Print "memoria: #{mem_total() > 1000000}"
+    hecho = env_set("Prueba/uno", "dos palabras\notra", false) and env_set("Prueba/uno", "dos palabras", false)
+    Print "variable: [#{env_get(\"Prueba/uno\")}] [#{env_get(\"Prueba/nada\")}] [#{hecho}]"
+    env_set("Prueba/dos", "una\ndos\n", false)
+    Print "[" + str_replace(env_get_text("Prueba/dos"), "\n", "|") + "]"
+    a = str_compare_locale("árbol", "barco", 0)
+    b = str_compare_locale("ñu", "nube", 0)
+    c = str_compare_locale("Ana", "Ana", 0)
+    d = str_compare_locale("Zoe", "zoe", 0)
+    e = str_compare_locale("casa", "casar", 0)
+    f = str_compare_locale("pera", "", 0)
+    g = str_compare_locale("ñu", "ola", 0)
+    Print "orden: #{a} #{b} #{c} #{d} #{e} #{f} #{g}"
+    Print "sin distinguir: #{str_compare_locale(\"ÁRBOL\", \"árbol\", 1)} #{str_compare_locale(\"\", \"\", 1)} #{str_compare_locale(\"a\", \"B\", 1)}"
+    Print "ARexx: #{rexx_port(\"PRUEBA\")} #{rexx_signal()} #{rexx_rc()}"
+    k = net_bg_open("localhost", 80, 1000)
+    Print "red: #{k} #{net_bg_open_tls(\"localhost\", 443, 1000)} #{net_connect(\"localhost\", 80, 1000)} #{net_bg_state(k)} #{net_bg_error(k) != \"\"}"
+    net_bg_close(k)
+    net_bg_stop()
+    Print "programa: #{program_path() != \"\"}"
+    Print "orden del Shell: #{run_command(\"Version\")}"
+end

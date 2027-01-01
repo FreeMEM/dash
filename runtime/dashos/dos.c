@@ -5,8 +5,8 @@
 
    Un nombre del Amiga ("LOCALE:Catalogs/x", "lista.txt") es un sitio: una raíz y un camino desde ella. Provisional
    hasta que el runtime lea las asignaciones de DashOS (rama "asignaciones", ya en revision):
-   - DashOS: SYS: y PROGDIR: son la raíz del cliente (asa 0), LOCALE: su cajón Locale; Elegido: el fichero que eligió el
-     usuario en el selector y Carpeta: la carpeta que eligió para guardar (dash_plat_choose). Sin volumen, desde el
+   - DashOS: SYS: y PROGDIR: son la raíz del cliente (asa 0), LOCALE: su cajón Locale; Elegido: los ficheros que eligió
+     el usuario en el selector y Carpeta: los cajones (dash_plat_dialogo). Sin volumen, desde el
      cajón actual (CurrentDir; al empezar, la raíz).
    - Linux: X: es $DASH_X_DIR (DASH_RAM_DIR, DASH_T_DIR, DASH_ENV_DIR...); sin ella, LOCALE: es Locale y SYS: y
      PROGDIR: el cajón actual; los demás no están.
@@ -621,7 +621,14 @@ static int ds_nombre(const DSitio *s, char *out, long cap)
     return 1;
 }
 
-long dash_plat_choose(int save) { (void)save; return -1; }   /* (no hay selector en Linux) */
+#ifndef DASH_PLAT_POSIX
+long dash_plat_dialogo(int modo, const char *titulo, const char *patron, const char *cajon, const char *nombre,
+                       char *out, long cap)                  /* (el corredor de DashOS en Linux no tiene selector) */
+{
+    (void)modo; (void)titulo; (void)patron; (void)cajon; (void)nombre; (void)out; (void)cap;
+    return -1;
+}
+#endif
 
 #else
 /* ======== DashOS: el servicio "archivos" ======== */
@@ -635,8 +642,36 @@ enum { A_SESION = 0, A_BUSCAR = 1, A_LEER = 2, A_ESCRIBIR = 3, A_LISTAR = 4, A_D
        A_BORRAR = 8, A_RENOMBRAR = 9, A_TAMANO = 10, A_COMENTARIO = 13, A_COMENTAR = 14, A_PROTEGER = 15, A_FECHAR = 35 };
 static long arch_resp = 0;                         /* el lado que lee las respuestas; < 0, no hay servicio */
 static unsigned long arch_win = 0;
-static long dos_elegido = 0;                       /* la asa del fichero que eligió el usuario (Elegido:) */
-static long dos_carpeta = 0;                       /* la raíz de la carpeta que eligió para guardar (Carpeta:) */
+
+/* Lo que eligió el usuario en el selector: "Elegido:3/cancion.mod" es un fichero y "Carpeta:4/Fotos" un cajón ("3" y
+   "4", su sitio en esta lista, para que dos con el mismo nombre no se confundan; el nombre, el que dio el selector, para
+   que el programa lo enseñe). "Elegido:" y "Carpeta:" a secas, lo último de cada clase. Con la lista llena se olvida el
+   fichero más viejo; un cajón no (DashOS cede ocho como mucho). */
+#define DOS_ELEGIDOS 64
+typedef struct { long asa; int carpeta; unsigned long turno; char nombre[108]; } DElegido;
+static DElegido dos_elegidos[DOS_ELEGIDOS];
+static unsigned long dos_turno = 0;
+
+/* El sitio de la lista que dice "3/cancion.mod..." (en *resto, lo que sigue al nombre), o NULL */
+static DElegido *dos_elegido(int carpeta, const char *texto, const char **resto)
+{
+    DElegido *e = NULL;
+    unsigned long n = 0, i;
+    if (!*texto) {
+        for (i = 0; i < DOS_ELEGIDOS; i++)
+            if (dos_elegidos[i].asa && dos_elegidos[i].carpeta == carpeta && (!e || dos_elegidos[i].turno > e->turno)) e = &dos_elegidos[i];
+        *resto = texto;
+        return e;
+    }
+    for (i = 0; i < 2 && texto[i] >= '0' && texto[i] <= '9'; i++) n = n * 10 + (unsigned long)(texto[i] - '0');
+    if (!i || texto[i] != '/' || n >= DOS_ELEGIDOS) return NULL;
+    texto += i + 1;
+    e = &dos_elegidos[n];
+    n = strlen(e->nombre);
+    if (!e->asa || e->carpeta != carpeta || strncmp(texto, e->nombre, n) || (texto[n] && (texto[n] != '/' || !carpeta))) return NULL;
+    *resto = texto + n + (texto[n] == '/');
+    return e;
+}
 
 static void arch_pon(unsigned char *p, unsigned long v, int n) { while (n--) { *p++ = (unsigned char)v; v >>= 8; } }
 static long arch_toma(const unsigned char *p, int n)
@@ -697,7 +732,8 @@ static int dos_volumen(const char *vol, const char *resto, DSitio *s)
 #if !defined(DASH_PLAT_POSIX) && !defined(DASH_PLAT_LINUX)
     /* Con la tabla de nombres del proceso (kit-c: la de sesiones), el primer sitio al que lleva: SYS: no es la raíz del
        cliente (la asa 0 de un programa del Shell es otra), y así valen Home:, Work:, C:... */
-    if (dash_resolver && strcmp(vol, "PROGDIR") && strlen(vol) + 1 + strlen(resto) < DOS_CAMINO) {
+    if (dash_resolver && strcmp(vol, "PROGDIR") && strcmp(vol, "ELEGIDO") && strcmp(vol, "CARPETA") &&
+        strlen(vol) + 1 + strlen(resto) < DOS_CAMINO) {
         char todo[DOS_CAMINO], sub[DOS_CAMINO];
         long r;
         strcpy(todo, vol);
@@ -712,9 +748,11 @@ static int dos_volumen(const char *vol, const char *resto, DSitio *s)
 #endif
     if (!strcmp(vol, "SYS") || !strcmp(vol, "PROGDIR")) s->root = 0;
     else if (!strcmp(vol, "LOCALE")) { s->root = 0; return dos_juntar("Locale", resto, s->path); }
-    else if (!strcmp(vol, "CARPETA") && dos_carpeta) s->root = dos_carpeta;
-    else if (!strcmp(vol, "ELEGIDO") && dos_elegido && !*resto) s->root = dos_elegido;
-    else return 0;
+    else if (!strcmp(vol, "CARPETA") || !strcmp(vol, "ELEGIDO")) {
+        DElegido *e = dos_elegido(*vol == 'C', resto, &resto);
+        if (!e) return 0;
+        s->root = e->asa;
+    } else return 0;
     return dos_juntar("", resto, s->path);
 }
 
@@ -825,7 +863,7 @@ static long ds_size(long h)
 static void ds_close(long h)
 {
     long r[4];
-    if (h != dos_elegido) arch_orden(A_CERRAR, h, 0, 0, NULL, 0, r);
+    arch_orden(A_CERRAR, h, 0, 0, NULL, 0, r);      /* (nunca la asa de dos_elegidos: a_buscar da otra) */
 }
 
 static long ds_mkdir(const DSitio *s)
@@ -950,43 +988,99 @@ static void ds_list_close(DList *l)
 
 static int ds_nombre(const DSitio *s, char *out, long cap)
 {
-    const char *vol = s->root == 0 ? "SYS:" : s->root == dos_carpeta ? "Carpeta:" : "Elegido:";
-    if ((long)(strlen(vol) + strlen(s->path)) >= cap) return 0;
+    char vol[128];
+    const char *barra = "";
+    int i;
+    for (i = 0; i < DOS_ELEGIDOS; i++) if (s->root && dos_elegidos[i].asa == s->root) break;
+    if (i < DOS_ELEGIDOS) {
+        char num[4] = { (char)('0' + i / 10), (char)('0' + i % 10), '/', 0 };
+        strcpy(vol, dos_elegidos[i].carpeta ? "Carpeta:" : "Elegido:");
+        strcat(vol, i > 9 ? num : num + 1);
+        strcat(vol, dos_elegidos[i].nombre);
+        if (s->path[0]) barra = "/";
+    } else strcpy(vol, "SYS:");
+    if ((long)(strlen(vol) + strlen(barra) + strlen(s->path)) >= cap) return 0;
     strcpy(out, vol);
+    strcat(out, barra);
     strcat(out, s->path);
     return 1;
 }
 
-/* El selector de ficheros de DashOS (usuario/src/bin/selector.rs): el usuario elige en su ventana un fichero para leer
-   (lo cede como asa: Elegido:) o, para guardar, una carpeta (la cede como raíz 3, para leer y escribir: Carpeta:). 1 si
-   eligió, 0 si no, -1 sin selector. Por la llave 4, si el programa nació con 4 (plat.c, _dash_keys_at_start: hoy solo
-   dash-ventana, la prueba de `inicio`; `sesiones` aún no reparte el selector). El servicio de archivos no deja ceder
-   una segunda carpeta (la raíz 3 ya está): Carpeta: sigue siendo la primera. */
-#define SELECTOR_LLAVE 4
-long dash_plat_choose(int save)
+/* El selector de ficheros de DashOS (usuario/src/bin/selector.rs; el protocolo, en docs/referencia/servicios.md): el
+   usuario elige en su ventana un fichero para leer o para guardar (con su nombre), o un cajón, y el programa recibe solo
+   eso: una asa y el nombre, nunca el camino. El selector va por la llave que se llama "selector" (dash_llave de kit-c);
+   no la tienen los programas del sistema ni los de otra persona. */
+int dash_llave(const char *nombre) __attribute__((weak));
+
+/* Lo elegido, a la lista; su sitio, o -1 si no cabe */
+static int dos_apunta(long asa, int carpeta, const char *nombre, long n)
 {
-    long out[2], a, got;
+    int i, libre = -1;
+    long r[4];
+    for (i = 0; i < DOS_ELEGIDOS && libre < 0; i++) if (!dos_elegidos[i].asa) libre = i;
+    if (libre < 0) {
+        for (i = 0; i < DOS_ELEGIDOS; i++)
+            if (!dos_elegidos[i].carpeta && (libre < 0 || dos_elegidos[i].turno < dos_elegidos[libre].turno)) libre = i;
+        if (libre < 0) return -1;
+        arch_orden(A_CERRAR, dos_elegidos[libre].asa, 0, 0, NULL, 0, r);
+    }
+    dos_elegidos[libre].asa = asa;
+    dos_elegidos[libre].carpeta = carpeta;
+    dos_elegidos[libre].turno = ++dos_turno;
+    memcpy(dos_elegidos[libre].nombre, nombre, (unsigned long)n);
+    dos_elegidos[libre].nombre[n] = 0;
+    return libre;
+}
+
+/* El patrón del Amiga, si el selector lo entiende ("#?", "#?.mod"; ahí las alternativas van con ';'); si no, "" (todo) */
+static const char *dos_patron(const char *p)
+{
+    const char *c;
+    if (!p || strlen(p) > 64) return "";
+    for (c = p; *c; c++) if (strchr("(|~[]'%", *c)) return "";
+    return p;
+}
+
+long dash_plat_dialogo(int modo, const char *titulo, const char *patron, const char *cajon, const char *nombre,
+                       char *out, long cap)
+{
+    unsigned char m[256];
+    long ll[2], a, got, n, lp, asa;
     unsigned b;
-    unsigned char r[8];
-    if (keys_at_start != SELECTOR_LLAVE || !arch_abrir()) return -1;
-    if (save && dos_carpeta) return 1;
-    a = dash_os_call(3, 0, 0, 0, 0, 0, out);          /* canal_crear: la respuesta */
+    int llave = dash_llave ? dash_llave("selector") : 0, i;
+    DSitio s;
+    (void)titulo; (void)cajon;                       /* (empieza donde él diga, y enseña quién lo pide) */
+    if (llave <= 0 || !arch_abrir()) return -1;
+    if (modo != 1 || !nombre || strlen(nombre) > 107) nombre = "";
+    patron = modo == 0 ? dos_patron(patron) : "";
+    n = (long)strlen(nombre);
+    lp = (long)strlen(patron);
+    memset(m, 0, 16);
+    memcpy(m, "SEL2", 4);
+    arch_pon(m + 4, modo == 0 ? 1 : modo == 1 ? 2 : 3, 4);       /* abrir, guardar, carpeta */
+    arch_pon(m + 8, (unsigned long)n, 2);
+    arch_pon(m + 10, (unsigned long)lp, 2);
+    memcpy(m + 16, nombre, (unsigned long)n);
+    memcpy(m + 16 + n, patron, (unsigned long)lp);
+    a = dash_os_call(3, 0, 0, 0, 0, 0, ll);          /* canal_crear: la respuesta */
     if (a <= 0) return -1;
-    b = (unsigned)out[0];
-    if (dash_os_call(4, SELECTOR_LLAVE, (long)(save ? "carpeta" : "abrir"), save ? 7 : 5, (long)&b, 1, out) < 0) {
+    b = (unsigned)ll[0];
+    if (dash_os_call(4, llave, (long)m, 16 + n + lp, (long)&b, 1, ll) < 0) {
         _svc(6, a, 0, 0, 0, 0, 0);
         return -1;
     }
-    got = dash_os_call(5, a, (long)r, sizeof r, 0, 0, out);   /* (espera: el selector caduca al minuto) */
+    got = dash_os_call(5, a, (long)m, sizeof m, 0, 0, ll);    /* (espera: el selector caduca al minuto sin tocarlo) */
     _svc(6, a, 0, 0, 0, 0, 0);
-    if (got != 4 || !arch_toma(r, 4)) return 0;
-    if (save) dos_carpeta = arch_toma(r, 4);
-    else {
-        long rr[4];
-        if (dos_elegido) arch_orden(A_CERRAR, dos_elegido, 0, 0, NULL, 0, rr);
-        dos_elegido = arch_toma(r, 4);
-    }
-    return 1;
+    if (got < 16) return -1;
+    if ((int)arch_toma(m, 4) != 0) return (int)arch_toma(m, 4) == -100 ? 0 : -1;    /* (-100: cancelado) */
+    asa = arch_toma(m + 4, 4);
+    n = arch_toma(m + 12, 4);
+    if (!asa || n < 1 || n > 107 || 16 + n > got) return -1;
+    for (i = 0; i < n; i++) if (m[16 + i] < 32 || strchr("/:|", m[16 + i])) return -1;     /* (un nombre, no un camino) */
+    if (dos_apunta(asa, modo == 2, (const char *)m + 16, n) < 0) return -1;
+    s.root = asa;
+    s.path[0] = 0;
+    return ds_nombre(&s, out, cap) ? 1 : -1;
 }
 #endif
 
@@ -1448,6 +1542,64 @@ const char *dash_dos_real_path(const char *name)
     }
     return path;
 }
+
+#ifndef DASH_PLAT_POSIX                  /* (en un escritorio, los de main: HOST_ARGS_RUNTIME) */
+#ifndef DASH_PLAT_LINUX
+const char *dash_con_args(void) __attribute__((weak));      /* (kit-c: los del canal de arranque, tal cual) */
+#endif
+
+/* Los argumentos del programa (arg_count, arg): los parte una vez, como AmigaDOS: por espacios; entre comillas valen los
+   espacios, y *" es una comilla, *n un salto de línea, *e un ESC y ** un asterisco. Con DASH_PLAT_LINUX (qemu, las
+   pruebas), los de $DASH_ARGS. Lo que no quepa se pierde entero: nunca medio argumento. */
+#define DOS_ARGS 64
+static char dos_args_texto[2048];
+static const char *dos_args[DOS_ARGS];
+static int dos_args_son = -1;
+
+static void dos_partir_args(const char *c)
+{
+    char *d = dos_args_texto, *const fin = dos_args_texto + sizeof dos_args_texto - 1;
+    dos_args_son = 0;
+    while (c && dos_args_son < DOS_ARGS) {
+        char *const empieza = d;
+        int comillas = 0;
+        while (*c == ' ' || *c == '\t' || *c == '\n' || *c == '\r') c++;
+        if (!*c) return;
+        if (*c == '"') {
+            comillas = 1;
+            c++;
+        }
+        for (; *c && d < fin; c++) {
+            char x = *c;
+            if (comillas ? x == '"' : x == ' ' || x == '\t' || x == '\n' || x == '\r') break;
+            if (comillas && x == '*' && c[1]) {
+                x = *++c;
+                x = x == 'n' || x == 'N' ? '\n' : x == 'e' || x == 'E' ? 27 : x;
+            }
+            *d++ = x;
+        }
+        if (d == fin && *c) return;
+        if (comillas && *c == '"') c++;
+        *d++ = 0;
+        dos_args[dos_args_son++] = empieza;
+        if (d >= fin) return;
+    }
+}
+
+long dash_dos_arg_count(void)
+{
+    if (dos_args_son < 0) {
+#ifdef DASH_PLAT_LINUX
+        dos_partir_args(dash_plat_getenv("DASH_ARGS"));
+#else
+        dos_partir_args(dash_con_args ? dash_con_args() : NULL);
+#endif
+    }
+    return dos_args_son;
+}
+
+const char *dash_dos_arg(long i) { return i >= 0 && i < dash_dos_arg_count() ? dos_args[i] : ""; }
+#endif
 
 BPTR CreateDir(CONST_STRPTR name)
 {
