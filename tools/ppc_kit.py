@@ -23,6 +23,8 @@ REPO = Path(__file__).resolve().parent.parent
 HERE = REPO / "dashc" / "runtime" / "ppc"
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(REPO / "tools"))
+import temporales  # noqa: E402
 
 SISTEMAS = {
     "aos4": {"env": "DASH_AOS4", "gcc": "ppc-amigaos-gcc", "dir": "/opt/ppc-amigaos/bin",
@@ -93,6 +95,11 @@ def build_dir(sistema):
 
 def runtime(sistema, memcheck=False):
     """La biblioteca del runtime, rehecha si cambió algo: (ruta, mensajes); ruta None si falla"""
+    with temporales.cerrojo(build_dir(sistema) / "runtime.lock"):      # (dos compilaciones a la vez se la pisaban)
+        return _runtime(sistema, memcheck)
+
+
+def _runtime(sistema, memcheck):
     import adaptar
     from compiler.clibs import LIBRARIES
     s = SISTEMAS[sistema]

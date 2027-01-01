@@ -24,6 +24,8 @@ RT = REPO / "runtime" / "dashos"
 PAQUETE = (REPO / "PAQUETE").exists()
 TERCEROS = REPO / "terceros"
 sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "tools"))
+import temporales  # noqa: E402
 
 # (-ffp-contract=off: sin FMA, como el 68k y el directo; si no, clang junta z * 50.0 + 40.0 y el Float da otro valor)
 CFLAGS = ["-O2", "-ffp-contract=off", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks", "-fwrapv",
@@ -57,7 +59,9 @@ def glibc_viejo(cpu="x64"):
     nueva rehízo con otra versión (acosf de la 2.43, hypot de la 2.35...: mismo prototipo, otros detalles de errno o
     redondeo) se piden con la suya de antes, la de GLIBC_MIN o anterior. Una cabecera con sus .symver, que va en
     todo el C (-include); None si no hay libm de glibc"""
-    with _viejo_lock:          # (no _lib_lock: cflags se llama con él tomado, desde library)
+    # (no _lib_lock: cflags se llama con él tomado, desde library)
+    out_dir("linux", cpu).mkdir(parents=True, exist_ok=True)
+    with temporales.cerrojo(out_dir("linux", cpu) / "glibc_viejo.lock"):
         out = out_dir("linux", cpu) / "glibc_viejo.h"
         s = sysroot("linux", cpu)
         r = subprocess.run(["clang", *([f"--target={TRIPLES[cpu]}", f"--sysroot={s}"] if s else []),
@@ -282,7 +286,6 @@ def out_dir(sistema="linux", cpu="x64"):
 
 
 _lib_lock = threading.Lock()
-_viejo_lock = threading.Lock()
 
 # lo que una biblioteca de compiler/clibs.py pide además en el escritorio: libwebp (imgdec), un config.h vacío para que
 # no busque el SSE2 o el NEON del procesador (solo lleva su C)
@@ -501,7 +504,8 @@ def viejo_libs(sistema="linux", cpu="x64"):
     if sistema != "linux":
         return []
     src = REPO / "runtime" / "anfitrion" / "glibc_viejo.c"
-    with _viejo_lock:
+    out_dir(sistema, cpu).mkdir(parents=True, exist_ok=True)
+    with temporales.cerrojo(out_dir(sistema, cpu) / "libglibc_viejo.lock"):
         out = out_dir(sistema, cpu) / "libglibc_viejo.a"
         if not out.exists() or out.stat().st_mtime < src.stat().st_mtime:
             out.parent.mkdir(parents=True, exist_ok=True)
@@ -526,6 +530,11 @@ def _kit_viejo(lib, sistema, cpu):
     h = glibc_viejo(cpu) if sistema == "linux" else None
     if not h:
         return lib
+    with temporales.cerrojo(lib.with_name("kit_viejo.lock")):          # (dos compilaciones a la vez se la pisaban)
+        return _hace_kit_viejo(lib, h, sistema, cpu)
+
+
+def _hace_kit_viejo(lib, h, sistema, cpu):
     fijadas = set(re.findall(r"\.symver (\w+),", h.read_text()))
     nm = subprocess.run(["llvm-nm", str(lib)], capture_output=True, text=True).stdout
     pide = {l.split()[-1] for l in nm.splitlines() if l.strip().startswith("U ")}
@@ -1039,6 +1048,5 @@ def main():
 
 
 if __name__ == "__main__":
-    import temporales
     temporales.preparar()
     main()

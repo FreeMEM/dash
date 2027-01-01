@@ -11,6 +11,7 @@ echado. Un programa lanzado desde otro ya preparado usa la carpeta de ese.
 
 Lo que no cabe en /tmp, que suele estar en la memoria, a otro sitio con el mismo trato: temporales.carpeta("~/.cache/x")."""
 import atexit
+import contextlib
 import os
 import shutil
 import signal
@@ -26,6 +27,25 @@ except ImportError:
 
 VAR = "DASH_TEMPORAL"
 VIEJA = 3600                        # (sin cerrojo aún, o a medio borrar por otro: solo si lleva una hora así)
+
+
+@contextlib.contextmanager
+def cerrojo(ruta):
+    """Uno solo a la vez entre programas (y entre los hilos de uno): para hacer un fichero que otro puede estar haciendo ahora
+    mismo, como las bibliotecas que se guardan de una vez para otra. En Windows, o en una carpeta donde no se puede
+    escribir (un paquete instalado, que lo trae todo hecho), nada"""
+    try:
+        f = open(ruta, "w") if fcntl else None
+    except OSError:
+        f = None
+    if f is None:
+        yield
+        return
+    with f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
 _mias = {}                          # carpeta: su cerrojo, abierto mientras viva el programa
 _pid = None
 
