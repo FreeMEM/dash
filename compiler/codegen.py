@@ -30962,6 +30962,7 @@ static ULONG _dash_mui_timer_sig = 0;               /* timer.device signal, once
 static LONG (*_dash_mui_timer_hook)(void) = NULL;   /* the timer's id if it went off, else 0 */
 static LONG (*_dash_mui_move_hook)(void) = NULL;    /* a canvas the pointer moved over: its id, else 0 (D63) */
 static ULONG _dash_mui_got = 0;                     /* signals of the program's mask that arrived */
+static void (*_dash_mui_pop_hook)(Object *win, LONG what) = NULL;   /* the context menu open (MUI_POPUP_RUNTIME) */
 
 static void _dash_mui_on_end(void (*hook)(void)) {
     LONG i;
@@ -31024,6 +31025,7 @@ static struct DiskObject *_dash_mui_icon = NULL;
 static BOOL _dash_mui_icon_lib = FALSE;
 
 static void _dash_mui_app_end(void) {
+    if (_dash_mui_pop_hook) { _dash_mui_pop_hook(NULL, 2); _dash_mui_pop_hook = NULL; }
     _dash_mui_nmodal = _dash_mui_nsleep = 0;   /* (nothing to wake: the windows close as they go) */
     if (_dash_mui_app) MUI_DisposeObject(_dash_mui_app);   /* windows and all their objects */
     _dash_mui_app = NULL;
@@ -31283,6 +31285,7 @@ static void _dash_mui_window_activate(APTR win) {
 }
 
 static void _dash_mui_window_close(APTR win) {
+    if (win && _dash_mui_pop_hook) _dash_mui_pop_hook((Object *)win, 0);
     if (win) SetAttrs(win, MUIA_Window_Open, FALSE, TAG_DONE);
 }
 
@@ -31572,6 +31575,7 @@ static Object *_dash_mui_chg_win = NULL;     /* MUI 3.8: the window closed for t
 
 static void _dash_mui_menu_change(Object *win, Object *strip) {
     IPTR open = 0;
+    if (_dash_mui_pop_hook) _dash_mui_pop_hook(NULL, 0);
     if (!win || !strip) return;
     GetAttr(MUIA_Window_Open, win, &open);
     if (!open) return;
@@ -31629,10 +31633,6 @@ static APTR _dash_mui_context_menu_begin(STRPTR title) {
     _dash_mui_cur_menu = menu;
     _dash_mui_menu_pos = _dash_mui_nmradio = 0;
     return strip;
-}
-
-static void _dash_mui_set_context_menu(APTR obj, APTR menu) {
-    if (obj) SetAttrs(obj, MUIA_ContextMenu, (IPTR)menu, TAG_DONE);
 }
 
 /* Menus changed after the window is made (Forja: the menu of an extension). mui_menu_add(win, title): a menu at the
@@ -32580,6 +32580,7 @@ static void _dash_mui_window_dispose(APTR win_) {
     for (i = 0; i < _dash_mui_nwins; i++)
         if (_dash_mui_wins[i] == win) k = i;
     if (k < 0 || win == _dash_mui_cur_win) return;
+    if (_dash_mui_pop_hook) _dash_mui_pop_hook(win, 1);
     SetAttrs(win, MUIA_Window_Open, FALSE, TAG_DONE);
     _dash_mui_modal_forget(win);
     /* (each entry knows its window; MUIA_WindowObject for one set up later, from outside) */
@@ -32898,6 +32899,588 @@ static LONG _dash_mui_signals(void) {
     return (LONG)_dash_mui_got;
 }
 
+"""
+
+    # Context menus without stopping the program (Tachyon, asked by Anubis); made by the session of Tachyon
+    MUI_POPUP_RUNTIME = """\
+/* Context menus that do not stop the program (Tachyon, asked by Anubis): MUI's (MUIA_ContextMenu) does not come back
+   from MUIM_Application_NewInput until it closes, in 3.8 and in 5. Here:
+   - each object with a menu has a MUI_EventHandlerNode in its window, with ehn_Object = the object and ehn_Class = a class
+     of ours: MUI calls _dash_pop_disp with somebody else's object (a String, a List), without a subclass of its own.
+   - the right button down over the object: the menu is asked for with MUIM_ContextMenuBuild (the canvas notes where it was)
+     and a borderless window of Intuition opens per level, on the screen of MUI's window, all with the same port.
+   - the port goes in with MUIM_Application_AddInputHandler: its signal is in NewInput's mask, so every wait serves it.
+   - the item chosen gets MUIA_Menuitem_Trigger: its notification goes off, as always (MUIM_Application_ReturnID).
+   A menu that does not fit on the screen, or of more than 40 items, is MUI's, which waits. */
+#include <intuition/imageclass.h>
+#include <graphics/gfxmacros.h>
+#define _DASH_POP_SENAL 0x8d5a0001UL       /* el método del MUI_InputHandlerNode */
+#define _DASH_POP_ABRIR38 0x8042d532UL     /* lo que MUI 3.8 (19.35, la última) le manda a un Menustrip para abrirlo de contexto */
+#define _DASH_POP_FILAS 40                 /* opciones de un menú; con más, el de MUI */
+#define _DASH_POP_BARRA 6                  /* el alto de una raya */
+#define _DASH_POP_QUIETO 4                 /* menos píxeles que esto es no haberse movido */
+
+struct _DashPopWin {                      /* una ventana del menú: la 0, el menú; la 1, un submenú */
+    struct Window *w;
+    LONG n, sel;                     /* filas, y la señalada (-1, ninguna) */
+    Object *it[_DASH_POP_FILAS];
+    WORD y[_DASH_POP_FILAS + 1];
+    WORD xt, xk;                     /* dónde van el texto y el atajo (o la flecha) */
+};
+
+struct _DashPopNode {                     /* un objeto con menú */
+    struct _DashPopNode *sig;
+    struct MUI_EventHandlerNode ehn;
+    Object *obj, *win, *strip;
+};
+
+static struct {
+    struct MUI_CustomClass *cl, *cl38;
+    Object *h;                       /* h: el objeto que recibe la señal del puerto */
+    Object *vacio;                   /* MUI 3.8: un menú sin nada, de cl38, para que no abra el suyo y avise */
+    struct MsgPort *port;
+    struct MUI_InputHandlerNode ihn;
+    struct _DashPopNode *nodos;
+    /* mientras está abierto */
+    LONG nv;
+    struct _DashPopWin v[2];
+    Object *obj, *win;
+    struct Window *padre;
+    struct Screen *scr;
+    struct DrawInfo *dri;
+    struct Image *im_marca, *im_amiga;
+    WORD x0, y0, xa, ya;             /* donde se pulsó, y el último sitio del puntero */
+    UBYTE sujeto;                    /* el derecho: 0 suelto, 1 pulsado sin moverse, 2 pulsado y movido */
+    UBYTE traga;                     /* el clic que lo cerró no es para la ventana */
+    ULONG cerro_s, cerro_m;
+} _dash_pop;
+
+static ULONG _dash_pop_get(Object *o, ULONG a) {
+    ULONG v = 0;
+    GetAttr(a, o, &v);
+    return v;
+}
+
+static ULONG _dash_pop_pen(LONG cual, LONG si_no) {
+    return _dash_pop.dri->dri_Pens[_dash_pop.dri->dri_NumPens > cual ? cual : si_no];
+}
+
+static BOOL _dash_pop_has_sub(Object *it) {
+    struct MinList *l = (struct MinList *)_dash_pop_get(it, MUIA_Family_List);
+    return l && l->mlh_Head->mln_Succ;
+}
+
+static BOOL _dash_pop_is_bar(Object *it) {
+    return (STRPTR)_dash_pop_get(it, MUIA_Menuitem_Title) == (STRPTR)NM_BARLABEL;
+}
+
+static BOOL _dash_pop_enabled(Object *it) {
+    return !_dash_pop_is_bar(it) && _dash_pop_get(it, MUIA_Menuitem_Enabled);
+}
+
+/* ---- pintar ---- */
+static void _dash_pop_text(struct RastPort *rp, LONG x, LONG y, STRPTR t) {
+    Move(rp, x, y + _dash_pop.dri->dri_Font->tf_Baseline);
+    Text(rp, t, strlen((char *)t));
+}
+
+static void _dash_pop_row(struct _DashPopWin *v, LONG i) {
+    static UWORD trama[] = { 0x1111, 0x4444 };
+    struct RastPort *rp = v->w->RPort;
+    Object *it = v->it[i];
+    LONG y = v->y[i], y2 = v->y[i + 1] - 1, x2 = v->w->Width - 3, ty = y + 2;
+    BOOL vale = _dash_pop_enabled(it), sel = i == v->sel && vale;
+    ULONG fondo = sel ? _dash_pop_pen(FILLPEN, FILLPEN) : _dash_pop_pen(BARBLOCKPEN, BACKGROUNDPEN);
+    ULONG letra = sel ? _dash_pop_pen(FILLTEXTPEN, FILLTEXTPEN) : _dash_pop_pen(BARDETAILPEN, TEXTPEN);
+    STRPTR k;
+    SetDrMd(rp, JAM1);
+    SetAPen(rp, fondo);
+    RectFill(rp, 2, y, x2, y2);
+    if (_dash_pop_is_bar(it)) {
+        y = (y + y2) / 2;
+        SetAPen(rp, _dash_pop_pen(SHADOWPEN, SHADOWPEN));
+        Move(rp, 4, y);
+        Draw(rp, x2 - 2, y);
+        SetAPen(rp, _dash_pop_pen(SHINEPEN, SHINEPEN));
+        Move(rp, 4, y + 1);
+        Draw(rp, x2 - 2, y + 1);
+        return;
+    }
+    SetAPen(rp, letra);
+    SetFont(rp, _dash_pop.dri->dri_Font);
+    if (_dash_pop_get(it, MUIA_Menuitem_Checkit) && _dash_pop_get(it, MUIA_Menuitem_Checked) && _dash_pop.im_marca)
+        DrawImageState(rp, _dash_pop.im_marca, 4, y + (y2 - y + 1 - _dash_pop.im_marca->Height) / 2, IDS_NORMAL, _dash_pop.dri);
+    _dash_pop_text(rp, v->xt, ty, (STRPTR)_dash_pop_get(it, MUIA_Menuitem_Title));
+    k = (STRPTR)_dash_pop_get(it, MUIA_Menuitem_Shortcut);
+    if (_dash_pop_has_sub(it)) _dash_pop_text(rp, v->xk, ty, (STRPTR)"\\273");
+    else if (k && *k && _dash_pop.im_amiga) {
+        DrawImageState(rp, _dash_pop.im_amiga, v->xk, y + (y2 - y + 1 - _dash_pop.im_amiga->Height) / 2, IDS_NORMAL, _dash_pop.dri);
+        SetAPen(rp, letra);
+        _dash_pop_text(rp, v->xk + _dash_pop.im_amiga->Width + 3, ty, k);
+    }
+    if (!vale) {                     /* apagada: la trama de Intuition */
+        SetAPen(rp, fondo);
+        SetAfPt(rp, trama, 1);
+        RectFill(rp, 2, y, x2, y2);
+        SetAfPt(rp, NULL, 0);
+    }
+}
+
+static void _dash_pop_paint(struct _DashPopWin *v) {
+    struct RastPort *rp = v->w->RPort;
+    LONG i, x2 = v->w->Width - 1, y2 = v->w->Height - 1;
+    SetDrMd(rp, JAM1);
+    SetAPen(rp, _dash_pop_pen(BARBLOCKPEN, BACKGROUNDPEN));
+    RectFill(rp, 1, 1, x2 - 1, y2 - 1);
+    SetAPen(rp, _dash_pop_pen(BARTRIMPEN, SHADOWPEN));
+    Move(rp, 0, 0); Draw(rp, x2, 0); Draw(rp, x2, y2); Draw(rp, 0, y2); Draw(rp, 0, 1);
+    for (i = 0; i < v->n; i++) _dash_pop_row(v, i);
+}
+
+/* ---- abrir y cerrar ---- */
+static void _dash_pop_close_win(struct _DashPopWin *v) {
+    struct IntuiMessage *im, *s;
+    if (!v->w) return;
+    Forbid();                        /* (el puerto es de las dos: se quitan antes sus mensajes) */
+    for (im = (struct IntuiMessage *)_dash_pop.port->mp_MsgList.lh_Head;
+         (s = (struct IntuiMessage *)im->ExecMessage.mn_Node.ln_Succ); im = s)
+        if (im->IDCMPWindow == v->w) {
+            Remove((struct Node *)im);
+            ReplyMsg((struct Message *)im);
+        }
+    v->w->UserPort = NULL;
+    ModifyIDCMP(v->w, 0);
+    Permit();
+    CloseWindow(v->w);
+    v->w = NULL;
+    v->n = 0;
+}
+
+/* volver: la ventana de MUI, activa otra vez (no, si lo cerró activar otra) */
+static void _dash_pop_close(BOOL volver) {
+    struct Window *w;
+    if (!_dash_pop.nv) return;
+    while (_dash_pop.nv > 0) _dash_pop_close_win(&_dash_pop.v[--_dash_pop.nv]);
+    if (_dash_pop.im_marca) DisposeObject((Object *)_dash_pop.im_marca);
+    if (_dash_pop.im_amiga) DisposeObject((Object *)_dash_pop.im_amiga);
+    _dash_pop.im_marca = _dash_pop.im_amiga = NULL;
+    if (_dash_pop.dri) FreeScreenDrawInfo(_dash_pop.scr, _dash_pop.dri);
+    _dash_pop.dri = NULL;
+    w = (struct Window *)_dash_pop_get(_dash_pop.win, MUIA_Window_Window);
+    if (volver && w && w == _dash_pop.padre) ActivateWindow(w);
+    _dash_pop.obj = _dash_pop.win = NULL;
+    _dash_pop.padre = NULL;
+    _dash_pop.sujeto = 0;
+}
+
+/* ¿Caben en la pantalla las opciones de `fam`, y las de sus submenús? */
+static BOOL _dash_pop_fits(Object *fam, struct Screen *scr, LONG alto) {
+    struct MinList *l = (struct MinList *)_dash_pop_get(fam, MUIA_Family_List);
+    APTR est;
+    Object *it;
+    LONG n = 0, yy = 4;
+    if (!l) return TRUE;
+    est = l->mlh_Head;
+    while ((it = NextObject(&est)) != NULL) {
+        yy += _dash_pop_is_bar(it) ? _DASH_POP_BARRA : alto;
+        if (++n > _DASH_POP_FILAS || yy > scr->Height || (_dash_pop_has_sub(it) && !_dash_pop_fits(it, scr, alto))) return FALSE;
+    }
+    return TRUE;
+}
+
+/* Las opciones de `fam` (un Menu, o un Menuitem con submenú) en la ventana `v`, con su esquina en x, y de la pantalla;
+   si a la derecha no cabe, acaba en x_otro */
+static BOOL _dash_pop_open_win(struct _DashPopWin *v, Object *fam, LONG x, LONG y, LONG x_otro) {
+    struct MinList *l = (struct MinList *)_dash_pop_get(fam, MUIA_Family_List);
+    struct RastPort rp;
+    APTR est;
+    Object *it;
+    STRPTR t;
+    LONG alto = _dash_pop.dri->dri_Font->tf_YSize + 4, w, wt = 0, wk = 0, marca = 0, yy = 2;
+    LONG sw = _dash_pop.scr->Width, sh = _dash_pop.scr->Height;
+    if (!l) return FALSE;
+    InitRastPort(&rp);
+    SetFont(&rp, _dash_pop.dri->dri_Font);
+    v->n = 0;
+    v->sel = -1;
+    est = l->mlh_Head;
+    while (v->n < _DASH_POP_FILAS && (it = NextObject(&est)) != NULL) {
+        LONG h = alto;
+        if (_dash_pop_is_bar(it)) h = _DASH_POP_BARRA;
+        else {
+            if ((t = (STRPTR)_dash_pop_get(it, MUIA_Menuitem_Title)) && (w = TextLength(&rp, t, strlen((char *)t))) > wt) wt = w;
+            t = (STRPTR)_dash_pop_get(it, MUIA_Menuitem_Shortcut);
+            w = 0;
+            if (_dash_pop_has_sub(it)) w = TextLength(&rp, (STRPTR)"\\273", 1);
+            else if (t && *t && _dash_pop.im_amiga) w = _dash_pop.im_amiga->Width + 3 + TextLength(&rp, t, strlen((char *)t));
+            if (w > wk) wk = w;
+            if (_dash_pop_get(it, MUIA_Menuitem_Checkit) && _dash_pop.im_marca) marca = _dash_pop.im_marca->Width + 4;
+        }
+        v->it[v->n] = it;
+        v->y[v->n++] = yy;
+        yy += h;
+    }
+    if (!v->n) return FALSE;
+    v->y[v->n] = yy;
+    v->xt = 8 + marca;
+    v->xk = v->xt + wt + 12;
+    w = wk ? v->xk + wk + 6 : v->xt + wt + 8;
+    if (w > sw) w = sw;
+    if (x + w > sw) x = x_otro >= w ? x_otro - w : sw - w;
+    if (x < 0) x = 0;
+    if (y + yy + 2 > sh) y = sh - yy - 2;
+    if (y < 0) y = 0;
+    v->w = OpenWindowTags(NULL, WA_CustomScreen, (ULONG)_dash_pop.scr, WA_Left, x, WA_Top, y, WA_Width, w, WA_Height, yy + 2,
+                          WA_Borderless, TRUE, WA_RMBTrap, TRUE, WA_Activate, v == _dash_pop.v, WA_ReportMouse, TRUE,
+                          WA_SmartRefresh, TRUE, WA_NoCareRefresh, TRUE, TAG_DONE);
+    if (!v->w) return FALSE;
+    v->w->UserPort = _dash_pop.port;
+    if (!ModifyIDCMP(v->w, IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_INTUITICKS | IDCMP_RAWKEY | IDCMP_INACTIVEWINDOW)) {
+        v->w->UserPort = NULL;
+        CloseWindow(v->w);
+        v->w = NULL;
+        return FALSE;
+    }
+    _dash_pop_paint(v);
+    return TRUE;
+}
+
+/* El menú de `obj`, con el derecho pulsado en mx, my de su ventana: ¿se abrió? */
+static BOOL _dash_pop_open(struct _DashPopNode *n, struct Window *w, LONG mx, LONG my) {
+    Object *obj = n->obj, *win = n->win, *strip = (Object *)_DASH_MUI_DO(obj, MUIM_ContextMenuBuild, mx, my), *menu;
+    struct MinList *l;
+    APTR est;
+    if ((ULONG)strip == MUIV_ContextMenuBuild_Default || strip == _dash_pop.vacio) strip = n->strip;
+    if (!strip || !_dash_pop_get(strip, MUIA_Menustrip_Enabled) || !(l = (struct MinList *)_dash_pop_get(strip, MUIA_Family_List))) return FALSE;
+    est = l->mlh_Head;
+    if (!(menu = NextObject(&est)) || !_dash_pop_get(menu, MUIA_Menu_Enabled)) return FALSE;
+    if (!(_dash_pop.dri = GetScreenDrawInfo(w->WScreen))) return FALSE;
+    _dash_pop.scr = w->WScreen;
+    if (!_dash_pop_fits(menu, _dash_pop.scr, _dash_pop.dri->dri_Font->tf_YSize + 4)) {
+        FreeScreenDrawInfo(_dash_pop.scr, _dash_pop.dri);
+        _dash_pop.dri = NULL;
+        return FALSE;
+    }
+    _dash_pop.obj = obj;
+    _dash_pop.win = win;
+    _dash_pop.padre = w;
+    _dash_pop.im_marca = (struct Image *)NewObject(NULL, (STRPTR)"sysiclass", SYSIA_Which, MENUCHECK, SYSIA_DrawInfo, (ULONG)_dash_pop.dri,
+                                             SYSIA_ReferenceFont, (ULONG)_dash_pop.dri->dri_Font, TAG_DONE);
+    _dash_pop.im_amiga = (struct Image *)NewObject(NULL, (STRPTR)"sysiclass", SYSIA_Which, AMIGAKEY, SYSIA_DrawInfo, (ULONG)_dash_pop.dri,
+                                             SYSIA_ReferenceFont, (ULONG)_dash_pop.dri->dri_Font, TAG_DONE);
+    _dash_pop.x0 = _dash_pop.xa = _dash_pop.scr->MouseX;
+    _dash_pop.y0 = _dash_pop.ya = _dash_pop.scr->MouseY;
+    _dash_pop.sujeto = 1;
+    _dash_pop.nv = 1;
+    if (!_dash_pop_open_win(&_dash_pop.v[0], menu, w->LeftEdge + mx + 1, w->TopEdge + my + 1, w->LeftEdge + mx)) {
+        _dash_pop_close(FALSE);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL _dash_pop_inside(Object *obj, LONG x, LONG y) {
+    x -= _dash_pop_get(obj, MUIA_LeftEdge);
+    y -= _dash_pop_get(obj, MUIA_TopEdge);
+    return x >= 0 && y >= 0 && x < (LONG)_dash_pop_get(obj, MUIA_Width) && y < (LONG)_dash_pop_get(obj, MUIA_Height);
+}
+
+/* El menú del objeto que haya bajo el puntero en la ventana `w`; el nodo del que no se pudo abrir (NULL, no hay o se abrió) */
+static struct _DashPopNode *_dash_pop_open_under(struct Window *w) {
+    struct _DashPopNode *n;
+    for (n = _dash_pop.nodos; n; n = n->sig)
+        if ((struct Window *)_dash_pop_get(n->win, MUIA_Window_Window) == w && _dash_pop_inside(n->obj, w->MouseX, w->MouseY))
+            return _dash_pop_open(n, w, w->MouseX, w->MouseY) ? NULL : n;
+    return NULL;
+}
+
+/* ---- el ratón y las teclas, con el menú abierto ---- */
+/* La fila bajo el ratón: -1, ninguna; en *nivel, su ventana (-1, fuera de todas) */
+static LONG _dash_pop_under(LONG *nivel) {
+    LONG k, i, x, y;
+    for (k = _dash_pop.nv - 1; k >= 0; k--) {
+        struct _DashPopWin *v = &_dash_pop.v[k];
+        x = _dash_pop.scr->MouseX - v->w->LeftEdge;
+        y = _dash_pop.scr->MouseY - v->w->TopEdge;
+        if (x < 0 || y < 0 || x >= v->w->Width || y >= v->w->Height) continue;
+        *nivel = k;
+        for (i = 0; i < v->n; i++) if (y >= v->y[i] && y < v->y[i + 1]) return i;
+        return -1;
+    }
+    *nivel = -1;
+    return -1;
+}
+
+static void _dash_pop_point(LONG nivel, LONG fila) {
+    struct _DashPopWin *v = &_dash_pop.v[nivel];
+    LONG antes = v->sel;
+    if (antes == fila) return;
+    if (nivel == 0 && _dash_pop.nv > 1) _dash_pop_close_win(&_dash_pop.v[--_dash_pop.nv]);
+    v->sel = fila;
+    if (antes >= 0) _dash_pop_row(v, antes);
+    if (fila < 0) return;
+    _dash_pop_row(v, fila);
+    if (nivel == 0 && _dash_pop_enabled(v->it[fila]) && _dash_pop_has_sub(v->it[fila]) &&
+        _dash_pop_open_win(&_dash_pop.v[1], v->it[fila], v->w->LeftEdge + v->w->Width - 2, v->w->TopEdge + v->y[fila] - 2, v->w->LeftEdge + 2))
+        _dash_pop.nv = 2;
+}
+
+static void _dash_pop_move(void) {
+    LONG nivel, fila;
+    if (_dash_pop.scr->MouseX == _dash_pop.xa && _dash_pop.scr->MouseY == _dash_pop.ya) return;     /* (quieto, no quita lo señalado con las teclas) */
+    _dash_pop.xa = _dash_pop.scr->MouseX;
+    _dash_pop.ya = _dash_pop.scr->MouseY;
+    fila = _dash_pop_under(&nivel);
+    if (_dash_pop.sujeto == 1 && (abs(_dash_pop.scr->MouseX - _dash_pop.x0) > _DASH_POP_QUIETO || abs(_dash_pop.scr->MouseY - _dash_pop.y0) > _DASH_POP_QUIETO)) _dash_pop.sujeto = 2;
+    /* (fuera: nada señalado, pero un submenú abierto se queda) */
+    _dash_pop_point(nivel < 0 ? _dash_pop.nv - 1 : nivel, fila);
+}
+
+static void _dash_pop_choose(Object *it) {
+    BOOL marca = _dash_pop_get(it, MUIA_Menuitem_Checkit) != 0, alterna = _dash_pop_get(it, MUIA_Menuitem_Toggle) != 0;
+    _dash_pop_close(TRUE);
+    if (marca) SetAttrs(it, MUIA_Menuitem_Checked, alterna ? !_dash_pop_get(it, MUIA_Menuitem_Checked) : TRUE, TAG_DONE);
+    SetAttrs(it, MUIA_Menuitem_Trigger, (ULONG)it, TAG_DONE);
+}
+
+/* Se suelta un botón: elige lo que haya debajo. Fuera de todo, lo cierra */
+static void _dash_pop_release(BOOL derecho) {
+    LONG nivel, fila;
+    _dash_pop_move();
+    if (derecho) {
+        UBYTE s = _dash_pop.sujeto;
+        _dash_pop.sujeto = 0;
+        if (s == 1) return;          /* (sin moverse: se queda abierto) */
+    }
+    fila = _dash_pop_under(&nivel);
+    if (nivel < 0) { _dash_pop_close(TRUE); return; }
+    if (fila >= 0 && _dash_pop_enabled(_dash_pop.v[nivel].it[fila]) && !_dash_pop_has_sub(_dash_pop.v[nivel].it[fila])) _dash_pop_choose(_dash_pop.v[nivel].it[fila]);
+}
+
+static void _dash_pop_key(LONG c) {
+    struct _DashPopWin *v = &_dash_pop.v[_dash_pop.nv - 1];
+    LONG i = v->sel, k;
+    if (c & 0x80) return;
+    switch (c) {
+    case 0x45: _dash_pop_close(TRUE); return;                        /* Esc */
+    case 0x4C: case 0x4D:                                       /* arriba, abajo */
+        for (k = 0; k < v->n; k++) {
+            i = c == 0x4D ? (i + 1 >= v->n ? 0 : i + 1) : (i <= 0 ? v->n - 1 : i - 1);
+            if (_dash_pop_enabled(v->it[i])) { _dash_pop_point(_dash_pop.nv - 1, i); return; }
+        }
+        return;
+    case 0x4F:                                                  /* izquierda: sale del submenú */
+        if (_dash_pop.nv > 1) _dash_pop_close_win(&_dash_pop.v[--_dash_pop.nv]);
+        return;
+    case 0x4E:                                                  /* derecha: entra en él */
+        if (_dash_pop.nv > 1 && v->sel < 0) _dash_pop_key(0x4D);
+        return;
+    case 0x40: case 0x43: case 0x44:                            /* espacio, Intro y Return */
+        if (i >= 0 && _dash_pop_enabled(v->it[i]) && !_dash_pop_has_sub(v->it[i])) _dash_pop_choose(v->it[i]);
+    }
+}
+
+static BOOL _dash_pop_is_mine(struct Window *w) {
+    LONG i;
+    for (i = 0; i < _dash_pop.nv; i++) if (_dash_pop.v[i].w == w) return TRUE;
+    return FALSE;
+}
+
+static ULONG _dash_pop_serve(void) {
+    struct IntuiMessage *im;
+    while (_dash_pop.nv && (im = (struct IntuiMessage *)GetMsg(_dash_pop.port)) != NULL) {
+        ULONG c = im->Class, s = im->Seconds, m = im->Micros;
+        UWORD code = im->Code;
+        ReplyMsg((struct Message *)im);
+        /* (MUI cerró la suya: los ajustes, el icono) */
+        if ((struct Window *)_dash_pop_get(_dash_pop.win, MUIA_Window_Window) != _dash_pop.padre) { _dash_pop_close(FALSE); break; }
+        switch (c) {
+        case IDCMP_MOUSEMOVE: case IDCMP_INTUITICKS: _dash_pop_move(); break;
+        case IDCMP_RAWKEY: _dash_pop_key(code); break;
+        case IDCMP_MOUSEBUTTONS:
+            if (code == MENUUP) { if (_dash_pop.sujeto) _dash_pop_release(TRUE); }
+            else if (code == SELECTUP) _dash_pop_release(FALSE);
+            else if (code == MENUDOWN) {
+                LONG nivel;
+                _dash_pop_under(&nivel);
+                if (nivel >= 0) _dash_pop.sujeto = 2;
+                else {               /* (fuera: se cierra y, si allí hay otro menú, se abre) */
+                    struct Window *w = _dash_pop.padre;
+                    _dash_pop_close(TRUE);
+                    _dash_pop_open_under(w);
+                }
+            }
+            break;
+        case IDCMP_INACTIVEWINDOW:
+            if (_dash_pop_is_mine(IntuitionBase->ActiveWindow)) break;
+            _dash_pop.cerro_s = s;
+            _dash_pop.cerro_m = m;
+            _dash_pop_close(FALSE);
+        }
+    }
+    return 0;
+}
+
+/* Un botón del ratón en la ventana de un objeto con menú */
+static ULONG _dash_pop_button(Object *obj, struct IntuiMessage *im) {
+    struct _DashPopNode *n;
+    LONG x = im->MouseX, y = im->MouseY;
+    if (im->Class != IDCMP_MOUSEBUTTONS) return 0;
+    for (n = _dash_pop.nodos; n && n->obj != obj; n = n->sig) ;
+    if (!n) return 0;
+    switch (im->Code) {
+    case MENUDOWN:
+        if (_dash_pop.nv) _dash_pop_close(FALSE);
+        if (!_dash_pop_inside(obj, x, y)) return 0;
+        return _dash_pop_open(n, im->IDCMPWindow, x, y) ? MUI_EventHandlerRC_Eat : 0;
+    case MENUUP:                     /* (soltado antes de que la nuestra estuviera activa) */
+        if (!_dash_pop.nv || !_dash_pop.sujeto) return 0;
+        _dash_pop_release(TRUE);
+        return MUI_EventHandlerRC_Eat;
+    case SELECTDOWN:                 /* el clic que lo cierra no hace nada más */
+        if (_dash_pop.nv) _dash_pop_close(FALSE);
+        else {                       /* (o ya se cerró al activarse esta ventana, por el mismo clic) */
+            LONG ds = (LONG)(im->Seconds - _dash_pop.cerro_s), dm = (LONG)(im->Micros - _dash_pop.cerro_m);
+            if (!_dash_pop.cerro_s || ds < -1 || ds > 1 || abs(ds * 1000000L + dm) > 200000L) return 0;
+        }
+        _dash_pop.cerro_s = 0;
+        _dash_pop.traga = 1;
+        return MUI_EventHandlerRC_Eat;
+    case SELECTUP:
+        if (!_dash_pop.traga) return 0;
+        _dash_pop.traga = 0;
+        return MUI_EventHandlerRC_Eat;
+    }
+    return 0;
+}
+
+static ULONG _dash_pop_disp(struct IClass *cl __asm("a0"), Object *obj __asm("a2"), Msg msg __asm("a1")) {
+    if (msg->MethodID == MUIM_HandleEvent) {
+        struct IntuiMessage *im = ((struct MUIP_HandleEvent *)msg)->imsg;
+        return im ? _dash_pop_button(obj, im) : 0;
+    }
+    if (msg->MethodID == _DASH_POP_SENAL) return _dash_pop_serve();
+    return DoSuperMethodA(cl, obj, msg);
+}
+
+/* MUI 3.8 abre el menú de contexto antes de mirar los MUI_EventHandlerNode, y el derecho no llega a _dash_pop_button. Sus objetos
+   llevan un Menustrip sin menús: no abre nada, no espera, y lo que le manda para abrirlo es el aviso */
+static ULONG _dash_pop_disp38(struct IClass *cl __asm("a0"), Object *obj __asm("a2"), Msg msg __asm("a1")) {
+    ULONG r = DoSuperMethodA(cl, obj, msg);
+    struct _DashPopNode *n;
+    if (msg->MethodID == _DASH_POP_ABRIR38) {
+        if (_dash_pop.nv) _dash_pop_close(FALSE);
+        if (IntuitionBase->ActiveWindow && (n = _dash_pop_open_under(IntuitionBase->ActiveWindow)) != NULL)
+            SetAttrs(n->obj, MUIA_ContextMenu, (ULONG)n->strip, TAG_DONE);   /* (ha crecido y no cabe: el de MUI desde ahora) */
+    }
+    return r;
+}
+
+/* ---- para el programa ---- */
+/* La ventana de MUI donde está `obj`: la de la aplicación cuyo objeto raíz es él o uno de sus padres (MUI 5 mete un grupo
+   suyo entre el raíz y la ventana, y MUIA_WindowObject no lo dice hasta que se abre) */
+static Object *_dash_pop_window_of(Object *obj) {
+    struct List *l = (struct List *)_dash_pop_get(_dash_mui_app, MUIA_Application_WindowList);
+    Object *w;
+    APTR est;
+    if (!l) return NULL;
+    for (; obj; obj = (Object *)_dash_pop_get(obj, MUIA_Parent)) {
+        est = l->lh_Head;
+        while ((w = NextObject(&est)) != NULL) if ((Object *)_dash_pop_get(w, MUIA_Window_RootObject) == obj) return w;
+    }
+    return NULL;
+}
+
+/* MUI 3.8: lo que va en MUIA_ContextMenu, el vacío que avisa o, si no cabría en la pantalla, el menú (y lo abre MUI) */
+static Object *_dash_pop_strip38(Object *strip) {
+    struct MinList *l = (struct MinList *)_dash_pop_get(strip, MUIA_Family_List);
+    struct Screen *scr = LockPubScreen(NULL);
+    APTR est = l ? l->mlh_Head : NULL;
+    Object *menu = l ? NextObject(&est) : NULL;
+    BOOL cabe = TRUE;
+    if (menu && scr) cabe = _dash_pop_fits(menu, scr, scr->RastPort.Font->tf_YSize + 4);
+    if (scr) UnlockPubScreen(NULL, scr);
+    return cabe ? _dash_pop.vacio : strip;
+}
+
+/* El menú `strip` en `obj` (ya dentro de su ventana). Si algo falta, se queda el de MUI */
+static BOOL _dash_pop_set(Object *obj, Object *strip) {
+    struct _DashPopNode *n;
+    BOOL mui38 = MUIMasterBase->lib_Version < 20;
+    for (n = _dash_pop.nodos; n && n->obj != obj; n = n->sig) ;
+    if (n) n->strip = strip;
+    if (n || !strip) {
+        SetAttrs(obj, MUIA_ContextMenu, (ULONG)(strip && mui38 ? _dash_pop_strip38(strip) : strip), TAG_DONE);
+        return n != NULL;
+    }
+    SetAttrs(obj, MUIA_ContextMenu, (ULONG)strip, TAG_DONE);    /* (con él, MUI pone RMBTRAP al pasar por encima) */
+    if (!_dash_pop.cl) {
+        if (!(_dash_pop.cl = MUI_CreateCustomClass(NULL, (CONST_STRPTR)MUIC_Notify, NULL, 4, (APTR)_dash_pop_disp))) return FALSE;
+        _dash_pop.h = NewObject(_dash_pop.cl->mcc_Class, NULL, TAG_DONE);
+        _dash_pop.port = CreateMsgPort();
+        if (_dash_pop.h && _dash_pop.port) {
+            _dash_pop.ihn.ihn_Object = _dash_pop.h;
+            _dash_pop.ihn.ihn_Signals = 1UL << _dash_pop.port->mp_SigBit;
+            _dash_pop.ihn.ihn_Method = _DASH_POP_SENAL;
+            _DASH_MUI_DO(_dash_mui_app, MUIM_Application_AddInputHandler, (ULONG)&_dash_pop.ihn);
+        }
+    }
+    if (mui38 && !_dash_pop.vacio) {
+        if (!(_dash_pop.cl38 = MUI_CreateCustomClass(NULL, (CONST_STRPTR)MUIC_Menustrip, NULL, 4, (APTR)_dash_pop_disp38))) return FALSE;
+        if (!(_dash_pop.vacio = NewObject(_dash_pop.cl38->mcc_Class, NULL, TAG_DONE))) return FALSE;
+    }
+    if (!_dash_pop.h || !_dash_pop.port || !(n = AllocVec(sizeof *n, MEMF_CLEAR))) return FALSE;
+    if (!(n->win = _dash_pop_window_of(obj))) { FreeVec(n); return FALSE; }
+    n->obj = obj;
+    n->strip = strip;
+    if (mui38) SetAttrs(obj, MUIA_ContextMenu, (ULONG)_dash_pop_strip38(strip), TAG_DONE);
+    n->ehn.ehn_Object = obj;
+    n->ehn.ehn_Class = _dash_pop.cl->mcc_Class;
+    n->ehn.ehn_Events = IDCMP_MOUSEBUTTONS;
+    n->ehn.ehn_Priority = 10;
+    n->ehn.ehn_Flags = MUI_EHF_GUIMODE;                         /* (no, mientras no se ve: otra página, MUIA_ShowMe) */
+    _DASH_MUI_DO(n->win, MUIM_Window_AddEventHandler, (ULONG)&n->ehn);
+    n->sig = _dash_pop.nodos;
+    _dash_pop.nodos = n;
+    return TRUE;
+}
+
+/* Antes de deshacer la ventana `win` o el objeto `obj` (con los dos a NULL, todo): fuera el menú abierto y sus nodos */
+static void _dash_pop_forget(Object *win, Object *obj) {
+    struct _DashPopNode **p = &_dash_pop.nodos, *n;
+    if (_dash_pop.nv && (!win || _dash_pop.win == win) && (!obj || _dash_pop.obj == obj)) _dash_pop_close(FALSE);
+    while ((n = *p) != NULL) {
+        if ((win && n->win != win) || (obj && n->obj != obj)) { p = &n->sig; continue; }
+        *p = n->sig;
+        _DASH_MUI_DO(n->win, MUIM_Window_RemEventHandler, (ULONG)&n->ehn);
+        FreeVec(n);
+    }
+}
+
+/* Al acabar, antes de deshacer la aplicación */
+static void _dash_pop_end(void) {
+    _dash_pop_forget(NULL, NULL);
+    if (_dash_pop.h && _dash_pop.port) _DASH_MUI_DO(_dash_mui_app, MUIM_Application_RemInputHandler, (ULONG)&_dash_pop.ihn);
+    if (_dash_pop.h) MUI_DisposeObject(_dash_pop.h);
+    if (_dash_pop.vacio) MUI_DisposeObject(_dash_pop.vacio);
+    if (_dash_pop.cl38) MUI_DeleteCustomClass(_dash_pop.cl38);
+    if (_dash_pop.port) DeleteMsgPort(_dash_pop.port);
+    if (_dash_pop.cl) MUI_DeleteCustomClass(_dash_pop.cl);
+    memset(&_dash_pop, 0, sizeof _dash_pop);
+}
+
+/* _dash_mui_pop_hook: what 0, win is going to close (NULL: some menu changes); 1, to be disposed; 2, the application */
+static void _dash_pop_gone(Object *win, LONG what) {
+    if (what == 2) _dash_pop_end();
+    else if (what == 1) _dash_pop_forget(win, NULL);
+    else if (_dash_pop.nv && (!win || win == _dash_pop.win)) _dash_pop_close(FALSE);
+}
+
+static void _dash_mui_set_context_menu(APTR obj, APTR menu) {
+    if (!obj || !_dash_mui_app) return;
+    _dash_mui_pop_hook = _dash_pop_gone;
+    _dash_pop_set((Object *)obj, (Object *)menu);
+}
 """
 
     # MUI drawing area (custom class) and scrollbar: needs the graphics runtime (_dash_rp)
@@ -34112,6 +34695,7 @@ _RUNTIME_FLAGS = [
     ("RTG_RUNTIME", "needs_rtg"),
     ("MUI_RUNTIME", "needs_mui"),
     ("MUI_APPDROP_RUNTIME", "uses_mui_drop"),   # dashweb D83: icons dropped on a MUI window
+    ("MUI_POPUP_RUNTIME", "uses_mui_popup"),
     ("MUI_CANVAS_RUNTIME", "uses_mui_canvas"),
     ("MUI_TIMER_RUNTIME", "uses_mui_timer"),
 ]
@@ -34485,6 +35069,7 @@ class CodeGenerator(ASTVisitor):
         self.needs_reaction: bool = False  # Track if ReAction is used
         self.needs_mui: bool = False  # MUI builtins (mui_*)
         self.uses_menu_handler: bool = False  # EventLoop On Menu
+        self.uses_mui_popup: bool = False  # mui_set_context_menu
         self.uses_mui_canvas: bool = False  # MUI drawing area / scrollbar
         self.uses_mui_timer: bool = False  # mui_timer (timer.device)
         self.needs_area: bool = False  # Track if Area fill functions are used
@@ -34949,6 +35534,8 @@ class CodeGenerator(ASTVisitor):
         # (on DashOS and a desktop, the timer and dropping are in DASHOS_MUI_RUNTIME: E12a C4)
         if self.uses_mui_drop and self.target != "dashos":
             parts.append(CTemplates.MUI_APPDROP_RUNTIME)
+        if self.uses_mui_popup and self.target != "dashos":
+            parts.append(CTemplates.MUI_POPUP_RUNTIME)
         if self.uses_mui_canvas:
             parts.append(self.DASHOS_MUI_CANVAS_RUNTIME if self.target == "dashos" else CTemplates.MUI_CANVAS_RUNTIME)
         if self.uses_mui_timer and self.target != "dashos":
@@ -42079,7 +42666,7 @@ static {ret_type} {method_name}({params_str}) {{
         if self.uses_mui_canvas:
             self.needs_gfx = True
             self.needs_mui = True
-        if self.uses_mui_timer:
+        if self.uses_mui_timer or self.uses_mui_popup:
             self.needs_mui = True
 
         # Track arena usage

@@ -68,7 +68,8 @@ def puertas(text):
                       r"DASH_GATE_STATIC(\1, \2)\nstatic struct Hook \1 = { { NULL, NULL }, DASH_GATE_OF(\1),", text)
     if n != 4:
         sys.exit(f"adaptar.py: el runtime ha cambiado ({n} ganchos declarados con su función, y eran 4)")
-    text = once(text, "(APTR)_dash_canvas_dispatch)", "DASH_GATE(_dash_canvas_dispatch))")
+    for f in ("_dash_canvas_dispatch", "_dash_pop_disp", "_dash_pop_disp38"):
+        text = once(text, f"(APTR){f})", f"DASH_GATE({f}))")
     # las interrupciones y el manejador de input.device
     text, n = re.subn(r"(\.is_Code = )\(void \(\*\)\(\)\)(\w+);",
                       lambda m: f"{m[1]}(void (*)())DASH_GATE_{'INPUT' if m[2] in ('_dash_mc_handler', '_dash_ppc_mouse') else 'INT'}({m[2]});", text)
