@@ -22163,6 +22163,25 @@ static void _dash_tone_play(LONG ch, LONG freq, LONG vol, LONG duration) {
     _dash_audio_write(ch, _dash_tone_wave, 32, _dash_audio_clock() / (freq * 32), cycles);
 }
 
+/* (a stream of computed sound: on the desktops and DashOS, amiga_audio.c; on the Amiga, not yet) */
+static BOOL _dash_sound_stream_open(LONG rate) {
+    (void)rate;
+    return FALSE;
+}
+
+static LONG _dash_sound_stream_write(APTR data, LONG frames) {
+    (void)data;
+    (void)frames;
+    return 0;
+}
+
+static LONG _dash_sound_stream_pending(void) {
+    return 0;
+}
+
+static void _dash_sound_stream_close(void) {
+}
+
 static void _dash_sound_cleanup(void) {
     LONG c, i;
     if (_dash_aopen) {
@@ -35269,9 +35288,12 @@ static LONG _dash_event_window_handle(void) {{
         # dos_requesters on a desktop: there are no "Insert volume" requesters there, nothing to switch off
         if self.host and CTemplates.DOSREQ_RUNTIME in program:
             program = program.replace(CTemplates.DOSREQ_RUNTIME, self.HOST_DOSREQ_RUNTIME, 1)
-        # tooltype and cx_* on a desktop (E12e): the arguments and a tooltypes file, no Exchange
-        if self.host and CTemplates.CX_RUNTIME in program:
-            program = program.replace(CTemplates.CX_RUNTIME, self.HOST_CX_RUNTIME, 1)
+        # tooltype and cx_* on a desktop (E12e): the arguments and a tooltypes file, no Exchange. In DashOS itself too
+        # (Titán Kaizark nativo), with the file alone: a program there has no arguments yet
+        if CTemplates.CX_RUNTIME in program:
+            program = program.replace(CTemplates.CX_RUNTIME, self.HOST_CX_RUNTIME if self.host else
+                                      self.DASHOS_SNPRINTF + self.HOST_CX_RUNTIME.replace("snprintf(", "_dash_snprintf("), 1)
+        if self.host and self.HOST_CX_RUNTIME in program:
             if "int main() {" in program:
                 program = program.replace("int main() {", "int main(int argc, char **argv) {", 1)
             program = program.replace("int main(int argc, char **argv) {",
@@ -35282,8 +35304,9 @@ static LONG _dash_event_window_handle(void) {{
         # screen_save_png on a desktop (E12e): the window in front (amiga_gui.c)
         if self.host and CTemplates.SHOT_RUNTIME in program:
             program = program.replace(CTemplates.SHOT_RUNTIME, self._host_shot(), 1)
-        if self.host and CTemplates.ICONSAVE_RUNTIME in program:
-            program = program.replace(CTemplates.ICONSAVE_RUNTIME, self.HOST_ICONSAVE_RUNTIME, 1)
+        if CTemplates.ICONSAVE_RUNTIME in program:
+            program = program.replace(CTemplates.ICONSAVE_RUNTIME, self.HOST_ICONSAVE_RUNTIME if self.host else
+                                      self.DASHOS_SNPRINTF + self.HOST_ICONSAVE_RUNTIME.replace("snprintf(", "_dash_snprintf("), 1)
         # The program's arguments on a desktop (Dash 3.0): argc and argv of main, no Workbench
         if self.host and CTemplates.ARGS_RUNTIME in program:
             program = program.replace(CTemplates.ARGS_RUNTIME, self.HOST_ARGS_RUNTIME, 1)
@@ -35298,6 +35321,16 @@ static LONG _dash_event_window_handle(void) {{
         # 3D on a desktop (Dash 3.0, E5): gl_* over the system's OpenGL (runtime/anfitrion/amiga/amiga_gl.c), not MiniGL
         if self.host and CTemplates.GL_RUNTIME in program:
             program = program.replace(CTemplates.GL_RUNTIME, self.HOST_GL_RUNTIME, 1)
+        # Sound in DashOS itself: the desktop's (amiga_audio.c), over sdl_kit.c's stream on DashOS's sound service (kit-c)
+        if not self.host and CTemplates.SOUND_RUNTIME in program:
+            program = program.replace(CTemplates.SOUND_RUNTIME, self._host_sound(), 1)
+        # In DashOS itself, what it has not got yet does nothing (DASHOS_STUBBED): gl_open gives false, as on an
+        # Amiga without minigl.library (Titán Kaizark draws by software then), the network does not connect...
+        if not self.host:
+            for t, (what, give, *only) in self.DASHOS_STUBBED.items():
+                if getattr(CTemplates, t) in program:
+                    program = program.replace(getattr(CTemplates, t),
+                                              self._dashos_stubs(getattr(CTemplates, t), what, give, *only), 1)
         # The network on a desktop (E12c): the system's sockets (runtime/anfitrion/red.c)
         if self.host and CTemplates.NET_RUNTIME in program:
             program = program.replace(CTemplates.NET_RUNTIME, self.HOST_NET_RUNTIME, 1)
@@ -36507,6 +36540,75 @@ static void _dash_tls_unlock(void) {
             text = text.replace(old, new)
         return text
 
+    @staticmethod
+    def _dashos_stubs(template: str, what: str, give: dict = None, only: set = None) -> str:
+        """A runtime that DashOS itself does not have yet (MiniGL, the network, sound, ARexx...): each of its functions,
+        with the same signature, doing nothing and giving 0 (or what give says: {"net_connect": "-1"}, a C expression;
+        "{...}" is the whole body). With only, just those functions (and the runtime's cleanup): a program that calls
+        another of its builtins does not compile, as before, instead of getting nothing without knowing"""
+        import re
+        give = give or {}
+        stubs = []
+        for ret, name, params in re.findall(r"^static ([\w ]+?\**)\s*_dash_(\w+)\(([^)]*)\) \{", template, re.M):
+            if only is not None and name not in only and "cleanup" not in name:
+                continue
+            ret = ret.strip()
+            params = " ".join(params.split())
+            # (the runtime's own types are not there: a pointer to one is a void *, a struct by value an Int)
+            params = re.sub(r"\b(struct\s+)?_Dash\w+\s*\*", "void *", params)
+            params = re.sub(r"\bstruct \w+ (?=\w)", "LONG ", params)
+            if re.match(r"(struct\s+)?_Dash\w+\s*\*", ret):
+                ret = "void *"
+            v = give.get(name)
+            if v and v.startswith("{"):
+                body = v
+            elif ret == "void":
+                body = "{ }"
+            else:
+                body = "{ return %s; }" % (v or "0")
+            stubs.append(f"static inline {ret} _dash_{name}({params}) {body}")
+        return f"/* {what} in DashOS: not there yet (each function does nothing) */\n" + "\n".join(stubs) + "\n\n"
+
+    # snprintf for the tooltypes in DashOS itself (its C library has none): just %s and %.*s, what they use
+    DASHOS_SNPRINTF = r"""
+#ifndef _DASH_SNPRINTF
+#define _DASH_SNPRINTF
+static int _dash_snprintf(char *b, size_t n, const char *f, ...) {
+    va_list ap;
+    size_t k = 0;
+    va_start(ap, f);
+    for (; *f; f++) {
+        const char *s;
+        int m = -1;
+        if (*f != '%') { if (k + 1 < n) b[k] = *f; k++; continue; }
+        f++;
+        if (f[0] == '.' && f[1] == '*') { m = va_arg(ap, int); f += 2; }
+        s = *f == 's' ? va_arg(ap, const char *) : "";
+        for (; s && *s && m != 0; s++, m--) { if (k + 1 < n) b[k] = *s; k++; }
+    }
+    va_end(ap);
+    if (n) b[k < n ? k : n - 1] = 0;
+    return (int)k;
+}
+#endif
+"""
+
+    # The runtimes that DashOS itself does not have yet (Titán Kaizark nativo): what each function gives there
+    DASHOS_STUBBED = {
+        "GL_RUNTIME": ("Dash MiniGL Runtime (gl_open gives false)", {}),
+        "NET_RUNTIME": ("Dash Net Runtime (no network: net_connect gives -1)",
+                        {"net_connect": "-1", "net_listen": "-1", "net_accept": "-1", "net_send": "-1"}),
+        "SYSINFO_RUNTIME": ("Dash System Runtime (run_command gives -1; the rest does not compile yet)",
+                            {"run_command": "-1", "program_exit": "{ _dash_exit((int)rc); }",
+                             "os_name": '_dash_str_dup((STRPTR)"DashOS", TRUE)'},
+                            {"run_command", "program_exit", "os_name"}),
+        "SYSLIST_RUNTIME": ("Dash System Lists Runtime (no ARexx: rexx_rc gives 20; the rest does not compile yet)",
+                            {"rexx_rc": "20"}, {"rexx_send", "rexx_rc"}),
+        "SHOT_RUNTIME": ("Dash Screen Shot Runtime", {}),
+        "IMGDEC_RUNTIME": ("Dash Image Decode Runtime (image_decode gives 0)", {}),
+        "TASK_RUNTIME": ("Dash Task Runtime (no tasks: task_start gives 0)", {}),
+    }
+
     @classmethod
     def _dashos_catalog(cls, host: bool = False) -> str:
         """CATALOG_RUNTIME for DashOS (docs/DASHOS_VENTANAS_LOOP.md): the same reading of the .catalog (IFF CTLG), with
@@ -36810,6 +36912,13 @@ static BOOL _dash_icon_save(STRPTR path, STRPTR base, LONG type, STRPTR tool, ST
                                  "                     (long)cycles, (int)_dash_avol[ch]);\n}\n",
             "_dash_audio_pervol": "static void _dash_audio_pervol(LONG ch) {\n    if (ch < 0 || ch > 3) return;\n"
                                   "    dash_paula_cambiar((int)ch, (long)_dash_aperiod[ch], (int)_dash_avol[ch]);\n}\n",
+            "_dash_sound_stream_open": "static BOOL _dash_sound_stream_open(LONG rate) {\n"
+                                       "    return dash_seguido_abrir((long)rate) ? TRUE : FALSE;\n}\n",
+            "_dash_sound_stream_write": "static LONG _dash_sound_stream_write(APTR data, LONG frames) {\n"
+                                        "    return (LONG)dash_seguido_escribir((const unsigned char *)data, (long)frames);\n}\n",
+            "_dash_sound_stream_pending": "static LONG _dash_sound_stream_pending(void) {\n"
+                                          "    return (LONG)dash_seguido_faltan();\n}\n",
+            "_dash_sound_stream_close": "static void _dash_sound_stream_close(void) {\n    dash_seguido_cerrar();\n}\n",
             "_dash_sound_cleanup": "static void _dash_sound_cleanup(void) {\n    LONG c, i;\n"
                                    "    for (c = 0; c < 4; c++) _dash_sound_stop(c);\n    dash_paula_cerrar();\n"
                                    "    for (i = 0; i < _DASH_MAX_SOUNDS; i++) _dash_sound_free(i);\n"
@@ -37762,8 +37871,6 @@ static LONG _dash_mui_window_open(APTR win) {
     return dash_ui_window_open(_DASH_UI_H(win));
 }
 static void _dash_mui_window_close(APTR win) { dash_ui_window_close(_DASH_UI_H(win)); }
-static _DashP _dash_mui_group_begin(LONG horizontal) { return dash_ui_group_begin(horizontal); }
-static void _dash_mui_group_end(void) { dash_ui_group_end(); }
 static _DashP _dash_mui_text(STRPTR text) { return dash_ui_text(_DASH_UI_S(text)); }
 static _DashP _dash_mui_label(STRPTR text) { return dash_ui_label(_DASH_UI_S(text)); }
 static _DashP _dash_mui_button(STRPTR text) { return dash_ui_button(_DASH_UI_S(text)); }
@@ -38104,8 +38211,55 @@ static void _dash_mui_on_press(APTR obj, LONG id) {
 }
 static _DashP _dash_mui_space(void) { return dash_ui_label(""); }
 static _DashP _dash_mui_image(STRPTR file) { return _dash_mui_picture(file, FALSE); }
-/* (nor a bar of progress yet: an empty label) */
-static _DashP _dash_mui_gauge(LONG max) { (void)max; return dash_ui_label(""); }
+/* (the bar of progress and the rest of this block, in the kit since 2027-01-01; with one of before: an empty label, a
+   plain group, a field) */
+extern _DASH_UI int dash_ui_gauge(int);
+extern _DASH_UI int dash_ui_slider(int, int, int);
+extern _DASH_UI int dash_ui_frame_begin(const char *);
+extern _DASH_UI int dash_ui_columns_begin(int);
+extern _DASH_UI int dash_ui_register_begin(const char *);
+extern _DASH_UI int dash_ui_combo(const char *, const char *);
+static _DashP _dash_mui_slider(LONG min, LONG max, LONG value) {
+    return dash_ui_slider ? dash_ui_slider(min, max, value) : dash_ui_label("");
+}
+/* (a horizontal frame: its children in a row, in a group of their own that _dash_mui_group_end closes with the frame) */
+static UBYTE _dash_mui_hframe[16];
+static int _dash_mui_hdepth = 0;
+static void _dash_mui_opened(int row) {
+    if (_dash_mui_hdepth < 16) _dash_mui_hframe[_dash_mui_hdepth] = (UBYTE)row;
+    _dash_mui_hdepth++;
+}
+static _DashP _dash_mui_frame_begin(STRPTR title, LONG horizontal) {
+    _DashP g = dash_ui_frame_begin ? dash_ui_frame_begin(_DASH_UI_S(title)) : dash_ui_group_begin(0);
+    _dash_mui_opened(horizontal ? 1 : 0);
+    if (horizontal) dash_ui_group_begin(1);
+    return g;
+}
+static _DashP _dash_mui_columns_begin(LONG columns) {
+    _dash_mui_opened(0);
+    return dash_ui_columns_begin ? dash_ui_columns_begin(columns) : dash_ui_group_begin(0);
+}
+static _DashP _dash_mui_register_begin(STRPTR titles) {
+    _dash_mui_opened(0);
+    return dash_ui_register_begin ? dash_ui_register_begin(_DASH_UI_S(titles)) : dash_ui_group_begin(0);
+}
+static _DashP _dash_mui_group_begin(LONG horizontal) {
+    _dash_mui_opened(0);
+    return dash_ui_group_begin(horizontal);
+}
+static void _dash_mui_group_end(void) {
+    if (_dash_mui_hdepth > 0 && --_dash_mui_hdepth < 16 && _dash_mui_hframe[_dash_mui_hdepth]) dash_ui_group_end();
+    dash_ui_group_end();
+}
+static _DashP _dash_mui_combo(STRPTR text, STRPTR options) {
+    return dash_ui_combo ? dash_ui_combo(_DASH_UI_S(text), _DASH_UI_S(options)) : dash_ui_string(_DASH_UI_S(text), 255);
+}
+/* (the kit repaints once per wait, so there is nothing to hold back; its lists have no stripes; and a window comes to the
+   front when the user says so: Wayland) */
+static void _dash_mui_list_quiet(APTR list, LONG quiet) { (void)list; (void)quiet; }
+static void _dash_mui_list_stripes(APTR list, LONG on) { (void)list; (void)on; }
+static void _dash_mui_window_activate(APTR win) { (void)win; }
+static _DashP _dash_mui_gauge(LONG max) { return dash_ui_gauge ? dash_ui_gauge(max) : dash_ui_label(""); }
 /* (el peso, del kit de DashOS desde E12a; débil: un kit de antes no lo tiene) */
 static void _dash_mui_weight(APTR obj, LONG weight) { if (dash_ui_set_weight) dash_ui_set_weight(_DASH_UI_H(obj), weight); }
 static void _dash_mui_window_size(APTR win, LONG w, LONG h) {

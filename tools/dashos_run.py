@@ -87,6 +87,13 @@ def _library(name, be):
     return lib
 
 
+def _nombre(exe):
+    """El nombre del programa para plat.c (dash_plat_program_path: PROGDIR:<nombre>.tooltypes de tooltype): el del
+    ejecutable, que DashOS aún no le dice al programa"""
+    n = re.sub(r"[^A-Za-z0-9_.+-]", "", Path(exe).name)
+    return [f'-DDASH_PROGRAMA="{n}"'] if n else []
+
+
 def link_flags(entry, stack, pie):
     """Las opciones de ld.lld: un ELF estático en 0x400000 (lo que carga hoy DashOS) o, con pie, un PIE estático
     (ET_DYN sin enlazador dinámico) que se reubica solo al arrancar (_dash_relocate de plat.c) y funciona cargado en
@@ -144,9 +151,11 @@ def build(src, exe, linux=True, memcheck=False, pie=False, be=False):
         # (con gráficos: intuition y graphics imitadas de E4, sin pantalla: amiga_gui.c con DASH_SIN_SDL; E12a C3)
         gui = '#include "amiga/amiga_gui.h"' in text
         extra = ["-I" + str(ANF)] if gui else []
-        fuentes = [(c, ["-DDASH_MEMCHECK"] if memcheck else []), (RT / "plat.c", ["-DDASH_PLAT_LINUX"] if linux else [])]
+        fuentes = [(c, ["-DDASH_MEMCHECK"] if memcheck else []), (RT / "plat.c", (["-DDASH_PLAT_LINUX"] if linux else []) + _nombre(exe))]
         if gui:
             fuentes.append((ANF / "amiga" / "amiga_gui.c", ["-DDASH_SIN_SDL"]))
+            fuentes.append((ANF / "amiga" / "sdl_kit.c", ["-DDASH_SIN_SDL"]))
+            fuentes.append((ANF / "amiga" / "amiga_audio.c", ["-DDASH_SIN_SDL"]))   # (el sonido: sdl_kit.c sobre kit-c)
         for f, defs in fuentes:
             o = Path(tmp) / (f.stem + ".o")
             r = subprocess.run(["clang", *cflags(be), *extra, *defs, "-c", str(f), "-o", str(o)], capture_output=True, text=True)
@@ -164,14 +173,56 @@ def build(src, exe, linux=True, memcheck=False, pie=False, be=False):
                 return False, err
             objs += [str(ui), "--undefined-glob=dash_ui_*"]
             stack = max(stack, UI_STACK)
+        elif gui:                                    # (las ventanas y pantallas de amiga_gui.c: sdl_kit.c, si hay kit-c)
+            objs += _kit_c_gui(be)
+            stack = max(stack, UI_STACK)
         r = subprocess.run(["ld.lld", *link_flags("_start", stack, pie), *objs, "-o", str(exe)], capture_output=True, text=True)
         if r.returncode:
             return False, r.stderr
     return True, ""
 
 
-# (lo de E4 que va en DashOS sin pantalla)
-GUI_SOURCES = ("amiga_gui.c", "amiga_gadtools.c", "amiga_motor_amiga.c", "amiga_faltan.c")
+# (lo de E4 que va en DashOS; las ventanas y las pantallas, con sdl_kit.c sobre kit-c)
+GUI_SOURCES = ("amiga_gui.c", "amiga_gadtools.c", "amiga_motor_amiga.c", "amiga_faltan.c", "sdl_kit.c", "amiga_audio.c")
+
+
+def _kit_c_gui(be):
+    """Lo que enlaza un programa con gráficos para que sus ventanas y pantallas se vean (sdl_kit.c sobre kit-c): kit-c,
+    si está. Sin él (o en la caja Amiga, --be) no se enlaza nada: las dash_ui_* de sdl_kit.c son débiles y el programa
+    va sin pantalla, como antes."""
+    ui, _ = kit_c(be) if not be else (None, "")
+    return [str(ui), "--undefined-glob=dash_ui_*"] if ui else []
+
+
+def _link_inputs(enlaces, obj, tmp, be):
+    """Lo de @link en DashOS (el motor 3D de Dash: lib/motor3d.dash, @link "motor3d_c.o"): su C (el .c al lado del .o,
+    como en el escritorio) compilado con el clang de DashOS. El nombre de @extern que va con él pide lib<nombre>
+    (.deplibs del objeto): una vacía, en un cajón con su -L. Devuelve (ok, lo que se enlaza o el error)"""
+    files = [REPO / f for f in enlaces.read_text().split("\n") if f] if enlaces.exists() else []
+    out = []
+    for i, f in enumerate(files):
+        if f.suffix == ".o" and f.with_suffix(".c").is_file():
+            f = f.with_suffix(".c")
+        if f.suffix != ".c":
+            return False, f"@link: en DashOS solo C (un .c, o un .o con su .c al lado): {f}\n"
+        ob = Path(tmp) / f"link{i}_{f.stem}.o"
+        r = subprocess.run(["clang", *cflags(be), "-O2", f"-I{f.parent}", "-c", str(f), "-o", str(ob)],
+                           capture_output=True, text=True)
+        if r.returncode:
+            return False, r.stderr
+        out.append(str(ob))
+    if out:
+        d = Path(tmp) / "sin_lib"
+        sec = Path(tmp) / "deplibs"
+        r = subprocess.run(["llvm-objcopy", f"--dump-section=.deplibs={sec}", str(obj), str(Path(tmp) / "x.o")],
+                           capture_output=True)
+        for n in (sec.read_bytes().decode(errors="replace").split("\0") if not r.returncode and sec.exists() else []):
+            if n:
+                d.mkdir(exist_ok=True)
+                subprocess.run(["llvm-ar", "rcs", str(d / f"lib{n}.a")], check=True)
+        if d.exists():
+            out.append(f"-L{d}")
+    return True, out
 
 
 def _direct_gui(nm, rt_build):
@@ -194,15 +245,20 @@ def build_direct(src, exe, linux=True, memcheck=False, pie=False, be=False):
     dashc = REPO / "dashc" / ("dashc-x64" if x64() else "dashc-a64")   # (x86-64: el de escritorio, E2; E12b)
     with tempfile.TemporaryDirectory() as tmp:
         o = Path(tmp) / "prog.o"
-        r = subprocess.run([str(dashc), str(src), "-o", str(o), *(["--memcheck"] if memcheck else []),
+        enlaces = Path(tmp) / "enlaces.txt"          # (lo de @link, que dashc escribe ahí)
+        r = subprocess.run([str(dashc), str(src), "-o", str(o), "--enlaces", str(enlaces),
+                            *(["--memcheck"] if memcheck else []),
                             *(["--be"] if be else []), *(["--dashos"] if x64() else [])],
                            cwd=REPO, capture_output=True, text=True)
         if r.returncode:
             return False, r.stdout + r.stderr
+        ok, linked = _link_inputs(enlaces, o, tmp, be)
+        if not ok:
+            return False, linked
         with _lib_lock:
             rt = rt_build.build(memcheck, be)
         plat = Path(tmp) / "plat.o"
-        r = subprocess.run(["clang", *cflags(be), *(["-DDASH_PLAT_LINUX"] if linux else []), "-c", str(RT / "plat.c"),
+        r = subprocess.run(["clang", *cflags(be), *(["-DDASH_PLAT_LINUX"] if linux else []), *_nombre(exe), "-c", str(RT / "plat.c"),
                             "-o", str(plat)], capture_output=True, text=True)
         if r.returncode:
             return False, r.stderr
@@ -226,8 +282,11 @@ def build_direct(src, exe, linux=True, memcheck=False, pie=False, be=False):
                 return False, err
             libs += [str(ui), "--undefined-glob=dash_ui_*"]
             stack = UI_STACK
+        elif not be and _direct_gui(nm, rt_build):   # (las ventanas y pantallas de amiga_gui.c: sdl_kit.c, si hay kit-c)
+            libs += _kit_c_gui(be)
+            stack = UI_STACK
         r = subprocess.run(["ld.lld", *link_flags("_dash_entry", stack, pie),
-                            str(o), str(rt), str(plat), *libs, str(rt), "-o", str(exe)], capture_output=True, text=True)
+                            str(o), *linked, str(rt), str(plat), *libs, str(rt), "-o", str(exe)], capture_output=True, text=True)
         if r.returncode:
             return False, r.stderr
     return True, ""

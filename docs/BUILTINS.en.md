@@ -7,7 +7,7 @@
 The ones marked **not implemented** are declared but have no C code:
 using them gives the error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1159 functions, 1159 implemented, 0 not implemented.
+Total: 1163 functions, 1163 implemented, 0 not implemented.
 
 <a id="index"></a>
 
@@ -44,7 +44,7 @@ Total: 1159 functions, 1159 implemented, 0 not implemented.
   - [Double and text](#double_functions) (2 functions)
   - [Double math](#math_functions) (20 functions)
 - **[Sound](#theme_sound)**
-  - [Audio](#audio_functions) (27 functions)
+  - [Audio](#audio_functions) (31 functions)
 - **[System](#theme_system)**
   - [Arguments](#args_functions) (5 functions)
   - [DashOS (only with ./dash --dashos)](#dashos_functions) (32 functions)
@@ -6560,6 +6560,10 @@ end
 | [`sound_playing(channel)`](#sound_playing) | Bool | Check if channel is playing |  |
 | [`sound_sample(id, index, value)`](#sound_sample) | — | Set one sample (-128..127) of a sound made with sound_create |  |
 | [`sound_stop(channel)`](#sound_stop) | — | Stop channel |  |
+| [`sound_stream_close()`](#sound_stream_close) | — | Closes the stream; what was still to be played is not |  |
+| [`sound_stream_open(rate)`](#sound_stream_open) | Bool | Opens a stereo 16-bit stream at that rate, for sound the program computes as it goes; false if the system has none (on the Amiga, always for now) |  |
+| [`sound_stream_pending()`](#sound_stream_pending) | Int | The frames of the stream still to be played |  |
+| [`sound_stream_write(buffer, frames)`](#sound_stream_write) | Int | Puts frames (left and right, two words each) at the end of the stream; how many fitted |  |
 | [`sound_volume(channel, vol)`](#sound_volume) | — | Set channel volume (0-64) |  |
 | [`tone_play(channel, freq, vol, duration)`](#tone_play) | — | Play a sine tone: frequency in Hz, volume 0-64, duration in milliseconds (returns at once) |  |
 
@@ -6813,6 +6817,46 @@ See also: [`sound_create`](#sound_create).
 Silences that channel.
 
 See also: [`sound_play`](#sound_play).
+
+<a id="sound_stream_close"></a>
+
+#### [`sound_stream_close()`](#audio_functions_table) · [index](#index)
+
+Silences and closes the stream. It closes by itself when the program ends.
+
+See also: [`sound_stream_open`](#sound_stream_open).
+
+<a id="sound_stream_open"></a>
+
+#### [`sound_stream_open(rate)`](#audio_functions_table) → `Bool` · [index](#index)
+
+- `rate`: frames per second, 4000 to 96000 (48000 is the usual). A frame is two samples: left and right.
+
+For programs that compute their sound: a player, a synthesizer, an emulator. There is only one and it plays along with the
+four channels. It holds one second of sound. Returns `false` if there is no sound or the system does not have this output:
+on the Amiga, for now, always (there, `sound_play` or AHI).
+
+See also: [`sound_stream_write`](#sound_stream_write), [`sound_stream_close`](#sound_stream_close).
+
+<a id="sound_stream_pending"></a>
+
+#### [`sound_stream_pending()`](#audio_functions_table) → `Int` · [index](#index)
+
+The frames written with `sound_stream_write` not played yet. 0 if it is not open.
+
+See also: [`sound_stream_write`](#sound_stream_write).
+
+<a id="sound_stream_write"></a>
+
+#### [`sound_stream_write(buffer, frames)`](#audio_functions_table) → `Int` · [index](#index)
+
+- `buffer`: the samples, 16 bits signed, as `buffer_set_word` leaves them: left, right, left...
+- `frames`: how many frames (4 bytes each).
+
+Copies them after what is still to be played and returns at once. Returns how many fitted. If it runs out there is silence
+until more is written: check `sound_stream_pending` often and always keep a tenth or two of a second ahead.
+
+See also: [`sound_stream_pending`](#sound_stream_pending).
 
 <a id="sound_volume"></a>
 

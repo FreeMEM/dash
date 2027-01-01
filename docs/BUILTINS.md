@@ -7,7 +7,7 @@
 Las marcadas **sin implementar** están declaradas pero no tienen código C:
 usarlas da el error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1159 funciones, 1159 implementadas, 0 sin implementar.
+Total: 1163 funciones, 1163 implementadas, 0 sin implementar.
 
 <a id="indice"></a>
 
@@ -60,7 +60,7 @@ Total: 1159 funciones, 1159 implementadas, 0 sin implementar.
   - [Sistema y programa](#sysprog_functions) (51 funciones)
   - [Tareas, reloj, traducciones y escritorio](#task_functions) (96 funciones)
 - **[Sonido](#tema_sonido)**
-  - [Audio](#audio_functions) (27 funciones)
+  - [Audio](#audio_functions) (31 funciones)
 - **[Texto](#tema_texto)**
   - [Expresiones regulares y comodines](#regex_functions) (11 funciones)
   - [Ordenar textos según el idioma](#collate_functions) (1 funciones)
@@ -14073,6 +14073,10 @@ end
 | [`sound_playing(channel)`](#sound_playing) | Bool | Mira si un canal está sonando |  |
 | [`sound_sample(id, index, value)`](#sound_sample) | — | Pone una muestra (-128..127) de un sonido de sound_create |  |
 | [`sound_stop(channel)`](#sound_stop) | — | Para un canal |  |
+| [`sound_stream_close()`](#sound_stream_close) | — | Cierra la salida seguida; lo que faltaba por sonar ya no suena |  |
+| [`sound_stream_open(rate)`](#sound_stream_open) | Bool | Abre una salida estéreo de 16 bits a ese ritmo, para el sonido que el programa calcula sobre la marcha; `false` si el sistema no la tiene (en el Amiga, de momento, nunca) |  |
+| [`sound_stream_pending()`](#sound_stream_pending) | Int | Los cuadros de la salida seguida que faltan por sonar |  |
+| [`sound_stream_write(buffer, frames)`](#sound_stream_write) | Int | Pone cuadros (izquierda y derecha, dos palabras cada uno) al final de la salida seguida; da cuántos han cabido |  |
 | [`sound_volume(channel, vol)`](#sound_volume) | — | Pone el volumen de un canal (0-64) |  |
 | [`tone_play(channel, freq, vol, duration)`](#tone_play) | — | Toca un tono senoidal: frecuencia en Hz, volumen 0-64, duración en milisegundos (vuelve en seguida) |  |
 
@@ -14327,6 +14331,46 @@ Ver también: [`sound_create`](#sound_create).
 Calla ese canal.
 
 Ver también: [`sound_play`](#sound_play).
+
+<a id="sound_stream_close"></a>
+
+#### [`sound_stream_close()`](#audio_functions_table) · [índice](#indice)
+
+Calla y cierra la salida seguida. Al acabar el programa se cierra sola.
+
+Ver también: [`sound_stream_open`](#sound_stream_open).
+
+<a id="sound_stream_open"></a>
+
+#### [`sound_stream_open(rate)`](#audio_functions_table) → `Bool` · [índice](#indice)
+
+- `rate`: cuadros por segundo, de 4000 a 96000 (48000 es lo normal). Un cuadro son dos muestras: izquierda y derecha.
+
+Para programas que calculan su sonido: un reproductor, un sintetizador, un emulador. Se abre una sola y suena junto a los
+cuatro canales. Cabe un segundo de sonido. Da `false` si no hay sonido o el sistema no tiene esta salida: en el Amiga, de
+momento, siempre (allí, `sound_play` o AHI).
+
+Ver también: [`sound_stream_write`](#sound_stream_write), [`sound_stream_close`](#sound_stream_close).
+
+<a id="sound_stream_pending"></a>
+
+#### [`sound_stream_pending()`](#audio_functions_table) → `Int` · [índice](#indice)
+
+Los cuadros escritos con `sound_stream_write` que aún no han sonado. 0 si no está abierta.
+
+Ver también: [`sound_stream_write`](#sound_stream_write).
+
+<a id="sound_stream_write"></a>
+
+#### [`sound_stream_write(buffer, frames)`](#audio_functions_table) → `Int` · [índice](#indice)
+
+- `buffer`: las muestras, de 16 bits con signo, como las deja `buffer_set_word`: izquierda, derecha, izquierda...
+- `frames`: cuántos cuadros (4 bytes cada uno).
+
+Los copia al final de lo que falta por sonar y vuelve enseguida. Devuelve cuántos han cabido. Si se acaba lo que había, hay
+silencio hasta que se escriba más: mira `sound_stream_pending` a menudo y ten siempre una o dos décimas por delante.
+
+Ver también: [`sound_stream_pending`](#sound_stream_pending).
 
 <a id="sound_volume"></a>
 

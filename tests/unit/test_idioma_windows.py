@@ -36,11 +36,17 @@ class IdiomaWindows(unittest.TestCase):
                 f.write(PROGRAMA)
             r = subprocess.run([os.path.join(ROOT, "dash"), "--windows", p, "-o", exe], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            for idioma, formato, sale in (("es_ES", "en_US", "español MDY"), ("en_US", "es_ES", "english DMY")):
-                env = {k: v for k, v in os.environ.items() if k not in ("LC_ALL", "LANGUAGE", "DISPLAY", "WAYLAND_DISPLAY")}
-                env.update(LANG=formato + ".UTF-8", LC_MESSAGES=idioma + ".UTF-8", WINEDEBUG="-all")
-                r = subprocess.run(["wine", exe], capture_output=True, env=env, timeout=60)
-                self.assertEqual(r.stdout.decode("utf-8", "replace").strip(), sale, f"{idioma} con formato {formato}")
+            # (con su propio Wine: el formato regional lo guarda en su registro, y otra prueba a la vez lo cambiaría)
+            propio = dict(WINEPREFIX=os.path.join(d, "wine"), WINEDEBUG="-all", WINEDLLOVERRIDES="mscoree,mshtml=")
+            try:
+                for idioma, formato, sale in (("es_ES", "en_US", "español MDY"), ("en_US", "es_ES", "english DMY")):
+                    env = {k: v for k, v in os.environ.items() if k not in ("LC_ALL", "LANGUAGE", "DISPLAY", "WAYLAND_DISPLAY")}
+                    env.update(propio, LANG=formato + ".UTF-8", LC_MESSAGES=idioma + ".UTF-8")
+                    r = subprocess.run(["wine", exe], capture_output=True, env=env, timeout=120)
+                    self.assertEqual(r.stdout.decode("utf-8", "replace").strip(), sale, f"{idioma} con formato {formato}")
+            finally:
+                # (antes de borrar la carpeta, que es la suya)
+                subprocess.run(["wineserver", "-k"], env=dict(os.environ, **propio), capture_output=True)
 
 
 if __name__ == "__main__":
