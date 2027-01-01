@@ -89,7 +89,7 @@ En `tools/`: el emulador (`emu_run.py`, `emu_preview.py`, `emu_sys_*.sh`), el de
 Implementar scope léxico estilo Python/Ruby donde las variables definidas en bloques internos no escapan al scope exterior.
 
 **Comportamiento esperado:**
-```ruby
+```dash
 x = 10
 if true
     x = 20        # modifica x del scope exterior
@@ -132,7 +132,7 @@ end                         }
 Funciones definidas por el usuario con parámetros y retorno.
 
 **Sintaxis:**
-```ruby
+```dash
 # Función simple
 func saludar(nombre)
     Print "Hola " + nombre
@@ -204,7 +204,7 @@ LONG resultado = suma(5, 3);
 Arrays dinámicos con sintaxis simple.
 
 **Sintaxis:**
-```ruby
+```dash
 # Crear array
 numeros = [1, 2, 3, 4, 5]
 nombres = ["Ana", "Bob", "Carlos"]
@@ -277,7 +277,7 @@ LONG x = DashArray_get(numeros, 1);
 Operaciones de string más allá de literales.
 
 **Sintaxis:**
-```ruby
+```dash
 nombre = "Amiga"
 saludo = "Hola, " + nombre + "!"    # concatenación
 inicial = nombre[0]                   # "A"
@@ -320,7 +320,7 @@ LONG longitud = DashString_length(nombre);
 **Complejidad:** Baja
 
 **Sintaxis:**
-```ruby
+```dash
 # Iterar sobre rango
 for i in (1..10)
     Print i
@@ -364,7 +364,7 @@ for (LONG _idx_item = 0; _idx_item < DashArray_length(arr); _idx_item++) {
 **Complejidad:** Media
 
 **Sintaxis:**
-```ruby
+```dash
 # Importar archivo completo
 import "utils.dash"
 
@@ -392,7 +392,7 @@ import "lib/math_utils.dash"
 - [x] Tests: `test_import_basic.dash`, `lib/math_utils.dash`
 
 **Ejemplo:**
-```ruby
+```dash
 # lib/utils.dash
 func helper(x)
     return x * 2
@@ -453,7 +453,7 @@ Combinar:
 - **Imágenes y fuentes:** datatypes, píxeles RGB/RGBA, transparencias, fuentes de disco
 
 **Ejemplo - gráficos:**
-```ruby
+```dash
 Window MyWindow
     title "Gráficos"
     width 320
@@ -489,7 +489,7 @@ memory, rtg, sprites...) que se importan con `import "lib/amiga/graphics.dash"`.
 **Complejidad:** Alta
 
 **Sintaxis:**
-```ruby
+```dash
 # Declarar función externa
 @extern("mylib.library")
 func CustomFunc(x: Int, y: Int) -> Int
@@ -516,7 +516,7 @@ FFI es para librerías custom que no están en los headers estándar.
 > Gadgets y menús existen, con GadTools, ReAction y MUI.
 
 #### amiga/intuition
-```ruby
+```dash
 import Intuition from "amiga/intuition"
 
 # Ventanas (ya parcialmente implementado)
@@ -549,7 +549,7 @@ filename = Intuition.fileRequest("Abrir archivo")
 ```
 
 #### amiga/graphics
-```ruby
+```dash
 import Graphics from "amiga/graphics"
 
 # Colores
@@ -577,7 +577,7 @@ Graphics.drawMode(JAM1)  # JAM1, JAM2, COMPLEMENT, etc.
 ```
 
 #### amiga/dos
-```ruby
+```dash
 import DOS from "amiga/dos"
 
 # Archivos
@@ -608,7 +608,7 @@ DOS.execute("dir")
 ### 4.1 Tipos Opcionales
 **Estado:** ✅ Completado
 
-```ruby
+```dash
 # Con tipos explícitos
 func suma(a: Int, b: Int) -> Int
     return a + b
@@ -626,7 +626,7 @@ struct o de un enum, listas con tipo (`[String]`, `[Nodo]`) y diccionarios (`{St
 ### 4.2 Structs
 **Estado:** ✅ Completado
 
-```ruby
+```dash
 struct Player
     name: String
     x: Int
@@ -647,7 +647,7 @@ Print player.name
 ### 4.3 Enums
 **Estado:** ✅ Completado
 
-```ruby
+```dash
 enum Direction
     UP
     DOWN
@@ -1236,6 +1236,56 @@ Lorraine (suite ofimática en Dash, `~/Projects/lorraine`) encarga lo que le fal
       (`blit_line`, `blit_rect`, `blit_beam`: un láser grueso, inclinado con el relleno de áreas). Efectos de sonido
       con prioridad (`sound_fx`, también sobre `music_play`). 1138 funciones. `tests/test_recreativa*`,
       `test_doc_recreativa`, `examples/recreativa.dash`
+- [x] Leer una línea del Shell (2026-12-07, lo pidió Ferrán García), en los dos caminos: `console_read_line()` da la
+      línea ya como texto, sin el salto final; `""` si está vacía y `nil` al final de la entrada. Sin límite de largo
+      (FGets por trozos) y sin la línea de los argumentos que el Shell deja en el búfer de la entrada. 1140 funciones.
+      `tests/test_console_read_line*` (la entrada, redirigida con la cabecera nueva `# emu-file:`)
+- [x] `mem_trim` más rápido (2026-12-07, lo pidió jefe-dash; lo vio Tachyon, que lo llama cada 2 s). Antes buscaba el
+      charco de cada bloque libre con una búsqueda binaria; ahora, con una tabla por página de 4 KB que solo existe
+      mientras recorta (sin memoria para ella, la búsqueda de antes). Y la segunda pasada, solo si algún charco se
+      vacía del todo. Pedir y soltar no cambian (bench.py igual en los de memoria). `mem_trim_2000` de
+      `tests/bench/bench_mem.dash`: A500 1783 → 717 ms, A1200 402 → 138 ms. `tests/test_mem_trim_parcial.dash` y
+      `dashc/tests/memoria_parcial.dash`
+- [x] Bloques medianos en charcos y `mem_trim` que ordena (2026-12-07, lo pidió jefe-dash; diseño y medidas en
+      `docs/ASIGNADOR_DISEÑO.md`). De 129 B a 2 KB, 16 clases más con las mismas listas que las pequeñas (con menos de
+      1,5 MB, siguen en el pool). `mem_trim` deja en reserva los bloques de los charcos casi vacíos, para que se vacíen.
+      Pedir y soltar no cambian. `mem_medium_1000`: A500 -6,8 %, A1200 -5,7 %. Descartados los charcos alineados con
+      cuenta propia: +18 % en `struct_new_field`. `tests/test_mem_trim_reserva.dash`
+- [x] Bloques de más de 4 KB en el escritorio y DashOS (2026-12-07, lo pidió jefe-dash; `runtime/dashos/plat.c`). Iban
+      a una sola lista recorrida entera, sin partir: un bloque de 5 KB podía llevarse un hueco de 2 MB. Ahora, una
+      lista por potencia de dos (y una máscara de las que tienen algo); lo que sobra, 64 bytes o más, queda libre
+      aparte; y lo que quedaba de un trozo al pedir otro ya no se pierde. Linux, por C: 40 listas de 5-160 KB que se
+      reemplazan 3000 veces, pico 34 → 28 MB y 68 → 45 ms; 1500 listas que crecen, pico 110,6 → 100,8 MB
+- [x] Arreglos pequeños del runtime (2026-12-07, lo pidió jefe-dash tras un repaso; los de ReAction los vio distro32 en el
+      instalador de Órbita). `regex_find` en bucle: el largo de la cabecera y un mapa que se limpia según avanza y se
+      guarda (2000 coincidencias en 14 KB: A1200 36,4 → 3,5 s, A500 97 → 10 s). `color_pen` con tabla hash (5120
+      llamadas: A1200 1325 → 238 ms, A500 4456 → 698 ms). `listview_add_lines` y `ra_listbrowser_add_lines`, todas
+      las líneas de una vez (300 líneas: A1200 7,4 s → 68 ms, A500 16,4 s → 168 ms). `icon_draw_size` sin divisiones y
+      con el búfer guardado. ReAction: `ra_set_value` baja hasta la línea elegida de una lista
+      (`LISTBROWSER_MakeVisible`) y una casilla cambiada o apagada con la ventana abierta se repinta (`RefreshGList`).
+      `tests/test_regex_bucle.dash`, `test_listas_varias.dash`, `test_ra_listas.dash`
+- [x] `Print x, newline = false` sin salto de línea (2026-12-10, lo pidió Ferrán García; forma elegida por el
+      usuario, al estilo de Python, en lugar del `;` de BASIC del primer intento, que no llegó a publicarse), en los dos caminos y
+      por el mismo búfer que `Print` (el orden se mantiene). `Print` con su apartado en el manual (2.3) y en la
+      ayuda; el índice alfabético del `.guide` sin entradas repetidas ("nil: nil"), las palabras sin apartado
+      (`screen`, `mui`...) al capítulo y no a su primer apartado, y los títulos repetidos con su capítulo. El paquete
+      del Amiga lleva los `.md` de `docs/` en `DASH:Docs`. `tests/test_print_sin_salto.dash`,
+      `dashc/tests/print_sin_salto.dash`; errores en `tests/errors/print_opcion_nombre.dash`,
+      `print_opcion_valor.dash` y `print_punto_y_coma.dash`
+- [x] La memoria del programa sale de la fast (2026-12-10, lo midió rapido-tachyon con el cuelgue de Tachyon en
+      YouTube). El pool, los bloques, `buffer_alloc`, las arenas, las imágenes y el `malloc` del directo pedían
+      `MEMF_ANY`: acabada la fast, seguían en la chip hasta agotarla, y entonces la pantalla y el sonido se quedaban
+      sin memoria y el Amiga entero se congelaba. Ahora, con fast, de la fast; de la chip solo si después queda libre
+      una reserva de la cuarta parte de la chip, 2 MB como mucho; si no, `nil`. Sin fast, como antes. En un Coffin
+      emulado, 10,7 MB ya no tocan la chip, y llenando la memoria la chip libre se queda en 2,3 MB de 8. Builtin
+      `mem_fast_largest()`. Pendiente: las librerías de C aparte (imágenes, fuentes, el estado de zlib) y el `malloc`
+      de libnix en `--gcc` siguen con `MEMF_ANY`. `tests/test_mem_fast.dash`, `test_mem_fast_directo.dash`,
+      `test_mem_fast_largest.dash`
+- [x] Tres arreglos para Trasfondo (2026-12-26). `desktop_canvas` ya no toma por el escritorio el panel de un programa
+      (fxPaint): solo la ventana de fondo que empieza en la barra de título (lo contó Ferrán García). `wm_show`, con
+      PowerWindows en marcha, dejaba la ventana por encima de todas para siempre (lo contó Ferrán García). Y
+      `wb_let_close()`, para que VisualPrefs y Plumage puedan cerrar el Workbench con el programa en marcha (lo contó
+      Oskis R.P). `tests/test_desktop_canvas_panel.dash`, `test_wm_show_delante.dash`, `test_wb_let_close.dash`
 
 ## Notas y Decisiones
 

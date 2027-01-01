@@ -9,6 +9,7 @@
 # expect-out: shift 6: /
 # expect-out: ctrl f: 6
 # expect-out: fin
+# ppc-skip: el teclado de la máquina de pruebas es el americano
 
 const PASO = 99
 const T_LIENZO = 5

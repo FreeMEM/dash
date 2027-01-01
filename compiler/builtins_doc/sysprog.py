@@ -52,6 +52,21 @@ FUNCS = {
     "mem_largest": _f("Devuelve el bloque de memoria libre más grande, chip o fast. Lo más grande que se puede pedir de una vez.\n",
                       "Returns the largest free memory block, chip or fast. The biggest thing that can be asked for in one go.\n",
                       ["mem_total"]),
+    "mem_fast_largest": _f("""\
+Devuelve el bloque de memoria fast libre más grande: lo más grande que cabe en la fast de una vez. 0 en un Amiga sin
+fast. En el escritorio y en DashOS, lo mismo que `mem_largest`.
+
+La memoria del programa (textos, listas, `buffer_alloc`) sale de la fast cuando la hay. Si se acaba, sale de la chip
+solo mientras quede libre una reserva para la pantalla y el sonido: la cuarta parte de la chip, 2 MB como mucho. Si
+no cabe, da `nil`. Antes de pedir algo grande se puede mirar aquí si cabe.
+""", """\
+Returns the largest free block of fast memory: the biggest thing that fits in fast memory in one go. 0 on an Amiga
+without fast. On a desktop and on DashOS, the same as `mem_largest`.
+
+The program's memory (texts, lists, `buffer_alloc`) comes from fast memory when there is some. When it runs out, it
+comes from chip only while a reserve stays free for the screen and the sound: a quarter of the chip, 2 MB at most.
+If it does not fit, the result is `nil`. Before asking for something big you can check here that it fits.
+""", ["mem_largest", "mem_fast_free"]),
     "program_exit": _f("""\
 - `rc`: el código de retorno: 0 bien, 5 aviso, 10 error, 20 fallo.
 

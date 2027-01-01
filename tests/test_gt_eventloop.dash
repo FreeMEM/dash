@@ -1,0 +1,57 @@
+# Test: the gadgets of gt_button, gt_checkbox... reach "On Gadget" of an EventLoop, with gadget_id() their number
+# (lo vio rapido-tachyon al hacer la web de Dash: the button did nothing in an EventLoop, only with gt_wait_event).
+# input_click clicks the button twice and the checkbox once, like a user; then a menu item stops the loop.
+# anfitrion-skip: input_click is for the Amiga (tests/dashos/test_anfitrion_gt_eventloop.dash, the same on the desktop)
+# expect-out: botón 0, casilla 1
+# expect-out: botón 1
+# expect-out: botón 2
+# expect-out: casilla 1
+# expect-out: fin
+
+Window W
+    title "GT EventLoop"
+    width 300
+    height 100
+end
+
+Main
+    W.open
+    gt_init()
+    menu_title("Proyecto")
+    menu_item("Salir", "Q", 1)
+    menu_attach()
+    vale = gt_button(20, 8, 80, 14, "Vale")
+    marca = gt_checkbox(20, 30, 26, 11, "Marca", false)
+    gt_attach()
+    Print "botón #{vale}, casilla #{marca}"
+    time_delay(25)
+
+    w = window_find("GT EventLoop")
+    window_found_activate(w)
+    bl = window_found_box(w, 4)                    # (input_click counts from outside the borders)
+    bt = window_found_box(w, 5)
+    input_click(bl + 60, bt + 15, 0)
+    input_click(bl + 60, bt + 15, 0)
+    input_click(bl + 30, bt + 35, 0)
+    m = input_menu(0, 0, 5)
+
+    n = 0
+    EventLoop
+        On Gadget
+            g = gadget_id()
+            if g == vale
+                n = n + 1
+                Print "botón #{n}"
+            elif g == marca
+                Print "casilla #{gt_get_value(marca)}"
+            end
+        end
+        On Menu
+            Stop
+        end
+        On Close
+            Stop
+        end
+    end
+    Print "fin"
+end

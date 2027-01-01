@@ -284,6 +284,14 @@ GRAPHICS_BASIC = {
         needs_gfx=True,
         description="Draw an image of pens (a byte per pixel, row after row) at x, y, each pixel zoom x zoom: a whole picture in one call (3.1: WriteChunkyPixels)"
     ),
+    "gfx_bits_draw": BuiltinFunc(
+        name="gfx_bits_draw",
+        params=["buffer", "row", "width", "height", "x", "y"],
+        return_type="void",
+        c_template="_dash_gfx_bits_draw(${buffer}, ${row}, ${width}, ${height}, ${x}, ${y})",
+        needs_gfx=True,
+        description="Draw an image of one bit a pixel at x, y in one call: the ones with gfx_pen, the zeros as gfx_mode says (BltTemplate)"
+    ),
     "gfx_copy": BuiltinFunc(
         name="gfx_copy",
         params=["sx", "sy", "w", "h", "dx", "dy"],
@@ -1094,8 +1102,18 @@ GRAPHICS_ADVANCED = {
         return_type="void",
         c_template="_dash_scroll_strip(${line}, ${x})",
         needs_gfx=True,
-        description="From that line of the screen down to the next strip, the back playfield shows from its column x "
-                    "(parallax: each strip at its own speed); x < 0 takes the strip away. Up to 16"
+        description="From that line of the screen down to the next strip, the back playfield (with no back "
+                    "playfield, the screen's own) shows from its column x (parallax: each strip at its own speed); "
+                    "x < 0 takes the strip away. Up to 16"
+    ),
+    "scroll_strip_at": BuiltinFunc(
+        name="scroll_strip_at",
+        params=["line", "x", "y"],
+        return_type="void",
+        c_template="_dash_scroll_strip_at(${line}, ${x}, ${y})",
+        needs_gfx=True,
+        description="As scroll_strip, and the strip shows the bitmap from its row y at that line (a band drawn apart, "
+                    "under the level: a far background on a screen with one playfield); y < 0: the window's rows"
     ),
     "scroll_raster": BuiltinFunc(
         name="scroll_raster",
@@ -1296,7 +1314,31 @@ INPUT_FUNCTIONS = {
         params=["btn"],
         return_type="BOOL",
         c_template="_dash_mouse_button(${btn})",
-        description="Check mouse button (0=left, 1=right)"
+        description="Check mouse button (0=left, 1=right, 2=middle)"
+    ),
+    "mouse_dx": BuiltinFunc(
+        name="mouse_dx",
+        params=[],
+        return_type="LONG",
+        c_template="_dash_mouse_delta(0)",
+        needs_gfx=True,
+        description="How far the mouse moved to the right since the last call (left: negative), from the mouse port's counters"
+    ),
+    "mouse_dy": BuiltinFunc(
+        name="mouse_dy",
+        params=[],
+        return_type="LONG",
+        c_template="_dash_mouse_delta(1)",
+        needs_gfx=True,
+        description="How far the mouse moved down since the last call (up: negative), from the mouse port's counters"
+    ),
+    "mouse_hide": BuiltinFunc(
+        name="mouse_hide",
+        params=["hide"],
+        return_type="void",
+        c_template="_dash_mouse_hide(${hide})",
+        needs_gfx=True,
+        description="Hides the pointer in the current window (true) or shows it again (false); on a desktop an own screen's window then keeps the mouse"
     ),
 
     # Window events
@@ -2411,6 +2453,16 @@ REACTION_FUNCTIONS = {
         needs_reaction=True,
         description="Add a line at the end of a listbrowser"
     ),
+    "ra_listbrowser_add_lines": BuiltinFunc(
+        name="ra_listbrowser_add_lines",
+        params=["id", "text"],
+        return_type="LONG",
+        c_template="ra_listbrowser_add_lines(${id}, ${text})",
+        needs_reaction=True,
+        reads_only=True,
+        description="Add every line of text (separated by line breaks) at the end of a listbrowser, all at once: "
+                    "much faster than ra_listbrowser_add one by one. How many it added"
+    ),
     "ra_listbrowser_clear": BuiltinFunc(
         name="ra_listbrowser_clear",
         params=["id"],
@@ -2519,40 +2571,40 @@ SYSTEM_FUNCTIONS = {
                    "((ULONG (*)(ULONG))0xF0FF60)(15); })",
         description="Stop in the UAE emulator's debugger (nothing on a real Amiga; tools/emu_run.py --debug)"
     ),
-    # Memory
+    # Memory (LONG: an Int, signed in a subtraction, as in the direct path; AvailMem gives a ULONG)
     "mem_chip_free": BuiltinFunc(
         name="mem_chip_free",
         params=[],
         return_type="LONG",
-        c_template="AvailMem(MEMF_CHIP)",
+        c_template="(LONG)AvailMem(MEMF_CHIP)",
         description="Available chip RAM"
     ),
     "mem_fast_free": BuiltinFunc(
         name="mem_fast_free",
         params=[],
         return_type="LONG",
-        c_template="AvailMem(MEMF_FAST)",
+        c_template="(LONG)AvailMem(MEMF_FAST)",
         description="Available fast RAM"
     ),
     "mem_total": BuiltinFunc(
         name="mem_total",
         params=[],
         return_type="LONG",
-        c_template="AvailMem(MEMF_ANY)",
+        c_template="(LONG)AvailMem(MEMF_ANY)",
         description="Free memory, chip and fast (what is available: not the size of the RAM)"
     ),
     "mem_chip_total": BuiltinFunc(
         name="mem_chip_total",
         params=[],
         return_type="LONG",
-        c_template="AvailMem(MEMF_CHIP | MEMF_TOTAL)",
+        c_template="(LONG)AvailMem(MEMF_CHIP | MEMF_TOTAL)",
         description="Size of the chip RAM, in bytes (free and in use: AvailMem with MEMF_TOTAL)"
     ),
     "mem_fast_total": BuiltinFunc(
         name="mem_fast_total",
         params=[],
         return_type="LONG",
-        c_template="AvailMem(MEMF_FAST | MEMF_TOTAL)",
+        c_template="(LONG)AvailMem(MEMF_FAST | MEMF_TOTAL)",
         description="Size of the fast RAM, in bytes (free and in use: AvailMem with MEMF_TOTAL)"
     ),
     "peek_byte": BuiltinFunc(
@@ -2573,7 +2625,7 @@ SYSTEM_FUNCTIONS = {
         name="peek_long",
         params=["addr"],
         return_type="LONG",
-        c_template="(*((ULONG *)(_DashUP)(ULONG)(${addr})))",
+        c_template="(*((LONG *)(_DashUP)(ULONG)(${addr})))",
         description="Read long from memory address"
     ),
     "poke_byte": BuiltinFunc(
@@ -2747,7 +2799,7 @@ SYSTEM_FUNCTIONS = {
         params=[],
         return_type="LONG",
         c_template="_dash_mem_trim()",
-        description="Give the slabs of small blocks (up to 128 bytes) that are all free back to the system; bytes given back"
+        description="Give the slabs of small and medium blocks (up to 2 KB) that are all free back to the system and sort the rest; bytes given back"
     ),
     "mem_puddle": BuiltinFunc(
         name="mem_puddle",
@@ -3017,13 +3069,17 @@ DOS_FUNCTIONS = {
         needs_dos=True,
         description="Read from console"
     ),
+    "console_read_line": BuiltinFunc(
+        name="console_read_line", params=[], return_type="STRPTR", c_template="_dash_console_read_line()",
+        needs_dos=True, reads_only=True,
+        description="One line of the Shell's input as a String, without its line feed: \"\" for an empty line, nil at the end of the input (no length limit)"),
     "console_write": BuiltinFunc(
         name="console_write",
         params=["str"],
         return_type="void",
-        c_template="Write(Output(), ${str}, strlen(${str}))",
+        c_template="(Flush(Output()), Write(Output(), ${str}, strlen(${str})))",
         needs_dos=True,
-        description="Write to console"
+        description="Write to console (what Print left in its buffer goes out first, so both keep their order)"
     ),
 
     # Binary File Operations
@@ -3654,6 +3710,16 @@ INTUITION_EXPANDED = {
         needs_gadtools=True,
         description="Add item to listview"
     ),
+    "listview_add_lines": BuiltinFunc(
+        name="listview_add_lines",
+        params=["gad", "text"],
+        return_type="void",
+        c_template="_dash_listview_add_lines(${gad}, ${text})",
+        needs_gadtools=True,
+        reads_only=True,
+        description="Add every line of text (separated by line breaks) at the end of a listview, all at once: much "
+                    "faster than listview_add one by one"
+    ),
     "listview_clear": BuiltinFunc(
         name="listview_clear",
         params=["gad"],
@@ -3801,7 +3867,7 @@ INTUITION_EXPANDED = {
         c_template="_dash_dialog_file_at(${title}, ${pattern}, ${save_mode}, ${drawer}, ${file})",
         needs_asl=True,
         reads_only=True,
-        description="dialog_file opening in that drawer with that file name (\"\": as dialog_file does)"
+        description="dialog_file opening in that drawer with that file name (\"\": an empty field)"
     ),
     "dialog_drawer": BuiltinFunc(
         name="dialog_drawer",
@@ -4377,6 +4443,13 @@ MUI_FUNCTIONS = {
         return_type="APTR",
         c_template="_dash_mui_list()",
         description="List of texts with scroller; its value is the selected line (-1 none)"
+    ),
+    "mui_list_no_hbar": BuiltinFunc(
+        name="mui_list_no_hbar",
+        params=[],
+        return_type="APTR",
+        c_template="_dash_mui_list_no_hbar()",
+        description="A mui_list that never shows the horizontal scrollbar at the bottom (MUI 5; older MUI has none)"
     ),
     "mui_list_add": BuiltinFunc(
         name="mui_list_add",
@@ -4967,6 +5040,10 @@ TEXT_FUNCTIONS = {
     "str_find_from": _text("str_find_from", ["s", "sub", "start"], "LONG",
                            "_dash_str_find_from(${s}, ${sub}, ${start})",
                            "Position of the first sub in s from position start, -1 if none"),
+    "str_find_any": _text("str_find_any", ["s", "bytes", "start"], "LONG",
+                          "_dash_str_find_any(${s}, ${bytes}, ${start})",
+                          "Position in s, from position start, of the first character that is one of those of bytes; "
+                          "-1 if none"),
     "str_starts": _text("str_starts", ["s", "prefix"], "BOOL", "_dash_str_starts(${s}, ${prefix})",
                         "Does s start with prefix?"),
     "str_ends": _text("str_ends", ["s", "suffix"], "BOOL", "_dash_str_ends(${s}, ${suffix})",
@@ -5050,6 +5127,10 @@ NET_FUNCTIONS = {
     "net_bg_pending": BuiltinFunc(
         name="net_bg_pending", params=["c"], return_type="LONG", c_template="_dash_net_bg_pending(${c})",
         description="How many bytes have come and are not read yet"),
+    "net_bg_wait": BuiltinFunc(
+        name="net_bg_wait", params=["ms"], return_type="BOOL", c_template="_dash_net_bg_wait(${ms})",
+        description="Wait until the network task moves something (a connection opens, fails or closes, something was "
+                    "sent or came), ms at most: true if it did, also if it was since the last net_bg_wait"),
     "net_bg_close": BuiltinFunc(
         name="net_bg_close", params=["c"], return_type="void", c_template="_dash_net_bg_close(${c})",
         description="Close a connection and free its number"),
@@ -5172,9 +5253,14 @@ TLS_FUNCTIONS = {
                        "From now on, while the program runs, accept the certificate with that SHA-256 fingerprint "
                        "although it cannot be verified (the others are checked as always); false if it is not a "
                        "fingerprint or there are 64 already"),
+    "tls_trust_host": _text("tls_trust_host", ["fingerprint", "host"], "BOOL",
+                            "_dash_tls_trust_host(${fingerprint}, ${host})",
+                            "As tls_trust, but only on the connections to that server (the name given to tls_connect): "
+                            "the same certificate on another name is checked as always; false if it is not a "
+                            "fingerprint, host is empty or there are 64 already"),
     "tls_untrust": _text("tls_untrust", ["fingerprint"], "BOOL", "_dash_tls_untrust(${fingerprint})",
-                         "Stop accepting a certificate of tls_trust (also a session already kept with it); false if "
-                         "it was not accepted"),
+                         "Stop accepting a certificate of tls_trust or tls_trust_host, for every server (also a "
+                         "session already kept with it); false if it was not accepted"),
     "tls_trust_clear": _text("tls_trust_clear", [], "void", "_dash_tls_trust_clear()",
                              "Stop accepting every certificate of tls_trust"),
 }
@@ -5277,10 +5363,11 @@ TASK_FUNCTIONS = {
     "task_start": BuiltinFunc(
         name="task_start", params=["func", "arg"], return_type="LONG",
         c_template="_dash_task_start((APTR)${func}, ${arg})",
-        description="Run a function f(arg: Int) -> Int in another process: a Dash one that only uses Int, Bool, "
-                    "Float and builtins that give no texts or lists (the compiler checks it), or one of C (@extern, "
-                    "@native: malloc/free yes, Dash strings and lists no); 128 KB of stack, the program's priority: "
-                    "the task, or 0"),
+        description="Run f(value) in another task with its own memory: a Dash function (the value and the result "
+                    "travel as copies: numbers, strings, lists, dictionaries, structs; no globals, windows or builtins "
+                    "not checked for tasks, the compiler checks it) or a C one (@extern, @native: f(arg: Int) -> Int; "
+                    "malloc/free yes, Dash strings and lists no); 128 KB of stack, the program's priority: the task "
+                    "(a Task[R], R what f returns), or 0"),
     "task_start_with": BuiltinFunc(
         name="task_start_with", params=["func", "arg", "stack", "priority"], return_type="LONG",
         c_template="_dash_task_start_with((APTR)${func}, ${arg}, ${stack}, ${priority})",
@@ -5300,6 +5387,15 @@ TASK_FUNCTIONS = {
         name="vblank_server", params=["func", "data"], return_type="LONG",
         c_template="_dash_irq_add(5, (APTR)${func}, (LONG)(${data}))",
         description="int_server_add on the VBlank (50 times a second in PAL): f(data) in each frame"),
+    "cpu_cores": BuiltinFunc(
+        name="cpu_cores", params=[], return_type="LONG",
+        c_template="1",
+        description="How many tasks can run at the same time: the cores of the computer (1 on the Amiga, one CPU)"),
+    "task_set_priority": BuiltinFunc(
+        name="task_set_priority", params=["task", "priority"], return_type="void",
+        c_template="_dash_task_set_priority(${task}, ${priority})",
+        description="Another priority for a running task, relative to the program's as in task_start_with (at -1 it "
+                    "never runs while another program calculates at 0); on a desktop it changes nothing"),
     "task_done": BuiltinFunc(
         name="task_done", params=["task"], return_type="BOOL",
         c_template="_dash_task_done(${task})",
@@ -5816,6 +5912,13 @@ TASK_FUNCTIONS = {
         description="When the program ends, start it again (after everything of its end, single_instance's port "
                     "too), as it started: from the Workbench (3.5+: with its icon) or from a Shell with its "
                     "arguments. For updating itself"),
+    # Trasfondo (lo contó Oskis R.P: VisualPrefs y Plumage no podían aplicar sus cambios con él en marcha)
+    "wb_let_close": BuiltinFunc(
+        name="wb_let_close", params=[], return_type="BOOL", c_template="_dash_wb_let_close()",
+        description="When another program closes the Workbench screen (VisualPrefs, Plumage: to apply their changes), "
+                    "this one gets Ctrl-C, and once it has ended, with no window or lock left there, the screen "
+                    "closes; when it is open again, the program starts again as program_relaunch does. false "
+                    "without screennotify.library: the screen then does not close while the program has a window"),
     # Dash 2.0: what programs did with @native (docs/DASHC_NATIVE.md)
     "time_unix": BuiltinFunc(
         name="time_unix", params=[], return_type="LONG", c_template="_dash_time_unix()",
@@ -5826,6 +5929,10 @@ TASK_FUNCTIONS = {
     "mem_largest": BuiltinFunc(
         name="mem_largest", params=[], return_type="LONG", c_template="(LONG)AvailMem(MEMF_ANY | MEMF_LARGEST)",
         description="The largest free block of memory, chip or fast, in bytes"),
+    # (lo midió rapido-tachyon con el cuelgue de Tachyon en YouTube: el programa toma la fast, y la chip solo con reserva)
+    "mem_fast_largest": BuiltinFunc(
+        name="mem_fast_largest", params=[], return_type="LONG", c_template="(LONG)AvailMem(MEMF_FAST | MEMF_LARGEST)",
+        description="The largest free block of fast memory, in bytes (0 without fast); on a desktop, as mem_largest"),
     "program_exit": BuiltinFunc(
         name="program_exit", params=["rc"], return_type="void", c_template="_dash_program_exit(${rc})",
         description="Ends the program now with that return code (5 warning, 10 error, 20 failure), after the usual "
@@ -6045,7 +6152,8 @@ TASK_FUNCTIONS = {
     "task_result": BuiltinFunc(
         name="task_result", params=["task"], return_type="LONG",
         c_template="_dash_task_result(${task})",
-        description="What the function returned (waits for it if it has not finished)"),
+        description="A copy of what the function returned, in the memory of whoever asks (waits for it if it has "
+                    "not finished); of a Task[R], an R"),
     "task_free": BuiltinFunc(
         name="task_free", params=["task"], return_type="void",
         c_template="_dash_task_free(${task})",
@@ -6607,7 +6715,7 @@ def _move(src, names):
 
 
 SYSPROG_FUNCTIONS = _move(TASK_FUNCTIONS, [
-    "time_unix", "clock_days", "mem_largest", "program_exit", "run_command", "wb_open", "program_path", "locale_language",
+    "time_unix", "clock_days", "mem_largest", "mem_fast_largest", "program_exit", "run_command", "wb_open", "program_path", "locale_language",
     "cpu_model", "fpu_model", "chipset_model", "os_name", "library_version", "library_revision", "resident_version", "task_priority",
     "build_date", "build_time", "console_flush", "run_capture", "run_start", "run_ready", "run_break",
     "run_finish", "run_rc", "env_get", "env_get_text", "env_set", "rexx_send", "rexx_send_wait", "rexx_rc", "rexx_port", "rexx_get", "rexx_signal", "rexx_reply", "notify", "ports_read", "port_name", "tasks_read",
@@ -6730,6 +6838,7 @@ DASHOS_FUNCTIONS = {
 
 # On DashOS some builtins have another C (A7): their own runtime there is AmigaOS's (SYSINFO_RUNTIME...)
 DASHOS_TEMPLATES = {
+    "cpu_cores": "dash_plat_cpu_cores()",
     "program_exit": "_dash_exit((int)(${rc}))",
     # The file requesters: DashOS's file selector (docs/DASHOS_VENTANAS_LOOP.md, phase 2; DASHOS_ASL_RUNTIME)
     "file_open_dialog": "_dash_dos_choose(${title}, ${pattern}, FALSE, NULL, NULL)",
@@ -6744,6 +6853,7 @@ DASHOS_TEMPLATES = {
     "file_read_line": "FGets(${handle}, (STRPTR)(_DashP)(${buffer}), ${maxlen})",
     "file_read": "Read(${handle}, (APTR)(_DashP)(${buffer}), ${length})",
     "file_write": "Write(${handle}, (APTR)(_DashP)(${buffer}), ${length})",
+    "console_read": "Read(Input(), (APTR)(_DashP)(${buffer}), ${maxlen})",
 }
 # Those of DASHOS_TEMPLATES that on the Amiga need asl.library and GadTools: not on DashOS
 DASHOS_DIALOGS = {"file_open_dialog", "file_save_dialog", "file_get_path", "file_get_name", "file_fullpath",
@@ -6754,7 +6864,7 @@ DASHOS_DIALOGS = {"file_open_dialog", "file_save_dialog", "file_get_path", "file
 DASHOS_MUI = {
     "mui_app_begin", "mui_app_end", "mui_window_begin", "mui_window_end", "mui_window_open", "mui_window_close",
     "mui_vgroup_begin", "mui_hgroup_begin", "mui_group_end", "mui_text", "mui_label", "mui_button", "mui_string",
-    "mui_checkbox", "mui_cycle", "mui_list", "mui_list_add", "mui_list_add_lines", "mui_list_insert", "mui_list_remove", "mui_list_clear",
+    "mui_checkbox", "mui_cycle", "mui_list", "mui_list_no_hbar", "mui_list_add", "mui_list_add_lines", "mui_list_insert", "mui_list_remove", "mui_list_clear",
     "mui_list_count", "mui_list_get", "mui_on_double", "mui_menu_begin", "mui_menu_item", "mui_menu_separator",
     "mui_menu_end", "mui_menu_check", "mui_menu_radio", "mui_submenu_begin", "mui_submenu_end", "mui_on_press",
     "mui_on_change", "mui_on_close", "mui_get_text", "mui_set_text", "mui_get_value", "mui_set_value", "mui_set_enabled", "mui_request", "mui_wait_event", "mui_poll_event",
@@ -6792,6 +6902,12 @@ GL_FUNCTIONS = {
                     "With true (the default), gl_swap waits for the screen's refresh: no tearing, at most its rate "
                     "(50 to 60 a second); false draws as fast as it can"),
     "gl_closed": _gl("gl_closed", [], "BOOL", "True once the close gadget of the MiniGL window was clicked"),
+    "gl_side_open": _gl("gl_side_open", [], "LONG",
+                        "On a desktop, after gl_open_screen: a full screen window on each monitor next to it (1 the "
+                        "left one, 2 the right one, 3 both; 0 none). On the Amiga, 0"),
+    "gl_side": _gl("gl_side", ["side"], "void",
+                   "Where the next drawing goes: -1 the left monitor, 1 the right one (gl_side_open), 0 the main "
+                   "screen; gl_swap shows them all"),
     "gl_key": _gl("gl_key", [], "LONG", "The next key typed in the MiniGL window (its character code), 0 if none"),
     "gl_enable": _gl("gl_enable", ["cap"], "void",
                      "Turns on a GL state (glEnable): GL_DEPTH_TEST, GL_CULL_FACE, GL_BLEND, GL_FOG, GL_LIGHTING... "
@@ -6845,6 +6961,10 @@ GL_FUNCTIONS = {
                           "a rotation and a translation in one call, as the bones of a model"),
     "gl_vertex": _gl("gl_vertex", ["x", "y", "z"], "void",
                      "A corner, with the color, normal and texture point set last"),
+    "gl_vertex_w": _gl("gl_vertex_w", ["x", "y", "z", "w"], "void",
+                       "As gl_vertex, but sent as (x*w, y*w, z*w, w): with gl_ortho and w the distance to the camera, "
+                       "corners already projected get their texture and colors in perspective (not stretched across "
+                       "the screen)"),
     "gl_color": _gl("gl_color", ["r", "g", "b"], "void", "The color of the next corners, each part from 0.0 to 1.0"),
     "gl_color_alpha": _gl("gl_color_alpha", ["r", "g", "b", "a"], "void",
                           "As gl_color, with the opacity a (0.0 to 1.0; with GL_BLEND)"),
@@ -6857,6 +6977,10 @@ GL_FUNCTIONS = {
                       "its number, or 0. The decoded image can be freed afterwards",
                       c_template="_dash_gl_texture(_dash_image_decoded_pixels(${d}), _dash_image_decoded_width(${d}), "
                                  "_dash_image_decoded_height(${d}), _dash_image_decoded_alpha(${d}))"),
+    "gl_texture_rgba": _gl("gl_texture_rgba", ["buffer", "width", "height"], "LONG",
+                           "A texture from a buffer of width x height texels, 4 bytes each (red, green, blue, alpha; "
+                           "alpha 0 is a hole, with gl_enable(GL_ALPHA_TEST) or GL_BLEND): its number, or 0",
+                           c_template="_dash_gl_texture(${buffer}, ${width}, ${height}, 1)"),
     "gl_texture_bind": _gl("gl_texture_bind", ["texture"], "void",
                            "Draws the next shapes with that texture (0: without one)"),
     "gl_texture_free": _gl("gl_texture_free", ["texture"], "void", "Frees a texture"),
@@ -6941,8 +7065,9 @@ HANDLER_FUNCTIONS = {
 
 
 # not in DashOS yet, besides mui_* and gl_*: the program's arguments (their runtime reads the Workbench's message,
-# and DashOS's start does not pass argc/argv to the runtime; the help said "yes", asked by Forja)
-DASHOS_NOT_YET = {"arg", "arg_count"}
+# and DashOS's start does not pass argc/argv to the runtime; the help said "yes", asked by Forja), and its input
+# (console_read, console_read_line: DashOS gives a program an output, not an input)
+DASHOS_NOT_YET = {"arg", "arg_count", "console_read", "console_read_line"}
 
 
 # Dash 3.0 (docs/DASH3_LOOP.md): what a desktop (DASH_HOST: linux, windows, macos) has beyond DashOS
@@ -6957,7 +7082,7 @@ HOST_MUI_CANVAS = {
     "mui_canvas_wheel", "mui_canvas_key", "mui_canvas_drag", "mui_canvas_qualifiers", "mui_canvas_char",
     "mui_scrollbar", "mui_set_range",
 }
-HOST_HAS = {"arg", "arg_count"} | set(GL_FUNCTIONS) | HOST_MUI_CANVAS
+HOST_HAS = {"arg", "arg_count", "console_read", "console_read_line"} | set(GL_FUNCTIONS) | HOST_MUI_CANVAS
 # ... and only by C (./dash --linux --gcc): nothing now
 HOST_HAS_BY_C = set()
 
@@ -7018,6 +7143,27 @@ ALL_BUILTINS = {
     **GL_FUNCTIONS,            # MiniGL
     **DASHOS_FUNCTIONS,        # A7
 }
+
+
+# The builtins a task of values can use (docs/TAREAS_DISEÑO.md, T4): they keep nothing in globals of the runtime (each
+# task has its own heap and its own buffers for str(n)), checked in the C of each one and in what it calls. The others
+# give an error inside a task of values, until they are checked; tasks of only numbers keep the rules from before
+TASK_SAFE = frozenset(
+    [n for g in (TEXT_FUNCTIONS, BUFFER_FUNCTIONS, BUFSEARCH_FUNCTIONS, MATH_FUNCTIONS, DOUBLE_FUNCTIONS,
+                 UTF8_FUNCTIONS) for n in g]
+    # zlib, CRC and signatures (sha1_* and sha256_*, no: their states are numbers of one table for the program)
+    + [n for n in ZLIB_FUNCTIONS if not n.startswith(("sha1", "sha256"))]
+    # of the regular expressions, only wildcard_match (the others keep the last one in _dash_re, for regex_group...)
+    + ["wildcard_match"]
+    # files, but not the directory being read (dir_read, dir_entry_*: one for the program), dir_change, the console or
+    # file_copy_begin and the like (their copies in progress, a table of the program)
+    + [n for n in DOS_FUNCTIONS if n not in ("dir_change", "dir_read")
+       and not n.startswith(("dir_entry_", "console_", "file_copy_"))]
+    # decoding an image, and its pixels (image_decode_start and the images of windows, no)
+    + ["image_decode", "image_decoded_width", "image_decoded_height", "image_decoded_alpha", "image_decoded_pixels",
+       "image_decoded_free"]
+    + ["time_delay", "time_delay_ms", "cpu_cores", "mem_total", "mem_chip_free", "mem_fast_free", "mem_chip_total",
+       "mem_fast_total", "mem_fast_largest", "arena_new", "arena_alloc", "arena_reset", "arena_free", "arena_used", "arena_available"])
 
 
 # the @extern functions of the program being compiled that have a builtin's name (abs, adler32...): a call goes to

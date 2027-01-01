@@ -11,6 +11,7 @@
 # expect-out: en pausa: false
 # expect-out: sigue: true
 # expect-out: parada: false
+# ppc-skip: Paula (el chipset)
 
 func pon(buf: Pointer, patron: Int, fila: Int, efecto: Int, valor: Int)
     o = 1084 + patron * 1024 + fila * 16

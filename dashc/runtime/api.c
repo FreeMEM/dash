@@ -73,8 +73,10 @@ void _dash_stack_free(void)
 
 /* malloc y free para el C de dentro (zlib, lo de @link...): de un pool de exec que se borra al acabar, como el
    malloc de libnix. Con un sem√°foro, como el de libnix: el C de @link puede pedir memoria desde una tarea suya (el
-   sonido de MintVID) a la vez que el programa (los pools de exec no son para dos a la vez) */
-static APTR dl_malloc_pool;
+   sonido de MintVID) a la vez que el programa (los pools de exec no son para dos a la vez). Con fast, de la fast; si
+   se acaba, de un pool de chip mientras quede libre la reserva de chip (_dash_mem_alloc: lo midi√≥ rapido-tachyon con
+   el cuelgue de Tachyon en YouTube) */
+static APTR dl_malloc_pool, dl_malloc_pool_chip;
 static struct SignalSemaphore dl_malloc_sem;
 static volatile LONG dl_malloc_sem_ok;
 
@@ -100,10 +102,14 @@ static void dl_malloc_lock(void)
    hueco entre el MemHeader y su primer bloque).
    Solo en los charcos con esa forma (mh_Lower = MemHeader + 4: exec 40 de 3.1 y exec 47 de 3.2). El exec 45 de 3.9
    (AmigaOS ROM Update) pone mh_Lower en +68 y guarda en +32 un puntero suyo: el 0 le romp√≠a el pool (Recoverable
-   Alert 0100000F en una PiStorm con CaffeineOS, lo cont√≥ JaviTecH; medido en FS-UAE con exec 45.20) */
+   Alert 0100000F en una PiStorm con CaffeineOS, lo cont√≥ JaviTecH; medido en FS-UAE con exec 45.20).
+   En AmigaOS 4 y MorphOS (exec 50 o m·s) un pool no es una lista de MemHeader: mirarlo por dentro lee una direcciÛn
+   cualquiera y el programa se cae (Tachyon de 68k en AmigaOS 4, 2026-12-26) */
 static void dl_pool_sano(APTR pool)
 {
-    struct Node *h = (struct Node *)((struct MinList *)pool)->mlh_Head;
+    struct Node *h;
+    if (SysBase->LibNode.lib_Version >= 50) return;
+    h = (struct Node *)((struct MinList *)pool)->mlh_Head;
     if (h->ln_Succ && h->ln_Type == NT_MEMORY
         && (UBYTE *)((struct MemHeader *)h)->mh_Lower == (UBYTE *)h + sizeof(struct MemHeader) + 4)
         *(ULONG *)((UBYTE *)h + sizeof(struct MemHeader)) = 0;
@@ -113,9 +119,13 @@ void *malloc(size_t n)
 {
     ULONG *p = NULL;
     dl_malloc_lock();
-    if (dl_malloc_pool || (dl_malloc_pool = CreatePool(MEMF_ANY, 16384, 4096)))
+    if (dl_malloc_pool || (dl_malloc_pool = CreatePool(_dash_mem_type(), 16384, 4096)))
         p = AllocPooled(dl_malloc_pool, n + 4);
     if (p) dl_pool_sano(dl_malloc_pool);
+    else if (dl_malloc_pool && _dash_chip_rsv != 1 && n < 0xFFF00000UL && _dash_chip_room(n + 4 + 16384)
+             && (dl_malloc_pool_chip || (dl_malloc_pool_chip = CreatePool(MEMF_CHIP, 16384, 4096)))
+             && (p = AllocPooled(dl_malloc_pool_chip, n + 4)))
+        dl_pool_sano(dl_malloc_pool_chip);
     ReleaseSemaphore(&dl_malloc_sem);
     if (!p) return NULL;
     *p = n + 4;
@@ -127,7 +137,7 @@ void free(void *x)
     if (x) {
         ULONG *p = (ULONG *)x - 1;
         dl_malloc_lock();
-        FreePooled(dl_malloc_pool, p, *p);
+        FreePooled(dl_malloc_pool_chip && (TypeOfMem(p) & MEMF_CHIP) ? dl_malloc_pool_chip : dl_malloc_pool, p, *p);
         ReleaseSemaphore(&dl_malloc_sem);
     }
 }
@@ -135,7 +145,8 @@ void free(void *x)
 static void dl_malloc_fin(void)
 {
     if (dl_malloc_pool) DeletePool(dl_malloc_pool);
-    dl_malloc_pool = NULL;
+    if (dl_malloc_pool_chip) DeletePool(dl_malloc_pool_chip);
+    dl_malloc_pool = dl_malloc_pool_chip = NULL;
 }
 void (*_dash_weak_dl_malloc_fin)(void) = dl_malloc_fin;
 
@@ -301,10 +312,22 @@ void _dash_print_str(STRPTR s)
     VPrintf((CONST_STRPTR)"%s\n", (APTR)&s);
 }
 
+/* Print x, newline = false: sin salto de lÌnea, por el mismo b˙fer (lo pidiÛ Ferr·n GarcÌa) */
+void _dash_print_raw(STRPTR s)
+{
+    VPrintf((CONST_STRPTR)"%s", (APTR)&s);
+}
+
 /* Wait segundos */
 void _dash_wait(LONG s)
 {
     Delay(s * 50);
+}
+
+/* Wait con decimales (Wait 0.1): ya en tics */
+void _dash_wait_ticks(LONG t)
+{
+    Delay(t);
 }
 
 void _dash_print_int(LONG v)
@@ -640,12 +663,37 @@ LONG dl_event_next_timer(struct Window **pw, LONG ms)
     }
 }
 
+/* Con On Message (T3): -2 cuando hay algo en uno de los canales c1..cn (n de 1 a 4; su signal()); con ms >= 0, tambiÈn
+   On Timer */
+#ifdef _DASH_CHAN_RUNTIME
+LONG dl_event_next_ch(struct Window **pw, LONG ms, LONG n, LONG c1, LONG c2, LONG c3, LONG c4)
+{
+    LONG c[4];
+    int i;
+    c[0] = c1, c[1] = c2, c[2] = c3, c[3] = c4;
+    for (;;) {
+        LONG cls;
+        ULONG mask = 0, got;
+        if (!*pw) return 0;
+        if ((cls = dl_take(*pw)) != 0) return cls;
+        for (i = 0; i < n && i < 4; i++) mask |= (ULONG)_dash_chan_signal(c[i]);
+        if (ms >= 0) _dash_lt_send(ms);
+        got = Wait(dl_wait_mask(*pw) | mask | (ms >= 0 ? _dash_lt_signal() : 0));
+        if (ms >= 0 && _dash_lt_fired()) return -1;
+        if (got & mask) return -2;
+    }
+}
+#endif
+
 /* ---- textos ---- */
 ULONG dl_tmp_mark(void) { return _dash_tmp_mark(); }
 void dl_tmp_release(ULONG m) { _dash_tmp_release(m); }
 /* el n√∫mero del √∫ltimo temporal hecho: dashc lo compara en l√≠nea con la marca y llama a dl_tmp_release solo si se
-   hizo alguno despu√©s (el atajo de _dash_tmp_release) */
+   hizo alguno despu√©s (el atajo de _dash_tmp_release). Solo con un mont√≥n fijo: en un PC es de cada hilo y no se mira
+   en l√≠nea (tmp_newer de tx64_ops.c y ta64_ops.c) */
+#ifdef _DASH_HEAP_GLOBAL
 ULONG *dl_tmp_serial_p = &_dash_tmp_serial;
+#endif
 /* al salir de una funci√≥n: fuera sus temporales menos el texto que devuelve, que sigue en d0 */
 STRPTR dl_tmp_release_keep(ULONG m, STRPTR keep) { _dash_tmp_release_keep(m, keep); return keep; }
 _DashP dl_tmp_release_ret(ULONG m, _DashP v) { _dash_tmp_release(m); return v; }
@@ -731,19 +779,19 @@ STRPTR dl_str_dup(STRPTR s) { return _dash_str_dup(s, FALSE); }
    largo va en la cabecera de cada texto de Dash (R8 de main) y un texto de C no la tiene; se queda por el C ya
    compilado que la llama */
 STRPTR dl_str_temp(STRPTR s) { return _dash_str_dup(s, TRUE); }
-/* un literal de dashc como texto de Dash fijo (dash_lit de gen68k.c, que deja 12 bytes delante para la cabecera):
-   escapado, nunca se libera ni se escribe en su sitio */
+/* los literales de dashc como textos de Dash fijos: escapados, nunca se liberan ni se escriben en su sitio. En 32 bits
+   la cabecera va hecha en los datos (dash_lit); en 64, todo menos self, que se pone aqu√≠ al arrancar (dash_lits_table:
+   d√≥nde est√° cada uno, desde el primero) */
 typedef char _dl_str_hdr_12[sizeof(_DashStrHdr) == 8 + sizeof(_DashUP) ? 1 : -1];
 /* (y lo que str_ours de gen68k.c lee en l√≠nea: el largo en +4, self en +8 y la clave) */
 typedef char _dl_str_hdr_len[__builtin_offsetof(_DashStrHdr, len) == 4 ? 1 : -1];
 typedef char _dl_str_hdr_self[__builtin_offsetof(_DashStrHdr, self) == 8 ? 1 : -1];
 typedef char _dl_str_key[_DASH_STR_KEY == 0xDA5C7E57UL ? 1 : -1];
-void dl_str_lit(STRPTR t) {
-    _DashStrHdr *h = _DASH_STR_HDR(t);
-    ULONG n = strlen((const char *)t);
-    h->size = (sizeof(_DashStrHdr) + n + 1) | _DASH_STR_TAG | _DASH_STR_KEEP;
-    h->len = n;
-    h->self = (_DashUP)h + _DASH_STR_KEY;
+void dl_str_lits(STRPTR t, const ULONG *at, LONG n) {
+    while (n-- > 0) {
+        _DashStrHdr *h = _DASH_STR_HDR(t + *at++);
+        h->self = (_DashUP)h + _DASH_STR_KEY;
+    }
 }
 void dl_str_forget(STRPTR s) { (void)s; }
 void dl_str_set(STRPTR *var, STRPTR v) { _dash_str_set(var, v); }
@@ -787,6 +835,29 @@ void *dl_hold_r(void *p) { _dash_hold(p); return p; }
 void *dl_obj_assign(void *var, void *v) { _dash_obj_set(&var, v); return var; }
 void *dl_obj_assign_new(void *var, void *v) { _dash_obj_set_new(&var, v); return var; }
 
+/* ---- tareas de valores (docs/TAREAS_DISE—O.md, T2): f recibe una copia de v y da un valor de tipo rkind
+   (_DASH_MSG_VAL, _OBJ o _STR), que task_result copia a quien lo pide ---- */
+#ifdef _DASH_MSG_RUNTIME
+LONG dl_task_start_g(APTR f, _DashP v, LONG kind, LONG rkind, LONG stack, LONG pri)
+{
+    return _dash_task_start_g(f, v, kind, rkind, stack, pri);
+}
+_DashP dl_task_result_v(LONG h) { return _dash_task_result_v(h); }
+#endif
+
+/* ---- canales (docs/TAREAS_DISE—O.md, T3): Channel[T] es un n˙mero, el de su _DashChan ---- */
+#ifdef _DASH_CHAN_RUNTIME
+LONG dl_chan_new(LONG kind, LONG cap) { return _dash_chan_new(kind, cap); }
+LONG dl_chan_send(LONG h, _DashP v) { return _dash_chan_send(h, v); }
+_DashP dl_chan_receive(LONG h, LONG wait) { return _dash_chan_receive(h, wait); }
+LONG dl_chan_next(LONG h) { return _dash_chan_next(h); }
+_DashP dl_chan_got(LONG h) { return _dash_chan_got(h); }
+LONG dl_chan_pending(LONG h) { return _dash_chan_pending(h); }
+void dl_chan_close(LONG h) { _dash_chan_close(h); }
+LONG dl_chan_closed(LONG h) { return _dash_chan_closed(h); }
+LONG dl_chan_signal(LONG h) { return _dash_chan_signal(h); }
+#endif
+
 /* ---- diccionarios: clave texto (dl_dict_*) o n√∫mero (dl_dict_*i) ---- */
 DashDict *dl_dict_new(LONG kind) { return DashDict_new(kind); }
 DashDict *dl_dict_from(LONG kind, LONG n, STRPTR *k, _DashP *v) { return DashDict_from(kind, n, k, v); }
@@ -806,6 +877,7 @@ LONG dl_dict_hasi(DashDict *d, LONG k) { return DashDict_hasi(d, k) ? 1 : 0; }
 void dl_dict_remove(DashDict *d, STRPTR k) { DashDict_remove(d, k); }
 void dl_dict_removei(DashDict *d, LONG k) { DashDict_removei(d, k); }
 void dl_dict_clear(DashDict *d) { DashDict_clear(d); }
+DashDict *dl_dict_copy(DashDict *d) { return DashDict_copy(d); }
 LONG dl_dict_length(DashDict *d) { return DashDict_length(d); }
 DashArrayLong *dl_dict_keys(DashDict *d) { return DashDict_keys(d); }
 
@@ -847,9 +919,11 @@ void *dl_mc_nn(void *p) { return _dash_mc_nn(p); }
 void dl_tmp_release_all(void) { _dash_tmp_release_f(0); }
 #endif
 
-/* ---- Double (dashc): un texto de 16 cifras hexadecimales con sus 8 bytes, para que la variable, el campo
-   o el elemento que lo guarda sea due√±o de √©l como de un texto (copias, temporales, liberaci√≥n). Las
-   cuentas, con el float doble de gcc por software, como ./dash. Una caja nil vale 0.0. ---- */
+/* ---- Double (dashc): un texto de 8 bytes, los suyos tal cual, para que la variable, el campo o el elemento que lo
+   guarda sea due√±o de √©l como de un texto (copias, temporales, liberaci√≥n). El largo de un texto de Dash va en su
+   cabecera: puede llevar ceros dentro. Con --memcheck, 16 cifras hexadecimales (as√≠ el que mira que ning√∫n largo est√©
+   mal guardado sigue contando hasta el 0). load_dbl_lit de gen68k.c hace igual los literales. Las cuentas, con el
+   float doble de gcc, como ./dash. Una caja nil vale 0.0. ---- */
 #ifndef _DASH_W_HI   /* las mitades de un double en dos ULONG: la alta primero, salvo en una CPU little-endian */
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #define _DASH_W_HI 1
@@ -858,6 +932,29 @@ void dl_tmp_release_all(void) { _dash_tmp_release_f(0); }
 #endif
 #endif
 
+#ifndef DASH_MEMCHECK
+typedef ULONG __attribute__((may_alias)) _dl_bits;
+
+static __inline__ double dl_dget(STRPTR s)
+{
+    union { double d; ULONG w[2]; } u;
+    if (!s) return 0.0;
+    u.w[0] = ((_dl_bits *)s)[0];
+    u.w[1] = ((_dl_bits *)s)[1];
+    return u.d;
+}
+
+#define _DL_D_LEN 8
+
+static __inline__ STRPTR dl_dput(STRPTR s, double d)
+{
+    union { double d; ULONG w[2]; } u;
+    u.d = d;
+    ((_dl_bits *)s)[0] = u.w[0];
+    ((_dl_bits *)s)[1] = u.w[1];
+    return s;
+}
+#else
 static double dl_dget(STRPTR s)
 {
     union { double d; ULONG w[2]; } u;
@@ -871,38 +968,112 @@ static double dl_dget(STRPTR s)
     return u.d;
 }
 
-static STRPTR dl_dbox(double d)
+#define _DL_D_LEN 16
+
+static STRPTR dl_dput(STRPTR s, double d)
 {
     static const char hex[] = "0123456789ABCDEF";
     union { double d; ULONG w[2]; } u;
-    STRPTR s = _dash_str_alloc(16, TRUE);
     int i;
-    if (!s) return NULL;
     u.d = d;
     for (i = 0; i < 16; i++) s[i] = hex[(u.w[i >> 3 ^ _DASH_W_HI] >> (28 - 4 * (i & 7))) & 15];
     s[16] = 0;
     return s;
 }
+#endif
+
+/* una caja nueva, temporal */
+static STRPTR dl_dbox(double d)
+{
+    STRPTR s = _dash_str_alloc(_DL_D_LEN, TRUE);
+    return s ? dl_dput(s, d) : NULL;
+}
 
 /* a op b: 0 +, 1 -, 2 *, 3 / */
-STRPTR dl_d_op(STRPTR a, STRPTR b, LONG op)
+static __inline__ __attribute__((always_inline)) double dl_dcalc(STRPTR a, STRPTR b, LONG op)
 {
     double x = dl_dget(a), y = dl_dget(b);
-    switch (op) {
-    case 0: return dl_dbox(x + y);
-    case 1: return dl_dbox(x - y);
-    case 2: return dl_dbox(x * y);
-    default: return dl_dbox(x / y);
+    switch (op & 3) {
+    case 0: return x + y;
+    case 1: return x - y;
+    case 2: return x * y;
+    default: return x / y;
     }
 }
+
+#define _DL_D_TEMP(s) ((s) && _DASH_STR_HDR(s)->size & _DASH_STR_TEMP)
+/* øes s la caja de una variable, solo suya? (ni un literal ni un temporal) */
+#define _DL_D_OWN(s) ((s) && !(_DASH_STR_HDR(s)->size & (_DASH_STR_KEEP | _DASH_STR_TEMP)))
+
+/* Los resultados a medias de una expresiÛn (x * y en x * y + z), sin pedir memoria: el hueco k (1 a 4) del montÛn de esta
+   tarea, con cabecera de texto. No es temporal ni de nadie: si llegara a guardarse, se copia */
+static STRPTR dl_dslot(LONG k)
+{
+    _DashStrHdr *h = (_DashStrHdr *)_dash_hh.dbl[k - 1];
+    if (h->self != (_DashUP)h + _DASH_STR_KEY) {
+        h->len = _DL_D_LEN;
+        h->size = (sizeof(_DashStrHdr) + _DL_D_LEN + 1 + 7 & ~7UL) | _DASH_STR_TAG;
+        h->self = (_DashUP)h + _DASH_STR_KEY;
+        ((STRPTR)(h + 1))[_DL_D_LEN] = 0;
+    }
+    return (STRPTR)(h + 1);
+}
+
+/* +4: a es un temporal que nadie m·s mira (otra cuenta de la misma expresiÛn), y el resultado va en su caja; +8: lo
+   mismo, b; +16 * k: el resultado, en el hueco k */
+STRPTR dl_d_op(STRPTR a, STRPTR b, LONG op)
+{
+    double r = dl_dcalc(a, b, op);
+    if (op >> 4) return dl_dput(dl_dslot(op >> 4), r);
+    if (op & 4 && _DL_D_TEMP(a)) return dl_dput(a, r);
+    if (op & 8 && _DL_D_TEMP(b)) return dl_dput(b, r);
+    return dl_dbox(r);
+}
+
+/* var = a op b, var = v: en la caja de la variable, si tiene; da la que queda. (Lo que se lee de ella ya est· leÌdo, y
+   nadie la tiene prestada mientras cambia: antes se liberaba.) */
+STRPTR dl_d_assign_op(STRPTR var, STRPTR a, STRPTR b, LONG op)
+{
+    double r = dl_dcalc(a, b, op);
+    STRPTR s = _DL_D_OWN(var) ? var : _dash_str_alloc(_DL_D_LEN, FALSE);
+    return s ? dl_dput(s, r) : NULL;
+}
+
+STRPTR dl_d_assign(STRPTR var, STRPTR v)
+{
+    if (v && _DL_D_OWN(var)) return dl_dput(var, dl_dget(v));
+    _dash_str_set(&var, v);
+    return var;
+}
+
+void dl_d_set_op(STRPTR *var, STRPTR a, STRPTR b, LONG op) { *var = dl_d_assign_op(*var, a, b, op); }
+void dl_d_set(STRPTR *var, STRPTR v) { *var = dl_d_assign(*var, v); }
 
 STRPTR dl_d_neg(STRPTR a) { return dl_dbox(-dl_dget(a)); }
 
 /* -1, 0 o 1; 2 si alguno es nan (entonces solo != es cierto) */
 LONG dl_d_cmp(STRPTR a, STRPTR b)
 {
+#if defined(__mc68000__) && !defined(__HAVE_68881__)
+    /* sin FPU, por sus bits: en orden, son como n˙meros enteros con signo aparte */
+    union { double d; ULONG w[2]; } x, y;
+    ULONG p, q;
+    x.d = dl_dget(a);
+    y.d = dl_dget(b);
+    p = x.w[0] & 0x7FFFFFFFUL;
+    q = y.w[0] & 0x7FFFFFFFUL;
+    if (p > 0x7FF00000UL || q > 0x7FF00000UL || (p == 0x7FF00000UL && x.w[1]) || (q == 0x7FF00000UL && y.w[1])) return 2;
+    if ((LONG)(x.w[0] ^ y.w[0]) < 0) return !(p | q | x.w[1] | y.w[1]) ? 0 : (LONG)x.w[0] < 0 ? -1 : 1;
+    if (p == q) {
+        p = x.w[1];
+        q = y.w[1];
+        if (p == q) return 0;
+    }
+    return (p < q) == ((LONG)x.w[0] >= 0) ? -1 : 1;
+#else
     double x = dl_dget(a), y = dl_dget(b);
     return x < y ? -1 : x > y ? 1 : x == y ? 0 : 2;
+#endif
 }
 
 /* x in lista de Double (cada elemento, una caja) */
@@ -915,6 +1086,8 @@ LONG dl_list_has_dbl(DashArrayLong *a, STRPTR x)
 
 STRPTR dl_d_from_int(LONG k) { return dl_dbox((double)k); }
 STRPTR dl_d_from_float(LONG bits) { union { float f; LONG l; } u; u.l = bits; return dl_dbox((double)u.f); }
+STRPTR dl_d_int_in(LONG v, LONG k) { return dl_dput(dl_dslot(k), (double)v); }
+STRPTR dl_d_float_in(LONG bits, LONG k) { union { float f; LONG l; } u; u.l = bits; return dl_dput(dl_dslot(k), (double)u.f); }
 STRPTR dl_d_from_str(STRPTR s) { return dl_dbox(_dash_double_from_str(s)); }
 LONG dl_d_to_int(STRPTR a) { return (LONG)dl_dget(a); }
 LONG dl_d_to_float(STRPTR a) { union { float f; LONG l; } u; u.f = (float)dl_dget(a); return u.l; }

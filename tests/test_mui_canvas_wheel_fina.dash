@@ -1,0 +1,34 @@
+# mui_canvas con un panel táctil o una rueda fina (trozos de muesca) y girando deprisa (varias en un aviso): los trozos
+# se suman hasta una muesca, y sale un aviso por muesca. Antes cada trozo era una entera y las demás se perdían.
+# anfitrion-only: los trozos de muesca son de SDL (wheelpart de DASH_EVENTS, en centésimas); en el Amiga la rueda va por muescas
+# anfitrion-env: DASH_EVENTS=move@300:100,60,wheelpart@350:10,wheelpart@360:10,wheelpart@370:10,wheelpart@380:10,wheelpart@390:10,wheelpart@400:10,wheelpart@410:10,wheelpart@420:10,wheelpart@430:10,wheelpart@440:10,wheelpart@500:-300,wheelpart@600:50,wheelpart@620:-50,wheelpart@640:-50,wheelpart@700:100,click@720:100,60,wheelpart@740:-100,wheelpart@800:40,wheelpart@2000:70,wheelpart@2100:30
+# expect-out: 1 -1 -1 -1 -1 1 clic -1 1
+# expect-out: fin
+
+Main
+    if mui_app_begin("Rueda fina", "DASHRUEDA") == 0
+        Print "sin MUI"
+    else
+        win = mui_window_begin("Rueda fina", 0)
+        lienzo = mui_canvas(300, 120)
+        mui_window_end()
+        mui_canvas_on_input(lienzo, 5)
+        mui_window_open(win)
+        vistas = ""
+        for i in (1..130)
+            ev = mui_poll_event()
+            while ev == 5
+                if mui_canvas_wheel(lienzo) != 0
+                    vistas = vistas + " #{mui_canvas_wheel(lienzo)}"
+                elif mui_canvas_button(lienzo) == 1
+                    vistas = vistas + " clic"
+                end
+                ev = mui_poll_event()
+            end
+            time_delay(1)
+        end
+        Print str_trim(vistas)
+        Print "fin"
+        mui_app_end()
+    end
+end

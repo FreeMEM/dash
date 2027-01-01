@@ -12,6 +12,8 @@ of each marker found. A library pulls only the objects a program calls.
     fontweb: font_from_ttf, TrueType, WOFF and WOFF2 fonts with stb_truetype and Brotli (runtime/fontweb/LEEME).
     imgdec: image_decode, JPEG with TJpgDec, WebP with libwebp, SVG with nanosvg, PNG, GIF, BMP with stb_image
             (runtime/imgdec/LEEME).
+    tlsec: X25519 and ECDSA P-256/P-384 verification for TLS on a 68020 or 68030 (runtime/tlsec/LEEME). Always
+           68020 code (mulu.l of 64 bits), whatever the program's CPU: the runtime calls it only on those CPUs.
 """
 
 import hashlib
@@ -52,6 +54,11 @@ LIBRARIES = {
         # 1 KB (the "braided" one adds 20 KB of tables, for 64-bit machines)
         "defines": ["-DZ_PREFIX", "-DNO_GZIP", "-DZ_TESTW=0"],
     },
+    "tlsec": {
+        "marker": "/* Dash TLS Runtime */",
+        "sources": ["dash_tlsec.c"],
+        "defines": ["-m68020", "-mnobitfield"],
+    },
     "ryu": {
         "marker": "/* Dash Double Runtime */",
         "sources": ["dash_ryu.c"],
@@ -70,6 +77,12 @@ LIBRARIES = {
 }
 
 
+# Not in LIBRARIES, which ./dash and the desktop go through too: only what ./dash --gcc for the Amiga links after the C of
+# an @link (names of the direct runtime it may ask for)
+LINK_LIBRARY = "enlace"
+_LINK_SPEC = {"sources": ["dash_enlace.c"], "defines": []}
+
+
 def uses_library(name: str, c_code: str) -> bool:
     m = LIBRARIES[name]["marker"]
     return any(x in c_code for x in (m if isinstance(m, tuple) else (m,)))
@@ -78,7 +91,7 @@ def uses_library(name: str, c_code: str) -> bool:
 def library(name: str, gcc: str, cpu_flags: list = (), build_dir: Path = ROOT / "build") -> str:
     """Path of the compiled library for these CPU options, rebuilt when a source is newer."""
     from compiler.cflags import opt_flags
-    spec = LIBRARIES[name]
+    spec = _LINK_SPEC if name == LINK_LIBRARY else LIBRARIES[name]
     src_dir = ROOT / "runtime" / name
     build_dir = Path(build_dir)
     build_dir.mkdir(parents=True, exist_ok=True)
@@ -86,7 +99,7 @@ def library(name: str, gcc: str, cpu_flags: list = (), build_dir: Path = ROOT / 
     tag = hashlib.md5(" ".join(flags).encode()).hexdigest()[:8]
     lib = build_dir / f"dash_{name}_{tag}.a"
     sources = [src_dir / s for s in spec["sources"]]
-    newest = max(p.stat().st_mtime for p in sources + list(src_dir.rglob("*.h")) + [Path(__file__)])
+    newest = max(p.stat().st_mtime for p in list(src_dir.rglob("*.[ch]")) + [Path(__file__)])
     if lib.exists() and lib.stat().st_mtime >= newest:
         return str(lib)
     objs = []
@@ -108,5 +121,8 @@ def library(name: str, gcc: str, cpu_flags: list = (), build_dir: Path = ROOT / 
 def libraries_for(c_codes, gcc: str, cpu_flags: list = (), build_dir: Path = ROOT / "build") -> list:
     """The libraries the C sources need (one list of C texts), compiled for these CPU options."""
     codes = list(c_codes)
-    return [library(name, gcc, cpu_flags, build_dir) for name in LIBRARIES
-            if any(uses_library(name, c) for c in codes)]
+    from compiler.cflags import LINK_MARK
+    names = [name for name in LIBRARIES if any(uses_library(name, c) for c in codes)]
+    if any(LINK_MARK in c for c in codes):
+        names.append(LINK_LIBRARY)
+    return [library(name, gcc, cpu_flags, build_dir) for name in names]

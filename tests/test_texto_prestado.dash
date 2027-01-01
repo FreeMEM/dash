@@ -1,0 +1,100 @@
+# Test: un texto que llega por un parámetro puede ser un temporal de quien llama. Guardado en una lista o un diccionario
+# escritos ahí mismo, [p] y {"a": p}, la lista se quedaba con el texto de p y, al cambiar el elemento, p se quedaba con
+# memoria ya libre. Lo mismo var v: String = p. También la variable de un for. Lo encontró la sesión de Tachyon.
+# memcheck
+# expect-out: uno1|ruido5
+# expect-out: dos1|ruido5
+# expect-out: tres1|ruido5
+# expect-out: cuatro1|ruido5
+# expect-out: cinco1|ruido5
+# expect-out: seis1|ruido5
+# expect-out: a1|ruido5 b1|ruido5
+# expect-out: ocho1 ocho1|ruido5
+# expect-out: nueve1|ruido5
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+
+struct N
+    nombre: String
+    l: [String]
+end
+
+func ruido() -> String
+    return "ruido" + 5
+end
+
+func en_dic(p: String) -> String
+    d = {"a": p}
+    d["a"] = "otro" + 1
+    r = ruido()
+    return p + "|" + r
+end
+
+func en_lista(p: String) -> String
+    d = [p, "x"]
+    d[0] = "otro" + 1
+    r = ruido()
+    return p + "|" + r
+end
+
+func en_dic_num(p: String) -> String
+    d = {1: p}
+    d.clear()
+    r = ruido()
+    return p + "|" + r
+end
+
+func en_campo(p: String) -> String
+    n = N("n", [p])
+    n.l = ["otro" + 1]
+    r = ruido()
+    return p + "|" + r
+end
+
+func dentro(p: String) -> String
+    var m: [[String]] = [[p], ["y"]]
+    m[0][0] = "otro" + 1
+    r = ruido()
+    return p + "|" + r
+end
+
+func por_defecto(p: String) -> String
+    d = {"a": "b"}
+    v = d.get("no", p)
+    v = "otro" + 1
+    r = ruido()
+    return p + "|" + r
+end
+
+func bucle() -> String
+    s = ""
+    for t in str_split("a1,b1", ",")
+        l = [t]
+        l[0] = "otro" + 1
+        s = s + " " + t + "|" + ruido()
+    end
+    return str_trim(s)
+end
+
+func dos_veces(p: String) -> String
+    l = [p, p]
+    l[0] = "otro" + 1
+    return l[1] + " " + p + "|" + ruido()
+end
+
+func declarada(p: String) -> String
+    var v: String = p
+    v = "otro" + 1
+    return p + "|" + ruido()
+end
+
+Main
+    Print en_dic("uno" + 1)
+    Print en_lista("dos" + 1)
+    Print en_dic_num("tres" + 1)
+    Print en_campo("cuatro" + 1)
+    Print dentro("cinco" + 1)
+    Print por_defecto("seis" + 1)
+    Print bucle()
+    Print dos_veces("ocho" + 1)
+    Print declarada("nueve" + 1)
+end

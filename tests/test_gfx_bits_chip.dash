@@ -1,0 +1,53 @@
+# Test: gfx_bits_draw with the bits already in chip memory (no copy on a planar screen), an even row and a width that is
+# not a multiple of 16. The memory comes from exec with a function in assembler.
+# expect-out: en chip: 0 distintos
+# expect-out: fin
+
+Window W
+    title "Bits en chip"
+    width 200
+    height 100
+end
+
+asm func pide_chip(n: Int) -> Int in d0 = n uses a0/a1/a6
+    move.l 4.w, a6
+    moveq #2, d1
+    jsr -198(a6)            ; AllocMem
+end
+
+asm func suelta_chip(dir: Int, n: Int) in a1 = dir, d0 = n uses a0/a1/a6
+    move.l 4.w, a6
+    jsr -210(a6)            ; FreeMem
+end
+
+Main
+    W.open
+    b = pide_chip(96)
+    v = 77
+    for i in (0..95)
+        v = (v * 73 + 41) & 255
+        buffer_set_byte(b, i, v)
+    end
+    gfx_pen(3)
+    gfx_rect(20, 20, 83, 35)
+    gfx_pen(1)
+    gfx_pen_bg(2)
+    gfx_mode(1)
+    gfx_bits_draw(b, 8, 50, 12, 21, 21)
+    mal = 0
+    for y in (20..35)
+        for x in (20..83)
+            c = 3
+            if x >= 21 and x < 71 and y >= 21 and y < 33
+                c = 2 - ((buffer_get_byte(b, (y - 21) * 8 + (x - 21) / 8) >> (7 - (x - 21) % 8)) & 1)
+            end
+            if gfx_pixel_read(x, y) != c
+                mal = mal + 1
+            end
+        end
+    end
+    Print "en chip: #{mal} distintos"
+    suelta_chip(b, 96)
+    W.close
+    Print "fin"
+end

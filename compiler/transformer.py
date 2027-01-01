@@ -9,7 +9,7 @@ from typing import List, Any, Optional
 
 from compiler.ast_nodes import (AmigaStructDef, AmigaField, AmigaCast,
     ASTNode, Program, WindowDef, WindowProperty, MainBlock, EventLoop,
-    OnCloseHandler, OnKeyHandler, OnGadgetHandler, OnMenuHandler, OnClickHandler, OnRightClickHandler, OnInactiveHandler, OnTimerHandler, WindowOpen, WindowClose, PrintStmt, WaitStmt,
+    OnCloseHandler, OnKeyHandler, OnGadgetHandler, OnMenuHandler, OnClickHandler, OnRightClickHandler, OnInactiveHandler, OnTimerHandler, OnMessageHandler, WindowOpen, WindowClose, PrintStmt, WaitStmt,
     FloatLiteral, StopStmt, BreakStmt, ContinueStmt, Comment, IfStmt, WhileStmt, ForRangeStmt, ForEachStmt,
     VarDecl, VarAssign, VarRef, FunctionDef, FunctionCall, MethodCall,
     ReturnStmt, BinaryOp, UnaryOp, StringLiteral, NumberLiteral, BoolLiteral, NilLiteral,
@@ -50,6 +50,10 @@ class _NativeCode(str):
 
 class _NativeBorrow:
     """Marker of @native(borrow)."""
+
+
+class _ExternLeaf:
+    """Marker of @extern("lib", leaf): its C never calls back into Dash."""
 
 
 class _ExternByval:
@@ -408,10 +412,13 @@ class DashASTBuilder(Transformer):
     def extern_byval(self, items):
         return _ExternByval()
 
+    def extern_leaf(self, items):
+        return _ExternLeaf()
+
     def extern_func(self, items) -> str:
         """Build an extern function declaration node."""
         byval = any(isinstance(i, _ExternByval) for i in items)
-        items = [i for i in items if not isinstance(i, _ExternByval)]
+        items = [i for i in items if not isinstance(i, (_ExternByval, _ExternLeaf))]
         library = items[0].value[1:-1] if isinstance(items[0], Token) else str(items[0])
         name = items[1].value if isinstance(items[1], Token) else str(items[1])
         params = []
@@ -625,7 +632,16 @@ class DashASTBuilder(Transformer):
         return PrintStmt(message=message)
 
     def print_cmd(self, items) -> PrintStmt:
-        """Build a print command node (legacy grammar)."""
+        """Build a print command node (legacy grammar). Print x, newline = false: without the newline,
+        its only named option (newline = true is the same as nothing)."""
+        newline = True
+        if len(items) == 3:
+            name, flag = items[1], items[2]
+            if str(name) != "newline":
+                raise ValueError(f'Print: la única opción es newline = false (o true); "{name}" no existe')
+            if not isinstance(flag, BoolLiteral):
+                raise ValueError("Print: newline = false o newline = true, con true o false tal cual")
+            newline = flag.value
         value = items[0]
         if isinstance(value, Token):
             if value.type == 'ESCAPED_STRING':
@@ -636,7 +652,7 @@ class DashASTBuilder(Transformer):
         else:
             # Already an AST node (VarRef, BinaryOp, etc.) - use as-is
             message = value
-        return PrintStmt(message=message)
+        return PrintStmt(message=message, newline=newline)
 
     def wait_stmt(self, items) -> WaitStmt:
         """Build a wait statement node."""
@@ -679,7 +695,8 @@ class DashASTBuilder(Transformer):
         """Build an event loop node."""
         handlers = [item for item in items if isinstance(item, (OnCloseHandler, OnKeyHandler, OnGadgetHandler,
                                                                 OnMenuHandler, OnClickHandler, OnRightClickHandler,
-                                                                OnInactiveHandler, OnTimerHandler))]
+                                                                OnInactiveHandler, OnTimerHandler,
+                                                                OnMessageHandler))]
         return EventLoop(handlers=handlers)
 
     def event_handler(self, items):
@@ -710,6 +727,10 @@ class DashASTBuilder(Transformer):
         token = items.pop(0)
         interval = parse_int(token.value) if token.type == 'INT' else token.value
         return OnTimerHandler(interval=interval, body=self._flatten_statements(items))
+
+    def on_message(self, items) -> OnMessageHandler:
+        channel = items.pop(0)
+        return OnMessageHandler(channel=channel, body=self._flatten_statements(items))
 
     def on_key(self, items) -> OnKeyHandler:
         """Build an On Key handler node."""
@@ -952,6 +973,15 @@ class DashASTBuilder(Transformer):
         for member in after[:-1]:
             obj = PropertyAccess(object=obj, property=member)
         return MethodCall(object=obj, method=after[-1], arguments=args)
+
+    def call_method_call_stmt(self, items) -> MethodCall:
+        """f(x).hijos.push(y), f(x).mover(1) as a statement: the object is read like any expression."""
+        obj = items[0]
+        names = [t.value for t in items[1:] if isinstance(t, Token)]
+        args = items[-1] if isinstance(items[-1], list) else []
+        for member in names[:-1]:
+            obj = PropertyAccess(object=obj, property=member)
+        return MethodCall(object=obj, method=names[-1], arguments=args)
 
     @staticmethod
     def _is_args(items, i) -> bool:

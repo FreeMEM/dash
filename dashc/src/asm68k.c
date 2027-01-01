@@ -594,11 +594,11 @@ char *asm_extract(const char *src)
 
 /* rel: cuántas etiquetas (del bloque) suma; undef: un nombre aún sin saber; sec: la sección de la etiqueta (S_EXT: un
    nombre de fuera, ext su número) */
-typedef struct { long v; int rel, undef, sec, ext; } AVal;
+typedef struct { nlong v; int rel, undef, sec, ext; } AVal;
 
 typedef struct {
     char *name;
-    long val;
+    nlong val;
     int rel;          /* una etiqueta (desde el principio de su sección en el bloque) */
     int sec;          /* su sección */
     int equ;          /* equ o = */
@@ -658,9 +658,9 @@ static const char *xp;   /* por dónde va */
 
 static AVal x_or(void);
 
-static long x_number(void)
+static nlong x_number(void)
 {
-    long v = 0;
+    nlong v = 0;
     int base = 10, any = 0;
     if (*xp == '$') { base = 16; xp++; }
     else if (*xp == '%') { base = 2; xp++; }
@@ -673,12 +673,12 @@ static long x_number(void)
         else if (base == 16 && c >= 'A' && c <= 'F') d = c - 'A' + 10;
         else break;
         if (d >= base) aerr("número no válido");
-        v = (long)((unsigned long)v * (unsigned)base + (unsigned)d);
+        v = (nlong)((unsigned nlong)v * (unsigned)base + (unsigned)d);
         xp++;
         any = 1;
     }
     if (!any || is_idc((unsigned char)*xp)) aerr("número no válido");
-    return (long)(int32_t)(uint32_t)v;
+    return (nlong)(int32_t)(uint32_t)v;
 }
 
 static AVal x_prim(void)
@@ -702,23 +702,23 @@ static AVal x_prim(void)
         char q = *xp++;
         int n = 0;
         while (*xp && *xp != q) {
-            r.v = (long)(((unsigned long)r.v << 8) | (unsigned char)*xp++);
+            r.v = (nlong)(((unsigned nlong)r.v << 8) | (unsigned char)*xp++);
             n++;
         }
         if (!*xp) aerr("texto sin cerrar");
         xp++;
         if (n < 1 || n > 4) aerr("un carácter entre comillas tiene de 1 a 4 letras");
-        r.v = (long)(int32_t)(uint32_t)r.v;
+        r.v = (nlong)(int32_t)(uint32_t)r.v;
         return r;
     }
     if (is_id0((unsigned char)*xp)) {
         const char *b = xp;
         char name[128];
         ASym *s;
-        long cv;
+        nlong cv;
         xp++;
         while (is_idc((unsigned char)*xp)) xp++;
-        if (xp - b >= (long)sizeof name) aerr("nombre demasiado largo");
+        if (xp - b >= (nlong)sizeof name) aerr("nombre demasiado largo");
         memcpy(name, b, (size_t)(xp - b));
         name[xp - b] = 0;
         if (reg_num(b, (size_t)(xp - b)) >= 0 || ieq(b, "pc", (size_t)(xp - b)))
@@ -756,10 +756,10 @@ static AVal x_mul(void)
         char o = *xp++;
         b = x_prim();
         if (a.rel || b.rel) aerr("una etiqueta solo se puede sumar o restar");
-        if (o == '*') a.v = (long)(int32_t)((uint32_t)a.v * (uint32_t)b.v);
+        if (o == '*') a.v = (nlong)(int32_t)((uint32_t)a.v * (uint32_t)b.v);
         else {
             if (!b.v) { if (afinal && !a.undef && !b.undef) aerr("división por cero"); a.v = 0; }
-            else a.v = (long)((int32_t)a.v / (int32_t)b.v);
+            else a.v = (nlong)((int32_t)a.v / (int32_t)b.v);
         }
         a.undef |= b.undef;
     }
@@ -777,8 +777,8 @@ static AVal x_add(void)
             aerr("una etiqueta solo se puede sumar o restar");
         }
         if (!a.rel && b.rel) { a.sec = b.sec; a.ext = b.ext; }
-        if (o == '+') { a.v = (long)(int32_t)((uint32_t)a.v + (uint32_t)b.v); a.rel += b.rel; }
-        else { a.v = (long)(int32_t)((uint32_t)a.v - (uint32_t)b.v); a.rel -= b.rel; }
+        if (o == '+') { a.v = (nlong)(int32_t)((uint32_t)a.v + (uint32_t)b.v); a.rel += b.rel; }
+        else { a.v = (nlong)(int32_t)((uint32_t)a.v - (uint32_t)b.v); a.rel -= b.rel; }
         if (!a.rel) a.sec = a.ext = 0;
         a.undef |= b.undef;
     }
@@ -793,7 +793,7 @@ static AVal x_shift(void)
         xp += 2;
         b = x_add();
         if (a.rel || b.rel) aerr("una etiqueta solo se puede sumar o restar");
-        a.v = o == '<' ? (long)(int32_t)((uint32_t)a.v << (b.v & 31)) : (long)(int32_t)((uint32_t)a.v >> (b.v & 31));
+        a.v = o == '<' ? (nlong)(int32_t)((uint32_t)a.v << (b.v & 31)) : (nlong)(int32_t)((uint32_t)a.v >> (b.v & 31));
         a.undef |= b.undef;
     }
     return a;
@@ -820,7 +820,7 @@ static AVal expr(const char *s, const char *e)
 {
     AVal r;
     char buf[256];
-    if (e - s >= (long)sizeof buf) aerr("expresión demasiado larga");
+    if (e - s >= (nlong)sizeof buf) aerr("expresión demasiado larga");
     memcpy(buf, s, (size_t)(e - s));
     buf[e - s] = 0;
     if (!buf[0]) aerr("falta un valor");
@@ -836,7 +836,7 @@ static AVal expr(const char *s, const char *e)
     return r;
 }
 
-static long const_expr(const char *s)
+static nlong const_expr(const char *s)
 {
     AVal r = expr(s, s + strlen(s));
     if (r.rel) aerr("aquí va un número, no una etiqueta: %s", s);
@@ -1316,7 +1316,7 @@ static int ea_bits(Ea *e)
 }
 
 /* el formato del índice: breve (d8) o completo (68020, con desplazamiento de 16 o 32 bits) */
-static void out_index(Ea *e, long d, int pcrel)
+static void out_index(Ea *e, nlong d, int pcrel)
 {
     int top = (e->xreg >= 8 ? 0x8000 : 0) | (e->xreg & 7) << 12 | e->xlong << 11 |
               (e->scale == 2 ? 1 : e->scale == 4 ? 2 : e->scale == 8 ? 3 : 0) << 9;
@@ -1343,11 +1343,11 @@ static void out_index(Ea *e, long d, int pcrel)
 /* el formato completo con indirección de memoria: la palabra de extensión, bd y od (pc: el de la palabra) */
 static void out_full(Ea *e, int pcrel)
 {
-    long pc = (long)obp->n;
+    nlong pc = (nlong)obp->n;
     int top = e->is ? 0 : ((e->xreg >= 8 ? 0x8000 : 0) | (e->xreg & 7) << 12 | e->xlong << 11 |
               (e->scale == 2 ? 1 : e->scale == 4 ? 2 : e->scale == 8 ? 3 : 0) << 9);
     int bdsz = 1, odsz = 1, iis;
-    long bd = 0;
+    nlong bd = 0;
     if (e->has_d) {
         if (pcrel && e->d.rel) {
             code_label(&e->d, e->text);
@@ -1380,7 +1380,7 @@ static void out_full(Ea *e, int pcrel)
 /* las palabras de extensión de e (size: el de la operación, para un inmediato) */
 static void out_ea(Ea *e, int size)
 {
-    long pc = (long)obp->n;
+    nlong pc = (nlong)obp->n;
     switch (e->mode) {
     case M_D16:
         if (e->d.rel) aerr("una etiqueta como desplazamiento de An no se admite: %s", e->text);
@@ -1406,7 +1406,7 @@ static void out_ea(Ea *e, int size)
         out_long(&e->d);
         break;
     case M_PCD: {
-        long d;
+        nlong d;
         code_label(&e->d, e->text);
         d = e->has_d ? (e->d.rel ? e->d.v - pc : e->d.v) : 0;
         if (afinal && !e->d.undef && (d < -32768 || d > 32767)) aerr("el desplazamiento no cabe en 16 bits: %s", e->text);
@@ -1459,7 +1459,7 @@ static void nops2(int a, int b)
 }
 
 /* el desplazamiento de un salto a una etiqueta, desde from */
-static long branch_disp(const char *op, long from)
+static nlong branch_disp(const char *op, nlong from)
 {
     AVal v = expr(op, op + strlen(op));
     if (!v.rel || (v.sec != S_CODE && !v.undef)) {
@@ -1472,11 +1472,11 @@ static long branch_disp(const char *op, long from)
 
 static void ins_branch(int cc)
 {
-    long d;
+    nlong d;
     uint32_t at = (uint32_t)obp->n;
     nops(1);
     if (cur->size && !strchr("swbl", cur->size)) aerr("tamaño .%c no válido en %s", cur->size, cur->op);
-    d = branch_disp(cur->opnd[0], (long)at + 2);
+    d = branch_disp(cur->opnd[0], (nlong)at + 2);
     if (cur->size == 's' || cur->size == 'b') {
         if (afinal && d == 0) aerr("un salto .s no puede ir a la instrucción siguiente");
         if (afinal && (d < -128 || d > 127)) aerr("el salto .s no llega (%ld bytes)", d);
@@ -2069,12 +2069,12 @@ static int fpu_ins(void)
     }
     if (op[1] == 'b' && (cc = fcond(op + 2)) >= 0) {
         /* fbcc etiqueta: .w, o .l si no llega */
-        long d;
+        nlong d;
         uint32_t at = (uint32_t)obp->n;
         needfpu();
         nops(1);
         if (cur->size && cur->size != 'w' && cur->size != 'l') aerr("tamaño .%c no válido en %s", cur->size, op);
-        d = branch_disp(cur->opnd[0], (long)at + 2);
+        d = branch_disp(cur->opnd[0], (nlong)at + 2);
         if (cur->size == 'l' || (!cur->size && cur->big)) {
             ow(0xF2C0 | cc);
             ol((uint32_t)d);
@@ -2089,13 +2089,13 @@ static int fpu_ins(void)
         return 1;
     }
     if (op[1] == 'd' && op[2] == 'b' && (cc = fcond(op + 3)) >= 0) {
-        long d;
+        nlong d;
         needfpu();
         nops(2);
         parse_ea(cur->opnd[0], &a);
         if (cur->size && cur->size != 'w') aerr("tamaño .%c no válido en %s", cur->size, op);
         if (a.mode != M_DN) aerr("operando no válido: %s", a.text);
-        d = branch_disp(cur->opnd[1], (long)obp->n + 4);
+        d = branch_disp(cur->opnd[1], (nlong)obp->n + 4);
         if (afinal && (d < -32768 || d > 32767)) aerr("el salto no llega (%ld bytes)", d);
         ow(0xF248 | a.reg);
         ow(cc);
@@ -2500,13 +2500,13 @@ static int instruction(void)
     if (!strcmp(op, "bsr")) { ins_branch(1); return 1; }
     if (op[0] == 'b' && (cc = cond_code(op + 1)) >= 2) { ins_branch(cc); return 1; }
     if (op[0] == 'd' && op[1] == 'b' && ((cc = cond_code(op + 2)) >= 0 || !strcmp(op, "dbra"))) {
-        long d;
+        nlong d;
         if (!strcmp(op, "dbra")) cc = 1;
         nops(2);
         parse_ea(cur->opnd[0], &op1);
         if (cur->size && cur->size != 'w') aerr("tamaño .%c no válido en %s", cur->size, op);
         if (op1.mode != M_DN) aerr("operando no válido: %s", op1.text);
-        d = branch_disp(cur->opnd[1], (long)obp->n + 2);
+        d = branch_disp(cur->opnd[1], (nlong)obp->n + 2);
         if (afinal && (d < -32768 || d > 32767)) aerr("el salto no llega (%ld bytes)", d);
         ow(0x50C8 | cc << 8 | op1.reg);
         ow((int)(d & 0xFFFF));
@@ -2579,7 +2579,7 @@ static double float_value(const char *o)
 
 static void cnop(void)
 {
-    long off, al, at;
+    nlong off, al, at;
     if (cur->size) aerr("tamaño .%c no válido en cnop", cur->size);
     nops(2);
     off = const_expr(cur->opnd[0]);
@@ -2588,13 +2588,13 @@ static void cnop(void)
     if (off != 0) aerr("cnop: solo cnop 0,n (el desplazamiento, 0)");
     if (csec == S_CODE) {
         if (al > acalign) acalign = (int)al;
-        while (((long)obp->n & (al - 1)) != off) {
+        while (((nlong)obp->n & (al - 1)) != off) {
             align2();
-            if (((long)obp->n & (al - 1)) != off) ow(0x4E71);    /* nop */
+            if (((nlong)obp->n & (al - 1)) != off) ow(0x4E71);    /* nop */
         }
         return;
     }
-    at = (long)(aout->base[csec] + obp->n);
+    at = (nlong)(aout->base[csec] + obp->n);
     while ((at & (al - 1)) != off) {
         buf_byte(obp, 0);
         at++;
@@ -2656,7 +2656,7 @@ static int datas(void)
     }
     if (!strcmp(op, "ds")) {
         int sz = cur->size ? cur->size : 'w';
-        long k;
+        nlong k;
         if (!strchr("bwl", sz)) aerr("tamaño .%c no válido en ds", sz);
         nops(1);
         k = const_expr(cur->opnd[0]);
@@ -2673,7 +2673,7 @@ static int datas(void)
         const char *o;
         size_t n;
         char path[1024];
-        long from = 0, count = -1, len;
+        nlong from = 0, count = -1, len;
         FILE *f;
         if (cur->nopnd < 1 || cur->nopnd > 3) aerr("incbin pide de 1 a 3 operandos");
         o = cur->opnd[0];
@@ -2839,7 +2839,7 @@ static int wants_even(ALine *al)
     return 1;
 }
 
-static void define(ALine *al, long val, int rel, int sec)
+static void define(ALine *al, nlong val, int rel, int sec)
 {
     ASym *s = asym_find(al->label);
     if (s && s->pass == apass) aerr("%s ya está definido", al->label);
@@ -2892,7 +2892,7 @@ static void one_pass(void)
         if (al->label) {
             if (reg_num(al->label, strlen(al->label)) >= 0 || ieq(al->label, "pc", strlen(al->label)))
                 aerr("%s es un registro", al->label);
-            define(al, (long)obp->n, 1, csec);
+            define(al, (nlong)obp->n, 1, csec);
         }
         if (!al->op) continue;
         if (datas()) continue;

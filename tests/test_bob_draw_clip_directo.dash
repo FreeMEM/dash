@@ -10,6 +10,7 @@
 # expect-out: scroll: bien bien bien bien bien bien mueve
 # expect-out: doble: bien bien otro
 # expect-out: fin
+# ppc-skip: planos de la pantalla y blitter (el chipset)
 
 const FW = 12
 const FH = 10

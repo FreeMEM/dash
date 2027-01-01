@@ -10,7 +10,7 @@ import re
 import argparse
 from dataclasses import dataclass, field
 from lark import Lark
-from compiler import asm68k
+from compiler import asm68k, channels, task_values
 from lark.exceptions import UnexpectedInput, UnexpectedCharacters, VisitError
 from typing import Optional, Set, List, Dict, Tuple
 
@@ -118,7 +118,10 @@ class DashCompiler:
         token = getattr(e, "token", None)
         if isinstance(e, UnexpectedCharacters):
             char = source[e.pos_in_stream] if 0 <= e.pos_in_stream < len(source) else "?"
-            return f"{where}: Error: sintaxis: carácter inesperado {char!r}"
+            hint = ""
+            if char == ";" and re.match(r"\s*Print\b", source[:e.pos_in_stream].rsplit("\n", 1)[-1]):
+                hint = " (sin salto de línea: Print x, newline = false)"
+            return f"{where}: Error: sintaxis: carácter inesperado {char!r}{hint}"
         # the line before ended without finishing ("c = c + 1x": `x`, and the error came on the next line's
         # `end`): there, after its last token, which is where the mistake is
         history = getattr(e, "token_history", None) or []
@@ -268,6 +271,15 @@ class DashCompiler:
                     os.path.join(glob.escape(os.path.dirname(path)), "*-*", glob.escape(os.path.basename(path))))):
                 raise CompilationError(f"@link: file not found: {path}", stage="import")
 
+    @staticmethod
+    def _asm_private(node, names: Dict[str, str]) -> None:
+        """An asm block names its module's private functions and constants as they are in the source"""
+        if type(node).__name__ == "FunctionCall" and node.name == "__dash_asm" and node.arguments:
+            from compiler import asm68k
+            block = asm68k.BLOCKS.get(getattr(node.arguments[0], "value", None))
+            if block is not None:
+                block.private.update(names)
+
     def _rename_private(self, module_ast, full_path: str):
         """Private functions (_x) belong to their module: two modules may both have a _x
         (dashweb D18). Each module's are renamed (_x -> _x_m<n>_<file>) with their calls inside
@@ -294,6 +306,7 @@ class DashCompiler:
             # calls, and the name given as a value (task_start(_f, x), mui_canvas_on_draw(c, _pinta))
             if isinstance(node, (FunctionCall, FunctionRef, VarRef)) and node.name in names:
                 node.name = names[node.name]
+            self._asm_private(node, names)
             for f in fields(node):
                 value = getattr(node, f.name, None)
                 if isinstance(value, list) or is_dataclass(value):
@@ -360,6 +373,7 @@ class DashCompiler:
             if not is_dataclass(node) or id(node) in seen:
                 return
             seen.add(id(node))
+            DashCompiler._asm_private(node, names)
             attr = name_fields.get(type(node))
             if attr and getattr(node, attr, None) in names:
                 if isinstance(node, (ConstDecl, GlobalVarDecl, StructDef, EnumDef)):
@@ -605,7 +619,15 @@ class DashCompiler:
             print("Stage 3: Generating C code...", file=sys.stderr)
 
         generator = CodeGenerator(analysis)
-        c_code = generator.generate()
+        generator.main_file = filename
+        try:
+            c_code = generator.generate()
+        except ValueError as e:
+            # an error of the generation with its place (file:line:column: ..., as task_start's): like the others
+            m = re.match(r"^(.+:\d+:\d+): (?!Error: )(.*)$", str(e), re.S)
+            if not m:
+                raise
+            raise CompilationError(f"{m.group(1)}: Error: {m.group(2)}", stage="generation") from None
         if os.environ.get("DASH_TARGET") != "dashos":   # AmigaOS texts are Latin-1; DashOS's, UTF-8 (as in the source)
             c_code = latin1_literals(c_code)
         self.generator = generator                       # (--cabecera: generator.c_header())
@@ -669,6 +691,8 @@ class DashCompiler:
         if self.verbose:
             print("Stage 2: Analyzing...", file=sys.stderr)
 
+        channels.rewrite(ast)          # (Channel[T]: what is done with a channel, by its T)
+        task_values.rewrite(ast)           # (task_result of a task of values: the type of its function)
         analyzer = SemanticAnalyzer()
         return analyzer.analyze(ast)
 
@@ -790,6 +814,8 @@ class DashCompiler:
         if self.verbose:
             print("Stage 3: Analyzing...", file=sys.stderr)
 
+        channels.rewrite(merged_ast)          # (Channel[T]: what is done with a channel, by its T)
+        task_values.rewrite(merged_ast)
         analyzer = SemanticAnalyzer()
         analysis = analyzer.analyze(merged_ast)
 
@@ -1036,7 +1062,8 @@ def run_deep(fn):
         except BaseException as e:   # (lo de main que no sea un error de compilación)
             box["error"] = e
 
-    old = threading.stack_size(256 * 1024 * 1024)
+    # (en Windows, Python solo acepta menos de 256 MB)
+    old = threading.stack_size((256 if os.name != "nt" else 255) * 1024 * 1024)
     sys.setrecursionlimit(200000)
     try:
         t = threading.Thread(target=body)

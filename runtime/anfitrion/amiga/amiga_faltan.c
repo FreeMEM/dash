@@ -12,3 +12,4 @@ DEBIL void CBump(void *ucl) { (void)ucl; }
 DEBIL void CMove(void *ucl, void *reg, long v) { (void)ucl; (void)reg; (void)v; }
 DEBIL void FreeCopList(void *cl) { (void)cl; }
 DEBIL void ScrollVPort(void *vp) { (void)vp; }
+DEBIL long VideoControl(void *cm, void *tags) { (void)cm; (void)tags; return 1; }   /* (1: no se pudo, como sin AGA) */

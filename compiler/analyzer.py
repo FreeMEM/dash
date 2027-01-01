@@ -9,7 +9,7 @@ from enum import Enum, auto
 
 from compiler.ast_nodes import (AmigaCast, InExpr, InRangeExpr,
     ASTNode, ASTVisitor, Program, WindowDef, MainBlock, EventLoop,
-    OnCloseHandler, OnKeyHandler, OnGadgetHandler, OnMenuHandler, OnClickHandler, OnRightClickHandler, OnInactiveHandler, OnTimerHandler, WindowOpen, WindowClose, PrintStmt, WaitStmt,
+    OnCloseHandler, OnKeyHandler, OnGadgetHandler, OnMenuHandler, OnClickHandler, OnRightClickHandler, OnInactiveHandler, OnTimerHandler, OnMessageHandler, WindowOpen, WindowClose, PrintStmt, WaitStmt,
     StopStmt, BreakStmt, ContinueStmt, Comment, IfStmt, WhileStmt, ForRangeStmt, ForEachStmt,
     VarDecl, VarAssign, VarRef, FunctionDef, FunctionCall, ReturnStmt,
     BinaryOp, UnaryOp, StringLiteral, NumberLiteral, BoolLiteral, MethodCall, DictLiteral,
@@ -18,7 +18,7 @@ from compiler.ast_nodes import (AmigaCast, InExpr, InRangeExpr,
     EnumDef, EnumValue, FunctionParam, ExternFunc, NativeFunc, ConstDecl,
     StructMethod, LambdaFunc, FunctionRef, SelfRef, constant_int, KEY_NAMES, FloatLiteral, GlobalVarDecl, SourceLocation
 )
-from compiler.amiga_builtins import is_builtin, get_builtin, shadow_builtins
+from compiler.amiga_builtins import is_builtin, get_builtin, shadow_builtins, ALL_BUILTINS
 import re as _re
 
 # Words of C (and main, and the gcc macros below) that a Dash name can be: the compiler renames them in the C (compiler/main.py,
@@ -619,6 +619,17 @@ class SemanticAnalyzer(ASTVisitor):
         self._visit_new_body(node.body)
         self.exit_scope()
 
+    def visit_OnMessageHandler(self, node: OnMessageHandler):
+        if node.signal is None:
+            self.error("On Message wants a channel (a Channel[T] whose type is known: a variable, a parameter or a "
+                       "field declared Channel[T], or given channel(T))", node)
+        else:
+            self.visit(node.signal)
+            self.visit(node.pending)
+        self.enter_scope("on_message")
+        self._visit_new_body(node.body)
+        self.exit_scope()
+
     def visit_OnKeyHandler(self, node: OnKeyHandler):
         """Visit an On Key handler."""
         key = node.key
@@ -680,6 +691,7 @@ class SemanticAnalyzer(ASTVisitor):
                 e.name for e in (self.program.enums if self.program else [])} | getattr(self, "_amiga_types", set())
             if not type_is_known(node.var_type, known):
                 self.error(f"Unknown type '{node.var_type}' (variable '{node.name}')", node)
+            self._check_private_type(node.var_type, self.current_module, node)
             if node.initial_value is not None:
                 self._check_num_list_value(node.var_type, node.initial_value, f"'{node.name}'")
                 self._check_struct_value(node.var_type, node.initial_value, f"'{node.name}'")
@@ -719,8 +731,9 @@ class SemanticAnalyzer(ASTVisitor):
                 self.error(f"'{node.name}' holds a {symbol.dash_type.name.lower()}: "
                            f"nil is only for structs, Arrays and Strings", node)
             return
-        if not symbol:
-            # First assignment - declare the variable
+        if not symbol or symbol.symbol_type in (SymbolType.FUNCTION, SymbolType.NATIVE_FUNC, SymbolType.EXTERN_FUNC):
+            # First assignment - declare the variable. It may hide a function with its name (one of the program
+            # in a module's code, say): it is a new variable of this scope (dashweb D14)
             symbol = Symbol(
                 name=node.name,
                 symbol_type=SymbolType.VARIABLE,
@@ -734,20 +747,6 @@ class SemanticAnalyzer(ASTVisitor):
                 list_type=self._declared_list_type(node.value)
             )
             self.define_symbol(symbol, node)
-        elif symbol.symbol_type in (SymbolType.FUNCTION, SymbolType.NATIVE_FUNC, SymbolType.EXTERN_FUNC):
-            # a variable may hide a function with its name (one of the program in a module's code,
-            # say): it is a new variable of this scope (dashweb D14)
-            self.define_symbol(Symbol(
-                name=node.name,
-                symbol_type=SymbolType.VARIABLE,
-                dash_type=self._infer_type(node.value),
-                node=node,
-                is_initialized=True,
-                struct_name=self._struct_name_of(node.value),
-                elem_struct=self._elem_struct_of(node.value),
-                dict_value=self._dict_value_of(node.value), dict_key=self._dict_key_of(node.value),
-                list_type=self._declared_list_type(node.value)
-            ), node)
         elif symbol.symbol_type not in (SymbolType.VARIABLE, SymbolType.PARAMETER):
             self.error(f"Cannot assign to '{node.name}' - it's not a variable", node)
         else:
@@ -889,6 +888,25 @@ class SemanticAnalyzer(ASTVisitor):
         if owner is not None and owner != self.current_module:
             self.error(f"'{name}' is private to module '{os.path.basename(owner)}'", node)
 
+    def _check_private_type(self, type_name: Optional[str], module, node: ASTNode):
+        """A type annotation ("_Modo", "[_Caja]", "{String:_Caja}") naming another module's
+        private struct or enum, from code in `module` (None: the main program)."""
+        if not type_name or not self.program:
+            return
+        value = dict_value_type(type_name)
+        if value is not None:
+            return self._check_private_type(value, module, node)
+        elem = list_elem_type(type_name)
+        if elem is not None:
+            return self._check_private_type(elem, module, node)
+        if not type_name.startswith("_"):
+            return
+        for d in list(self.program.structs) + list(self.program.enums):
+            owner = getattr(d, "module", None)
+            if d.name == type_name and owner is not None and owner != module:
+                self.error(f"'{type_name}' is private to module '{os.path.basename(owner)}'", node)
+                return
+
     def visit_FunctionDef(self, node: FunctionDef):
         """Visit a function definition."""
         self.current_module = getattr(node, "module", None)
@@ -970,13 +988,68 @@ class SemanticAnalyzer(ASTVisitor):
         """A struct of another type where a struct type is declared (variable, parameter, field): wrong unless it
         has the interface declared (Lorraine D43). An interface value where a struct goes is wrong too: there is
         no way down from an interface. Only when the value's struct is known."""
-        if not declared or not self.program or not self.program.get_struct(declared):
+        if not declared or not self.program:
             return
         got = self._struct_name_of(value)
-        if got and not self._fits_struct(got, declared):
+        if not self.program.get_struct(declared) or not got:
+            other = self._other_class(declared, value)
+            if other:
+                self.error(f"{where} is {declared}, not {other}", value)
+            return
+        if not self._fits_struct(got, declared):
             iface = self.program.get_struct(got)
             hint = " (an interface value is any struct that has it)" if iface and iface.is_interface else ""
             self.error(f"{where} is {declared}, not {got}{hint}", value)
+
+    def _other_class(self, declared: str, value: ASTNode) -> Optional[str]:
+        """What value is, if it has nothing to do with the declared type: a text, a number, a struct, a dictionary and a
+        list do not mix, nor a list or a dictionary with one of something else (lo vio la sesión de Tachyon: a struct
+        given for a dictionary was read as one). Only what is sure: Int is also the type of what is not known (an
+        element of an Array), a 0 is nil, and [] and {} are of anything."""
+        def of_type(name):
+            if name == "String":
+                return "text"
+            if name in self._NUMBER_TYPES:
+                return "number"
+            if name == "Array" or list_elem_type(name) is not None:
+                return "list"
+            if dict_value_type(name) is not None:
+                return "dict"
+            return "struct" if self.program.get_struct(name) else None
+        want = of_type(declared)
+        if want is None or isinstance(value, NilLiteral):
+            return None
+        struct = self._struct_name_of(value)
+        if struct:
+            return struct if want != "struct" else None
+        inner = self._dict_value_of(value)
+        if inner is not None:
+            key = self._dict_key_of(value)
+            if want != "dict":
+                return f"{{{key}: {inner}}}"
+            if isinstance(value, DictLiteral) or inner in ("Int", "Array"):
+                return None
+            a, b = of_type(dict_value_type(declared)), of_type(inner)
+            return f"{{{key}: {inner}}}" if key != dict_key_type(declared) or (a and b and a != b) else None
+        kind = self._list_kind(value)
+        if kind is not None:
+            if want != "list":
+                return "a list"
+            elem = list_elem_type(declared)
+            if isinstance(value, ArrayLiteral) and not value.elements:
+                return None
+            have = "text" if kind == "string" else "struct" if kind.startswith("struct:") else None
+            return f"a list of {self._kind_text(kind)}" if have and elem and of_type(elem) not in (None, have) else None
+        kind = self._infer_type(value)
+        if kind == DashType.STRING:
+            if isinstance(value, ArrayAccess):
+                return None                      # (a char: a number too)
+            return "String" if want != "text" else None
+        literal = value.operand if isinstance(value, UnaryOp) and value.operator == "-" else value
+        sure = (isinstance(literal, NumberLiteral) and literal.value != 0) or isinstance(literal, (FloatLiteral, BoolLiteral))
+        if (sure or (isinstance(value, BinaryOp) and kind in (DashType.INT, DashType.FLOAT, DashType.BOOL))) and want != "number":
+            return kind.name.capitalize()
+        return None
 
     def _check_interfaces(self, node: Program):
         """Each interface a struct says it has (struct X: Orden) is one, and the struct has its methods with the
@@ -1090,7 +1163,9 @@ class SemanticAnalyzer(ASTVisitor):
                     self.error(f"'{node.name}' is not in {HOST_NAMES.get(host, host)} yet (Dash 3.0)", node)
                 else:
                     self.error(f"'{node.name}' is not in DashOS yet" +
-                               (" (./dash --dashos has mui_* windows, not all)" if node.name.startswith("mui_") else ""),
+                               (" (./dash --dashos has mui_* windows, not all)" if node.name.startswith("mui_") else
+                                " (DashOS does not give programs an input yet)" if node.name.startswith("console_read")
+                                else ""),
                                node)
             # Validate argument count for builtin
             expected = len(builtin.params)
@@ -1365,11 +1440,19 @@ class SemanticAnalyzer(ASTVisitor):
                 self.error("Dictionary keys are Strings (or Int in a {Int: T})", key)
             self._check_not_float_element(value, in_dict=True)
 
+    def _note_no_texts(self, node: ASTNode, holder: ASTNode):
+        """What an x[i] = y, x.pop(), x.remove() or x.clear() changes, for the code generator (for t in texts: can t be
+        freed by what the body does?): no_texts if x is surely not a list of texts. (A list of Int does not say so: it may
+        hold others.)"""
+        kind = "dict" if self._dict_value_of(holder) is not None else self._list_kind(holder)
+        node.no_texts = getattr(node, "no_texts", True) and kind not in (None, "string", "any", "int")
+
     def visit_ArrayAssign(self, node: ArrayAssign):
         """Visit an array assignment."""
         self.visit(node.array)
         self.visit(node.index)
         self.visit(node.value)
+        self._note_no_texts(node, node.array)
         if self._num_list(node.array):
             self._check_num_element(self._num_list(node.array), node.value)
         else:
@@ -1395,6 +1478,7 @@ class SemanticAnalyzer(ASTVisitor):
         """Visit a member access (player.x or Direction.UP)."""
         # Check if it's an enum value access
         symbol = self.lookup_symbol(node.object_name)
+        self._check_private(node.object_name, symbol, node)
         if symbol and symbol.symbol_type == SymbolType.ENUM:
             # Validate enum value exists
             enum_node = symbol.node
@@ -1713,6 +1797,10 @@ class SemanticAnalyzer(ASTVisitor):
                  if f.name == expr.name), None)
             return func.return_type if func else None
         if isinstance(expr, MethodCall):
+            if expr.method == "copy":
+                value = self._dict_value_of(expr.object)
+                if value is not None:
+                    return f"{{{self._dict_key_of(expr.object)}: {value}}}"
             owner = self._struct_name_of(expr.object)
             struct = self.program.get_struct(owner) if owner else None
             method = struct.get_method(expr.method) if struct else None
@@ -1761,7 +1849,9 @@ class SemanticAnalyzer(ASTVisitor):
                 return expr.name
             func = prog.get_function(expr.name)
             if not func:
-                return None
+                # a @native that gives a struct (task_result of a task of values: compiler/task_values.py)
+                native = next((f for f in prog.native_funcs if f.name == expr.name), None)
+                return self._struct_type_name(native.return_type) if native and native.return_type else None
             if func.return_type:
                 return self._struct_type_name(func.return_type)
             # untyped: the struct a "return Struct(...)" in its body builds
@@ -1898,14 +1988,16 @@ class SemanticAnalyzer(ASTVisitor):
         if self._dict_get(node):
             self.visit(node)                     # as d[k], with its default
             return
+        if node.method in ("pop", "remove", "clear"):
+            self._note_no_texts(node, node.object)
         if self._dict_value_of(node.object) is not None:
             self.visit(node.object)
             for arg in node.arguments:
                 self.visit(arg)
-            wanted = {"has": 1, "remove": 1, "keys": 0, "clear": 0, "get": 2}.get(node.method)
+            wanted = {"has": 1, "remove": 1, "keys": 0, "clear": 0, "get": 2, "copy": 0}.get(node.method)
             if wanted is None:
-                self.error(f"Dictionaries have no method '{node.method}' (they have get, has, remove, keys "
-                           f"and clear)", node)
+                self.error(f"Dictionaries have no method '{node.method}' (they have get, has, remove, keys, "
+                           f"clear and copy)", node)
             elif len(node.arguments) != wanted:
                 self.error(f"{node.method}() on a dictionary takes {wanted} argument(s), "
                            f"got {len(node.arguments)}", node)
@@ -1932,7 +2024,16 @@ class SemanticAnalyzer(ASTVisitor):
                         self._check_struct_value(p.param_type, a, f"'{p.name}' of '{iface.name}.{node.method}'")
             return
         kind = self._list_kind(node.object)
+        if kind is None and not self._struct_name_of(node.object):
+            self._check_scalar_method(node)
+        method = self.program.get_struct(owner).get_method(node.method) if iface is not None else None
+        if method is not None and len(method.params) == len(node.arguments):
+            for p, a in zip(method.params, node.arguments):
+                if isinstance(p, FunctionParam):
+                    self._check_struct_value(p.param_type, a, f"'{p.name}' of '{owner}.{node.method}'")
         if kind is None or self._struct_name_of(node.object):
+            for arg in node.arguments:           # (a d.get(k, v) inside one is still a method call until visited)
+                self.visit(arg)
             return
         if node.method == "has" and len(node.arguments) == 1:
             # l.has(x) is x in l (lo pidió Forja): the node turns into an InExpr, as d.get(k, v) into d[k]
@@ -1984,6 +2085,29 @@ class SemanticAnalyzer(ASTVisitor):
                                                          or (struct and not self._fits_struct(struct, kind[7:])))))
             if wrong:
                 self.error(f"Cannot {node.method} that into a list of {self._kind_text(kind)}", node)
+
+    _SCALAR_TYPES = {DashType.STRING: "Strings", DashType.INT: "Ints", DashType.BOOL: "Bools",
+                     DashType.FLOAT: "Floats", DashType.DOUBLE: "Doubles", DashType.FIXED: "Fixed values"}
+
+    def _check_scalar_method(self, node: MethodCall):
+        """s.ends_with(":") on a String (or a method on an Int, Bool...): those have no methods, and the C used to
+        call a function of that name that does not exist, so it failed only when linking (lo vio distro32). x.abs()
+        on an Int is C's abs(), as in the direct compiler."""
+        what = self._SCALAR_TYPES.get(self._infer_type(node.object))
+        if what is None or (what == "Ints" and node.method == "abs" and not node.arguments):
+            return
+        if self.program and self.program.get_function(node.method):
+            return
+        hint = ""
+        if what == "Strings":
+            import difflib
+            names = [n for n in ALL_BUILTINS if n.startswith("str_")]
+            close = difflib.get_close_matches("str_" + node.method, names, 1, 0.6)
+            if close:
+                hint = f": use {close[0]}(s, ...)"
+            else:
+                hint = ": use the str_* functions, with the text as the first argument"
+        self.error(f"{what} have no method '{node.method}'{hint}", node)
 
     def generic_visit(self, node: ASTNode):
         """Default visitor - just traverse children if possible."""
@@ -2118,6 +2242,11 @@ class SemanticAnalyzer(ASTVisitor):
         elif isinstance(node, (MethodCall, FunctionCall)) and (
                 list_elem_type(self._call_type(node)) is not None or dict_value_type(self._call_type(node)) is not None):
             return self._type_annotation_to_dash_type(self._call_type(node))   # a list or dictionary (D49)
+        elif isinstance(node, MethodCall) and node.method == "keys" and self._dict_value_of(node.object) is not None:
+            # l = d.keys(): then l[0] or the k of "for k in l" is a key
+            return DashType.ARRAY_INT if self._dict_key_of(node.object) == "Int" else DashType.ARRAY_STRING
+        elif isinstance(node, MethodCall) and self._call_type(node) == "String":
+            return DashType.STRING               # n.rotulo(): {"a": n.rotulo()} is a dictionary of Strings
         elif isinstance(node, MethodCall) and node.method == "pop":
             if self._num_list(node.object):
                 return self._NUM_TYPES[self._num_list(node.object)]
@@ -2154,10 +2283,14 @@ class SemanticAnalyzer(ASTVisitor):
         known = self._TYPE_NAMES | {s.name for s in program.structs} | {e.name for e in program.enums} | \
             getattr(self, "_amiga_types", set())
 
+        module = None    # the module the annotation is written in (None: the main program)
+
         def check(type_name, where):
             if type_name and not type_is_known(type_name, known):
                 self.error(f"Unknown type '{type_name}' ({where}); types are "
                            f"{', '.join(sorted(self._TYPE_NAMES))}, or a struct or enum name", where_node)
+            else:
+                self._check_private_type(type_name, module, where_node)
 
         def params(node, what):
             for p in node.params:
@@ -2165,11 +2298,14 @@ class SemanticAnalyzer(ASTVisitor):
                     check(p.param_type, f"parameter '{p.name}' of {what}")
 
         for where_node in program.global_vars:
+            module = getattr(where_node, "module", None)
             check(where_node.var_type, f"global '{where_node.name}'")
         for where_node in list(program.functions) + list(program.native_funcs) + list(program.extern_funcs):
+            module = getattr(where_node, "module", None)
             params(where_node, f"'{where_node.name}'")
             check(where_node.return_type, f"return of '{where_node.name}'")
         for struct in program.structs:
+            module = getattr(struct, "module", None)
             for where_node in struct.fields:
                 check(where_node.field_type, f"field '{where_node.name}' of '{struct.name}'")
                 t = where_node.field_type

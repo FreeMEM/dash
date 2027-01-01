@@ -16,6 +16,7 @@ Resumen al día del lenguaje para escribir código Dash. Referencia completa: `d
 - [Structs con métodos y enums](#structs-con-métodos-y-enums)
 - [FFI](#ffi)
 - [Ensamblador en línea (68000, sintaxis de Motorola; docs/ASM_DISEÑO.md)](#ensamblador-en-línea-68000-sintaxis-de-motorola-docsasm_diseñomd)
+- [Tareas y canales](#tareas-y-canales)
 - [Ventanas y eventos](#ventanas-y-eventos)
 - [Scope léxico](#scope-léxico)
 - [Qué C genera](#qué-c-genera)
@@ -24,7 +25,7 @@ Resumen al día del lenguaje para escribir código Dash. Referencia completa: `d
 <a id="estructura-de-un-programa"></a>
 
 ## Estructura de un programa
-```ruby
+```dash
 import "lib/math_utils.dash"   # imports (rutas relativas)
 
 const MAX = 100                # constantes
@@ -43,7 +44,7 @@ end
 <a id="variables-y-tipos-primera-asignación-declara"></a>
 
 ## Variables y tipos (primera asignación declara)
-```ruby
+```dash
 x = 10
 nombre = "Dash"
 activo = true
@@ -60,7 +61,7 @@ c = 0xDFF000                   # literales hex y binarios (0b1010)
 <a id="control-de-flujo"></a>
 
 ## Control de flujo
-```ruby
+```dash
 if cond
 else
 end
@@ -86,7 +87,7 @@ end
 <a id="funciones-tipos-opcionales"></a>
 
 ## Funciones (tipos opcionales)
-```ruby
+```dash
 func suma(a, b)
     return a + b
 end
@@ -103,7 +104,7 @@ doble_l = fn(x) -> x * 2       # lambda (soporte parcial, ver examples/test_lamb
 <a id="arrays-y-strings"></a>
 
 ## Arrays y strings
-```ruby
+```dash
 arr = [1, 2, 3, 4, 5]
 arr[2] = 99
 n = arr.length
@@ -114,6 +115,8 @@ si = arr.has(99)               # true si está: como 99 in arr
 s = "Hola, " + nombre          # concatenación
 c = nombre[0]                  # carácter
 m = "Hola #{nombre}!"          # interpolación
+Print m                        # escribe y salta de línea
+Print m, newline = false       # sin saltar: la única opción con nombre de Print (false o true, tal cual)
 ```
 
 [Volver al índice](#indice)
@@ -121,7 +124,7 @@ m = "Hola #{nombre}!"          # interpolación
 <a id="structs-con-métodos-y-enums"></a>
 
 ## Structs con métodos y enums
-```ruby
+```dash
 struct Enemy
     x: Int = 0
     health: Int = 100
@@ -147,12 +150,13 @@ st = State.RUNNING
 <a id="ffi"></a>
 
 ## FFI
-```ruby
+```dash
 @extern("mylib.library")
 func MyFunc(x: Int) -> Int
 @extern("m") func pow(x: Double, y: Double) -> Double   # Linux/Windows: la librería del sistema (libm)
-@link "c/geo.c"                                          # Linux/Windows: un .c se compila con clang
+@link "c/geo.c"                                          # un .c se compila (Linux/Windows: clang; AmigaOS 4: gcc)
 @extern("", byval) func area(r: Rect) -> Int             # byval: structs de 1 a 4 Int por valor, como en C
+@extern("", leaf) func suma(a: Int, b: Int) -> Int       # leaf: su C nunca llama a una función de Dash (menos copias)
 
 @native func peek(addr: Pointer) -> Int
 """
@@ -161,12 +165,19 @@ func MyFunc(x: Int) -> Int
 end
 ```
 
+`@link` en AmigaOS 4 (`--aos4`): un `.o` o un `.a` es el del Amiga de 68000, así que se coge el de PowerPC, que va con el
+mismo nombre en un cajón `aos4` a su lado (`@link "lib/libx.a"` usa `lib/aos4/libx.a`). Si no está pero hay un `.c` con ese
+nombre, se compila. Un programa con `@link` necesita el gcc cruzado de AmigaOS 4 (los demás los enlaza Dash solo) y lleva
+dentro trozos de su biblioteca de C, newlib: al repartirlo, su licencia va con él.
+
+En MorphOS (`--mos`), igual, con el cajón `mos` (`lib/mos/libx.a`) y su gcc cruzado, que ahí enlaza todos los programas.
+
 [Volver al índice](#indice)
 
 <a id="ensamblador-en-línea-68000-sintaxis-de-motorola-docsasm_diseñomd"></a>
 
 ## Ensamblador en línea (68000, sintaxis de Motorola; docs/ASM_DISEÑO.md)
-```ruby
+```dash
 func suma(a: Int, b: Int) -> Int
     asm in d0 = a, d1 = b out r = d0 uses d2     # in: registro = valor; out: variable = registro
         move.l  d1,d2                           ; ; es comentario; etiquetas .x: o x:
@@ -181,7 +192,7 @@ Un texto entra como la dirección de sus caracteres y una lista como la de su pr
 la pila, resultado en d0); `GfxBase`, `DOSBase`... son las bases. Del 68020 (`muls.l`, `bfextu`, `([a0],4)`...),
 con `--cpu 68020`; la FPU (`fmove`, `fadd`, `fbeq`... y `uses fp2`), con `--fpu`. `asm` no es reservada: fuera de
 esa línea es un nombre más (`func asm(x)`), como `int` o `default`.
-```ruby
+```dash
 asm func suma(a: Int, b: Int) -> Int    # una función en asm: parámetros en d0, d1...; devuelve d0 (o out d1)
     add.l   d1,d0
 end
@@ -190,10 +201,44 @@ s = vblank_server(mi_vblank, datos)      # mi_vblank(datos) en cada VBlank; int_
 
 [Volver al índice](#indice)
 
+<a id="tareas-y-canales"></a>
+
+## Tareas y canales
+```dash
+func cuenta(texto: String) -> Int             # corre en otra tarea, con su propia memoria
+    return str_split(texto, " ").length
+end
+
+t = task_start(cuenta, "uno dos tres")        # el valor viaja copiado; t es un Task[Int]
+n = task_result(t)                            # espera y da una copia del resultado
+task_free(t)
+
+c = channel(String)                           # Channel[String]; channel(String, 8): con tope
+c.send("hola")                                # copia; false si está cerrado
+s = c.receive()                               # espera; cerrado y vacío: ""
+s = c.try_receive()                           # sin esperar
+Print "#{c.pending()} #{c.closed()}"
+c.close()
+for m in c                                    # hasta que esté cerrado y vacío
+    Print m
+end
+
+EventLoop
+    On Message c                              # una ventana recibe sin pararse
+        Print c.receive()
+    end
+end
+```
+Una tarea no usa globales (las `const`, sí), ni ventanas, ni builtins sin revisar para tareas: el compilador lo
+dice. `Task[R]` y `Channel[T]` sirven de tipo (`var t: Task[Punto]`). `cpu_cores()`: los núcleos (1 en el Amiga).
+Más en `docs/MANUAL_REFERENCIA.md` y `docs/TAREAS_DISEÑO.md`.
+
+[Volver al índice](#indice)
+
 <a id="ventanas-y-eventos"></a>
 
 ## Ventanas y eventos
-```ruby
+```dash
 MiVentana.open
 
 EventLoop
@@ -217,7 +262,8 @@ Comandos: `Print`, `Wait`, `Stop`.
 - Variables declaradas en bloques (if/while/for) son locales a ese bloque
 - Se puede acceder y modificar variables del scope padre
 - Las variables del bloque hijo NO son visibles en el padre
-- Funciones con prefijo `_` en un módulo importado son privadas
+- Lo que empieza por `_` en un módulo importado (funciones, constantes, globales, structs y enums) es privado:
+  fuera de él no se usa, ni como tipo ni con `_Modo.UNO`
 
 [Volver al índice](#indice)
 

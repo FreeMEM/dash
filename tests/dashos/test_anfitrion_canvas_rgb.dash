@@ -6,12 +6,15 @@
 # expect-out: a medias: 9018027
 # expect-out: imagen: 1193047 16711935
 # expect-out: lápiz rojo: 16711680, se lee su lápiz: true
+# expect-out: dos naranjas parecidos: 15636736 16753920
 # expect-out: fin
 
 const ID_CERRAR = 1
 
 var veces: Int = 0
 var rojo: Int = 0
+var naranja1: Int = 0
+var naranja2: Int = 0
 var img: Int = 0
 
 func pinta(x, y, ancho, alto)
@@ -25,6 +28,11 @@ func pinta(x, y, ancho, alto)
         gfx_pen(rojo)
         gfx_rect(60, 10, 70, 20)
         Print "lápiz rojo: #{gfx_pixel_rgb(65, 15)}, se lee su lápiz: #{gfx_pixel_read(65, 15) == rojo}"
+        gfx_pen(naranja1)
+        gfx_rect(80, 10, 90, 20)
+        gfx_pen(naranja2)
+        gfx_rect(100, 10, 110, 20)
+        Print "dos naranjas parecidos: #{gfx_pixel_rgb(85, 15)} #{gfx_pixel_rgb(105, 15)}"
     end
     veces = veces + 1
 end
@@ -35,6 +43,8 @@ Main
         return
     end
     rojo = color_pen(255, 0, 0)
+    naranja1 = color_pen(0xEE, 0x99, 0x00)    # el segundo se quedaba con el lápiz del primero
+    naranja2 = color_pen(0xFF, 0xA5, 0x00)
     img = buffer_alloc(6)
     buffer_set_byte(img, 0, 0x12)
     buffer_set_byte(img, 1, 0x34)

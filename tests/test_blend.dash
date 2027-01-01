@@ -9,6 +9,7 @@
 # expect-out: blanco ffffff
 # expect-out: recortado 64
 # expect-out: fin
+# ppc-skip: la pantalla de OS4 no tiene planos: la mezcla es de verdad, no con tramas
 
 Window W
     title "Mezcla"

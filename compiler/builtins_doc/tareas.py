@@ -11,7 +11,8 @@ para Exchange, el reloj y el idioma del usuario, ficheros vigilados, el fondo de
 **Tareas.** `task_start(f, arg)` ejecuta una función en otro proceso mientras el programa sigue. La función solo
 puede usar números, booleanos y builtins que no den textos ni listas (el compilador lo comprueba): los textos de
 Dash no se pueden compartir entre procesos. `task_done` dice si acabó, `task_result` da lo que devolvió y
-`task_free` la olvida.
+`task_free` la olvida. En AmigaOS 4 y MorphOS, las tareas de un programa de 68000 van por turnos: una tarea que
+calcula sin esperar a nada (`Wait`, la red, un canal...) no deja seguir al programa hasta que acaba.
 
 **Commodities.** `cx_broker` pone el programa en Exchange, `cx_hotkey` le da una tecla rápida y `cx_wait` espera
 sus órdenes sin gastar CPU.
@@ -27,7 +28,8 @@ per task, USB mice).
 **Tasks.** `task_start(f, arg)` runs a function in another process while the program carries on. The function may
 only use numbers, booleans and builtins that give no texts or lists (the compiler checks): Dash texts cannot be
 shared between processes. `task_done` says whether it finished, `task_result` gives what it returned and
-`task_free` forgets it.
+`task_free` forgets it. On AmigaOS 4 and MorphOS, the tasks of a 68000 program take turns: a task that calculates
+without waiting for anything (`Wait`, the network, a channel...) does not let the program go on until it ends.
 
 **Commodities.** `cx_broker` puts the program in Exchange, `cx_hotkey` gives it a hot key and `cx_wait` waits for its
 commands without using CPU.
@@ -75,7 +77,20 @@ or 0 if it could not. The program waits for any still running when it ends.
 - `func`, `arg`: as in `task_start`.
 - `stack`: the stack in bytes; 0 = 128 KB.
 - `priority`: relative to the program's; -1 = it only runs while the program waits.
-""", ["task_start"]),
+""", ["task_start", "task_set_priority"]),
+    "task_set_priority": _f(_T_ES + """\
+- `priority`: respecto a la del programa, como en `task_start_with`.
+
+Cambia la prioridad de una tarea en marcha; vale también para la de `image_decode_start`, que va a -1. A -1 la tarea no
+corre nunca mientras otro programa calcula a prioridad 0: si lleva un rato sin avanzar, súbela a 0. Si ya ha acabado no
+hace nada, y en Linux, Windows y macOS tampoco: allí el sistema reparte los núcleos.
+""", _T_EN + """\
+- `priority`: relative to the program's, as in `task_start_with`.
+
+Changes the priority of a running task; it works for the one of `image_decode_start` too, which goes at -1. At -1 the
+task never runs while another program calculates at priority 0: if it has not moved on for a while, raise it to 0. If it
+has ended it does nothing, nor on Linux, Windows and macOS: there the system shares the cores.
+""", ["task_start_with", "image_decode_start"]),
     "task_done": _f(_T_ES + "\nDevuelve `true` cuando la función ha acabado, sin esperar.\n",
                     _T_EN + "\nReturns `true` once the function has finished, without waiting.\n", ["task_result", "task_signal"]),
     "task_result": _f(_T_ES + "\nDevuelve lo que devolvió la función; si no ha acabado, espera.\n",
@@ -196,13 +211,13 @@ out (0). A watched file that changes gives 7.
 - `text`: el texto en el idioma del programa.
 
 Devuelve la traducción del catálogo del programa al idioma del usuario, o `text` si no hay catálogo, no tiene ese
-número o falta `locale.library`.
+número o falta `locale.library`. Sin catálogo en ninguno de los idiomas del usuario, vale el inglés.
 """, """\
 - `id`: the text's number in the catalog.
 - `text`: the text in the program's language.
 
 Returns the translation from the program's catalog into the user's language, or `text` if there is no catalog, it
-lacks that number or `locale.library` is missing.
+lacks that number or `locale.library` is missing. Without a catalog in any of the user's languages, the English one.
 """, ["catalog_open", "catalog_language"]),
     "catalog_open": _f("- `name`: el catálogo: `\"X.catalog\"`.\n- `version`: la versión; 0 cualquiera.\n\nUsa ese catálogo en vez del del programa. Devuelve `false` si no hay.\n",
                        "- `name`: the catalog: `\"X.catalog\"`.\n- `version`: the version; 0 any.\n\nUses that catalog instead of the program's. Returns `false` if there is none.\n",
@@ -276,6 +291,33 @@ de toda su limpieza. Para aplicar una actualización.
 When it ends, the program starts again the way it started, from the Workbench or the Shell with its arguments, after
 all its cleanup. To apply an update.
 """, ["program_exit"]),
+    "wb_let_close": _f("""\
+Para un programa que siempre tiene una ventana en el Workbench (un dock, una barra, un reloj). VisualPrefs, Plumage y
+otros aplican sus cambios cerrando y abriendo la pantalla del Workbench, y AmigaOS no la cierra mientras un programa
+tenga allí una ventana. Con esta llamada, una vez al empezar:
+
+- cuando otro programa va a cerrarla, este recibe un Ctrl-C (`break_check`, o el bucle de eventos acaba), como el que
+  manda `single_instance`, y acaba como siempre;
+- cuando ya no le queda nada en la pantalla, se cierra;
+- cuando vuelve a estar abierta, el programa empieza otra vez, como con `program_relaunch`. Un Ctrl-C mientras espera
+  lo acaba del todo.
+
+El aviso lo da `screennotify.library` (la llevan CoffinOS y otros). Sin ella devuelve `false` y todo sigue
+como antes.
+""", """\
+For a program that always has a window on the Workbench (a dock, a bar, a clock). VisualPrefs, Plumage and others
+apply their changes by closing the Workbench screen and opening it again, and AmigaOS does not close it while a
+program has a window there. With this call, once at the start:
+
+- when another program is about to close it, this one gets a Ctrl-C (`break_check`, or its event loop ends), like the
+  one `single_instance` sends, and ends as usual;
+- once it has nothing left on the screen, the screen closes;
+- when it is open again, the program starts again, as with `program_relaunch`. A Ctrl-C while it waits ends it for
+  good.
+
+`screennotify.library` gives the notice (CoffinOS and others have it). Without it this returns `false` and everything
+stays as before.
+""", ["program_relaunch", "single_instance", "break_check"]),
     "dos_requesters": _f("""\
 - `on`: `false` quita los requesters de "Inserta el volumen" y de errores de disco para este programa (la llamada
   falla en su lugar); `true` los vuelve a poner.
@@ -298,8 +340,8 @@ Devuelve los bytes escritos, o -1 si el texto no es base64 (y entonces no se cre
 
 Returns the bytes written, or -1 if the text is not base64 (and then no file is created) or it cannot be written.
 """, []),
-    "cpu_start": _f("Empieza a medir la CPU que gasta cada tarea. Devuelve `false` antes de AmigaOS 2.04 o sin el reloj fino del sistema.\n",
-                    "Starts measuring the CPU each task uses. Returns `false` before AmigaOS 2.04 or without the system's fine clock.\n",
+    "cpu_start": _f("Empieza a medir la CPU que gasta cada tarea. Devuelve `false` antes de AmigaOS 2.04, sin el reloj fino del sistema, y en AmigaOS 4 y MorphOS.\n",
+                    "Starts measuring the CPU each task uses. Returns `false` before AmigaOS 2.04, without the system's fine clock, and on AmigaOS 4 and MorphOS.\n",
                     ["cpu_sample", "cpu_stop"]),
     "cpu_sample": _f("Toma una muestra y devuelve cuántas tareas hay, ordenadas de la que más gastó desde la muestra anterior a la que menos.\n",
                      "Takes a sample and returns how many tasks there are, sorted from the one that used most since the previous sample to the least.\n",

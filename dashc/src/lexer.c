@@ -33,11 +33,11 @@ const char *tok_name(int kind)
 
 typedef struct { Token *v; int n, cap; } TokVec;
 
-long float_bits(double d)
+nlong float_bits(double d)
 {
     union { float f; uint32_t u; } x;
     x.f = (float)d;
-    return (long)(int32_t)x.u;
+    return (nlong)(int32_t)x.u;
 }
 
 /* un fuente que no es UTF-8 válido está en Latin-1, el del Amiga (Forja, los editores del Amiga): cada byte es
@@ -345,7 +345,7 @@ Token *lex(const char *src)
 
         if (isdigit((unsigned char)*s) || (*s == '$' && isxdigit((unsigned char)s[1]))) {
             const char *b = s;
-            unsigned long v = 0;
+            unsigned nlong v = 0;
             int base = 10;
             if (*s == '$') { base = 16; s++; }
             else if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { base = 16; s += 2; }
@@ -374,7 +374,7 @@ Token *lex(const char *src)
                 t->dval = d;
             } else {
                 t->kind = T_INT;
-                t->val = (long)(int32_t)(uint32_t)v;
+                t->val = (nlong)(int32_t)(uint32_t)v;
             }
         } else if (isalpha((unsigned char)*s) || *s == '_') {
             const char *b = s;
@@ -463,6 +463,14 @@ Token *lex(const char *src)
             if (k < 0 && *s && one_of[(unsigned char)*s]) {
                 k = one_k[one_of[(unsigned char)*s] - 1];
                 s++;
+            }
+            if (k < 0 && *s == ';') {
+                /* el ";" de BASIC tras un Print: lo que vale es Print x, newline = false */
+                const char *ls = s;
+                while (ls > src && ls[-1] != '\n') ls--;
+                while (*ls == ' ' || *ls == '\t') ls++;
+                if (!strncmp(ls, "Print", 5) && !isalnum((unsigned char)ls[5]) && ls[5] != '_')
+                    fatal_at(t->line, t->col, "carácter inesperado ';' (sin salto de línea: Print x, newline = false)");
             }
             if (k < 0) fatal_at(t->line, t->col, "carácter inesperado '%c'", *s);
             t->kind = (unsigned char)k;

@@ -5,6 +5,7 @@
 # expect-out: libres: igual tras Break
 # expect-out: libres: igual tras acabar sin quitarlo
 # expect-out: fin
+# ppc-skip: sprites de hardware (el chipset)
 
 func libres() -> Int
     if not screen_open_custom(320, 256, 2, "Cuenta")

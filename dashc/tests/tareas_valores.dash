@@ -1,0 +1,134 @@
+# Tareas de valores (docs/TAREAS_DISEÑO.md, T2): las mismas de tests/test_task_values.dash, por los dos caminos
+struct Punto
+    x: Int
+    y: Int
+    nombre: String
+end
+
+struct Nodo
+    valor: Int
+    siguiente: Nodo
+    weak previo: Nodo
+end
+
+func saluda(nombre: String) -> String
+    return "Hola, " + nombre + "!"
+end
+
+func suma_lista(l: [Int]) -> Int
+    t = 0
+    for x in l
+        t = t + x
+    end
+    return t
+end
+
+func mueve(p: Punto) -> Punto
+    return Punto(p.x + 1, p.y * 2, p.nombre + "'")
+end
+
+func cuenta(texto: String) -> {String: Int}
+    var c: {String: Int} = {}
+    for p in str_split(texto, " ")
+        c[p] = c.get(p, 0) + 1
+    end
+    return c
+end
+
+func cadena(n: Int) -> Nodo
+    var primero: Nodo = nil
+    for i in (1..n)
+        nuevo = Nodo(i, primero, nil)
+        if primero != nil
+            primero.previo = nuevo
+        end
+        primero = nuevo
+    end
+    return primero
+end
+
+struct Caja
+    a: Punto
+    b: Punto
+    otra: Caja
+end
+
+func comparte(n: Int) -> Caja
+    p = Punto(n, n, "c")
+    return Caja(p, p, nil)
+end
+
+func ciclo(n: Int) -> Caja
+    c = Caja(nil, nil, nil)
+    d = Caja(nil, nil, c)
+    c.otra = d
+    return c
+end
+
+func repite(p: Punto) -> [Punto]
+    return [p, p, Punto(0, 0, "z")]
+end
+
+func mitad(x: Float) -> String
+    return "#{x / 2.0}"
+end
+
+func es_largo(s: String) -> Bool
+    return s.length > 3
+end
+
+func espera(t: Task[String]) -> String
+    return task_result(t)
+end
+
+Main
+    a = task_start(saluda, "mundo")
+    Print task_result(a)
+    task_free(a)
+    b = task_start(suma_lista, [1, 2, 3, 4, 5])
+    Print "suma: #{task_result(b)}"
+    task_free(b)
+    c = task_start(mueve, Punto(1, 2, "p"))
+    p = task_result(c)
+    Print "punto: #{p.x} #{p.y} #{p.nombre}"
+    task_free(c)
+    d = task_start(cuenta, "la casa la mesa la")
+    cu = task_result(d)
+    Print "la: #{cu.get("la", 0)} casa: #{cu.get("casa", 0)}"
+    task_free(d)
+    e = task_start(cadena, 5000)
+    n = task_result(e)
+    k = 0
+    bien = 0
+    while n != nil
+        k = k + 1
+        if n.siguiente != nil and n.siguiente.previo == n
+            bien = bien + 1
+        end
+        n = n.siguiente
+    end
+    Print "cadena: #{k} #{bien}"
+    task_free(e)
+    f = task_start(comparte, 7)
+    caja = task_result(f)
+    caja.a.x = 99
+    Print "compartido: #{caja.b.x == 99} #{caja.b.y}"
+    task_free(f)
+    g = task_start(ciclo, 0)
+    cc = task_result(g)
+    Print "ciclo: #{cc.otra.otra == cc}"
+    cc.otra.otra = nil
+    task_free(g)
+    h = task_start(repite, Punto(5, 6, "r"))
+    l = task_result(h)
+    l[0].x = 50
+    Print "lista: #{l.length} #{l[1].x == 50}"
+    task_free(h)
+    m = task_start(mitad, 2.5)
+    Print "mitad: #{task_result(m)}"
+    task_free(m)
+    var t: Task[String] = task_start(saluda, "x")
+    Print "con Task: #{espera(t) == "Hola, x!"}"
+    task_free(t)
+    Print "fin"
+end

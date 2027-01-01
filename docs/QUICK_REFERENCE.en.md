@@ -33,7 +33,7 @@ One line per thing. Every builtin explained, with its parameters and tested exam
 - [File Functions](#file-functions)
 - [Buffers and Raw Memory](#buffers-and-raw-memory)
 - [System Functions](#system-functions)
-- [Tasks (C in another process)](#tasks-c-in-another-process)
+- [Tasks and channels](#tasks-and-channels)
 - [Desktop Canvas (Workbench backdrop)](#desktop-canvas-workbench-backdrop)
 - [Network (TCP and UDP, bsdsocket.library)](#network-tcp-and-udp-bsdsocketlibrary)
 - [Program Arguments](#program-arguments)
@@ -132,7 +132,7 @@ const NAMES = ["a", "b"]    # const: any other expression (a list...) goes as is
 s.length  s[i]  s[2:5]      # length, character, slice
 Int(s[i])  str_code(s, i)   # character code (0-255)
 str_char(65)                # "A"
-str_find(s, "x")            # position or -1; str_find_from(s, "x", start)
+str_find(s, "x")            # position or -1; str_find_from(s, "x", start); str_find_any(s, ",;", start): the first of those
 regex_match("D.", s, false)  # whole text, ICU syntax; regex_find(p, s, from, icase) -1 / regex_length(); regex_group(1) regex_groups() (groups); regex_error(); wildcard_match("*.ods", s, true)
 str_starts(s, "a")  str_ends(s, "z")
 str_lower(s)  str_upper(s)  str_trim(s)
@@ -248,6 +248,7 @@ l.has(x)                                                     # true if it is the
 l.sort(f)                   # stable; f(a, b) -> Bool (a before b) or Int (<0 before, 0 equal, >0 after)
 d = {"a": 1, "b": 2}        # dictionary {String: T}: d["c"] = 3, d["a"], d.has("a"),
 d.remove("a")  d.keys()  d.clear()  d.length    # missing key: 0 / nil
+f = d.copy()                 # another with the same: at once, without looking up each key again (the same objects)
 d.get("c", 0)                # the value, or the default if missing (one lookup; objects: nil only)
 e = {1: "uno", 7: "siete"}   # Int keys: {Int: T} (var e: {Int: String} = {}), same methods; keys() is [Int]
 "Hola Dash"[5:]             # Strings too: "Dash"
@@ -329,6 +330,7 @@ bar = mui_gauge(100)                    # mui_slider(min, max, v)
 mui_set_value(bar, 40)                  # mui_get_value; mui_get_text/mui_set_text; mui_set_enabled
 mui_on_change(url, 2)                   # mui_on_ack(url, id): Return in a text field
 l = mui_list()                          # value = selected line (-1); mui_on_double(l, id)
+l = mui_list_no_hbar()                  # the same, without the horizontal bar MUI 5 puts at the bottom
 mui_list_add(l, "x")                    # _insert(l, pos, s) _remove(l, pos) _clear _count _get(l, pos) _quiet
 c = mui_canvas(320, 200)                # drawing area; sb = mui_scrollbar(true), mui_set_range(sb, total, vis)
 mui_canvas_on_draw(c, paint)            # func paint(x, y, w, h) draws with gfx_; mui_canvas_redraw(c)
@@ -379,6 +381,7 @@ gfx_poly_end()              # Close & fill
 gfx_move(x, y)  gfx_draw(x, y)          # line from the cursor; gfx_text("t") at the cursor
 gfx_pixel_read(x, y)        # pen of a pixel; gfx_flood(x, y, mode)
 gfx_scroll(dx, dy, x1, y1, x2, y2)  gfx_copy(sx, sy, w, h, dx, dy)   # move or copy an area
+gfx_bits_draw(buf, row, w, h, x, y)     # a picture of one bit per pixel, at once: the ones with gfx_pen
 gfx_pen_bg(c)  gfx_pen_outline(c)  gfx_mode(m)  gfx_pattern(0xF0F0)  gfx_rgb8(idx, r, g, b)   # 0-255 (AGA)
 
 gfx_text_at(x, y, "text")   # Draw text
@@ -612,14 +615,20 @@ cpu_total()                 # per thousand, all tasks (the rest is idle); cpu_st
 
 [Back to the index](#index)
 
-<a id="tasks-c-in-another-process"></a>
+<a id="tasks-and-channels"></a>
 
-## Tasks (C in another process)
+## Tasks and channels
 ```
-t = task_start(f, arg)      # @native func f(arg: Int) -> Int in another process (C only); 0 = failed
+t = task_start(f, value)    # f in Dash, in another task with its own memory (value and result, copied), or in C
+                            # (@native func f(arg: Int) -> Int); gives a Task[R], 0 = failed. No globals, windows
+                            # or builtins not checked for tasks (docs/TAREAS_DISEÑO.md)
+c = channel(T)              # Channel[T]; channel(T, n) bounded; c.send(v), c.receive(), c.try_receive(),
+                            # c.pending(), c.close(), c.closed(), c.signal(); for m in c; On Message c (EventLoop)
+cpu_cores()                 # the cores (1 on the Amiga)
 task_start_with(f, arg, stack, pri)   # stack in bytes (0: 128 KB), priority relative to the program
+task_set_priority(t, pri)   # changes it while the task runs (at -1 it does not run while another program calculates at 0)
 task_done(t)                # true once it returned (does not wait)
-task_result(t)              # what it returned (waits)
+task_result(t)              # a copy of what it returned (waits)
 task_free(t)                # forget it (waits); task_signal(): mask for mui_wait_event_signals
 # in a task's C: _dash_task_wake() wakes the program (task_signal); the network belongs to one process at a time
 # (the first to use it, until its task ends): _dash_net_connect_start/poll, _send_buffer/_recv_buffer, _dash_tls_*_buffer...

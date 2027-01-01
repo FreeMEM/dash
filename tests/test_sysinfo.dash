@@ -16,6 +16,9 @@
 # expect-out: teclas: 0
 # expect-out: antes del flush
 # expect-out: después, sin búfer
+# ppc-line 8: cpu: true 68881  (un PowerPC lleva coma flotante)
+# mos-line 8: cpu: false 68060  (el 68000 que lleva dentro MorphOS es un 68060)
+# mos-line 10: revisiones: true -1 3 true  (en MorphOS hay módulo MorphOS)
 
 Main
     u = time_unix()

@@ -9,6 +9,14 @@
 #include <stdio.h>
 #include <setjmp.h>
 
+/* nlong: el long de dashc. En el Amiga, el de siempre (32 bits); en el PC, 64 bits, también en Windows, donde un long
+   es de 32 (LLP64) y el generador de x86-64 se quedaba sin la parte alta de direcciones y constantes */
+#ifdef __amigaos__
+#define nlong long
+#else
+#define nlong long long
+#endif
+
 /* ---- utilidades (util.c) ---- */
 /* Un Buf puede tener lo de antes de base fuera (buf_spill): en trozos aparte (segs), sin moverlo más al crecer. p
    está corrido base bytes: p[i] vale para i >= base (lo de antes, tras buf_flatten) */
@@ -116,7 +124,7 @@ enum {
 /* (32 bytes: un fuente grande tiene decenas de miles, y están todos a la vez mientras se lee su fichero) */
 typedef struct {
     int line;
-    long val;      /* T_INT */
+    nlong val;      /* T_INT */
     char *text;    /* T_ID; T_STR ya en Latin-1 y sin escapes */
     int len;
     union {
@@ -170,7 +178,7 @@ enum { TY_VOID, TY_INT, TY_BOOL, TY_STR, TY_CHAR, TY_NIL, TY_FLOAT, TY_DOUBLE, T
 /* un Double es, en dashc, una caja: un texto con sus 8 bytes en hexadecimal (runtime/api.c, dl_d_*); su
    variable, campo o elemento es dueño de ella como de un texto */
 #define IS_STRLIKE(t) ((t) == TY_STR || (t) == TY_DOUBLE)
-long float_bits(double d);   /* lexer.c: los bits del float de 32 bits más cercano */
+nlong float_bits(double d);   /* lexer.c: los bits del float de 32 bits más cercano */
 #define TY_STRUCT 16
 #define TY_DICT 0x4000   /* + n: dict_types.v[n] */
 #define TY_NAMED 0x8000
@@ -221,7 +229,7 @@ NodeExt *node_ext(Node *n);      /* (parser.c) el suyo, para escribir en él */
    cabe; salen de corrido de bloques (node_alloc), sin cabecera. */
 struct Node {
     int line;
-    long val;        /* E_INT, E_BOOL */
+    nlong val;        /* E_INT, E_BOOL */
     char *name;      /* E_VAR, E_CALL, S_ASSIGN, S_VAR, S_FOR */
     Node *a, *b;     /* operandos; S_IF: a = condición; S_FOR: desde, hasta (x->c el paso) */
     NodeList args;   /* E_CALL */
@@ -254,6 +262,7 @@ typedef struct {
     int ret_ptr;     /* @extern ... -> Pointer: lo devuelto es una dirección (64 bits en el escritorio, sin cortar) */
     int as_value;    /* va como valor (Func) en algún sitio: la puede llamar C (E3) */
     int byval;       /* @extern("lib", byval): sus structs van y vuelven por valor, como los de C (E3) */
+    int leaf;        /* @extern("lib", leaf): su C nunca llama a una función de Dash (efectos.c) */
     const char *lib; /* @extern("lib"): la librería (en el escritorio, la del sistema: libSDL3...) */
     NodeList body;
 } Func;
@@ -297,10 +306,10 @@ typedef struct {
 typedef struct {
     char *name;
     struct { char **v; int n, cap; } names;
-    struct { long *v; int n, cap; } vals;
+    struct { nlong *v; int n, cap; } vals;
 } Enum;
 
-enum { ON_CLOSE, ON_KEY, ON_CLICK, ON_TIMER, ON_GADGET, ON_MENU, ON_RIGHTCLICK, ON_INACTIVE };
+enum { ON_CLOSE, ON_KEY, ON_CLICK, ON_TIMER, ON_GADGET, ON_MENU, ON_RIGHTCLICK, ON_INACTIVE, ON_MESSAGE };
 
 /* Window Nombre ... end: sus propiedades (title, width...), cada una con su valor */
 typedef struct {
@@ -337,10 +346,10 @@ typedef struct {
     int has_main;
     char *version;   /* @version: lo que va tras "$VER: " */
     char *catalog, *catalog_lang;   /* @catalog "X.catalog" versión "idioma propio" */
-    long catalog_version;
+    nlong catalog_version;
     char *wb_output;  /* @workbench_output "NIL:": desde el Workbench, en vez de la consola */
     int wb_output_main;
-    long stack_min;  /* @stack N: al menos esa pila */
+    nlong stack_min;  /* @stack N: al menos esa pila */
     int handler;     /* @handler o --handler: un handler de DOS (docs/HANDLER_LOOP.md) */
     int nslots;      /* los métodos de interfaz del programa (tamaño de la tabla de métodos de un struct) */
 } Program;
@@ -358,6 +367,7 @@ void err_printf(const char *fmt, ...);   /* util.c: por DASHC_ERR, en Latin-1 en
 #else
 #define DASHC_ERR stderr
 #endif
+const char *visible_name(const char *f);   /* parser.c: el de un fichero, para los avisos del programa */
 extern char dash_home[1024];        /* main.c: la carpeta de Dash (con lib/), "" sin ella */
 int runtime_has(const char *sym);    /* hunk.c: ¿define el runtime este símbolo? */
 extern const uint8_t *rt_blob;       /* main.c: el runtime que se va a enlazar */
@@ -366,8 +376,14 @@ extern size_t rt_blob_len;
 /* ---- código 68000 (gen68k.c) ---- */
 enum { HK_CODE = 0, HK_DATA = 1, HK_CHIP = 2, HK_BSS = 3, HK_CHIPBSS = 4 };   /* (los de asm: section) */
 
+/* El destino: el 68000 (sin nada: ejecutable Hunk, con su runtime dentro); DASH_A64, los de 64 bits (DASH_X64: Intel);
+   DASH_PPC, el PowerPC de 32 bits (AmigaOS 4 y MorphOS). DASH_ELF: los que escriben un objeto para un enlazador */
+#if defined(DASH_A64) || defined(DASH_PPC)
+#define DASH_ELF 1
+#endif
+
 typedef struct {
-#ifndef DASH_A64
+#ifndef DASH_ELF
     /* (8 bytes: un programa grande lleva decenas de miles) */
     uint32_t off : 28; /* dónde está el long que hay que reubicar */
     int hunk : 4;      /* HK_CODE, HK_DATA, HK_CHIP..., o -1 si va a un símbolo del runtime */
@@ -377,9 +393,9 @@ typedef struct {
     int hunk;
     const char *sym;
 #endif
-#ifdef DASH_A64
+#ifdef DASH_ELF
     int type;          /* AArch64: el tipo de reubicación de ELF (R_AARCH64_*); el 68000 no lo usa */
-    long addend;       /* AArch64: el sumando (en el 68000 va en los bytes del código) */
+    nlong addend;       /* AArch64: el sumando (en el 68000 va en los bytes del código) */
     int in_data;       /* AArch64: el sitio está en los datos (si no, en el código) */
 #endif
 } Reloc;
@@ -400,6 +416,7 @@ typedef struct {
     uint32_t bss, chipbss;                       /* y el tamaño de su bss y su bss de chip */
     struct { SecReloc *v; int n, cap; } srelocs;
     struct { Export *v; int n, cap; } exports;   /* las funciones @export */
+    struct { Export *v; int n, cap; } syms;      /* con DASHC_SIMBOLOS: todas, para los perfiles (elf.c) */
     struct { const char **v; int n, cap; } deplibs;   /* las librerías del sistema de @extern (el escritorio: .deplibs) */
 } Obj;
 
@@ -417,7 +434,7 @@ extern int fpu881;     /* --fpu: la FPU en los bloques asm */
 /* builtins (build/builtins_tab.c): ret 0 nada, 1 Int, 2 Bool, 3 String, 4 [String]; keeps: guarda lo
    que recibe (un texto o un objeto pasa escapado) */
 /* ret: 0 nada, 1 Int, 2 Bool, 3 String, 4 [String], 5 Double; dparams: los parámetros Double (bits) */
-typedef struct { const char *name; unsigned char nparams, ret, keeps, dparams, dashos; unsigned smask, fmask; } BuiltinInfo;  /* dashos: 1 solo de DashOS (A7), 2 aún no en DashOS (ni en el escritorio), 3 aún no en DashOS pero sí en el escritorio (Dash 3.0); smask: los parámetros String (un carácter va con str_char); fmask: los float de C (gl_*: van como Float) */
+typedef struct { const char *name; unsigned char nparams, ret, keeps, dparams, dashos; unsigned smask, fmask; unsigned char task; } BuiltinInfo;  /* dashos: 1 solo de DashOS (A7), 2 aún no en DashOS (ni en el escritorio), 3 aún no en DashOS pero sí en el escritorio (Dash 3.0); smask: los parámetros String (un carácter va con str_char); fmask: los float de C (gl_*: van como Float); task: se puede en una tarea de valores (T4, compiler/amiga_builtins.py TASK_SAFE) */
 extern const BuiltinInfo builtin_info[];
 extern const int builtin_count;
 typedef struct { const char *name; int code; } KeyName;
@@ -438,7 +455,7 @@ extern struct AsmBlocks { AsmBlock *v; int n, cap; } asm_blocks;
 /* el fuente con cada asm ... end cambiado por __dash_asm(n, entradas) var = __dash_asm_out(n, j)...; NULL si no hay */
 char *asm_extract(const char *src);
 /* una constante de Dash por su nombre (del fichero file), para las expresiones del bloque */
-typedef int (*AsmConstFn)(const char *name, int file, long *val);
+typedef int (*AsmConstFn)(const char *name, int file, nlong *val);
 /* un nombre de fuera del bloque al que se llega con una dirección de 32 bits (una función de Dash, una base de
    librería): su número (> 0), o 0 */
 typedef int (*AsmSymFn)(const char *name, int file);
@@ -460,12 +477,18 @@ void asm_assemble(AsmBlock *bk, AsmOut *o, int cpu020, int fpu, AsmConstFn cfn, 
 
 /* ---- enlazado y ejecutable (hunk.c) ---- */
 void link_exe(Obj *obj, const uint8_t *rt, size_t rtlen, const char *out);
+void elf_obj(Obj *obj, Buf *res);                /* el objeto ELF, en memoria */
 void write_elf_obj(Obj *obj, const char *out);
+/* dashc-ppc: el programa (su objeto ELF) con el runtime, a un ejecutable de AmigaOS 4 (enlaza_ppc.c) */
+void link_ppc(const uint8_t *prog, size_t proglen, const char *out);
+void ppc_runtime(const uint8_t *rt, size_t len);
+int ppc_has(const char *sym);
 extern int x64_dashos;  /* dashc-x64 --dashos (Dash 3.0, E12b): para DashOS en x86-64, con sus builtins */
 extern int a64_escritorio;   /* dashc-a64 --escritorio (Dash 3.0, E12d): Linux ARM64 con su libc (main.c) */
 extern int x64_win;     /* dashc-x64 --windows (Dash 3.0, E6): la convención de Microsoft y el objeto COFF (coff.c) */
 void write_coff_obj(Obj *obj, const char *out);   /* dashc para DashOS (-DDASH_A64): el objeto ELF (elf.c) */
 void link_add(const char *path);
+int links_any(void);                  /* hunk.c: ¿pide el programa algo con @link? */
 void links_write(const char *path);   /* hunk.c: las rutas de @link, a un fichero (el escritorio) */
 void prepare_runtime(const uint8_t *rt, size_t len, const char *out);   /* dashc --preparar: hunk.c */     /* @link: un objeto o una biblioteca más que enlazar */
 

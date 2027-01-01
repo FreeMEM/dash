@@ -12,7 +12,7 @@ static void mov_reg(int d, int s)                      /* mov xd, xs */
     wrote(d);
 }
 
-static void mov_imm(int d, long v)                     /* xd = v (64 bits) */
+static void mov_imm(int d, nlong v)                     /* xd = v (64 bits) */
 {
     uint64_t u = (uint64_t)v;
     int i, first = 1, neg = v < 0;
@@ -32,7 +32,7 @@ static void mov_imm(int d, long v)                     /* xd = v (64 bits) */
     wrote(d);
 }
 
-static void add_imm(int d, int n, long k)              /* xd = xn + k (cualquier k) */
+static void add_imm(int d, int n, nlong k)              /* xd = xn + k (cualquier k) */
 {
     if (k == 0) { mov_reg(d, n); return; }
     if (k > 0 && k < 4096) ins(0x91000000 | (uint32_t)k << 10 | (uint32_t)n << 5 | (uint32_t)d);
@@ -47,7 +47,7 @@ static void add_imm(int d, int n, long k)              /* xd = xn + k (cualquier
 }
 
 /* ldr/str de 64 (size 3), 32 con signo (load: ldrsw) o 32 (store) en [xn + off] */
-static void mem64(int load, int t, int n, long off)
+static void mem64(int load, int t, int n, nlong off)
 {
     if (off >= 0 && off < 32768 && !(off & 7))
         ins((load ? 0xF9400000 : 0xF9000000) | (uint32_t)(off / 8) << 10 | (uint32_t)n << 5 | (uint32_t)t);
@@ -60,14 +60,14 @@ static void mem64(int load, int t, int n, long off)
     if (load) wrote(t);
 }
 
-static void ldrsw(int t, int n, long off)              /* xt = el LONG de [xn + off], con signo */
+static void ldrsw(int t, int n, nlong off)              /* xt = el LONG de [xn + off], con signo */
 {
     if (off >= 0 && off < 16384 && !(off & 3)) ins(0xB9800000 | (uint32_t)(off / 4) << 10 | (uint32_t)n << 5 | (uint32_t)t);
     else ins(0xB8800000 | ((uint32_t)off & 0x1FF) << 12 | (uint32_t)n << 5 | (uint32_t)t);
     wrote(t);
 }
 
-static void ldrw(int t, int n, long off)               /* xt = el ULONG de [xn + off] */
+static void ldrw(int t, int n, nlong off)               /* xt = el ULONG de [xn + off] */
 {
     ins(0xB9400000 | (uint32_t)(off / 4) << 10 | (uint32_t)n << 5 | (uint32_t)t);
     wrote(t);
@@ -137,7 +137,7 @@ static int pop_op(int op)                              /* el operador de Dash (P
 }
 
 /* direcciones de los datos y de símbolos de fuera (adrp + add) */
-static void addr_data(int d, long off)
+static void addr_data(int d, nlong off)
 {
     add_reloc_t((uint32_t)obj->code.n, HK_DATA, NULL, R_PG_HI21, off);
     ins(0x90000000 | (uint32_t)d);
@@ -169,6 +169,7 @@ static void var_to(int d, Var *v)
     switch (v->kind) {
     case V_REG: mov_reg(d, XREG(v->reg)); break;
     case V_LOCAL: mem64(1, d, 29, v->off); break;
+    case V_FIELD: mem64(1, d, v->reg, v->off); break;
     case V_GLOBAL:
         add_reloc_t((uint32_t)obj->code.n, HK_DATA, NULL, R_PG_HI21, v->off);
         ins(0x90000000 | XT2);
@@ -201,13 +202,13 @@ static int flags_for(Var *v, int cc) { (void)v; (void)cc; return 0; }
 static void forget_d0(void) { x0_dirty = 1; }
 static void tst_d0(void) { cmp_x0_zero(); }
 static void test_d0(void) { cmp_x0_zero(); }
-static void load_imm(int reg, long v) { mov_imm(XREG(reg), (long)(int32_t)v); }
+static void load_imm(int reg, nlong v) { mov_imm(XREG(reg), (nlong)(int32_t)v); }
 static void load_var(int reg, Var *v) { var_to(XREG(reg), v); }
 static int take_move_to_d0(void) { return -1; }
 static void store_d0(Var *v) { x_to_var(0, v); }
 static void store_d0_stmt(Var *v) { x_to_var(0, v); }
 
-static void add_imm_ea(long k, Var *v)                 /* v += k */
+static void add_imm_ea(nlong k, Var *v)                 /* v += k */
 {
     if (!k) return;
     if (v->kind == V_REG) {
@@ -233,36 +234,11 @@ static uint32_t add_string(const char *s, int len)
     return off;
 }
 
-/* Un literal como texto de Dash fijo para un campo (ver t68k_ops.c): en los datos, 16 bytes para la cabecera
-   (_DashStrHdr: size, len, self de 64 bits) y el texto; al arrancar, _dl_str_lit pone la cabecera */
-static struct { uint32_t off; const char *s; int len; } *dash_lits;
-static int n_dash_lits, cap_dash_lits;
-static int lit_init_label = -1;
+#include "t64_lit.c"
 static int autoclose, print_flush;
-static void dash_lits_undo(uint32_t data_n)
-{
-    while (n_dash_lits && dash_lits[n_dash_lits - 1].off >= data_n) n_dash_lits--;
-}
-
-static uint32_t dash_lit(const char *s, int len)
-{
-    int i;
-    for (i = 0; i < n_dash_lits; i++)
-        if (dash_lits[i].len == len && !memcmp(dash_lits[i].s, s, (size_t)len)) return dash_lits[i].off;
-    if (n_dash_lits == cap_dash_lits) {
-        cap_dash_lits = cap_dash_lits ? cap_dash_lits * 2 : 16;
-        dash_lits = realloc(dash_lits, sizeof(*dash_lits) * (size_t)cap_dash_lits);
-    }
-    data_align();
-    buf_long(&obj->data, 0); buf_long(&obj->data, 0); buf_long(&obj->data, 0); buf_long(&obj->data, 0);
-    dash_lits[n_dash_lits].off = add_string(s, len);
-    dash_lits[n_dash_lits].s = s;
-    dash_lits[n_dash_lits].len = len;
-    return dash_lits[n_dash_lits++].off;
-}
 
 /* una variable del runtime, al arrancar: un texto (puntero) o un número (un LONG) */
-static void set_rt_var(const char *sym, const char *str, long n)
+static void set_rt_var(const char *sym, const char *str, nlong n)
 {
     if (str) addr_data(XT, add_string(str, (int)strlen(str)));
     else mov_imm(XT, n);
@@ -319,7 +295,7 @@ static void str_ours(int slow, int nil_label)
     branch(CC_NE, slow);
     add_imm(XA1, XA0, -16);
     mem64(1, XT, XA1, 8);                              /* self */
-    mov_imm(XT2, 0xDA5C7E57L);                         /* _DASH_STR_KEY */
+    mov_imm(XT2, 0xDA5C7E57LL);                         /* _DASH_STR_KEY */
     ins(0x8B000000 | XT2 << 16 | XA1 << 5 | XT2);      /* add x17, x10, x17 */
     ins(0xEB00001F | XT2 << 16 | XT << 5);             /* cmp x16, x17 */
     x0_dirty = 0;
@@ -334,17 +310,29 @@ static void load_a0(Var *vs) { var_to(XA0, vs); }
 static void push_var(Var *v) { var_to(XT, v); push_x(XT); }
 static void push_ea(Var *v) { var_to(XT, v); push_x(XT); }
 static void push_word(int k) { mov_imm(XT, k); push_x(XT); }
-static void push_long(uint32_t k) { mov_imm(XT, (long)k); push_x(XT); }
+static void push_long(uint32_t k) { mov_imm(XT, (nlong)k); push_x(XT); }
 static __attribute__((unused)) void push_sp(void) { mov_reg(XT, 31); push_x(XT); }
 static void push_sp_off(int off) { mem64(1, XT, 31, off); push_x(XT); }
 static void push_label(int label) { addr_label(XT, label); push_x(XT); }
 static void push_data(uint32_t off) { addr_data(XT, off); push_x(XT); }
 static __attribute__((unused)) void push_sp_addr(int off) { add_imm(XT, 31, off); push_x(XT); }
-static void push_a0_addr(int off) { add_imm(XT, XA0, off); push_x(XT); }
+/* un struct (una variable que no es nil) en un registro: el suyo, o XA0 */
+#define BASE_A0 XA0
+static int struct_base(Var *v)
+{
+    if (v->kind == V_REG) return XREG(v->reg);
+    var_to(XA0, v);
+    return XA0;
+}
+static void clear_areg(int reg) { (void)reg; }
+static void load_areg(int reg, Var *v) { (void)reg; (void)v; }
+static void load_base_off(int base, int off) { mem64(1, 0, base, off); }
+static void store_base_off(int base, int off) { mem64(0, 0, base, off); }
+static void push_base_addr(int base, int off) { add_imm(XT, base, off); push_x(XT); }
 static void push_a0(void) { push_x(XA0); }
-static void pop_to_a0(int off) { pop_x(XT); mem64(0, XT, XA0, off); }
+static void pop_to_base(int base, int off) { pop_x(XT); mem64(0, XT, base, off); }
 
-static void push_data_long(long off)
+static void push_data_long(nlong off)
 {
     Var g;
     g.kind = V_GLOBAL;
@@ -361,9 +349,9 @@ static void reserve_args(int n)
 static void reserve2(void) { reserve_args(2); }
 static void store_d0_arg(int i) { mem64(0, 0, 31, SLOT * i); }
 static void load_arg_d0(int i) { mem64(1, 0, 31, SLOT * i); }
-static void store_arg_imm(int i, long k) { mov_imm(XT, k); mem64(0, XT, 31, SLOT * i); }
+static void store_arg_imm(int i, nlong k) { mov_imm(XT, k); mem64(0, XT, 31, SLOT * i); }
 
-static void store_var_data(Var *v, long off)
+static void store_var_data(Var *v, nlong off)
 {
     Var g;
     g.kind = V_GLOBAL;
@@ -382,13 +370,13 @@ static void int_to_fixed(void)                         /* d0 << 16 */
     wrote(0);
 }
 
-static void load_str_lit(const char *str, int len) { addr_data(0, add_string(str, len)); }
+static void load_str_lit(const char *str, int len) { addr_data(0, dash_lit(str, len)); }
 
 static void bool_to_str(void)                          /* d0 (Bool) al texto "true" o "false" */
 {
     cmp_x0_zero();
-    addr_data(XT, add_string("true", 4));
-    addr_data(XT2, add_string("false", 5));
+    addr_data(XT, dash_lit("true", 4));
+    addr_data(XT2, dash_lit("false", 5));
     ins(0x9A800000 | XT << 16 | 0 << 12 | XT2 << 5 | 0);   /* csel x0, x17, x16, eq: con 0, "false" */
     wrote(0);
 }
@@ -398,28 +386,24 @@ static int field_off(int f) { return 8 * f; }
 /* un struct sin campos mide uno: tamaño 0 en su _DashType es el de un objeto de _dash_rc_alloc, y liberarlo
    colgaba el Amiga (lo vio Fragua) */
 static int struct_bytes(int nfields) { return 8 * (nfields ? nfields : 1); }
-static void load_a0_off(int off) { mem64(1, 0, XA0, off); }
 
 static void fail_if_nil(int file, int line)
 {
     int ok = new_label();
     cbz_label(0, ok, 1);
     addr_data(0, add_string("campo de nil", 12));
-    mov_imm(1, (long)((uint32_t)file << 16 | (line & 0xFFFF)));
+    mov_imm(1, (nlong)((uint32_t)file << 16 | (line & 0xFFFF)));
     jsr_sym("_dl_fail_at");
     def_label(ok);
 }
 
 /* ¿Se hizo algún temporal desde la marca de off(sp)? Si no, salta a skip. Usa a0 y d1 */
+/* ¿Se hizo algún temporal desde la marca? Aquí no se mira en línea: el contador está en el montón de cada hilo
+   (_dash_h es __thread, docs/TAREAS_DISEÑO.md) y dl_tmp_release lo mira él; en un PC la llamada cuesta poco */
 static void tmp_newer(int off, int skip)
 {
-    addr_sym(XA0, "_dl_tmp_serial_p");
-    mem64(1, XA0, XA0, 0);
-    ldrw(1, XA0, 0);
-    mem64(1, XT, 31, off);
-    ins(0xEB00001F | XT << 16 | 1 << 5);               /* cmp x1, x16 */
-    x0_dirty = 0;
-    branch(CC_LS, skip);
+    (void)off;
+    (void)skip;
 }
 
 static void pea_window(int wi) { addr_data(XT, win_off[wi]); push_x(XT); }
@@ -530,13 +514,13 @@ static void dict_slot_val(void)
 /* ---- comparaciones (de 64 bits: los Int están extendidos) ---- */
 static void cmp_regs(int a, int b) { ins(0xEB00001F | (uint32_t)b << 16 | (uint32_t)a << 5); x0_dirty = 0; }
 static void tst_ea(Var *v) { var_to(XT, v); ins(0xF100001F | XT << 5); x0_dirty = 0; }
-static void cmp_imm_ea(long k, Var *v) { var_to(XT, v); mov_imm(XT2, (long)(int32_t)k); cmp_regs(XT, XT2); }
+static void cmp_imm_ea(nlong k, Var *v) { var_to(XT, v); mov_imm(XT2, (nlong)(int32_t)k); cmp_regs(XT, XT2); }
 static void cmp_d0_d1(void) { cmp_regs(0, 1); }
 static void set_ne(void) { mov_imm(0, 1); cmp_x0_zero(); }
 static void test_bit0(int reg) { tst_bit(XREG(reg), 0); }
 static void and_ea(Var *v) { var_to(XT, v); wop('&', 0, 0, XT); }
 static void or_ea(Var *v) { var_to(XT, v); wop('|', 0, 0, XT); }
-static void and_imm(uint32_t k) { mov_imm(XT, (long)(int32_t)k); wop('&', 0, 0, XT); }
+static void and_imm(uint32_t k) { mov_imm(XT, (nlong)(int32_t)k); wop('&', 0, 0, XT); }
 
 static void cmp_reg_ea(int reg, Var *v)
 {
@@ -611,7 +595,7 @@ static void op_reg_to(int op, int x, Var *v)
     x_to_var(XT, v);
 }
 
-static void op_imm_into(int op, long k, Var *v)
+static void op_imm_into(int op, nlong k, Var *v)
 {
     int o = pop_op(op);
     var_to(XT, v);
@@ -623,13 +607,13 @@ static void op_imm_into(int op, long k, Var *v)
 static void reg_div_pow2(Var *v, int sh)               /* v (en un registro) /= 2^sh, hacia cero */
 {
     int r = XREG(v->reg);
-    mov_imm(XT, 1L << sh);
+    mov_imm(XT, 1LL << sh);
     wop('/', r, r, XT);
 }
 
 static void a0_deref(void) { mem64(1, XA0, XA0, 0); }
 
-static void ptr_add(long k, Var *v)                    /* un puntero += k (en 64 bits) */
+static void ptr_add(nlong k, Var *v)                    /* un puntero += k (en 64 bits) */
 {
     if (v->kind == V_REG) { add_imm(XREG(v->reg), XREG(v->reg), k); return; }
     var_to(XT, v);
@@ -652,7 +636,7 @@ static void dict_test_ikeys(void)
     x0_dirty = 0;
 }
 
-static void sub_imm(long k) { mov_imm(XT, k); wop('s', 0, 0, XT); }
+static void sub_imm(nlong k) { mov_imm(XT, k); wop('s', 0, 0, XT); }
 static void sub_ea(Var *v) { var_to(XT, v); wop('s', 0, 0, XT); }
 static void add_to_reg(int reg, Var *v) { int r = XREG(reg); var_to(XT, v); wop('a', r, r, XT); }
 
@@ -678,7 +662,7 @@ static void loop_count(Var *vc, int top, int big)
     }
 }
 
-static void cmp_d0_k(long k, int small) { (void)small; mov_imm(XT, k); cmp_regs(0, XT); }
+static void cmp_d0_k(nlong k, int small) { (void)small; mov_imm(XT, k); cmp_regs(0, XT); }
 static void test_bit_d0(int bit) { tst_bit(0, bit); }
 
 /* Ctrl-C en los bucles: en DashOS no (no hay señales de exec) */
@@ -754,7 +738,7 @@ static void fn_epilogue(int frameless, int used, int nframe)
     ins_put(fn_frame_at + 4, ins_at(fn_frame_at + 4) | (uint32_t)(frame & 4095) << 10);
 }
 
-static void clear_global(long off)
+static void clear_global(nlong off)
 {
     Var g;
     g.kind = V_GLOBAL;
@@ -808,7 +792,7 @@ static void destroy_end(void)
 
 /* ---- el arranque: _dash_start(main, ficheros, pila) del runtime ---- */
 static int start_args;
-static void start_arg_long(uint32_t v) { mov_imm(XT, (long)v); ins(0xF81F0FE0 | XT); start_args++; }
+static void start_arg_long(uint32_t v) { mov_imm(XT, (nlong)v); ins(0xF81F0FE0 | XT); start_args++; }
 static void start_arg_label(int label) { addr_label(XT, label); ins(0xF81F0FE0 | XT); start_args++; }
 
 static void jmp_sym(const char *sym)
@@ -821,7 +805,14 @@ static void jmp_sym(const char *sym)
 
 /* la cabecera de los literales de los campos (dash_lit), al arrancar */
 static void lit_init_begin(void) { ins(0xA9BF7BFD); ins(0x910003FD); }   /* stp x29, x30; mov x29, sp */
-static void lit_init_one(uint32_t off) { addr_data(0, off); jsr_sym("_dl_str_lit"); }
+static void lit_init_all(void)
+{
+    if (!n_dash_lits) return;
+    addr_data(1, dash_lits_table());
+    addr_data(0, dash_lits[0].off);
+    mov_imm(2, n_dash_lits);
+    jsr_sym("_dl_str_lits");
+}
 static void lit_init_end(void) { ins(0xA8C17BFD); ins(0xD65F03C0); x0_dirty = 0; }    /* ldp x29, x30; ret */
 
 /* la dirección de un array de n cosas que el recorrido dejó en la pila desde off(sp), cada una en 16 bytes: se

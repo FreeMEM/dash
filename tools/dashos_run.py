@@ -24,7 +24,9 @@ REPO = Path(__file__).resolve().parent.parent
 RT = REPO / "runtime" / "dashos"
 ANF = REPO / "runtime" / "anfitrion"
 sys.path.insert(0, str(REPO))
-CFLAGS = ["--target=aarch64-none-elf", "-ffreestanding", "-fno-builtin", "-O2", "-fPIE",
+# (-ffp-contract=off: sin FMA, como el 68k, el directo y el escritorio, tools/anfitrion.py; si no, clang junta z * 50.0 +
+# 40.0 en una fmadd y el resultado cambia en el último bit: test_float_literal_double)
+CFLAGS = ["--target=aarch64-none-elf", "-ffreestanding", "-fno-builtin", "-O2", "-fPIE", "-ffp-contract=off",
           # con la FPU y SIMD: DashOS guarda sus registros por hilo (C28)
           "-march=armv8-a",
           "-fno-delete-null-pointer-checks", "-fno-strict-aliasing", "-Wno-unknown-attributes", "-Wno-pointer-sign",
@@ -114,6 +116,8 @@ def kit_c(be=False):
     else:
         cands += [dashos / "build" / "libkit_c.a", dashos / "kit-c" / "target" / "aarch64-unknown-none" / "release" / "libkit_c.a"]
     src = next((c for c in cands if c.exists()), None)
+    if not src and (REPO / "PAQUETE").exists() and (out_dir() / "libkit_c.a").exists():
+        return out_dir() / "libkit_c.a", ""     # (el que trae el paquete: tools/paquete_pc.py)
     if not src:
         return None, (f"falta libkit_c.a de DashOS para las ventanas (mui_*): make -C kernel kit-c en DashOS, o "
                       f"DASHOS_DIR / DASH_KIT_C (buscado en {', '.join(map(str, cands))})\n")
@@ -325,4 +329,6 @@ def main():
 
 
 if __name__ == "__main__":
+    import temporales
+    temporales.preparar()
     main()

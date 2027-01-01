@@ -1,0 +1,9 @@
+# Test: un texto no tiene métodos; antes pasaba el análisis y fallaba al enlazar (lo vio distro32)
+# expect: Strings have no method 'ends_with': use str_ends(s, ...)
+# expect-dash: los textos no tienen el método .ends_with(): se usan las funciones str_*
+Main
+    destino = "DH0:"
+    if destino.ends_with(":")
+        Print "si"
+    end
+end

@@ -2,9 +2,8 @@
 
 Encargo (usuario, 2026-11-30): "que Tachyon sea mucho más rápido, estable, fiable y renderice mejor que Amelinium".
 Reparto elegido por el usuario: esta sesión acelera **el runtime de Dash por dentro** (diccionarios, textos, objetos
-y listas) y lo prueba con Tachyon; la otra sesión de ftapias (projects-db) lleva el código de Tachyon (tarea 80 de
-~/Projects/tachyon/docs/DASHWEB_LOOP.md, la 80e es suya). Tope: la cuenta ftapias para al 50 % semanal esta semana
-(~/.claude-ftapias/state/uso-7d-ftapias.txt).
+y listas) y lo prueba con Tachyon; la otra sesión (projects-db) lleva el código de Tachyon (tarea 80 de
+~/Projects/tachyon/docs/DASHWEB_LOOP.md, la 80e es suya). Tope: se para al 50 % del uso semanal esta semana.
 
 Datos de partida (bitácora de Tachyon, 80g): en el estilo entero de Wikipedia cada elemento cuesta ~1 ms y dos
 tercios se van en el runtime de Dash (dl_dict_slot 11 %, textos ~30 %, objetos y listas ~12 %; el código de

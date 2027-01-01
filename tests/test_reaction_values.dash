@@ -14,6 +14,7 @@
 # expect-out: texto hola
 # expect-out: texto adios
 # expect-out: cerrada
+# mos-skip: MorphOS no tiene ReAction
 
 const STR_NOMBRE = 1
 const CHK_OPCION = 2

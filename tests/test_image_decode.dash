@@ -1,7 +1,7 @@
 # Test: image_decode (Dash 2.0, what Tachyon did with @native): small pictures made on the PC with PIL (16 x 8:
 # the left half red, the right half blue, the last row green; the JPEGs and a WebP at 64 x 32; an SVG, drawn), written to RAM: and decoded
 # by the program itself, without datatypes. The JPEGs are reduced while they decode (TJpgDec: 1/2, 1/4), a
-# progressive JPEG goes through stb_image, and the sizes and corner colours are checked (JPEG: near enough).
+# progressive JPEG comes out already reduced (jprog_dash.c), and the sizes and corner colours are checked (JPEG: near enough).
 # expect-out: png: 16x8 false rojo azul verde
 # expect-out: png con alfa: 16x8 true rojo azul verde
 # expect-out: gif: 16x8 true rojo azul verde
@@ -16,6 +16,7 @@
 # expect-out: svg: 16x8 true rojo azul verde
 # expect-out: svg a 32x16: 32x16 true rojo azul verde
 # expect-out: svg con tope 100x100: 16x8 true rojo azul verde
+# expect-out: svg, por su nombre: 255,165,0 0,128,128 0,0,128
 # expect-out: svg con tope 8x8: 8x4
 # expect-out: no es imagen: 0
 # expect-out: no está: 0
@@ -106,6 +107,13 @@ Main
     probar("svg", "RAM:t.svg", 0, 0)
     probar("svg a 32x16", "RAM:t.svg", 30, 16)
     probar("svg con tope 100x100", "RAM:t.svg", -100, -100)
+    # colores con nombre que no son los diez básicos (naranja: 255,165,0; verde azulado: 0,128,128; azul marino: 0,0,128)
+    file_write_text("RAM:n.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='12' height='4'>" +
+          "<rect x='0' y='0' width='4' height='4' fill='orange'/><rect x='4' y='0' width='4' height='4' fill='teal'/>" +
+          "<rect x='8' y='0' width='4' height='4' fill='navy'/></svg>\n")
+    d = image_decode("RAM:n.svg", 0, 0)
+    Print "svg, por su nombre: #{color(d, 2, 2)} #{color(d, 6, 2)} #{color(d, 10, 2)}"
+    image_decoded_free(d)
     d = image_decode("RAM:t.svg", -8, -8)       # (la fila verde, de medio píxel: solo el tamaño)
     Print "svg con tope 8x8: #{image_decoded_width(d)}x#{image_decoded_height(d)}"
     image_decoded_free(d)

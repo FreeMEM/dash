@@ -1,0 +1,49 @@
+# Módulo de test_nombres_tapados.dash: el programa tiene una función con el nombre de casi cada variable de aquí
+struct Hoja
+    n: Int
+    t: String
+end
+struct Arbol
+    hojas: [Hoja]
+    nombres: [String]
+end
+
+func suma_b() -> Double
+    una = [1.0, 2.0]
+    una[1] = 2.5
+    una.push(0.5)
+    return una[0] + una[1] + una[2]
+end
+
+func hojas_b(a: Arbol) -> String
+    s = ""
+    for hoja in a.hojas
+        s = s + hoja.t + hoja.n
+    end
+    for nombre in a.nombres
+        s = s + nombre
+    end
+    for i in (0..2)
+        s = s + i
+    end
+    return s
+end
+
+func varias_b() -> String
+    texto = "abc"
+    dic = {"a": [1, 2]}
+    l = dic["a"]
+    l.push(3)
+    var pares: [[String]] = [["x", "y"]]
+    par = pares[0]
+    obj = Hoja(7, "siete")
+    num = 1.5
+    ent = 4
+    ent = ent + 1
+    ok = true
+    return "#{texto.length} #{l.length} #{par[1]} #{obj.t} #{num} #{ent} #{ok}"
+end
+
+func param_b(texto: String, ent: Int, obj: Hoja) -> String
+    return texto + ent + obj.n
+end

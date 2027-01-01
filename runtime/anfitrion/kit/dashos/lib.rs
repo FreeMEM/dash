@@ -15,6 +15,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 
+mod contexto;
 mod ventanas;
 
 unsafe extern "C" {
@@ -23,10 +24,13 @@ unsafe extern "C" {
     fn dash_kit_proyectar(va: usize, tam: usize) -> i32;
     fn dash_kit_quitar(va: usize, tam: usize);
     fn dash_kit_ms() -> u64;
+    /// Si otro hilo despertó al programa desde la última vez (y lo olvida).
+    fn dash_kit_despierto() -> i32;
 }
 
 pub const E_PLAZO: i64 = -9;
 pub const E_CERRADO: i64 = -4;
+pub const E_LIMITE: i64 = -8;
 pub const LEER: u64 = 1;
 pub const ESCRIBIR: u64 = 2;
 pub const TRANSFERIR: u64 = 4;
@@ -118,6 +122,7 @@ pub fn canal_escribir(llave: u32, datos: &[u8], llaves: &[u32]) -> i64 {
 pub fn canal_leer_plazo(llave: u32, bufer: &mut [u8], llaves: &mut [u32], plazo_us: u64) -> (i64, usize, u64) {
     let Some(Cosa::Extremo(c, lado)) = cosa(llave) else { return (E_CERRADO, 0, 0) };
     let fin = if plazo_us == u64::MAX { u64::MAX } else { unsafe { dash_kit_ms() }.saturating_add(plazo_us / 1000) };
+    let mut sin_mirar = plazo_us < 1000;
     loop {
         if let Some((d, ll)) = sis().canales[c].entrada[lado].pop_front() {
             let n = d.len().min(bufer.len());
@@ -132,11 +137,25 @@ pub fn canal_leer_plazo(llave: u32, bufer: &mut [u8], llaves: &mut [u32], plazo_
         }
         let ahora = unsafe { dash_kit_ms() };
         if ahora >= fin {
+            // (sin plazo, `mui_poll_event`: los eventos de las ventanas se miran una vez, sin esperar; sin esto, un
+            // programa que solo sondea no veía ninguno)
+            if core::mem::take(&mut sin_mirar) && ventanas::es_respuesta(llave_de(c, lado)) {
+                ventanas::bombear(0);
+                continue;
+            }
             return (E_PLAZO, 0, 0);
         }
         if ventanas::es_respuesta(llave_de(c, lado)) {
-            // (lo del compositor: los eventos de las ventanas, esperando como mucho lo que queda)
+            // (lo del compositor: los eventos de las ventanas, esperando como mucho lo que queda; con plazo, se corta si
+            // otro hilo despierta al programa: `dash_ui_wait_event_until`. También antes de esperar: el aviso pudo
+            // llegar con eventos de las ventanas, que se leyeron primero)
+            if fin != u64::MAX && unsafe { dash_kit_despierto() } != 0 {
+                return (E_PLAZO, 0, 0);
+            }
             ventanas::bombear(if fin == u64::MAX { 100_000 } else { (fin - ahora) * 1000 });
+            if fin != u64::MAX && sis().canales[c].entrada[lado].is_empty() && unsafe { dash_kit_despierto() } != 0 {
+                return (E_PLAZO, 0, 0);
+            }
         } else {
             unsafe { dash_kit_dormir_us(if fin == u64::MAX { 1000 } else { ((fin - ahora) * 1000).min(1000) }) };
         }
@@ -229,6 +248,60 @@ pub fn ahora_us() -> u64 {
 
 pub fn dormir_us(us: u64) {
     unsafe { dash_kit_dormir_us(us) }
+}
+
+/// Las llamadas al núcleo que usa kit-c directamente. Solo la 1 (bytes al registro del sistema, como mucho 256): aquí,
+/// a los errores (stderr), como `println!`. Las demás no existen en el escritorio y dan error (-1).
+pub fn llamada(n: u64, a: [u64; 5]) -> (u64, u64) {
+    if n == 1 {
+        let largo = (a[1] as usize).min(256);
+        unsafe { dash_kit_linea(a[0] as *const u8, largo) }
+        return (largo as u64, 0);
+    }
+    (-1i64 as u64, 0)
+}
+
+/// Los hilos de DashOS (los usa el sonido de kit-c, `kit-c/src/sonido.rs`). Aquí no hay servicio de sonido (`llaves`
+/// no tiene "sonido" ni "sesiones"), así que kit-c no llega a crear su hilo: `crear` dice que no y `unir` no tiene a
+/// quién esperar. El cerrojo sí cierra (un solo hilo: no espera nunca).
+pub mod hilos {
+    use core::sync::atomic::{AtomicU32, Ordering};
+
+    pub fn crear(_f: fn(u64) -> u64, _arg: u64, _pila: &mut [u8], _tls: u64) -> i64 {
+        -1
+    }
+
+    pub fn unir(_hilo: u64) -> (i64, u64) {
+        (-1, 0)
+    }
+
+    pub struct Cerrojo {
+        estado: AtomicU32,
+    }
+
+    impl Cerrojo {
+        pub const fn nuevo() -> Self {
+            Self { estado: AtomicU32::new(0) }
+        }
+
+        pub fn tomar(&self) {
+            while self.estado.compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed).is_err() {
+                core::hint::spin_loop();
+            }
+        }
+
+        pub fn soltar(&self) {
+            self.estado.store(0, Ordering::Release);
+        }
+    }
+}
+
+/// Los protocolos de los servicios de DashOS que nombra kit-c (los mismos números que `usuario/src/protocolo`).
+pub mod protocolo {
+    pub mod sesiones {
+        /// Pedir a `sesiones` la llave de un servicio.
+        pub const SERVICIO: u32 = 6;
+    }
 }
 
 /// La tabla de llaves del programa: aquí solo "ventanas".

@@ -2,9 +2,9 @@
 # último de los tls (zz): un tls_* por el camino directo deja el emulador de forma que los siguientes programas con TLS
 # del mismo arranque se cuelgan (ya pasaba antes de la D85; D86 de dashweb).
 # dash-direct:
-# Test: TLS with AmiSSL over a net_ socket. The runner's echo server on 127.0.0.1:40879 speaks
+# Test: TLS with AmiSSL over a net_ socket. The runner's echo server on 127.0.0.1:21879 speaks
 # TLS with a certificate for 127.0.0.1 signed by the test CA in the emulated AmiSSL:Certs.
-# emu-net-tls: 40879
+# emu-net-tls: 21879
 # Y primero, como test_tls_https.dash, a un 8443 que cuelga si el saludo no llega en 4 s (D87 de dashweb).
 # emu-net-tls-hurry: 8443
 # emu-needs: amisslmaster.library
@@ -31,7 +31,7 @@ Main
         tls_close(t0)
     end
     net_close(s0)
-    s = net_connect("127.0.0.1", 40879, 5000)
+    s = net_connect("127.0.0.1", 21879, 5000)
     t = tls_connect(s, "127.0.0.1")
     if t < 0
         Print "fallo: " + net_error()
@@ -48,7 +48,7 @@ Main
         tls_close(t)
     end
     net_close(s)
-    s2 = net_connect("127.0.0.1", 40879, 5000)
+    s2 = net_connect("127.0.0.1", 21879, 5000)
     t2 = tls_connect(s2, "otro.nombre")
     Print "nombre: " + net_error()
     net_close(s2)

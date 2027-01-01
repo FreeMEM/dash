@@ -1,0 +1,12 @@
+# Una lista global [Double] con sus valores escritos: por el directo eran Float (0.0 en el Amiga); por C, si nada la
+# alargaba, faltaba DashArray_open.
+# memcheck
+# expect-out: 1.0
+# expect-out: 2.0
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+var gl: [Double] = [1.0, 2.0]
+Main
+    for d in gl
+        Print d
+    end
+end

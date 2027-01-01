@@ -1,0 +1,100 @@
+# Test: la tarea de net_bg_* espera en sus conexiones (WaitSelect), no de tic en tic: con cuatro abiertas a un servidor
+# que no dice nada no le quita tiempo al programa, y se para enseguida, también con una que nunca
+# se abre. Veinte veces: cada tarea devuelve su señal. El servidor del runner espera una línea para contestar.
+# emu-net: 21886
+# expect-out: calladas: 4 4 4 4
+# expect-out: no gira: true
+# expect-out: parar: true, luego 5
+# expect-out: sin abrir: true
+# expect-out: veinte veces: 20 true
+# expect-out: eco: sigue viva
+# expect-out: fin
+
+var x: Int = 1
+
+# miles de vueltas en un segundo
+func trabajo() -> Int
+    fin = time_ms() + 1000
+    n = 0
+    while time_ms() < fin
+        for i in (1..200)
+            x = (x * 1103 + i) & 0x7fffff
+        end
+        n = n + 1
+    end
+    return n
+end
+
+func abre() -> Int
+    c = net_bg_open("127.0.0.1", 21886, 5000)
+    t0 = time_ms()
+    while net_bg_state(c) < 4 and time_ms() - t0 < 10000
+        net_bg_wait(1000)
+    end
+    return c
+end
+
+func para() -> Int
+    t0 = time_ms()
+    net_bg_stop()
+    return time_ms() - t0
+end
+
+Main
+    solo = trabajo()
+    a = abre()
+    b = abre()
+    c = abre()
+    d = abre()
+    Print "calladas: #{net_bg_state(a)} #{net_bg_state(b)} #{net_bg_state(c)} #{net_bg_state(d)}"
+    con = trabajo()
+    Print "no gira: #{con * 4 > solo * 3}"
+    ms = para()
+    Print "parar: #{ms < 1000}, luego #{net_bg_state(a)}"
+    for k in [a, b, c, d]
+        net_bg_close(k)
+    end
+
+    # una dirección que no contesta: se para sin esperar a su límite
+    a = net_bg_open("10.255.255.1", 80, 60000)
+    time_delay_ms(200)
+    ms = para()
+    net_bg_close(a)
+    Print "sin abrir: #{ms < 5000}"
+
+    bien = 0
+    peor = 0
+    for v in (1..20)
+        a = abre()
+        if net_bg_state(a) == 4
+            bien = bien + 1
+        end
+        ms = para()
+        if ms > peor
+            peor = ms
+        end
+        net_bg_close(a)
+    end
+    Print "veinte veces: #{bien} #{peor < 1000}"
+
+    # y la siguiente funciona como la primera
+    a = abre()
+    net_bg_send(a, "sigue viva\r\n")
+    buf = buffer_alloc(256)
+    t = ""
+    n = 0
+    t0 = time_ms()
+    while n >= 0 and time_ms() - t0 < 10000
+        n = net_bg_recv(a, buf, 256)
+        if n > 0
+            t = t + str_from_buffer(buf, 0, n)
+        elif n == 0
+            net_bg_wait(1000)
+        end
+    end
+    Print str_trim(t)
+    net_bg_close(a)
+    net_bg_stop()
+    buffer_free(buf)
+    Print "fin"
+end

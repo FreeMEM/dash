@@ -1,0 +1,25 @@
+# Test: @stack de verdad. Una función que se llama a sí misma 6000 veces no cabe ni en la pila que da el Shell de AmigaOS 4
+# (256 KB, la que pide el programa por su cuenta): Main tiene que ir en una de 1 MB, la abra quien la abra. Y al salir con
+# program_exit desde ella se vuelve a la de antes, con su código.
+# expect-out: 18003000
+# expect-out: 18003000
+# expect-rc: 7
+
+@stack 1000000
+
+func baja(n: Int, a: Int, b: Int, c: Int) -> Int
+    if n == 0
+        return 0
+    end
+    x = a + n
+    y = b + x
+    z = c + y
+    r = baja(n - 1, x % 7, y % 15, z % 31)
+    return r + n + (x - a - n) + (y - b - x) + (z - c - y)
+end
+
+Main
+    Print baja(6000, 1, 2, 3)
+    Print baja(6000, 3, 2, 1)
+    program_exit(7)
+end

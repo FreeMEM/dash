@@ -9,6 +9,8 @@
 # expect-out: doble: bien linea rect relleno caja draw elipse poligono copia leer
 # expect-out: pantalla: bien linea rect relleno caja draw elipse poligono copia leer
 # expect-out: fin
+# mos-line 2: scroll: bien linea rect relleno caja draw elipse poligono leer  (una copia hacia abajo dentro de la misma ventana pierde una fila, también desde C; sin comprobar en una máquina real)
+# mos-line 3: doble: bien linea rect relleno caja draw elipse poligono leer  (lo mismo)
 
 import "lib/gfx_clip_comun.dash"
 

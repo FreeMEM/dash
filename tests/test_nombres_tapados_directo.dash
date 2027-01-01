@@ -1,0 +1,73 @@
+# El mismo test que test_nombres_tapados.dash, por ./dash directo a hunk.
+# dash-direct:
+# Test: una variable de un módulo con el nombre de una función del programa es una variable, con su tipo entero. Por C, una
+# lista de Double así se tomaba por una de números enteros; por el directo, la variable de un "for x in lista" se tomaba por
+# la función. Los dos los encontró Tachyon al pasar sus pruebas con --gcc.
+# memcheck
+# expect-out: 4.0 4
+# expect-out: a1b2xy012
+# expect-out: 3 3 y siete 1.5 5 true
+# expect-out: p98
+# expect-out: 3 3 i2 6 1 2 3 4 8 5 ent ok
+# expect-out: ab 13
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+
+import "lib/m_tapados.dash"
+
+func una(n: Int) -> Int
+    return n + 1
+end
+func hoja(n: Int) -> Int
+    return n + 2
+end
+func nombre() -> Int
+    return 3
+end
+func i(n: Int) -> String
+    return "i" + n
+end
+func texto(n: Int) -> Int
+    return n
+end
+func dic() -> Int
+    return 1
+end
+func l() -> Int
+    return 2
+end
+func pares() -> Int
+    return 3
+end
+func par() -> Int
+    return 4
+end
+func obj(n: Int) -> Int
+    return n * 2
+end
+func num() -> Int
+    return 5
+end
+func ent() -> String
+    return "ent"
+end
+func ok() -> String
+    return "ok"
+end
+
+func aplica(f: Func, n: Int) -> Int
+    return f(n)
+end
+
+Main
+    Print "" + suma_b() + " " + una(3)
+    a = Arbol([Hoja(1, "a"), Hoja(2, "b")], ["x", "y"])
+    Print hojas_b(a)
+    Print varias_b()
+    Print param_b("p", 9, Hoja(8, "z"))
+    Print "#{hoja(1)} #{nombre()} #{i(2)} #{texto(6)} #{dic()} #{l()} #{pares()} #{par()} #{obj(4)} #{num()} #{ent()} #{ok()}"
+    s = ""
+    for hoja in a.hojas
+        s = s + hoja.t
+    end
+    Print s + " " + aplica(hoja, 11)
+end

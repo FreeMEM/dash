@@ -2,6 +2,7 @@
 Dash Language Code Generator
 Generates C code from the analyzed AST using templates.
 """
+from compiler.rutas import visible
 from compiler.tmp_marks import strip_unused_marks
 import os
 import re
@@ -13,7 +14,7 @@ from string import Template
 
 from compiler.ast_nodes import (AmigaCast, AmigaStructDef, InExpr, InRangeExpr,
     ASTNode, ASTVisitor, Program, WindowDef, MainBlock, EventLoop,
-    OnCloseHandler, OnKeyHandler, OnGadgetHandler, OnMenuHandler, OnClickHandler, OnRightClickHandler, OnInactiveHandler, OnTimerHandler, WindowOpen, WindowClose, PrintStmt, WaitStmt,
+    OnCloseHandler, OnKeyHandler, OnGadgetHandler, OnMenuHandler, OnClickHandler, OnRightClickHandler, OnInactiveHandler, OnTimerHandler, OnMessageHandler, WindowOpen, WindowClose, PrintStmt, WaitStmt,
     StopStmt, BreakStmt, ContinueStmt, Comment, IfStmt, WhileStmt, ForRangeStmt, ForEachStmt,
     VarDecl, VarAssign, VarRef, FunctionDef, FunctionCall, MethodCall,
     ReturnStmt, BinaryOp, UnaryOp, StringLiteral, NumberLiteral, BoolLiteral,
@@ -22,7 +23,7 @@ from compiler.ast_nodes import (AmigaCast, AmigaStructDef, InExpr, InRangeExpr,
     MemberAccess, MemberAssign, EnumDef, EnumValue, FunctionParam, DictLiteral,
     ExternFunc, NativeFunc, LambdaFunc, FunctionRef, constant_int, KEY_NAMES, FloatLiteral
 )
-from compiler.analyzer import AnalysisResult, list_elem_type, dict_value_type, dict_key_type, memo_pred as _memo_pred
+from compiler.analyzer import AnalysisResult, list_elem_type, dict_value_type, dict_key_type, memo_pred as _memo_pred, _plus_operands
 from compiler.amiga_builtins import get_builtin, is_builtin, BuiltinFunc
 
 
@@ -177,6 +178,49 @@ class CTemplates:
 /* amiga_alloc, amiga_free (@amiga struct) */
 #define _DASH_AMIGA_ALLOC(n) ((LONG)AllocMem((ULONG)(n), MEMF_PUBLIC | MEMF_CLEAR))
 #define _DASH_AMIGA_FREE(p, n) FreeMem((APTR)(p), (ULONG)(n))
+
+/* The program's own memory (the pool of texts, lists and objects, its blocks, buffer_alloc, arenas, pixels...)
+   comes from fast RAM when the machine has some, and from chip only if a reserve of chip stays free after it: a
+   quarter of the chip, 2 MB at most (512 KB on an A1200, 2 MB with 8 MB of chip). With the chip used up the screen
+   and the sound have none left and the whole Amiga freezes (Tachyon inflating 10.7 MB took the free chip from 8 MB
+   to 2.9 MB: measured by rapido-tachyon). Without fast (an A500 without expansion) all from chip, as before. What
+   the custom chips read asks MEMF_CHIP itself: _dash_mem_alloc and _dash_vec_alloc pass it on as it is */
+static ULONG _dash_chip_rsv;        /* 0: not looked at yet; 1: no fast (MEMF_ANY); else the reserve, in bytes */
+static __attribute__((noinline, unused)) ULONG _dash_chip_rsv_get(void) {
+    ULONG c = AvailMem(MEMF_CHIP | MEMF_TOTAL) / 4;
+    if (!AvailMem(MEMF_FAST | MEMF_TOTAL)) c = 1;
+    else if (c > 2048UL * 1024) c = 2048UL * 1024;
+    else if (c < 2) c = 2;
+    return _dash_chip_rsv = c;
+}
+/* the memory of the program: MEMF_FAST with fast, MEMF_ANY (0) without */
+#define _dash_mem_type() ((_dash_chip_rsv ? _dash_chip_rsv : _dash_chip_rsv_get()) == 1 ? 0UL : MEMF_FAST)
+/* may n bytes more come from chip, the reserve staying free? */
+static __attribute__((unused)) BOOL _dash_chip_room(ULONG n) {
+    ULONG f = AvailMem(MEMF_CHIP);
+    return f > _dash_chip_rsv && f - _dash_chip_rsv >= n;
+}
+/* AllocMem and AllocVec for the program's memory (flags: MEMF_CLEAR, MEMF_PUBLIC or 0; with MEMF_CHIP, as asked) */
+static __attribute__((unused)) APTR _dash_mem_alloc(ULONG n, ULONG flags) {
+    APTR p;
+    ULONG t;
+    if (flags & MEMF_CHIP) return AllocMem(n, flags);
+    t = _dash_mem_type();
+    if ((p = AllocMem(n, flags | t)) || !t || !_dash_chip_room(n)) return p;
+    return AllocMem(n, flags | MEMF_CHIP);
+}
+static __attribute__((unused)) APTR _dash_vec_alloc(ULONG n, ULONG flags) {
+    APTR p;
+    ULONG t;
+    if (flags & MEMF_CHIP) return AllocVec(n, flags);
+    t = _dash_mem_type();
+    if ((p = AllocVec(n, flags | t)) || !t || n > 0xFFFFFFF0UL || !_dash_chip_room(n + 8)) return p;
+    return AllocVec(n, flags | MEMF_CHIP);
+}
+#else
+#define _dash_mem_type() 0UL
+#define _dash_mem_alloc(n, f) AllocMem((n), (f))
+#define _dash_vec_alloc(n, f) AllocVec((n), (f))
 #endif
 
 static void _dash_exit(int code);
@@ -531,12 +575,129 @@ void _dash_trap_recover(void) {
 }
 """
 
+    # The buffers of a conversion to text, one set per task (T4): in MEMORY_RUNTIME (the heap of a task on the
+    # Amiga has room for them) and before STRING_, DOUBLE_, FIXED_ and FLOAT_RUNTIME (which may come without it)
+    CONV_RUNTIME = """\
+#ifndef _DASH_CONV_NEXT
+/* The texts of a conversion to text (a number, a character): 16 buffers of each kind that rotate, so several fit in one
+   expression (DashString_concat copies them). One set per task (T4): a thread of its own on a desktop, its heap's on
+   the Amiga; the program's are these */
+typedef struct _DashConv {
+    UBYTE nc, ni, nd, nx, nf;
+    char c[16][2], i[16][12], d[16][32], x[16][16], f[16][24];
+} _DashConv;
+#if defined(_DASH_MEMORY_RUNTIME) && !defined(_DASH_HEAP_GLOBAL)
+static __thread _DashConv _dash_conv0;
+#define _dash_conv() (&_dash_conv0)
+#elif defined(_DASH_MEMORY_RUNTIME)
+static _DashConv _dash_conv0;
+#define _dash_conv() (_dash_hh.conv ? _dash_hh.conv : &_dash_conv0)
+#else
+static _DashConv _dash_conv0;
+#define _dash_conv() (&_dash_conv0)
+#endif
+#define _DASH_CONV_NEXT(k, n) ({ _DashConv *_cv = _dash_conv(); char *_b = _cv->k[_cv->n]; _cv->n = (_cv->n + 1) & 15; _b; })
+#endif
+"""
+
     # Memory runtime (included with arrays or strings): one exec pool,
     # deleted at exit, so runtime allocations never outlive the program
     MEMORY_RUNTIME = """\
 /* Dash Memory Runtime */
 #define _DASH_MEMORY_RUNTIME 1
-static APTR _dash_pool = NULL;
+
+/* The heap of a task (docs/TAREAS_DISEÑO.md): everything the memory runtime keeps between calls. Each task of
+   task_start has one of its own and shares nothing with the others, so no lock is needed. _dash_hh is the heap of the
+   task that runs, at a fixed address as before (no pointer to follow): on the Amiga exec saves it and loads the next
+   task's at each switch between tasks of the program (tc_Switch and tc_Launch, TASK_RUNTIME); on a desktop each
+   thread has its own (__thread). Without tasks nothing of that runs. The program's names (_dash_pool, _dash_ts...) are
+   its fields. The stack of temporaries starts in the heap's _dash_ts_first (on the Amiga apart, to copy less). */
+#define _DASH_SMALL_CLASSES 16
+#define _DASH_CLASSES 32           /* the small ones and the medium ones (_dash_cls_size) */
+#define _DASH_TS_FIRST 32
+struct _DashSlab;
+struct _DashStrHdr;
+struct _Dash_RefHeader;
+typedef struct { struct _DashStrHdr *h; ULONG serial; } _DashTmp;
+#ifdef DASH_MEMCHECK
+#define _DASH_MC_HOLD 64
+#endif
+/* One heap at a fixed address on the Amiga (exec swaps it, TASK_RUNTIME) and in DashOS (shared by its threads: only C
+   and numbers there); one per thread on a desktop (_DASH_HOST: DashOS's headers, but threads of the system) */
+#if defined(__m68k__) || defined(mc68000) || (defined(_DASH_DASHOS) && !defined(_DASH_HOST))
+#define _DASH_HEAP_GLOBAL 1
+#endif
+struct _DashConv;
+typedef struct _DashHeap {
+    ULONG tmp_serial;
+    LONG ts_n, ts_cap;           /* (ts_cap 0: the stack is not there yet, _dash_ts_grow puts it in ts_first) */
+    _DashTmp *ts;
+    ULONG tmp_marked;
+    struct _Dash_RefHeader *otmp, *free_pending;
+    APTR small_free[_DASH_CLASSES];
+    APTR small_rsv[_DASH_CLASSES];          /* (blocks of nearly empty slabs: mem_trim) */
+    APTR pool;
+    APTR pool_chip;                         /* (with fast, the chip it took once the fast was used up) */
+    struct _DashSlab *slabs;
+    UBYTE *slab_next[_DASH_CLASSES], *slab_end[_DASH_CLASSES];
+    UWORD slab_blocks[_DASH_CLASSES];
+    struct _DashSlab **trim_tab;            /* (while mem_trim runs) */
+    ULONG trim_mask;
+    BOOL str_quiet;
+    STRPTR code_s;                          /* the text of C read last with str_code, and how much of it is known */
+    LONG code_n;
+    struct _DashAny *any;                   /* the tables of str_find_any (NULL: none yet) */
+    APTR chan_got;                          /* for m in c: the message taken (CHAN_RUNTIME, T3) */
+    _DashP dbl[4][8];                       /* results half way in a Double expression (./dash, dl_d_op) */
+#ifdef _DASH_HEAP_GLOBAL
+    struct _DashConv *conv;                 /* its texts of str(n)...: after it (_dash_heap_new); NULL, the program's */
+#endif
+#ifdef DASH_MEMCHECK
+    LONG mc_objs, mc_strs, mc_obj_esc, mc_str_esc, mc_next;
+    APTR mc_held[_DASH_MC_HOLD];
+    ULONG mc_held_size[_DASH_MC_HOLD];
+#endif
+#ifdef _DASH_HEAP_GLOBAL
+    _DashTmp *ts_first;
+#else
+    _DashTmp ts_first[_DASH_TS_FIRST];
+#endif
+} _DashHeap;
+#ifdef _DASH_HEAP_GLOBAL
+static _DashTmp _dash_ts_first0[_DASH_TS_FIRST];
+static _DashHeap _dash_hh = { .ts_first = _dash_ts_first0 };
+#else
+static __thread _DashHeap _dash_hh;
+#endif
+""" + CONV_RUNTIME + """\
+#define _dash_tmp_serial (_dash_hh.tmp_serial)
+#define _dash_ts_n (_dash_hh.ts_n)
+#define _dash_ts_cap (_dash_hh.ts_cap)
+#define _dash_ts (_dash_hh.ts)
+#define _dash_ts_first (_dash_hh.ts_first)
+#define _dash_tmp_marked (_dash_hh.tmp_marked)
+#define _dash_otmp (_dash_hh.otmp)
+#define _dash_free_pending (_dash_hh.free_pending)
+#define _dash_small_free (_dash_hh.small_free)
+#define _dash_small_rsv (_dash_hh.small_rsv)
+#define _dash_trim_tab (_dash_hh.trim_tab)
+#define _dash_trim_mask (_dash_hh.trim_mask)
+#define _dash_pool (_dash_hh.pool)
+#define _dash_pool_chip (_dash_hh.pool_chip)
+#define _dash_slabs (_dash_hh.slabs)
+#define _dash_slab_next (_dash_hh.slab_next)
+#define _dash_slab_end (_dash_hh.slab_end)
+#define _dash_slab_blocks (_dash_hh.slab_blocks)
+#define _dash_str_quiet (_dash_hh.str_quiet)
+#ifdef DASH_MEMCHECK
+#define _dash_mc_objs (_dash_hh.mc_objs)
+#define _dash_mc_strs (_dash_hh.mc_strs)
+#define _dash_mc_obj_esc (_dash_hh.mc_obj_esc)
+#define _dash_mc_str_esc (_dash_hh.mc_str_esc)
+#define _dash_mc_next (_dash_hh.mc_next)
+#define _dash_mc_held (_dash_hh.mc_held)
+#define _dash_mc_held_size (_dash_hh.mc_held_size)
+#endif
 
 #ifdef DASH_MEMCHECK
 /* --memcheck: a field read or written through nil goes to this zeroed area
@@ -567,14 +728,11 @@ static void *_dash_mc_nn(void *p) {
    so a freed object or string is recognised (its count or size reads
    _DASH_MC_DEAD). Errors are printed as they happen; a summary at exit. */
 #define _DASH_MC_DEAD 0xDBDBDBDBUL
-#define _DASH_MC_HOLD 64
-static LONG _dash_mc_objs, _dash_mc_strs, _dash_mc_obj_esc, _dash_mc_str_esc, _dash_mc_errors;
-static APTR _dash_mc_held[_DASH_MC_HOLD];
-static ULONG _dash_mc_held_size[_DASH_MC_HOLD];
-static LONG _dash_mc_next;
+static LONG _dash_mc_errors;
 
 /* the Dash statement running: "file.dash:line" (set before each statement in --memcheck builds), so an
    error says where it happened and the editor puts it on the code */
+/* (one for all the tasks: with several, it may say another task's statement) */
 static const char *_dash_mc_where = NULL;
 #define _DASH_MC_WHERE(w) (_dash_mc_where = (w))
 
@@ -614,12 +772,32 @@ static BOOL _dash_mc_hold(APTR *b, ULONG *size) {
    get one of their own, which goes back to the system when freed */
 static ULONG _dash_puddle = 4096;
 
+#ifndef _DASH_DASHOS
+/* with fast, once it is used up: from a pool of chip while the reserve stays free (_dash_mem_alloc) */
+static __attribute__((noinline)) APTR _dash_alloc_chip(ULONG size) {
+    if (size > 0xFFF00000UL || !_dash_chip_room(size + _dash_puddle)) return NULL;
+    if (!_dash_pool_chip && !(_dash_pool_chip = CreatePool(MEMF_CHIP | MEMF_CLEAR, _dash_puddle, _dash_puddle / 4)))
+        return NULL;
+    return AllocPooled(_dash_pool_chip, size);
+}
+/* a block of the pool back to it (or to the chip one: _dash_alloc_chip) */
+#define _dash_pool_free(b, n) \\
+    FreePooled(_dash_pool_chip && (TypeOfMem(b) & MEMF_CHIP) ? _dash_pool_chip : _dash_pool, (b), (n))
+#else
+#define _dash_pool_free(b, n) FreePooled(_dash_pool, (b), (n))
+#endif
+
 static APTR _dash_alloc(ULONG size) {
+    APTR p;
     if (!_dash_pool) {
-        _dash_pool = CreatePool(MEMF_ANY | MEMF_CLEAR, _dash_puddle, _dash_puddle / 4);
+        _dash_pool = CreatePool(_dash_mem_type() | MEMF_CLEAR, _dash_puddle, _dash_puddle / 4);
         if (!_dash_pool) return NULL;
     }
-    return AllocPooled(_dash_pool, size);
+    p = AllocPooled(_dash_pool, size);
+#ifndef _DASH_DASHOS
+    if (!p && _dash_chip_rsv != 1) p = _dash_alloc_chip(size);
+#endif
+    return p;
 }
 
 /* mem_puddle(bytes): puddles of that size (1 KB to 1 MB), only before the pool exists */
@@ -629,54 +807,93 @@ static BOOL _dash_mem_puddle(LONG bytes) {
     return TRUE;
 }
 
-/* Small blocks (up to 128 bytes: strings, structs, array headers and data)
-   are recycled through free lists by 8-byte class instead of going back to
-   the exec pool: AllocPooled + FreePooled cost about 2000 cycles on a 68000,
-   a free list a few dozen. A loop that makes a short string, a struct or a
-   small array per iteration reuses the same blocks. 8-byte classes waste 3.5
-   bytes per block on average (16-byte classes: 7.5). The size given to
-   _dash_block_put must be the one given to _dash_block_get.
+/* Small blocks (up to 128 bytes: strings, structs, array headers and data) and medium ones (129 bytes to 2 KB)
+   are recycled through free lists by class instead of going back to the exec pool: AllocPooled + FreePooled cost
+   2000 cycles or more on a 68000 (they walk the puddles), a free list a few dozen. A loop that makes a short string,
+   a struct or a small array per iteration reuses the same blocks. The small classes go 8 bytes apart (they waste
+   3.5 bytes a block on average); the medium ones, four per power of two (160, 192, 224, 256, 320... 2048). The size
+   given to _dash_block_put must be the one given to _dash_block_get.
    New blocks come from slabs of their class (one AllocMem each, cleared, handed out in order), not from the pool:
    exec never gives an empty puddle back to the system (3.1 and 3.2, measured), and mem_trim() gives back every slab
-   whose blocks are all free (Tachyon D80). A slab has 16 blocks, the next of its class twice as many, up to 4 KB. */
-#define _DASH_SMALL_CLASSES 16
+   whose blocks are all free (Tachyon D80). A small slab has 16 blocks, the next of its class twice as many, up to
+   4 KB; a medium one, 4 blocks, doubling up to 4 KB (8 KB with 2 KB blocks).
+   mem_trim also sorts the free lists by how full their slabs are (docs/ASIGNADOR_DISEÑO.md): the blocks of the
+   fullest slabs first and those of the nearly empty ones (a quarter live or less) in a reserve, used only when the
+   list and the last slab have nothing, so that those slabs empty and go back. Getting and freeing a block stay as
+   they were: each slab keeping its own count made them up to 18 % slower (struct_new_field, 2026-12-07).
+   With little memory at the start (under 1.5 MB: an A500), the medium blocks stay in the pool, as before */
 #define _DASH_SMALL_MAX (8 * _DASH_SMALL_CLASSES)
-static APTR _dash_small_free[_DASH_SMALL_CLASSES];
+#define _DASH_MID_MAX 2048
+static const UWORD _dash_cls_size[_DASH_CLASSES] = {
+    8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128,
+    160, 192, 224, 256, 320, 384, 448, 512, 640, 768, 896, 1024, 1280, 1536, 1792, 2048 };
+/* the medium class of a size of 129 to 2048 bytes, by (size - 1) >> 5 (4 to 63) */
+static const UBYTE _dash_mid_cls[64] = {
+    0, 0, 0, 0, 16, 17, 18, 19, 20, 20, 21, 21, 22, 22, 23, 23,
+    24, 24, 24, 24, 25, 25, 25, 25, 26, 26, 26, 26, 27, 27, 27, 27,
+    28, 28, 28, 28, 28, 28, 28, 28, 29, 29, 29, 29, 29, 29, 29, 29,
+    30, 30, 30, 30, 30, 30, 30, 30, 31, 31, 31, 31, 31, 31, 31, 31 };
+static UBYTE _dash_mid_mode;                        /* 0: not yet; 1: in slabs; 2: in the pool (little memory) */
 
 typedef struct _DashSlab {
     struct _DashSlab *next;
     ULONG bytes;                /* the whole AllocMem, this header included */
     UWORD n;                    /* blocks */
-    UWORD free;                 /* (mem_trim: its blocks in the free lists) */
-    ULONG pad;                  /* (16 bytes: the blocks stay 8-aligned) */
+    UWORD free;                 /* (mem_trim: its blocks in the free lists and the reserve) */
+    UWORD rsv;                  /* (mem_trim: those in the reserve) */
+    UBYTE cls, pad;             /* (16 bytes: the blocks stay 8-aligned) */
 } _DashSlab;
-static _DashSlab *_dash_slabs;
-static UBYTE *_dash_slab_next[_DASH_SMALL_CLASSES], *_dash_slab_end[_DASH_SMALL_CLASSES];
-static UWORD _dash_slab_blocks[_DASH_SMALL_CLASSES];
 
-/* a block of class c when its free list is empty: the next one of its slab, or a new slab */
+/* a block of class c when its free list is empty: the next one of its slab, one of the reserve or a new slab */
 static __attribute__((noinline)) APTR _dash_small_more(ULONG c) {
-    ULONG size = (c + 1) << 3, n;
+    ULONG size = _dash_cls_size[c], n, most;
     _DashSlab *s;
     UBYTE *b = _dash_slab_next[c];
     if (b < _dash_slab_end[c]) {
         _dash_slab_next[c] = b + size;
         return b;
     }
+    if ((b = (UBYTE *)_dash_small_rsv[c])) {
+        _dash_small_rsv[c] = *(APTR *)b;
+        if (c < _DASH_SMALL_CLASSES) memset(b, 0, size);   /* (as a fresh one: _dash_block_get_clear) */
+        return b;
+    }
     n = _dash_slab_blocks[c];
-    if (!n) n = 16;
-    s = (_DashSlab *)AllocMem(sizeof(_DashSlab) + n * size, MEMF_ANY | MEMF_CLEAR);
+    if (!n) n = c < _DASH_SMALL_CLASSES ? 16 : 4;
+    s = (_DashSlab *)_dash_mem_alloc(sizeof(_DashSlab) + n * size, MEMF_ANY | MEMF_CLEAR);
     if (!s) return NULL;
     s->next = _dash_slabs;
     _dash_slabs = s;
     s->bytes = sizeof(_DashSlab) + n * size;
     s->n = (UWORD)n;
-    if (n * size * 2 <= 4096) _dash_slab_blocks[c] = (UWORD)(n * 2);
+    s->cls = (UBYTE)c;
+    most = size * 4 > 4096 ? size * 4 : 4096;
+    if (n * size * 2 <= most) _dash_slab_blocks[c] = (UWORD)(n * 2);
     else _dash_slab_blocks[c] = (UWORD)n;
     b = (UBYTE *)(s + 1);
     _dash_slab_next[c] = b + size;
     _dash_slab_end[c] = b + n * size;
     return b;
+}
+
+/* a medium block (129 bytes to 2 KB), cleared like one of the pool (MEMF_CLEAR); a bigger one, from the pool */
+static __attribute__((noinline)) APTR _dash_block_get_mid(ULONG size) {
+    if (size <= _DASH_MID_MAX) {
+#ifdef _DASH_DASHOS
+        _dash_mid_mode = 1;
+#else
+        if (!_dash_mid_mode) _dash_mid_mode = AvailMem(MEMF_ANY) < 1536UL * 1024 ? 2 : 1;
+#endif
+        if (_dash_mid_mode == 1) {
+            ULONG c = _dash_mid_cls[(size - 1) >> 5];
+            APTR b = _dash_small_free[c];
+            if (b) _dash_small_free[c] = *(APTR *)b;
+            else if (!(b = _dash_small_more(c))) return NULL;
+            memset(b, 0, size);
+            return b;
+        }
+    }
+    return _dash_alloc(size);
 }
 
 /* contents undefined (a recycled block is not cleared) */
@@ -690,7 +907,7 @@ static __inline__ APTR _dash_block_get(ULONG size) {
         }
         return _dash_small_more(c);
     }
-    return _dash_alloc(size);
+    return _dash_block_get_mid(size);
 }
 
 /* cleared, like a fresh block of the pool (MEMF_CLEAR) */
@@ -704,14 +921,44 @@ static APTR _dash_block_get_clear(ULONG size) {
             do { q[0] = 0; q[1] = 0; q += 2; } while (c--);
             return b;
         }
-        return _dash_small_more(c);      /* (never handed out: still cleared) */
+        return _dash_small_more(c);      /* (never handed out, or cleared: from the reserve) */
     }
-    return _dash_alloc(size);
+    return _dash_block_get_mid(size);
 }
 
-/* the slab of block b in v (n slabs by address), or NULL */
+/* mem_trim finds the slab of each free block by its 4 KB page: a table (linear probing) where each slab is put once
+   for every page it touches (4 at most); the probes from the page's slot meet every slab that touches it before an
+   empty slot, and the one that holds the block is it (1 or 2 probes). Without memory for the table, a binary search
+   in the slabs sorted by address (some 15 steps with 25000 slabs, the most of mem_trim on a 68000) */
+
+/* (the pages of the slabs are mostly consecutive: they must be spread, or linear probing makes one long run of the
+   table. Two 16-bit multiplications, mulu.w on a 68000; a 32-bit one there is a call to __mulsi3) */
+static __inline__ ULONG _dash_trim_slot(_DashUP page) {
+    ULONG x = (ULONG)(page ^ (page >> 16 >> 16));
+    return (ULONG)(UWORD)x * 40503UL + (ULONG)(UWORD)(x >> 16) * 25033UL;
+}
+
+static void _dash_trim_put(_DashSlab *s) {
+    _DashUP p = (_DashUP)s >> 12, last = ((_DashUP)s + s->bytes - 1) >> 12;
+    for (; p <= last; p++) {
+        ULONG i = _dash_trim_slot(p) & _dash_trim_mask;
+        while (_dash_trim_tab[i]) i = (i + 1) & _dash_trim_mask;
+        _dash_trim_tab[i] = s;
+    }
+}
+
+/* the slab of block b (by the table, or in v: n slabs by address), or NULL */
 static _DashSlab *_dash_slab_of(_DashSlab **v, LONG n, UBYTE *b) {
     LONG lo = 0, hi = n - 1, m;
+    if (_dash_trim_tab) {
+        ULONG i = _dash_trim_slot((_DashUP)b >> 12) & _dash_trim_mask;
+        _DashSlab *s;
+        while ((s = _dash_trim_tab[i]) != NULL) {
+            if ((UBYTE *)s <= b && b < (UBYTE *)s + s->bytes) return s;
+            i = (i + 1) & _dash_trim_mask;
+        }
+        return NULL;
+    }
     while (lo < hi) {
         m = (lo + hi + 1) >> 1;
         if ((UBYTE *)v[m] <= b) lo = m;
@@ -721,29 +968,53 @@ static _DashSlab *_dash_slab_of(_DashSlab **v, LONG n, UBYTE *b) {
     return NULL;
 }
 
+/* (how a slab is, by its free blocks: 0 empty, 1 nearly empty, 2 under half live, 3 half live or more) */
+static __inline__ ULONG _dash_slab_state(const _DashSlab *s) {
+    ULONG f = s->free, n = s->n;
+    return f == n ? 0 : f * 4 >= n * 3 ? 1 : f * 2 > n ? 2 : 3;
+}
+
 /* mem_trim() (Tachyon D80): the slabs whose blocks are all free go back to the system; without it they stay in
-   the free lists for good, and they split the system's memory. The bytes given back */
+   the free lists for good, and they split the system's memory. Then the lists of the classes with nearly empty
+   slabs are sorted: first the blocks of the slabs half live or more, then the rest, and those of the nearly empty
+   ones to the reserve. Two walks of the free blocks at most (the second, only in the classes to sort). The bytes
+   given back */
 static LONG _dash_mem_trim(void) {
-    _DashSlab **v, *s, **ps;
-    LONG n = 0, k, i, m, c, freed = 0;
-    APTR *pp;
-    UBYTE *b;
-    for (s = _dash_slabs; s; s = s->next) n++;
-    if (!n) return 0;
-    v = (_DashSlab **)AllocMem(n * sizeof(APTR), MEMF_ANY);
-    if (!v) return 0;
-    for (k = 0, s = _dash_slabs; s; s = s->next) {
-        s->free = 0;
-        v[k++] = s;
+    _DashSlab **v = NULL, *s, **ps;
+    LONG n = 0, k, i, m, c, freed = 0, l;
+    ULONG tab_bytes = 0, pages = 0, redo = 0;
+    UBYTE *b, *next;
+    for (s = _dash_slabs; s; s = s->next) {
+        n++;
+        pages += (ULONG)((((_DashUP)s + s->bytes - 1) >> 12) - ((_DashUP)s >> 12)) + 1;
     }
-    for (m = n >> 1; m > 0; m >>= 1)                     /* by address (Shell sort) */
-        for (i = m; i < n; i++) {
-            s = v[i];
-            for (k = i; k >= m && v[k - m] > s; k -= m) v[k] = v[k - m];
-            v[k] = s;
+    if (!n) return 0;
+    /* the table: under half full */
+    for (tab_bytes = 64; tab_bytes < pages * 2; tab_bytes <<= 1) ;
+    tab_bytes *= sizeof(APTR);
+    _dash_trim_tab = (_DashSlab **)_dash_mem_alloc(tab_bytes, MEMF_ANY | MEMF_CLEAR);
+    if (_dash_trim_tab) {
+        _dash_trim_mask = tab_bytes / sizeof(APTR) - 1;
+        for (s = _dash_slabs; s; s = s->next) {
+            s->free = s->rsv = 0;
+            _dash_trim_put(s);
         }
-    for (c = 0; c < _DASH_SMALL_CLASSES; c++) {
-        ULONG size = (c + 1) << 3;
+    } else {
+        v = (_DashSlab **)_dash_mem_alloc(n * sizeof(APTR), MEMF_ANY);
+        if (!v) return 0;
+        for (k = 0, s = _dash_slabs; s; s = s->next) {
+            s->free = s->rsv = 0;
+            v[k++] = s;
+        }
+        for (m = n >> 1; m > 0; m >>= 1)                 /* by address (Shell sort) */
+            for (i = m; i < n; i++) {
+                s = v[i];
+                for (k = i; k >= m && v[k - m] > s; k -= m) v[k] = v[k - m];
+                v[k] = s;
+            }
+    }
+    for (c = 0; c < _DASH_CLASSES; c++) {
+        ULONG size = _dash_cls_size[c];
         /* the blocks never handed out of the last slab, to the list */
         for (b = _dash_slab_next[c]; b < _dash_slab_end[c]; b += size) {
             *(APTR *)b = _dash_small_free[c];
@@ -752,13 +1023,41 @@ static LONG _dash_mem_trim(void) {
         _dash_slab_next[c] = _dash_slab_end[c] = NULL;
         for (b = (UBYTE *)_dash_small_free[c]; b; b = *(UBYTE **)b)
             if ((s = _dash_slab_of(v, n, b)) != NULL) s->free++;
+        for (b = (UBYTE *)_dash_small_rsv[c]; b; b = *(UBYTE **)b)
+            if ((s = _dash_slab_of(v, n, b)) != NULL) {
+                s->free++;
+                s->rsv++;
+            }
     }
-    for (c = 0; c < _DASH_SMALL_CLASSES; c++)            /* the blocks of the empty slabs out of the lists */
-        for (pp = &_dash_small_free[c]; *pp; ) {
-            s = _dash_slab_of(v, n, (UBYTE *)*pp);
-            if (s && s->free == s->n) *pp = *(APTR *)*pp;
-            else pp = (APTR *)*pp;
-        }
+    /* the classes to sort: an empty slab, a nearly empty one with blocks out of the reserve, or blocks in the
+       reserve of one that is not nearly empty any more */
+    for (s = _dash_slabs; s; s = s->next) {
+        ULONG st = _dash_slab_state(s);
+        if (st == 0 || (st == 1 ? s->free != s->rsv : s->rsv != 0)) redo |= 1UL << s->cls;
+    }
+    for (c = 0; redo; c++, redo >>= 1) {
+        APTR full = NULL, half = NULL, rsv = NULL, full_last = NULL;
+        if (!(redo & 1)) continue;
+        for (l = 0; l < 2; l++)
+            for (b = (UBYTE *)(l ? _dash_small_rsv[c] : _dash_small_free[c]); b; b = next) {
+                next = *(UBYTE **)b;
+                s = _dash_slab_of(v, n, b);
+                switch (s ? _dash_slab_state(s) : 2) {
+                case 0: break;                           /* (goes back with its slab) */
+                case 1: *(APTR *)b = rsv; rsv = b; break;
+                case 2: *(APTR *)b = half; half = b; break;
+                default:
+                    if (!full) full_last = b;
+                    *(APTR *)b = full;
+                    full = b;
+                }
+            }
+        if (full) {
+            *(APTR *)full_last = half;
+            _dash_small_free[c] = full;
+        } else _dash_small_free[c] = half;
+        _dash_small_rsv[c] = rsv;
+    }
     for (ps = &_dash_slabs; *ps; ) {
         s = *ps;
         if (s->free == s->n) {
@@ -767,7 +1066,10 @@ static LONG _dash_mem_trim(void) {
             FreeMem(s, s->bytes);
         } else ps = &s->next;
     }
-    FreeMem(v, n * sizeof(APTR));
+    if (_dash_trim_tab) {
+        FreeMem(_dash_trim_tab, tab_bytes);
+        _dash_trim_tab = NULL;
+    } else FreeMem(v, n * sizeof(APTR));
     return freed;
 }
 
@@ -778,10 +1080,23 @@ static void _dash_slabs_free(void) {
         _dash_slabs = s->next;
         FreeMem(s, s->bytes);
     }
-    for (c = 0; c < _DASH_SMALL_CLASSES; c++) {
+    for (c = 0; c < _DASH_CLASSES; c++) {
         _dash_slab_next[c] = _dash_slab_end[c] = NULL;
         _dash_slab_blocks[c] = 0;
+        _dash_small_rsv[c] = NULL;
     }
+}
+
+/* (apart, not in line: in _dash_obj_free it took one more register, saved and restored on every call: +5 % in
+   struct_new_field) */
+static __attribute__((noinline)) void _dash_block_put_mid(APTR b, ULONG size) {
+    if (size <= _DASH_MID_MAX && _dash_mid_mode == 1) {
+        ULONG c = _dash_mid_cls[(size - 1) >> 5];
+        *(APTR *)b = _dash_small_free[c];
+        _dash_small_free[c] = b;
+        return;
+    }
+    _dash_pool_free(b, size);
 }
 
 static __inline__ void _dash_block_put(APTR b, ULONG size) {
@@ -794,7 +1109,7 @@ static __inline__ void _dash_block_put(APTR b, ULONG size) {
         _dash_small_free[c] = b;
         return;
     }
-    FreePooled(_dash_pool, b, size);
+    _dash_block_put_mid(b, size);
 }
 
 /* Strings made at run time carry a header in front of the text: the size of the block, the length of
@@ -847,17 +1162,16 @@ static __inline__ _DASH_NOASAN BOOL _dash_str_ours(CONST_STRPTR p) {
     (STRPTR)_dash_k.t; })
 
 /* The stack of temporaries: the first 32 in place, more in a block of the pool that doubles */
-typedef struct { _DashStrHdr *h; ULONG serial; } _DashTmp;
-#define _DASH_TS_FIRST 32
-static _DashTmp _dash_ts_first[_DASH_TS_FIRST];
-static _DashTmp *_dash_ts = _dash_ts_first;
-static LONG _dash_ts_n = 0, _dash_ts_cap = _DASH_TS_FIRST;
-static ULONG _dash_tmp_serial = 0;
 
 /* (apart, not in line: in _dash_str_alloc it made every call save 8 registers) */
 static __attribute__((noinline, optimize("Os"))) BOOL _dash_ts_grow(void) {
     LONG cap = _dash_ts_cap * 2;
-    _DashTmp *t = (_DashTmp *)_dash_alloc(cap * sizeof(_DashTmp));
+    if (!cap) {                         /* the first temporary of this heap */
+        _dash_ts = _dash_ts_first;
+        _dash_ts_cap = _DASH_TS_FIRST;
+        return TRUE;
+    }
+    _DashTmp *t = (_DashTmp *)_dash_block_get(cap * sizeof(_DashTmp));
     if (!t) return FALSE;
     memcpy(t, _dash_ts, _dash_ts_n * sizeof(_DashTmp));
     if (_dash_ts != _dash_ts_first) _dash_block_put(_dash_ts, _dash_ts_cap * sizeof(_DashTmp));
@@ -873,7 +1187,6 @@ static void _dash_ts_push(_DashStrHdr *h) {
     h->size |= _DASH_STR_TEMP;
 }
 
-static BOOL _dash_str_quiet = FALSE;   /* _dash_str_append trying a bigger size first */
 static __inline__ __attribute__((always_inline)) STRPTR _dash_str_alloc_in(ULONG len, BOOL temp) {
     ULONG size = sizeof(_DashStrHdr) + len + 1;
     _DashStrHdr *h;
@@ -951,7 +1264,6 @@ static __inline__ void _dash_str_setlen(STRPTR s, LONG len) {
 }
 
 /* Marks are serial numbers: removing a temporary from the stack never breaks them */
-static ULONG _dash_tmp_marked = 0;     /* the last mark handed out (see _dash_tmp_take) */
 static ULONG _dash_tmp_mark(void) {
     return _dash_tmp_marked = _dash_tmp_serial;
 }
@@ -1149,6 +1461,7 @@ typedef struct _DashType {
     void (*destroy)(void *);
     LONG size;                     /* bytes after the header; 0: in a LONG before the header */
     const APTR *methods;           /* a struct's methods of its interfaces, by slot (Lorraine D43), or NULL */
+    const ULONG *fields;           /* a struct's text, object and weak fields (MSG_RUNTIME's map), or NULL */
 } _DashType;
 
 typedef struct _Dash_RefHeader {
@@ -1161,7 +1474,6 @@ typedef struct _Dash_RefHeader {
 #define _DASH_GET_HEADER(ptr) ((_Dash_RefHeader *)((UBYTE *)(ptr) - sizeof(_Dash_RefHeader)))
 #define _DASH_FROM_HEADER(hdr) ((void *)((UBYTE *)(hdr) + sizeof(_Dash_RefHeader)))
 
-static _Dash_RefHeader *_dash_otmp = NULL;
 
 /* Was an object temporary made since the mark? */
 static BOOL _dash_otmp_newer(ULONG mark) {
@@ -1226,7 +1538,6 @@ static void *_dash_rc_alloc(LONG size) {
    the stack. So destroy() functions release with _dash_release_child(), which
    only queues an object whose count reaches 0 (linked through next, unused once
    it is not a temporary), and _dash_obj_free() frees the queue in a loop. */
-static _Dash_RefHeader *_dash_free_pending = NULL;
 
 static void _dash_obj_free(_Dash_RefHeader *h) {
     do {
@@ -1386,6 +1697,29 @@ static void _dash_otmp_release(ULONG mark) {
     }
 }
 
+/* Everything the heap that runs (_dash_hh) holds goes back to the system at once, whatever is still alive in it; the
+   heap stays empty and usable. A task's at its end, the program's at exit */
+static void _dash_heap_empty(void) {
+#ifdef DASH_MEMCHECK
+    { LONG i; for (i = 0; i < _DASH_MC_HOLD; i++) _dash_mc_held[i] = NULL; }
+#endif
+    if (_dash_pool) {
+        DeletePool(_dash_pool);
+        _dash_pool = NULL;
+    }
+    if (_dash_pool_chip) {
+        DeletePool(_dash_pool_chip);
+        _dash_pool_chip = NULL;
+    }
+    _dash_slabs_free();
+    _dash_ts = NULL;                    /* (a bigger stack was in the pool; the first one, made again on use) */
+    _dash_ts_n = 0;
+    _dash_ts_cap = 0;
+    _dash_otmp = NULL;
+    _dash_free_pending = NULL;
+    memset(_dash_small_free, 0, sizeof(_dash_small_free));
+}
+
 static void _dash_mem_cleanup(void) {
 #ifdef DASH_MEMCHECK
     static BOOL reported = FALSE;
@@ -1394,21 +1728,117 @@ static void _dash_mem_cleanup(void) {
         Printf((CONST_STRPTR)"memcheck: vivos %ld objetos y %ld strings (escapados %ld y %ld), errores %ld\\n",
                _dash_mc_objs, _dash_mc_strs, _dash_mc_obj_esc, _dash_mc_str_esc, _dash_mc_errors);
     }
-    { LONG i; for (i = 0; i < _DASH_MC_HOLD; i++) _dash_mc_held[i] = NULL; }
 #endif
-    if (_dash_pool) {
-        DeletePool(_dash_pool);
-        _dash_pool = NULL;
-    }
-    _dash_slabs_free();
-    _dash_ts = _dash_ts_first;          /* (a bigger stack was in the pool) */
-    _dash_ts_n = 0;
-    _dash_ts_cap = _DASH_TS_FIRST;
-    _dash_otmp = NULL;
-    _dash_free_pending = NULL;
-    memset(_dash_small_free, 0, sizeof(_dash_small_free));
+    _dash_heap_empty();
 }
 
+/* A heap of its own for a task of task_start (TASK_RUNTIME), empty, to be loaded in _dash_hh when the task runs (on
+   the Amiga, with its stack of temporaries after it); NULL without memory. _dash_heap_dispose gives it back */
+#ifdef _DASH_HEAP_GLOBAL
+#define _DASH_HEAP_BYTES (sizeof(_DashHeap) + _DASH_TS_FIRST * sizeof(_DashTmp) + sizeof(_DashConv))
+#else
+#define _DASH_HEAP_BYTES sizeof(_DashHeap)
+#endif
+static _DashHeap *_dash_heap_new(void) {
+    _DashHeap *h = (_DashHeap *)_dash_mem_alloc(_DASH_HEAP_BYTES, MEMF_ANY | MEMF_CLEAR);
+#ifdef _DASH_HEAP_GLOBAL
+    if (h) {
+        h->ts_first = (_DashTmp *)(h + 1);
+        h->conv = (_DashConv *)(h->ts_first + _DASH_TS_FIRST);
+    }
+#endif
+    return h;
+}
+#define _dash_heap_dispose(h) FreeMem((h), _DASH_HEAP_BYTES)
+
+"""
+
+    # AmigaOS 4 and MorphOS: the tasks of a 68k program take turns (with TASK_RUNTIME, right after the memory runtime:
+    # every wait of the program's runtime goes through it)
+    TURN_RUNTIME = """\
+/* Dash Turn Runtime: a 68k program with tasks on a PowerPC system (AmigaOS 4, MorphOS). There the scheduler is PowerPC
+   code: AmigaOS 4 calls tc_Switch and tc_Launch as such, and hooks of 68k code freeze the whole machine; MorphOS does
+   not call them, and the tasks mix their memory. So the heaps cannot be swapped at the switches. Instead only one task of the program runs its code at a time: it has the turn (a semaphore)
+   and gives it up while it waits for the system (Delay, Wait, the network, another program...). Who takes the turn
+   finds its own heap in _dash_hh. On an Amiga _dash_turn_on stays FALSE and each wait costs a test.
+   A task that calculates without waiting keeps the turn until it ends, or until it asks for the turn's sake
+   (_dash_turn_yield: task_done, the channels) */
+#if !defined(_DASH_DASHOS) && !defined(_DASH_HOST) && !defined(_DASH_PPC)
+#define _DASH_TURN_RUNTIME 1
+#include <exec/semaphores.h>
+#include <proto/exec.h>
+#include <proto/dos.h>
+#include <proto/graphics.h>
+static struct SignalSemaphore _dash_turn_sem;
+static volatile BOOL _dash_turn_on = FALSE;
+/* (by pointers, set with the first task: a program without tasks does not carry them) */
+static _DashHeap *(*_dash_turn_leave)(void);
+static void (*_dash_turn_enter)(_DashHeap *);
+static _DashHeap *_dash_turn_heap;           /* whose heap is in _dash_hh (NULL: of a task that ended) */
+
+/* The system is PowerPC and this program runs in its 68k emulator */
+static BOOL _dash_on_ppc(void) {
+    static BYTE is = -1;
+    if (is < 0) is = FindResident((CONST_STRPTR)"MorphOS") || FindResident((CONST_STRPTR)"elf.library") ? 1 : 0;
+    return is;
+}
+
+/* The turn for the task of heap h (waits for it) */
+static void _dash_turn_in(_DashHeap *h) {
+    ObtainSemaphore(&_dash_turn_sem);
+    if (_dash_turn_heap != h) {
+        if (_dash_turn_heap) *_dash_turn_heap = _dash_hh;
+        _dash_hh = *h;
+        _dash_turn_heap = h;
+    }
+}
+
+/* Gives the turn up: the heap to ask for it again with, or NULL if the caller did not have it (no tasks, an Amiga, or
+   code of ours that another task calls) */
+static _DashHeap *_dash_turn_out(void) {
+    _DashHeap *h;
+    if (!_dash_turn_on || _dash_turn_sem.ss_Owner != FindTask(NULL)) return NULL;
+    h = _dash_turn_heap;
+    ReleaseSemaphore(&_dash_turn_sem);
+    return h;
+}
+
+/* A moment for the others, for who asks again and again without waiting */
+static void _dash_turn_yield(void) {
+    _DashHeap *h;
+    if (_dash_turn_leave && (h = _dash_turn_leave())) _dash_turn_enter(h);
+}
+
+/* The waits, without the turn */
+#define _DASH_TURN(T, call) _DashHeap *_h = _dash_turn_leave ? _dash_turn_leave() : NULL; T _r = call; if (_h) _dash_turn_enter(_h); return _r
+#define _DASH_TURN_V(call) _DashHeap *_h = _dash_turn_leave ? _dash_turn_leave() : NULL; call; if (_h) _dash_turn_enter(_h)
+static __inline ULONG _dash_t_wait(ULONG m) { _DASH_TURN(ULONG, Wait(m)); }
+static __inline void _dash_t_waitport(struct MsgPort *p) { _DASH_TURN_V(WaitPort(p)); }
+static __inline LONG _dash_t_waitio(struct IORequest *r) { _DASH_TURN(LONG, WaitIO(r)); }
+static __inline LONG _dash_t_doio(struct IORequest *r) { _DASH_TURN(LONG, DoIO(r)); }
+static __inline void _dash_t_obtain(struct SignalSemaphore *s) { _DASH_TURN_V(ObtainSemaphore(s)); }
+static __inline void _dash_t_delay(LONG t) { _DASH_TURN_V(Delay(t)); }
+static __inline LONG _dash_t_system(CONST_STRPTR c, const struct TagItem *t) { _DASH_TURN(LONG, SystemTagList(c, t)); }
+static __inline void _dash_t_tof(void) { _DASH_TURN_V(WaitTOF()); }
+#undef Wait
+#define Wait(m) _dash_t_wait(m)
+#undef WaitPort
+#define WaitPort(p) _dash_t_waitport(p)
+#undef WaitIO
+#define WaitIO(r) _dash_t_waitio(r)
+#undef DoIO
+#define DoIO(r) _dash_t_doio(r)
+#undef ObtainSemaphore
+#define ObtainSemaphore(s) _dash_t_obtain(s)
+#undef Delay
+#define Delay(t) _dash_t_delay(t)
+#undef SystemTagList
+#define SystemTagList(c, t) _dash_t_system((CONST_STRPTR)(c), (t))
+#undef SystemTags
+#define SystemTags(c, ...) ({ ULONG _tags[] = { __VA_ARGS__ }; SystemTagList(c, (struct TagItem *)_tags); })
+#undef WaitTOF
+#define WaitTOF() _dash_t_tof()
+#endif
 """
 
     # Array runtime (included when arrays are used)
@@ -1573,7 +2003,7 @@ static DashArrayLong *DashArray_slice(DashArrayLong *arr, LONG start, LONG end) 
 """
 
     # String runtime (included when string operations are used)
-    STRING_RUNTIME = """\
+    STRING_RUNTIME = CONV_RUNTIME + """\
 /* Dash String Runtime */
 #include <string.h>
 
@@ -1632,10 +2062,7 @@ static STRPTR DashString_slice(STRPTR s, LONG start, LONG end) {
 
 /* Character to string, with the same rotating buffers idea as below. */
 static STRPTR DashString_from_char(char c) {
-    static char buffers[16][2];
-    static LONG next = 0;
-    STRPTR s = buffers[next];
-    next = (next + 1) & 15;
+    STRPTR s = _DASH_CONV_NEXT(c, nc);
     s[0] = c;
     s[1] = '\\0';
     return s;
@@ -1650,12 +2077,9 @@ static const char _dash_digits2[] =
 
 /* Two digits per division, from a table */
 static STRPTR DashString_from_int(LONG n) {
-    static char buffers[16][12];
-    static LONG next = 0;
-    char *end = buffers[next] + 11;
+    char *end = _DASH_CONV_NEXT(i, ni) + 11;
     ULONG u = n < 0 ? -(ULONG)n : (ULONG)n, q, rem;
     const char *d;
-    next = (next + 1) & 15;
     *end = '\\0';
     do {
 #if defined(__mc68000__) && !defined(_DASH_68020)
@@ -1707,6 +2131,7 @@ static STRPTR DashString_join_h(LONG n, STRPTR *parts, const LONG *hints) {
     # the keys are its own copies.
     DICT_RUNTIME = """\
 /* Dash Dict Runtime */
+#define _DASH_DICT_RUNTIME 1
 typedef struct {
     STRPTR *keys;      /* NULL = free slot; {Int: T}: the keys themselves, used[] says which slots hold one */
     _DashP *vals;
@@ -1725,6 +2150,57 @@ static ULONG _dash_dict_hash(STRPTR k) {
     return h;
 }
 
+/* The hash of n letters, going on from h: h * 33 + letter, for each. On a 64-bit computer, eight at a time (in pairs,
+   fours and eights: the same number), without waiting for the letter before */
+#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ == 8 && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define _DASH_DICT_BY8 1
+static __inline__ ULONG _dash_dict_hashn(ULONG h, const UBYTE *p, ULONG n) {
+    while (n >= 8) {
+        unsigned long long x;
+        __builtin_memcpy(&x, p, 8);
+        x = (x & 0x00FF00FF00FF00FFULL) * 33 + ((x >> 8) & 0x00FF00FF00FF00FFULL);
+        x = (x & 0x0000FFFF0000FFFFULL) * 1089 + ((x >> 16) & 0x0000FFFF0000FFFFULL);
+        h = h * 1954312449U + (ULONG)x * 1185921U + (ULONG)(x >> 32);     /* 33^8, 33^4 */
+        p += 8;
+        n -= 8;
+    }
+    if (n >= 4) {
+        h = h * 1185921U + p[0] * 35937U + p[1] * 1089U + p[2] * 33U + p[3];
+        p += 4;
+        n -= 4;
+    }
+    while (n--) h = h * 33U + *p++;
+    return h;
+}
+#else
+static __inline__ ULONG _dash_dict_hashn(ULONG h, const UBYTE *p, ULONG n) {
+    while (n--) h = (h << 5) + h + *p++;
+    return h;
+}
+#endif
+
+/* Are the n letters of a key the same? a is a text of Dash (at an even address) */
+static __inline__ BOOL _dash_dict_same(const UBYTE *a, const UBYTE *b, ULONG n) {
+#ifdef _DASH_DICT_BY8
+    while (n >= 8) {
+        unsigned long long x, y;
+        __builtin_memcpy(&x, a, 8);
+        __builtin_memcpy(&y, b, 8);
+        if (x != y) return FALSE;
+        a += 8; b += 8; n -= 8;
+    }
+#else
+    if (!((_DashUP)b & 1)) {
+        while (n >= 4) {
+            if (*(const ULONG *)a != *(const ULONG *)b) return FALSE;
+            a += 4; b += 4; n -= 4;
+        }
+    }
+#endif
+    while (n && *a == *b) { a++; b++; n--; }
+    return !n;
+}
+
 /* The hash and length of a key: the hash made by the compiler for a literal (_DASH_KEY), the length from the
    header of a text of Dash; else computed */
 static __inline__ ULONG _dash_dict_keyhash(STRPTR k, ULONG *len) {
@@ -1734,8 +2210,7 @@ static __inline__ ULONG _dash_dict_keyhash(STRPTR k, ULONG *len) {
         _DashStrHdr *hd = _DASH_STR_HDR(k);
         *len = n = hd->len;
         if (hd->size & _DASH_STR_HASHED) return (ULONG)((const _DashUP *)hd)[-1];
-        while (n--) h = (h << 5) + h + *p++;
-        return h;
+        return _dash_dict_hashn(h, p, n);
     }
     while (*p) h = (h << 5) + h + *p++;
     *len = (const UBYTE *)p - (const UBYTE *)k;
@@ -1774,9 +2249,9 @@ static void DashDict_destroy(void *obj) {
 }
 
 /* A new empty dictionary: a temporary until a variable adopts it */
+static const _DashType _dash_dict_type = { DashDict_destroy, sizeof(DashDict) };
 static DashDict *DashDict_new(LONG kind) {
-    static const _DashType dict_type = { DashDict_destroy, sizeof(DashDict) };
-    DashDict *d = (DashDict *)_dash_rc_alloc_obj(sizeof(DashDict), &dict_type);
+    DashDict *d = (DashDict *)_dash_rc_alloc_obj(sizeof(DashDict), &_dash_dict_type);
     if (!d) return NULL;
     d->keys = NULL;
     d->vals = NULL;
@@ -1794,12 +2269,7 @@ static LONG _dash_dict_slot(DashDict *d, STRPTR key) {
     ULONG len, mask = d->cap - 1, i = _dash_dict_keyhash(key, &len) & mask;
     STRPTR k;
     while ((k = d->keys[i])) {
-        if (_DASH_STR_HDR(k)->len == len) {
-            const UBYTE *a = (const UBYTE *)k, *b = (const UBYTE *)key;
-            ULONG n = len;
-            while (n && *a == *b) { a++; b++; n--; }
-            if (!n) break;
-        }
+        if (_DASH_STR_HDR(k)->len == len && _dash_dict_same((const UBYTE *)k, (const UBYTE *)key, len)) break;
         i = (i + 1) & mask;
     }
     return (LONG)i;
@@ -2021,6 +2491,42 @@ static void DashDict_clear(DashDict *d) {
     d->count = 0;
 }
 
+/* A new dictionary with the same keys and values: the table as it is, without computing or looking for any key. Its texts
+   are its own (a literal is shared, as anywhere), its objects the same ones */
+static DashDict *DashDict_copy(DashDict *d) {
+    DashDict *r;
+    STRPTR *keys;
+    _DashP *vals;
+    UBYTE *used = NULL;
+    LONG i, cap;
+    if (!d || !(r = DashDict_new(d->kind))) return NULL;
+    r->ikeys = d->ikeys;
+    if (!(cap = d->cap) || !d->count) return r;
+    keys = (STRPTR *)_dash_block_get(sizeof(STRPTR) * cap);
+    vals = (_DashP *)_dash_block_get(sizeof(_DashP) * cap);
+    if (d->ikeys) used = (UBYTE *)_dash_block_get(cap);
+    if (!keys || !vals || (d->ikeys && !used)) return r;
+    CopyMem(d->keys, keys, sizeof(STRPTR) * cap);
+    CopyMem(d->vals, vals, sizeof(_DashP) * cap);
+    if (used) CopyMem(d->used, used, cap);
+    if (!d->ikeys || d->kind) {
+        for (i = 0; i < cap; i++) {
+            if (!_DASH_DICT_USED(d, i)) continue;
+            if (!d->ikeys && !_DASH_STR_LIT(keys[i])) keys[i] = _dash_str_dup(keys[i], FALSE);
+            if (!vals[i]) continue;
+            if (d->kind == _DASH_ARR_OBJS) _dash_retain((void *)vals[i]);
+            else if (d->kind == _DASH_ARR_STRS && !_DASH_STR_LIT((STRPTR)vals[i]))
+                vals[i] = (_DashP)_dash_str_dup((STRPTR)vals[i], FALSE);
+        }
+    }
+    r->keys = keys;
+    r->vals = vals;
+    r->used = used;
+    r->cap = cap;
+    r->count = d->count;
+    return r;
+}
+
 static LONG DashDict_length(DashDict *d) {
     return d ? d->count : 0;
 }
@@ -2157,6 +2663,27 @@ static LONG _dash_font_size(LONG font) { return font ? ((struct TextFont *)font)
 #define _DASH_PENS_MAX 512          /* a 256-colour picture and the program's own colours (Forja D15c) */
 static struct ColorMap *_dash_pen_cm[_DASH_PENS_MAX];
 static LONG _dash_pen_rgb[_DASH_PENS_MAX], _dash_pen_num[_DASH_PENS_MAX], _dash_pen_refs[_DASH_PENS_MAX], _dash_pens = 0;
+/* color_pen finds a colour by a hash of colour and screen (it went through up to 512 one by one); the hash is rebuilt
+   after a pen leaves the list (rare: color_pen_free to 0, a screen closing) */
+#define _DASH_PEN_HASH 256
+static WORD _dash_pen_head[_DASH_PEN_HASH], _dash_pen_next[_DASH_PENS_MAX];
+static BOOL _dash_pen_hash_ok = FALSE;
+
+static __inline__ ULONG _dash_pen_h(LONG rgb, struct ColorMap *cm) {
+    ULONG x = (ULONG)rgb ^ (ULONG)((_DashUP)cm >> 4);
+    return (x ^ (x >> 9) ^ (x >> 17)) & (_DASH_PEN_HASH - 1);
+}
+
+static void _dash_pen_rehash(void) {
+    LONG i;
+    for (i = 0; i < _DASH_PEN_HASH; i++) _dash_pen_head[i] = -1;
+    for (i = 0; i < _dash_pens; i++) {
+        ULONG h = _dash_pen_h(_dash_pen_rgb[i], _dash_pen_cm[i]);
+        _dash_pen_next[i] = _dash_pen_head[h];
+        _dash_pen_head[h] = (WORD)i;
+    }
+    _dash_pen_hash_ok = TRUE;
+}
 static struct Screen *_dash_pub_screen = NULL;
 
 /* The screen we draw on: the window of _dash_rp, the program's own screen if it draws on it with no window, else the
@@ -2186,6 +2713,7 @@ static void _dash_pens_forget(struct Screen *scr) {
         _dash_pen_refs[n++] = _dash_pen_refs[i];
     }
     _dash_pens = n;
+    _dash_pen_hash_ok = FALSE;
 }
 
 /* A pen as close as possible to r, g, b (0-255) on that screen */
@@ -2193,12 +2721,15 @@ static LONG _dash_color_pen(LONG r, LONG g, LONG b) {
     struct Screen *scr = _dash_pen_screen();
     struct ColorMap *cm;
     LONG rgb = ((r & 255) << 16) | ((g & 255) << 8) | (b & 255), i, pen;
+    ULONG h;
 #ifdef _DASH_HAS_SCREEN_CLOSING
     _dash_screen_closing = _dash_pens_forget;
 #endif
     if (!scr) return 1;
     cm = scr->ViewPort.ColorMap;
-    for (i = 0; i < _dash_pens; i++)
+    if (!_dash_pen_hash_ok) _dash_pen_rehash();
+    h = _dash_pen_h(rgb, cm);
+    for (i = _dash_pen_head[h]; i >= 0; i = _dash_pen_next[i])
         if (_dash_pen_rgb[i] == rgb && _dash_pen_cm[i] == cm) { _dash_pen_refs[i]++; return _dash_pen_num[i]; }
 #ifdef _DASH_HAS_SCREEN_CLOSING
     /* the program's own screen: every colour is the program's (no SA_SharePens), and ObtainBestPen only looks at the
@@ -2209,14 +2740,23 @@ static LONG _dash_color_pen(LONG r, LONG g, LONG b) {
                          (ULONG)(b & 255) * 0x01010101UL, depth >= 8 ? 255 : (1L << depth) - 1);
     }
 #endif
-    pen = ObtainBestPen(cm, (ULONG)(r & 255) * 0x01010101UL, (ULONG)(g & 255) * 0x01010101UL,
-                        (ULONG)(b & 255) * 0x01010101UL, OBP_Precision, PRECISION_IMAGE, TAG_DONE);
+    /* 256 colours or more: that exact colour, while there are free pens (PRECISION_IMAGE takes a pen already in use
+       that is near: up to 3 away in a component in 3.2). With fewer colours, near pens are shared, as before */
+    pen = -1;
+    if (GetBitMapAttr(scr->RastPort.BitMap, BMA_DEPTH) >= 8)
+        pen = ObtainBestPen(cm, (ULONG)(r & 255) * 0x01010101UL, (ULONG)(g & 255) * 0x01010101UL,
+                            (ULONG)(b & 255) * 0x01010101UL, OBP_Precision, PRECISION_EXACT, OBP_FailIfBad, TRUE, TAG_DONE);
+    if (pen < 0)
+        pen = ObtainBestPen(cm, (ULONG)(r & 255) * 0x01010101UL, (ULONG)(g & 255) * 0x01010101UL,
+                            (ULONG)(b & 255) * 0x01010101UL, OBP_Precision, PRECISION_IMAGE, TAG_DONE);
     if (pen < 0) return 1;
     if (_dash_pens < _DASH_PENS_MAX) {
         _dash_pen_cm[_dash_pens] = cm;
         _dash_pen_rgb[_dash_pens] = rgb;
         _dash_pen_refs[_dash_pens] = 1;
-        _dash_pen_num[_dash_pens++] = pen;
+        _dash_pen_num[_dash_pens] = pen;
+        _dash_pen_next[_dash_pens] = _dash_pen_head[h];
+        _dash_pen_head[h] = (WORD)_dash_pens++;
     } else {
         ReleasePen(cm, pen);     /* not kept: this one is only good until the next ObtainBestPen */
     }
@@ -2239,6 +2779,7 @@ static void _dash_color_pen_free(LONG pen) {
         _dash_pen_rgb[i] = _dash_pen_rgb[_dash_pens];
         _dash_pen_num[i] = _dash_pen_num[_dash_pens];
         _dash_pen_refs[i] = _dash_pen_refs[_dash_pens];
+        _dash_pen_hash_ok = FALSE;
         return;
     }
 }
@@ -2247,6 +2788,7 @@ static void _dash_font_cleanup(void) {
     LONG i;
     for (i = 0; i < _dash_pens; i++) ReleasePen(_dash_pen_cm[i], _dash_pen_num[i]);
     _dash_pens = 0;
+    _dash_pen_hash_ok = FALSE;
     for (i = 0; i < _DASH_FONTS_MAX; i++) if (_dash_fonts[i]) { CloseFont(_dash_fonts[i]); _dash_fonts[i] = NULL; }
     if (_dash_pub_screen) { UnlockPubScreen(NULL, _dash_pub_screen); _dash_pub_screen = NULL; }
     if (DiskfontBase) { CloseLibrary(DiskfontBase); DiskfontBase = NULL; }
@@ -2315,6 +2857,686 @@ static void _dash_irq_cleanup(void) {
 }
 """
 
+    # A value copied from one heap to another (docs/TAREAS_DISEÑO.md, T2): task_start and task_result with texts,
+    # lists, dictionaries and structs
+    MSG_RUNTIME = """\
+/* Dash Msg Runtime (docs/TAREAS_DISEÑO.md, T2): a value of Dash copied from one heap to another through a block of
+   the system that is no heap's (the message). _dash_msg_pack walks the value with a queue, not recursion (a linked
+   list of thousands of structs takes no stack): each object gets a number the first time it is seen, and what points
+   to it keeps that number, so shared objects and cycles come out the same. A text is copied at each place. A weak
+   field gets the number of its target if the target travels too, and nil if not. _dash_msg_unpack makes the objects
+   in the heap that runs (_dash_hh) in two passes: first all of them, then their pointers and counts. The value on
+   top comes out as a temporary, like any function's. */
+#define _DASH_MSG_RUNTIME 1
+#define _DASH_MSG_VAL 0                 /* a number (Int, Bool, Float, Fixed, a Pointer, a Func) */
+#define _DASH_MSG_OBJ 1                 /* a struct, a list or a dictionary */
+#define _DASH_MSG_STR 2                 /* a text */
+/* a struct's field map (_DashType.fields): (offset << 2) | kind, ended by 0 */
+#define _DASH_FM_OBJ 1
+#define _DASH_FM_STR 2
+#define _DASH_FM_WEAK 3
+/* the entries, one after another, each a tag and what follows (in _DashP words) */
+#define _DASH_MSG_T 1                   /* a text: its length, its bytes */
+#define _DASH_MSG_S 2                   /* a struct: its type, its fields (a pointer: the number of an entry) */
+#define _DASH_MSG_A 3                   /* a list: its kind, its length, its elements */
+#define _DASH_MSG_D 4                   /* a dictionary: its kind, Int keys or not, its count, its pairs */
+typedef struct {
+    ULONG bytes, used;                  /* (of the block, this header included) */
+    LONG n;                             /* entries */
+    LONG kind;                          /* of the value on top (_DASH_MSG_*) */
+    _DashP top;                         /* a number, or the number of its entry (+ 1; 0: nil) */
+} _DashMsg;
+#define _DASH_MSG_W sizeof(_DashP)
+#define _DASH_MSG_WORDS(n) (((n) + _DASH_MSG_W - 1) / _DASH_MSG_W)
+
+/* the packer's state: the block, the objects already numbered (address -> number), the queue of what is still to
+   be written, and the weak fields to resolve at the end */
+typedef struct {
+    _DashMsg *m;
+    void **seen;                        /* open table of addresses (NULL: free) */
+    LONG *seen_n;                       /* their numbers */
+    ULONG seen_mask;
+    LONG seen_count;
+    void **queue;                       /* by number: the object or text */
+    UBYTE *queue_kind;                  /* _DASH_MSG_OBJ or _DASH_MSG_STR */
+    LONG queue_cap;
+    ULONG *weak_at;                     /* offsets in the block of the weak fields... */
+    void **weak_to;                     /* ...and what they point to */
+    LONG weak_n, weak_cap;
+    BOOL failed;
+} _DashPack;
+
+static APTR _dash_msg_grow(APTR p, ULONG old, ULONG want) {
+    APTR q = _dash_vec_alloc(want, MEMF_ANY);
+    if (q && p) memcpy(q, p, old);
+    if (p) FreeVec(p);
+    return q;
+}
+
+/* room for n more bytes at the end of the block, or NULL */
+static _DashP *_dash_msg_room(_DashPack *k, ULONG n) {
+    _DashMsg *m = k->m;
+    if (m->used + n > m->bytes) {
+        ULONG want = m->bytes * 2;
+        while (want < m->used + n) want *= 2;
+        if (!(m = (_DashMsg *)_dash_msg_grow(m, m->used, want))) { k->m = NULL; k->failed = TRUE; return NULL; }
+        m->bytes = want;
+        k->m = m;
+    }
+    m->used += n;
+    return (_DashP *)((UBYTE *)m + m->used - n);
+}
+
+static ULONG _dash_msg_hash(void *p) {
+    ULONG x = (ULONG)((_DashP)p >> 3);
+    return x * 2654435761UL;
+}
+
+/* the number of p in the message (+ 1), numbering it and queueing it if it is new; 0 for nil or without memory */
+static _DashP _dash_msg_num(_DashPack *k, void *p, LONG kind) {
+    ULONG i;
+    LONG n;
+    if (!p || k->failed) return 0;
+    if (kind == _DASH_MSG_OBJ) {
+        if ((ULONG)(k->seen_count + 1) * 2 > k->seen_mask + 1) {       /* the table doubles */
+            ULONG mask = k->seen_mask * 2 + 1, j;
+            void **seen = (void **)_dash_vec_alloc((mask + 1) * sizeof(void *), MEMF_ANY | MEMF_CLEAR);
+            LONG *num = (LONG *)_dash_vec_alloc((mask + 1) * sizeof(LONG), MEMF_ANY);
+            if (!seen || !num) { if (seen) FreeVec(seen); if (num) FreeVec(num); k->failed = TRUE; return 0; }
+            for (j = 0; j <= k->seen_mask; j++)
+                if (k->seen[j]) {
+                    ULONG h = _dash_msg_hash(k->seen[j]) & mask;
+                    while (seen[h]) h = (h + 1) & mask;
+                    seen[h] = k->seen[j];
+                    num[h] = k->seen_n[j];
+                }
+            FreeVec(k->seen);
+            FreeVec(k->seen_n);
+            k->seen = seen;
+            k->seen_n = num;
+            k->seen_mask = mask;
+        }
+        for (i = _dash_msg_hash(p) & k->seen_mask; k->seen[i]; i = (i + 1) & k->seen_mask)
+            if (k->seen[i] == p) return (_DashP)k->seen_n[i] + 1;
+        k->seen[i] = p;
+        k->seen_n[i] = k->m->n;
+        k->seen_count++;
+    }
+    n = k->m->n;
+    if (n == k->queue_cap) {
+        LONG cap = k->queue_cap * 2;
+        void **q = (void **)_dash_msg_grow(k->queue, k->queue_cap * sizeof(void *), cap * sizeof(void *));
+        UBYTE *qk = (UBYTE *)_dash_msg_grow(k->queue_kind, k->queue_cap, cap);
+        k->queue = q;
+        k->queue_kind = qk;
+        if (!q || !qk) { k->failed = TRUE; return 0; }
+        k->queue_cap = cap;
+    }
+    k->queue[n] = p;
+    k->queue_kind[n] = (UBYTE)kind;
+    k->m->n = n + 1;
+    return (_DashP)n + 1;
+}
+
+/* the number of what a weak field points to, once everything is in (0 if it does not travel) */
+static _DashP _dash_msg_find(_DashPack *k, void *p) {
+    ULONG i;
+    if (!p) return 0;
+    for (i = _dash_msg_hash(p) & k->seen_mask; k->seen[i]; i = (i + 1) & k->seen_mask)
+        if (k->seen[i] == p) return (_DashP)k->seen_n[i] + 1;
+    return 0;
+}
+
+static void _dash_msg_weak(_DashPack *k, _DashP *slot, void *to) {
+    if (k->weak_n == k->weak_cap) {
+        LONG cap = k->weak_cap ? k->weak_cap * 2 : 16;
+        ULONG *at = (ULONG *)_dash_msg_grow(k->weak_at, k->weak_cap * sizeof(ULONG), cap * sizeof(ULONG));
+        void **wt = (void **)_dash_msg_grow(k->weak_to, k->weak_cap * sizeof(void *), cap * sizeof(void *));
+        k->weak_at = at;
+        k->weak_to = wt;
+        if (!at || !wt) { k->failed = TRUE; return; }
+        k->weak_cap = cap;
+    }
+    k->weak_at[k->weak_n] = (ULONG)((UBYTE *)slot - (UBYTE *)k->m);
+    k->weak_to[k->weak_n++] = to;
+}
+
+/* one entry: the object or text number i */
+static void _dash_msg_write(_DashPack *k, LONG i) {
+    void *p = k->queue[i];
+    _DashP *w;
+    if (k->queue_kind[i] == _DASH_MSG_STR) {
+        ULONG len = (ULONG)_dash_str_len((STRPTR)p);
+        if (!(w = _dash_msg_room(k, (2 + _DASH_MSG_WORDS(len + 1)) * _DASH_MSG_W))) return;
+        w[0] = _DASH_MSG_T;
+        w[1] = (_DashP)len;
+        memcpy(w + 2, p, len);
+        ((UBYTE *)(w + 2))[len] = 0;
+        return;
+    }
+    {
+        const _DashType *t = _DASH_GET_HEADER(p)->type;
+#ifdef _DASH_ARR_OBJS
+        if (t == &_dash_array_type) {
+            DashArrayLong *a = (DashArrayLong *)p;
+            ULONG kind = _DASH_ARR_KIND(a), off;
+            LONG n = a->length, j;
+            ULONG bytes = kind == _DASH_ARR_DBLS ? (ULONG)n * 8 : (ULONG)n * _DASH_MSG_W;
+            if (!(w = _dash_msg_room(k, 3 * _DASH_MSG_W + _DASH_MSG_WORDS(bytes) * _DASH_MSG_W))) return;
+            w[0] = _DASH_MSG_A;
+            w[1] = (_DashP)kind;
+            w[2] = (_DashP)n;
+            if (kind == 0 || kind == _DASH_ARR_DBLS) {
+                if (bytes) memcpy(w + 3, a->data, bytes);
+                return;
+            }
+            off = (ULONG)((UBYTE *)(w + 3) - (UBYTE *)k->m);       /* (the block may move while numbering) */
+            for (j = 0; j < n; j++) {
+                _DashP c = _dash_msg_num(k, (void *)a->data[j], kind == _DASH_ARR_OBJS ? _DASH_MSG_OBJ : _DASH_MSG_STR);
+                if (k->failed) return;
+                ((_DashP *)((UBYTE *)k->m + off))[j] = c;
+            }
+            return;
+        }
+#endif
+#ifdef _DASH_DICT_RUNTIME
+        if (t == &_dash_dict_type) {
+            DashDict *d = (DashDict *)p;
+            LONG j, e = 0;
+            ULONG off;
+            if (!(w = _dash_msg_room(k, (4 + 2 * (ULONG)d->count) * _DASH_MSG_W))) return;
+            w[0] = _DASH_MSG_D;
+            w[1] = (_DashP)d->kind;
+            w[2] = (_DashP)d->ikeys;
+            w[3] = (_DashP)d->count;
+            off = (ULONG)((UBYTE *)(w + 4) - (UBYTE *)k->m);
+            for (j = 0; j < d->cap; j++) {
+                _DashP key, val;
+                if (!_DASH_DICT_USED(d, j)) continue;
+                key = d->ikeys ? (_DashP)d->keys[j] : _dash_msg_num(k, d->keys[j], _DASH_MSG_STR);
+                val = d->kind == _DASH_ARR_OBJS ? _dash_msg_num(k, (void *)d->vals[j], _DASH_MSG_OBJ)
+                    : d->kind == _DASH_ARR_STRS ? _dash_msg_num(k, (void *)d->vals[j], _DASH_MSG_STR) : d->vals[j];
+                if (k->failed) return;
+                ((_DashP *)((UBYTE *)k->m + off))[e++] = key;
+                ((_DashP *)((UBYTE *)k->m + off))[e++] = val;
+            }
+            return;
+        }
+#endif
+        {
+            /* a struct: its bytes, and in its pointer fields the numbers of what they point to */
+            ULONG size = (ULONG)t->size, off;
+            const ULONG *f;
+            if (!(w = _dash_msg_room(k, 3 * _DASH_MSG_W + _DASH_MSG_WORDS(size) * _DASH_MSG_W))) return;
+            w[0] = _DASH_MSG_S;
+            w[1] = (_DashP)t;
+            w[2] = (_DashP)size;
+            memcpy(w + 3, p, size);
+            off = (ULONG)((UBYTE *)(w + 3) - (UBYTE *)k->m);
+            for (f = t->fields; f && *f; f++) {
+                ULONG at = *f >> 2, kind = *f & 3;
+                void *to = *(void **)((UBYTE *)p + at);
+                _DashP c = 0;
+                if (kind == _DASH_FM_WEAK) _dash_msg_weak(k, (_DashP *)((UBYTE *)k->m + off + at), to);
+                else c = _dash_msg_num(k, to, kind == _DASH_FM_STR ? _DASH_MSG_STR : _DASH_MSG_OBJ);
+                if (k->failed) return;
+                *(_DashP *)((UBYTE *)k->m + off + at) = c;
+            }
+        }
+    }
+}
+
+static void _dash_msg_free(APTR m) {
+    if (m) FreeVec(m);
+}
+
+/* v (of kind _DASH_MSG_*) in a new message; NULL without memory */
+static APTR _dash_msg_pack(_DashP v, LONG kind) {
+    _DashPack k;
+    LONG i;
+    memset(&k, 0, sizeof k);
+    k.m = (_DashMsg *)_dash_vec_alloc(256, MEMF_ANY);
+    if (!k.m) return NULL;
+    k.m->bytes = 256;
+    k.m->used = sizeof(_DashMsg);
+    k.m->n = 0;
+    k.m->kind = kind;
+    k.m->top = v;
+    if (kind == _DASH_MSG_VAL || !v) return k.m;
+    k.seen_mask = 63;
+    k.queue_cap = 64;
+    k.seen = (void **)_dash_vec_alloc(64 * sizeof(void *), MEMF_ANY | MEMF_CLEAR);
+    k.seen_n = (LONG *)_dash_vec_alloc(64 * sizeof(LONG), MEMF_ANY);
+    k.queue = (void **)_dash_vec_alloc(64 * sizeof(void *), MEMF_ANY);
+    k.queue_kind = (UBYTE *)_dash_vec_alloc(64, MEMF_ANY);
+    if (!k.seen || !k.seen_n || !k.queue || !k.queue_kind) k.failed = TRUE;
+    else {
+        k.m->top = _dash_msg_num(&k, (void *)v, kind);
+        for (i = 0; i < k.m->n && !k.failed; i++) _dash_msg_write(&k, i);
+        for (i = 0; i < k.weak_n && !k.failed; i++)
+            *(_DashP *)((UBYTE *)k.m + k.weak_at[i]) = _dash_msg_find(&k, k.weak_to[i]);
+    }
+    if (k.seen) FreeVec(k.seen);
+    if (k.seen_n) FreeVec(k.seen_n);
+    if (k.queue) FreeVec(k.queue);
+    if (k.queue_kind) FreeVec(k.queue_kind);
+    if (k.weak_at) FreeVec(k.weak_at);
+    if (k.weak_to) FreeVec(k.weak_to);
+    if (k.failed) { _dash_msg_free(k.m); return NULL; }
+    return k.m;
+}
+
+/* an object made here and not a temporary: count 0 until what points to it is set (pass 2) */
+static void *_dash_msg_obj(LONG size, const _DashType *t) {
+    void *o = _dash_rc_new_obj(size, t);
+    if (o) _DASH_GET_HEADER(o)->_refcount = 0;
+    return o;
+}
+
+/* the value of message m, made in this heap (a copy each time: m stays as it was) */
+static _DashP _dash_msg_unpack(APTR mp) {
+    _DashMsg *m = (_DashMsg *)mp;
+    void **made;
+    _DashP *w, top;
+    LONG i, pass;
+    if (!m) return 0;
+    if (m->kind == _DASH_MSG_VAL || !m->top) return m->kind == _DASH_MSG_VAL ? m->top : 0;
+    if (!(made = (void **)_dash_vec_alloc(m->n * sizeof(void *), MEMF_ANY | MEMF_CLEAR))) return 0;
+    for (pass = 0; pass < 2; pass++) {
+        w = (_DashP *)(m + 1);
+        for (i = 0; i < m->n; i++) {
+            switch (w[0]) {
+            case _DASH_MSG_T: {
+                ULONG len = (ULONG)w[1];
+                if (!pass && (made[i] = _dash_str_alloc(len, FALSE)) != NULL && len) memcpy(made[i], w + 2, len);
+                w += 2 + _DASH_MSG_WORDS(len + 1);
+                break;
+            }
+            case _DASH_MSG_S: {
+                const _DashType *t = (const _DashType *)w[1];
+                ULONG size = (ULONG)w[2];
+                if (!pass) {
+                    if ((made[i] = _dash_msg_obj(size, t)) != NULL) memcpy(made[i], w + 3, size);
+                } else if (made[i]) {
+                    const ULONG *f;
+                    for (f = t->fields; f && *f; f++) {
+                        void **slot = (void **)((UBYTE *)made[i] + (*f >> 2));
+                        _DashP c = *(_DashP *)slot;
+                        void *to = c ? made[c - 1] : NULL;
+                        *slot = to;
+                        if ((*f & 3) == _DASH_FM_OBJ && to) _DASH_GET_HEADER(to)->_refcount++;
+                    }
+                }
+                w += 3 + _DASH_MSG_WORDS(size);
+                break;
+            }
+#ifdef _DASH_ARR_OBJS
+            case _DASH_MSG_A: {
+                ULONG kind = (ULONG)w[1];
+                LONG n = (LONG)w[2], j;
+                ULONG bytes = kind == _DASH_ARR_DBLS ? (ULONG)n * 8 : (ULONG)n * _DASH_MSG_W;
+                DashArrayLong *a = (DashArrayLong *)made[i];
+                if (!pass) {
+                    if ((a = (DashArrayLong *)_dash_msg_obj(sizeof(DashArrayLong), &_dash_array_type)) != NULL) {
+                        a->data = NULL;
+                        a->length = a->capacity = 0;
+                        if (n && !(a->data = (_DashP *)_dash_block_get(kind == _DASH_ARR_DBLS ? (ULONG)n * 8
+                                                                         : (ULONG)n * sizeof(_DashP)))) n = 0;
+                        else if (n) memcpy(a->data, w + 3, bytes);
+                        if (kind == _DASH_ARR_OBJS || kind == _DASH_ARR_STRS) {
+                            for (j = 0; j < n; j++) a->data[j] = 0;     /* (set in pass 2) */
+                        }
+                        a->length = n;
+                        a->capacity = n | (LONG)(kind << 24);
+                    }
+                    made[i] = a;
+                } else if (a && (kind == _DASH_ARR_OBJS || kind == _DASH_ARR_STRS)) {
+                    for (j = 0; j < a->length; j++) {
+                        _DashP c = w[3 + j];
+                        void *to = c ? made[c - 1] : NULL;
+                        a->data[j] = (_DashP)to;
+                        if (kind == _DASH_ARR_OBJS && to) _DASH_GET_HEADER(to)->_refcount++;
+                    }
+                }
+                w += 3 + _DASH_MSG_WORDS(bytes);
+                break;
+            }
+#endif
+#ifdef _DASH_DICT_RUNTIME
+            case _DASH_MSG_D: {
+                LONG kind = (LONG)w[1], count = (LONG)w[3], j;
+                BOOL ikeys = (BOOL)w[2];
+                DashDict *d = (DashDict *)made[i];
+                if (!pass) {
+                    if ((d = DashDict_new(kind)) != NULL) {     /* (a temporary: out of the list, count 0) */
+                        _Dash_RefHeader *h = _DASH_GET_HEADER(d);
+                        _dash_otmp_take(h);
+                        h->serial = 0;
+                    }
+                    made[i] = d;
+                } else if (d) {
+                    for (j = 0; j < count; j++) {
+                        _DashP key = w[4 + 2 * j], c = w[5 + 2 * j];
+                        void *val = (kind == _DASH_ARR_OBJS || kind == _DASH_ARR_STRS) ? (c ? made[c - 1] : NULL)
+                                                                                     : (void *)c;
+                        if (ikeys) {
+                            if (kind == _DASH_ARR_OBJS) DashDict_set_obji(d, (LONG)key, val);
+                            else if (kind == _DASH_ARR_STRS) DashDict_set_stri(d, (LONG)key, (STRPTR)val);
+                            else DashDict_seti(d, (LONG)key, (_DashP)val);
+                        } else {
+                            STRPTR ks = key ? (STRPTR)made[key - 1] : NULL;
+                            if (kind == _DASH_ARR_OBJS) DashDict_set_obj(d, ks, val);
+                            else if (kind == _DASH_ARR_STRS) DashDict_set_str(d, ks, (STRPTR)val);
+                            else DashDict_set(d, ks, (_DashP)val);
+                            _dash_str_free(ks);                 /* (the dictionary keeps a copy of its own) */
+                        }
+                        /* a text value was copied too; an object got its own reference */
+                        if (kind == _DASH_ARR_STRS) _dash_str_free((STRPTR)val);
+                    }
+                }
+                w += 4 + 2 * count;
+                break;
+            }
+#endif
+            default:
+                i = m->n;                       /* (cannot happen) */
+                break;
+            }
+        }
+    }
+    top = (_DashP)made[m->top - 1];
+    FreeVec(made);
+    if (!top) return 0;
+    if (m->kind == _DASH_MSG_STR) {             /* the text on top, a temporary of the caller */
+        STRPTR s = _dash_str_dup((STRPTR)top, TRUE);
+        _dash_str_free((STRPTR)top);
+        return (_DashP)s;
+    }
+    _dash_otmp_push(_DASH_GET_HEADER((void *)top));
+    return top;
+}
+"""
+
+    CHAN_RUNTIME = """\
+/* Channels (docs/TAREAS_DISEÑO.md, T3): Channel[T] between tasks. A channel is system memory (AllocVec), shared by
+   every task; what travels is a message of MSG_RUNTIME (a copy, in no heap), taken by one receiver only. On the Amiga
+   exec's Forbid keeps it whole (one CPU) and a waiting task sleeps on a signal of its own; on a desktop, a lock and a
+   condition of the system (dash_plat_lock_*, dash_plat_cond_*). They live until the program ends: then they are closed
+   first (what waits in them wakes up: receive gives the zero value, a for over one ends), and freed after the tasks. */
+#define _DASH_CHAN_RUNTIME 1
+typedef struct _DashChanMsg {
+    struct _DashChanMsg *next;
+    APTR m;                               /* (_dash_msg_pack's) */
+} _DashChanMsg;
+#ifndef _DASH_HOST
+struct _DashChanWait {                    /* a task waiting in a channel (on its stack) */
+    struct _DashChanWait *next;
+    struct Task *task;
+    ULONG mask;
+};
+#endif
+typedef struct _DashChan {
+    struct _DashChan *all;                /* every channel, for the exit */
+    _DashChanMsg *head, *tail;
+    LONG count, cap, kind;                /* kind: _DASH_MSG_* of its values; cap 0: no limit */
+    volatile LONG closed;
+#ifdef _DASH_HOST
+    void *lock, *cond;
+#else
+    struct _DashChanWait *waiters;
+#endif
+    struct Task *sigtask;                 /* c.signal(): who gets it when a message comes, and which */
+    ULONG sigmask;
+} _DashChan;
+static _DashChan *volatile _dash_chans = NULL;
+
+#ifdef _DASH_HOST
+#define _DASH_CH_LOCK(c) dash_plat_lock((c)->lock)
+#define _DASH_CH_UNLOCK(c) dash_plat_unlock((c)->lock)
+#else
+#define _DASH_CH_LOCK(c) Forbid()
+#define _DASH_CH_UNLOCK(c) Permit()
+#endif
+
+/* (with its lock) until something changes in c; TRUE if it was Ctrl-C instead (on the Amiga: it stays set, for the
+   program's own check, and what waited gives up: a receive gives the zero value) */
+static BOOL _dash_chan_wait(_DashChan *c) {
+#ifdef _DASH_HOST
+    dash_plat_cond_wait(c->cond, c->lock);
+    return FALSE;
+#else
+    struct _DashChanWait w, **p;
+    ULONG got;
+    BYTE bit = AllocSignal(-1);
+    if (bit < 0) {                        /* no signal left: from time to time */
+        Permit();
+        Delay(1);
+        Forbid();
+        return (SetSignal(0, 0) & SIGBREAKF_CTRL_C) != 0;
+    }
+    w.task = FindTask(NULL);
+    w.mask = 1UL << bit;
+    w.next = c->waiters;
+    c->waiters = &w;
+    got = Wait(w.mask | SIGBREAKF_CTRL_C);   /* (Wait leaves the Forbid while it waits, and comes back in it) */
+    for (p = &c->waiters; *p; p = &(*p)->next)
+        if (*p == &w) { *p = w.next; break; }
+    FreeSignal(bit);
+    if (got & SIGBREAKF_CTRL_C) {
+        SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
+        return TRUE;
+    }
+    return FALSE;
+#endif
+}
+
+/* (with its lock) what waits in c looks again; the one of c.signal() gets its signal */
+static void _dash_chan_wake(_DashChan *c) {
+#ifdef _DASH_HOST
+    dash_plat_cond_wake(c->cond);
+#else
+    struct _DashChanWait *w;
+    for (w = c->waiters; w; w = w->next) Signal(w->task, w->mask);
+#endif
+#if !defined(_DASH_HOST) || defined(DASH_AMIGA_GUI_H)
+    if (c->sigtask) Signal(c->sigtask, c->sigmask);
+#endif
+}
+
+/* channel(T) and channel(T, n): kind is how a T travels (_DASH_MSG_*); 0 if there is no memory */
+static LONG _dash_chan_new(LONG kind, LONG cap) {
+#ifdef _DASH_HOST
+    _DashChan *c = (_DashChan *)dash_plat_buffer_alloc(sizeof(_DashChan));   /* (below 2 GB: it goes in an Int) */
+    if (!c) return 0;
+    memset(c, 0, sizeof(_DashChan));
+#else
+    _DashChan *c = (_DashChan *)AllocVec(sizeof(_DashChan), MEMF_PUBLIC | MEMF_CLEAR);
+    if (!c) return 0;
+#endif
+    c->kind = kind;
+    c->cap = cap > 0 ? cap : 0;
+#ifdef _DASH_HOST
+    if (!(c->lock = dash_plat_lock_new()) || !(c->cond = dash_plat_cond_new())) {
+        if (c->lock) dash_plat_lock_free(c->lock);
+        dash_plat_buffer_free(c);
+        return 0;
+    }
+    do c->all = _dash_chans; while (!__atomic_compare_exchange_n(&_dash_chans, &c->all, c, 0, __ATOMIC_ACQ_REL,
+                                                                  __ATOMIC_ACQUIRE));
+#else
+    Forbid();
+    c->all = _dash_chans;
+    _dash_chans = c;
+    Permit();
+#endif
+    return (LONG)(_DashP)c;
+}
+
+/* c.send(v): a copy of v at the end of c (waits while c is full); FALSE if c is closed or there is no memory */
+static BOOL _dash_chan_send(LONG h, _DashP v) {
+    _DashChan *c = (_DashChan *)(_DashP)h;
+    _DashChanMsg *n;
+    if (!c || c->closed) return FALSE;
+    if (!(n = (_DashChanMsg *)AllocVec(sizeof(_DashChanMsg), MEMF_PUBLIC))) return FALSE;
+    if (!(n->m = _dash_msg_pack(v, c->kind))) {     /* (in the heap of who sends, before the lock) */
+        FreeVec(n);
+        return FALSE;
+    }
+    n->next = NULL;
+    _DASH_CH_LOCK(c);
+    while (!c->closed && c->cap && c->count >= c->cap)
+        if (_dash_chan_wait(c)) break;
+    if (c->closed || (c->cap && c->count >= c->cap)) {
+        _DASH_CH_UNLOCK(c);
+        _dash_msg_free(n->m);
+        FreeVec(n);
+        return FALSE;
+    }
+    if (c->tail) c->tail->next = n;
+    else c->head = n;
+    c->tail = n;
+    c->count++;
+    _dash_chan_wake(c);
+    _DASH_CH_UNLOCK(c);
+    return TRUE;
+}
+
+/* the first message of c (waiting for one if wait), taken: NULL if c is closed and empty, or empty without wait */
+static APTR _dash_chan_take(_DashChan *c, BOOL wait) {
+    _DashChanMsg *n;
+    APTR m = NULL;
+#ifdef _DASH_TURN_RUNTIME
+    if (!wait) _dash_turn_yield();
+#endif
+    _DASH_CH_LOCK(c);
+    while (!(n = c->head) && !c->closed && wait)
+        if (_dash_chan_wait(c)) break;
+    if (n) {
+        if (!(c->head = n->next)) c->tail = NULL;
+        c->count--;
+        m = n->m;
+        if (c->cap) _dash_chan_wake(c);   /* (a send waiting for room) */
+    }
+    _DASH_CH_UNLOCK(c);
+    if (n) FreeVec(n);
+    return m;
+}
+
+/* its value, a copy in the heap of who receives (a temporary); the zero value if there is none */
+static _DashP _dash_chan_value(APTR m, LONG kind) {
+    _DashP v;
+    if (!m) return kind == _DASH_MSG_STR ? (_DashP)"" : 0;
+    v = _dash_msg_unpack(m);
+    _dash_msg_free(m);
+    return v;
+}
+
+/* c.receive() (wait) and c.try_receive() */
+static _DashP _dash_chan_receive(LONG h, BOOL wait) {
+    _DashChan *c = (_DashChan *)(_DashP)h;
+    if (!c) return 0;
+    return _dash_chan_value(_dash_chan_take(c, wait), c->kind);
+}
+
+/* for m in c: waits for the next message and keeps it for _dash_chan_got (in the heap of the task: one each);
+   FALSE when c is closed and empty */
+static BOOL _dash_chan_next(LONG h) {
+    _DashChan *c = (_DashChan *)(_DashP)h;
+    APTR m = c ? _dash_chan_take(c, TRUE) : NULL;
+    if (_dash_hh.chan_got) _dash_msg_free(_dash_hh.chan_got);
+    _dash_hh.chan_got = m;
+    return m != NULL;
+}
+
+static _DashP _dash_chan_got(LONG h) {
+    _DashChan *c = (_DashChan *)(_DashP)h;
+    APTR m = _dash_hh.chan_got;
+    _dash_hh.chan_got = NULL;
+    return _dash_chan_value(m, c ? c->kind : _DASH_MSG_VAL);
+}
+
+static LONG _dash_chan_pending(LONG h) {
+    _DashChan *c = (_DashChan *)(_DashP)h;
+    LONG n;
+    if (!c) return 0;
+#ifdef _DASH_TURN_RUNTIME
+    _dash_turn_yield();
+#endif
+    _DASH_CH_LOCK(c);
+    n = c->count;
+    _DASH_CH_UNLOCK(c);
+    return n;
+}
+
+static void _dash_chan_close(LONG h) {
+    _DashChan *c = (_DashChan *)(_DashP)h;
+    if (!c) return;
+    _DASH_CH_LOCK(c);
+    c->closed = 1;
+    _dash_chan_wake(c);
+    _DASH_CH_UNLOCK(c);
+}
+
+static BOOL _dash_chan_closed(LONG h) {
+#ifdef _DASH_TURN_RUNTIME
+    _dash_turn_yield();
+#endif
+    return h && ((_DashChan *)(_DashP)h)->closed;
+}
+
+/* c.signal(): a signal of who asks, that c gives whenever a message comes (and now, if there are some) */
+static LONG _dash_chan_signal(LONG h) {
+    _DashChan *c = (_DashChan *)(_DashP)h;
+#if !defined(_DASH_HOST) || defined(DASH_AMIGA_GUI_H)
+    BYTE bit;
+    if (!c) return 0;
+    if (!c->sigtask) {
+        if ((bit = AllocSignal(-1)) < 0) return 0;
+        _DASH_CH_LOCK(c);
+        c->sigmask = 1UL << bit;
+        c->sigtask = FindTask(NULL);
+        if (c->count) Signal(c->sigtask, c->sigmask);
+        _DASH_CH_UNLOCK(c);
+    }
+    return (LONG)c->sigmask;
+#else
+    (void)c;
+    return 0;
+#endif
+}
+
+/* At exit: every channel closed (before the tasks are waited for: one in a receive wakes up), then freed */
+static void _dash_chan_close_all(void) {
+    _DashChan *c;
+    for (c = _dash_chans; c; c = c->all) _dash_chan_close((LONG)(_DashP)c);
+}
+
+static void _dash_chan_cleanup(void) {
+    while (_dash_chans) {
+        _DashChan *c = _dash_chans;
+        _DashChanMsg *n;
+        _dash_chans = c->all;
+        while ((n = c->head)) {
+            c->head = n->next;
+            _dash_msg_free(n->m);
+            FreeVec(n);
+        }
+#ifdef _DASH_HOST
+        dash_plat_cond_free(c->cond);
+        dash_plat_lock_free(c->lock);
+        dash_plat_buffer_free(c);
+#else
+        if (c->sigtask && c->sigtask == FindTask(NULL)) {    /* the signal of its c.signal(), back */
+            BYTE bit = 0;
+            while (!(c->sigmask & (1UL << bit))) bit++;
+            FreeSignal(bit);
+        }
+        FreeVec(c);
+#endif
+    }
+}
+"""
+
     TASK_RUNTIME = """\
 /* task_start (dashweb D47): a C function f(arg) -> result in another AmigaOS process, so the
    program goes on (its MUI loop, say) while f works. Only C runs there: an @native function,
@@ -2322,6 +3544,41 @@ static void _dash_irq_cleanup(void) {
    Print. The process starts above the program's priority, takes its job and drops to the
    priority asked for; the program waits for every one still running when it ends. */
 #include <dos/dostags.h>
+/* Each task has a heap of its own (docs/TAREAS_DISEÑO.md): the one in use is _dash_hh, and exec swaps it at each switch
+   between tasks of the program (their tc_Switch saves it, their tc_Launch loads the next one's). The program gets its
+   hooks with the first task; without tasks nothing changes. Not in DashOS (its tasks share the heap: only C and
+   numbers there, as before) */
+#if defined(_DASH_MEMORY_RUNTIME) && !defined(_DASH_DASHOS)
+#define _DASH_TASK_HEAPS 1
+/* exec calls tc_Switch when a task loses the CPU and tc_Launch when it gets it, in supervisor mode: a few bytes of
+   code per task (_dash_hook_code) keep d0-d1/a0-a1 and call these with the task's heap. They end by jumping through a
+   cell (an rts at first) that cpu_start (CPU_RUNTIME's _dash_cpu_cell) points at its own hooks to count the task too,
+   from this program or from another one measuring (Trasfondo); the words at the end tell it the code is this one */
+static void __attribute__((used)) _dash_heap_save(_DashHeap *h) { *h = _dash_hh; }
+static void __attribute__((used)) _dash_heap_load(_DashHeap *h) { _dash_hh = *h; }
+static void _dash_hook_code(UWORD *c, _DashHeap *h, void (*f)(_DashHeap *)) {
+    c[0] = 0x48E7; c[1] = 0xC0C0;    /* movem.l d0-d1/a0-a1,-(sp) */
+    c[2] = 0x4879;                   /* pea h */
+    c[3] = (UWORD)((ULONG)h >> 16);
+    c[4] = (UWORD)(ULONG)h;
+    c[5] = 0x4EB9;                   /* jsr f */
+    c[6] = (UWORD)((ULONG)f >> 16);
+    c[7] = (UWORD)(ULONG)f;
+    c[8] = 0x588F;                   /* addq.l #4,sp */
+    c[9] = 0x4CDF; c[10] = 0x0303;   /* movem.l (sp)+,d0-d1/a0-a1 */
+    c[11] = 0x2F39;                  /* move.l cell,-(sp) */
+    c[12] = (UWORD)((ULONG)(c + 16) >> 16);
+    c[13] = (UWORD)(ULONG)(c + 16);
+    c[14] = 0x4E75;                  /* rts: on to what the cell says */
+    c[15] = 0x4E75;                  /* rts: back to exec */
+    *(ULONG *)(c + 16) = (ULONG)(c + 15);   /* the cell */
+    c[18] = 0x4468; c[19] = 0x486B;  /* "DhHk" */
+}
+/* the program's heap while a task runs, and its hooks (put with the first task, taken off at the exit) */
+static _DashHeap _dash_heap_main;
+static UWORD _dash_main_hooks[40];
+static struct Task *_dash_main_task;
+#endif
 struct _DashTask {
     LONG (*func)(LONG);
     struct Task *self;               /* its process (task_wake finds its _DashTask by it) */
@@ -2331,9 +3588,17 @@ struct _DashTask {
     struct _DashTask *next;          /* all of them, for the exit */
     ULONG sp;                        /* (the stack where its function was called: Ctrl-C ends it there) */
     void (*drop)(LONG result, LONG arg);   /* at the exit, for one the program never took: frees its result */
+#ifdef _DASH_TASK_HEAPS
+    _DashHeap *heap;                 /* its memory while another runs, given back whole when its function ends */
+    UWORD hooks[40];                 /* its tc_Switch and tc_Launch */
+#endif
+#ifdef _DASH_MSG_RUNTIME
+    APTR msg_in, msg_out;            /* a task of values (T2): func is its bridge, msg_in -> msg_out (MSG_RUNTIME) */
+    BOOL bridged;
+#endif
 };
 static struct _DashTask *_dash_tasks = NULL;
-static struct _DashTask *_dash_task_next = NULL;
+static struct _DashTask *volatile _dash_task_next = NULL;
 static volatile ULONG _dash_task_sigmask = 0;
 static BYTE _dash_task_sigbit = -1;
 
@@ -2385,7 +3650,19 @@ __asm__(
 #endif
 static void _dash_task_proc(void) {
     struct _DashTask *t = _dash_task_next;
+    _dash_task_next = NULL;          /* (taken: task_start goes on) */
     t->self = FindTask(NULL);
+#ifdef _DASH_TASK_HEAPS
+    if (_dash_turn_on) _dash_turn_in(t->heap);   /* (AmigaOS 4 and MorphOS: TURN_RUNTIME) */
+    else {
+        Forbid();                    /* (its hooks and its heap in _dash_hh before anything switches) */
+        t->self->tc_Switch = (APTR)t->hooks;
+        t->self->tc_Launch = (APTR)(t->hooks + 20);
+        t->self->tc_Flags |= TF_SWITCH | TF_LAUNCH;
+        _dash_heap_load(t->heap);
+        Permit();
+    }
+#endif
 #ifndef _DASH_DASHOS
     if (_dash_brk_task) {
         _dash_brk_subquit = _dash_task_quit;
@@ -2393,6 +3670,13 @@ static void _dash_task_proc(void) {
         t->self->tc_TrapCode = (APTR)_dash_brk_sub;
     }
     SetTaskPri(t->self, t->pri);
+#ifdef _DASH_MSG_RUNTIME
+    if (t->bridged == 2)
+        t->msg_out = _dash_msg_pack((_DashP)_dash_task_call(t->func, (LONG)_dash_msg_unpack(t->msg_in), &t->sp),
+                                    t->arg - 1);
+    else if (t->bridged) t->msg_out = (APTR)_dash_task_call(t->func, (LONG)t->msg_in, &t->sp);
+    else
+#endif
     t->result = _dash_task_call(t->func, t->arg, &t->sp);
 #else
     SetTaskPri(t->self, t->pri);
@@ -2401,7 +3685,18 @@ static void _dash_task_proc(void) {
 #ifdef _DASH_NET_RUNTIME
     _dash_net_release();  /* the network, if it was this task's: closed by its own process (D69) */
 #endif
+#ifdef _DASH_TASK_HEAPS
+    _dash_heap_empty();   /* all its memory at once, whatever is still alive there */
+#endif
     Forbid();             /* done only once this process has left the program's code */
+#ifdef _DASH_TASK_HEAPS
+    if (_dash_turn_on) {
+        _dash_turn_heap = NULL;
+        ReleaseSemaphore(&_dash_turn_sem);
+    } else t->self->tc_Flags &= ~(TF_SWITCH | TF_LAUNCH);
+    _dash_heap_dispose(t->heap);
+    t->heap = NULL;
+#endif
     t->done = 1;
     if (_dash_task_sigmask) Signal(t->owner, _dash_task_sigmask);
 }
@@ -2425,12 +3720,50 @@ static LONG _dash_task_signal(void) {
     return (LONG)_dash_task_sigmask;
 }
 
-static LONG _dash_task_start_with(APTR func, LONG arg, LONG stack, LONG pri) {
+static LONG _dash_task_start_in(APTR func, LONG arg, LONG stack, LONG pri, APTR msg) {
     struct Task *me = FindTask(NULL);
     struct _DashTask *t;
     if (!func) return 0;
     if (stack < 8192) stack = 131072;
     if (!(t = (struct _DashTask *)AllocVec(sizeof(struct _DashTask), MEMF_PUBLIC | MEMF_CLEAR))) return 0;
+#ifdef _DASH_MSG_RUNTIME
+    t->msg_in = msg;
+    t->bridged = msg ? (arg ? 2 : 1) : 0;   /* 2: func is a Dash function, arg - 1 the kind of its result */
+#else
+    (void)msg;
+#endif
+#ifdef _DASH_TASK_HEAPS
+    if (!(t->heap = _dash_heap_new())) {
+        FreeVec(t);
+        return 0;
+    }
+    if (_dash_on_ppc()) {            /* no hooks there: the tasks take turns, and the program has the first one */
+        if (!_dash_turn_on) {
+            InitSemaphore(&_dash_turn_sem);
+            _dash_turn_heap = &_dash_heap_main;
+            ObtainSemaphore(&_dash_turn_sem);
+            _dash_turn_enter = _dash_turn_in;
+            _dash_turn_leave = _dash_turn_out;
+            _dash_turn_on = TRUE;
+        }
+    } else {
+    _dash_hook_code(t->hooks, t->heap, _dash_heap_save);
+    _dash_hook_code(t->hooks + 20, t->heap, _dash_heap_load);
+    if (!_dash_main_task) {          /* the first task: the program gets its hooks too */
+        _dash_hook_code(_dash_main_hooks, &_dash_heap_main, _dash_heap_save);
+        _dash_hook_code(_dash_main_hooks + 20, &_dash_heap_main, _dash_heap_load);
+        CacheClearU();               /* (code just written) */
+        Forbid();
+        /* hooks it had (cpu_start's, from this program or another) go: the next cpu_sample counts it through ours */
+        _dash_main_task = me;
+        me->tc_Switch = (APTR)_dash_main_hooks;
+        me->tc_Launch = (APTR)(_dash_main_hooks + 20);
+        me->tc_Flags |= TF_SWITCH | TF_LAUNCH;
+        Permit();
+    }
+    CacheClearU();                   /* (the task's hooks, code just written) */
+    }
+#endif
     t->func = (LONG (*)(LONG))func;
     t->arg = arg;
     t->pri = me->tc_Node.ln_Pri + pri;
@@ -2440,18 +3773,46 @@ static LONG _dash_task_start_with(APTR func, LONG arg, LONG stack, LONG pri) {
     _dash_tasks = t;
     if (!CreateNewProcTags(NP_Entry, (ULONG)_dash_task_proc, NP_Name, (ULONG)"dash_task",
                            NP_Priority, me->tc_Node.ln_Pri + 1, NP_StackSize, stack, TAG_DONE)) {
+        _dash_task_next = NULL;
         _dash_tasks = t->next;
+#ifdef _DASH_TASK_HEAPS
+        _dash_heap_dispose(t->heap);
+#endif
         FreeVec(t);
         return 0;
     }
+    /* it runs at once, above us; but on AmigaOS 4 its start waits for something, and the next task_start would come
+       before it had looked at which one it is */
+    while (_dash_task_next) Delay(1);
     return (LONG)t;
+}
+
+static LONG _dash_task_start_with(APTR func, LONG arg, LONG stack, LONG pri) {
+    return _dash_task_start_in(func, arg, stack, pri, NULL);
 }
 
 static LONG _dash_task_start(APTR func, LONG arg) {
     return _dash_task_start_with(func, arg, 0, 0);
 }
 
+/* Another priority for a running task (lo pidió Tachyon, por lo que contó Israel Ortuño), from the program's as in
+   task_start_with: at -1 it never runs while another program calculates at 0 */
+static void _dash_task_set_priority(LONG h, LONG pri) {
+    struct _DashTask *t = (struct _DashTask *)h;
+    if (!t) return;
+    Forbid();                        /* (it does not end meanwhile) */
+    if (!t->done) {
+        pri += t->owner->tc_Node.ln_Pri;
+        t->pri = pri < -128 ? -128 : pri > 127 ? 127 : pri;
+        if (t->self) SetTaskPri(t->self, t->pri);    /* (NULL: just starting, it takes t->pri itself) */
+    }
+    Permit();
+}
+
 static LONG _dash_task_done(LONG h) {
+#ifdef _DASH_TURN_RUNTIME
+    _dash_turn_yield();
+#endif
     return h && ((struct _DashTask *)h)->done;
 }
 
@@ -2463,6 +3824,12 @@ static void _dash_task_wait(struct _DashTask *t) {
 static LONG _dash_task_result(LONG h) {
     if (!h) return 0;
     _dash_task_wait((struct _DashTask *)h);
+#ifdef _DASH_MSG_RUNTIME
+    if (((struct _DashTask *)h)->bridged) {   /* (a task of values kept where its type is not known: its number) */
+        _DashMsg *m = (_DashMsg *)((struct _DashTask *)h)->msg_out;
+        return m && m->kind == _DASH_MSG_VAL ? (LONG)m->top : 0;
+    }
+#endif
     return ((struct _DashTask *)h)->result;
 }
 
@@ -2473,12 +3840,46 @@ static void _dash_task_free(LONG h) {
     _dash_task_wait(t);
     for (p = &_dash_tasks; *p; p = &(*p)->next)
         if (*p == t) { *p = t->next; break; }
+#ifdef _DASH_MSG_RUNTIME
+    _dash_msg_free(t->msg_in);
+    _dash_msg_free(t->msg_out);
+#endif
     FreeVec(t);
 }
 
 /* At exit: the processes run code of the program, which must stay loaded until they end (image_decode_start's
    have been told to stop before: _dash_imgdec_stop). What one leaves that the program never took (a decoded image),
    freed by its drop */
+
+#ifdef _DASH_MSG_RUNTIME
+/* A task of values (T2): v (of kind _DASH_MSG_*) travels in a message to bridge, which runs f in the task's heap and
+   gives the message of its result. 0 if it cannot start or there is no memory for the message */
+static LONG _dash_task_start_v(APTR bridge, _DashP v, LONG kind, LONG stack, LONG pri) {
+    APTR m = _dash_msg_pack(v, kind);
+    LONG h;
+    if (!m) return 0;
+    if (!(h = _dash_task_start_in(bridge, 0, stack, pri, m))) _dash_msg_free(m);
+    return h;
+}
+
+/* The same without a bridge of its own (dashc): f, a Dash function, takes the copy of v and gives a value of kind
+   rkind */
+static LONG _dash_task_start_g(APTR f, _DashP v, LONG kind, LONG rkind, LONG stack, LONG pri) {
+    APTR m = _dash_msg_pack(v, kind);
+    LONG h;
+    if (!m) return 0;
+    if (!(h = _dash_task_start_in(f, rkind + 1, stack, pri, m))) _dash_msg_free(m);
+    return h;
+}
+
+/* Its result, a copy made in the heap of whoever asks (waits for it if it has not finished) */
+static _DashP _dash_task_result_v(LONG h) {
+    struct _DashTask *t = (struct _DashTask *)(_DashP)h;
+    if (!t) return 0;
+    _dash_task_wait(t);
+    return t->bridged ? _dash_msg_unpack(t->msg_out) : (_DashP)t->result;
+}
+#endif
 static void _dash_task_cleanup(void) {
     while (_dash_tasks) {
         struct _DashTask *t = _dash_tasks;
@@ -2487,6 +3888,23 @@ static void _dash_task_cleanup(void) {
         _dash_task_free((LONG)t);
     }
     if (_dash_task_sigbit >= 0) { FreeSignal(_dash_task_sigbit); _dash_task_sigbit = -1; _dash_task_sigmask = 0; }
+#ifdef _DASH_TURN_RUNTIME
+    if (_dash_turn_on) {
+        _dash_turn_on = FALSE;
+        _dash_turn_leave = NULL;
+        ReleaseSemaphore(&_dash_turn_sem);
+    }
+#endif
+#ifdef _DASH_TASK_HEAPS
+    if (_dash_main_task) {           /* (every task has ended: the program's heap is the only one) */
+        Forbid();                    /* (none put back: whoever put them may have gone; cpu_sample hooks it again) */
+        _dash_main_task->tc_Flags &= ~(TF_SWITCH | TF_LAUNCH);
+        _dash_main_task->tc_Switch = NULL;
+        _dash_main_task->tc_Launch = NULL;
+        _dash_main_task = NULL;
+        Permit();
+    }
+#endif
 }
 """
 
@@ -2543,7 +3961,7 @@ static void _dash_pg_free(APTR q, const char *where) {
 #define _DASH_PIXFREE(p, w) _dash_pg_free((p), (w))
 #define _DASH_PIXCHECK(p, w) _dash_pg_check((p), (w))
 #else
-#define _DASH_PIXALLOC(n, f) AllocVec((n), (f))
+#define _DASH_PIXALLOC(n, f) _dash_vec_alloc((n), (f))
 #define _DASH_PIXFREE(p, w) FreeVec(p)
 #define _DASH_PIXCHECK(p, w) TRUE
 #endif
@@ -3205,7 +4623,7 @@ static void _dash_gfx_pens_draw_rgb(LONG buffer, LONG w, LONG h, LONG x, LONG y,
     n = w * h;
     if (n * 3 > _dash_pens_rgb_size) {
         if (_dash_pens_rgb_buf) FreeVec(_dash_pens_rgb_buf);
-        _dash_pens_rgb_buf = (UBYTE *)AllocVec(n * 3, MEMF_ANY);
+        _dash_pens_rgb_buf = (UBYTE *)_dash_vec_alloc(n * 3, MEMF_ANY);
         _dash_pens_rgb_size = _dash_pens_rgb_buf ? n * 3 : 0;
         if (!_dash_pens_rgb_buf) return;
     }
@@ -3353,7 +4771,7 @@ static void _dash_gfx_pens_draw(LONG buffer, LONG w, LONG h, LONG x, LONG y, LON
             return;
         }
     } else if (GfxBase->LibNode.lib_Version >= 40) {
-        UBYTE *row = (UBYTE *)AllocVec(dw, MEMF_ANY);
+        UBYTE *row = (UBYTE *)_dash_vec_alloc(dw, MEMF_ANY);
         if (row) {
             for (sy = 0; sy < h; sy++) {
                 UBYTE *src = pix + sy * w, *d = row;
@@ -3550,7 +4968,7 @@ static UWORD *_dash_sprite_read(STRPTR file, LONG planes, LONG *nfp, LONG *hp) {
         w = bmh->bmh_Width;
         h = bmh->bmh_Height;
         nf = w >= 16 ? w / 16 : 1;
-        frames = (UWORD *)AllocVec(nf * h * planes * 2, MEMF_ANY | MEMF_CLEAR);
+        frames = (UWORD *)_dash_vec_alloc(nf * h * planes * 2, MEMF_ANY | MEMF_CLEAR);
         if (frames) {
             InitRastPort(&rp);
             rp.BitMap = bm;
@@ -3691,7 +5109,7 @@ static LONG _dash_image_from_rgb_sized(APTR pixels, LONG sw, LONG sh, LONG alpha
     LONG bpp = alpha ? 4 : 3, x, y, r;
     if (!src || sw <= 0 || sh <= 0) return 0;
     if (w <= 0 || h <= 0 || (w == sw && h == sh)) return _dash_image_from_rgb(pixels, sw, sh, alpha);
-    if (!(dst = (UBYTE *)AllocVec(w * h * bpp, MEMF_ANY))) return 0;
+    if (!(dst = (UBYTE *)_dash_vec_alloc(w * h * bpp, MEMF_ANY))) return 0;
     o = dst;
     for (y = 0; y < h; y++) {
         LONG y0 = y * sh / h, y1 = (y + 1) * sh / h;
@@ -4165,7 +5583,7 @@ static BOOL _dash_single_instance(STRPTR name) {
     struct MsgPort *other, *port;
     STRPTR copy;
     if (_dash_instance_port || !name || !*name) return TRUE;
-    if (!(copy = AllocVec(strlen((char *)name) + 1, MEMF_ANY))) return TRUE;
+    if (!(copy = _dash_vec_alloc(strlen((char *)name) + 1, MEMF_ANY))) return TRUE;
     strcpy((char *)copy, (char *)name);
     port = CreateMsgPort();
     Forbid();
@@ -4866,8 +6284,13 @@ static BOOL _dash_wm_hide(LONG id, BOOL show) {
     if (!_dash_wm_can_hide()) return FALSE;
     Forbid();
     if (!(w = _dash_wm_find(id))) { Permit(); return FALSE; }
-    if (show) ShowWindow(w, (struct Window *)1);   /* (WINDOW_FRONTMOST) */
-    else HideWindow(w);
+    if (show) {
+        /* WINDOW_FRONTMOST puts it in front of every layer. PowerWindows (CoffinOS, CaffeineOS) keeps four without
+           a window there and makes Intuition open and bring windows behind them, but not ShowWindow: no other window
+           (a new one, a menu, one clicked to the front) could cover it. WindowToFront puts it with the others */
+        ShowWindow(w, (struct Window *)1);
+        WindowToFront(w);
+    } else HideWindow(w);
     Permit();
     return TRUE;
 }
@@ -5073,10 +6496,13 @@ static struct Library *_dash_icons_lib = NULL;
 static struct DiskObject *_dash_icons[_DASH_ICONS_MAX + 1];
 static WORD _dash_icons_box[_DASH_ICONS_MAX + 1][4];    /* left, top (from where it is drawn), width, height */
 static UBYTE *_dash_icons_px[_DASH_ICONS_MAX + 1];      /* icon_draw_size: the scaled copy (see below) */
+static UBYTE *_dash_icons_fondo = NULL;                 /* icon_draw_size: what is under it, kept between draws */
+static ULONG _dash_icons_fondo_size = 0;
 
 static void _dash_icons_cleanup(void) {
     struct Library *IconBase = _dash_icons_lib;
     LONG i;
+    if (_dash_icons_fondo) { FreeVec(_dash_icons_fondo); _dash_icons_fondo = NULL; _dash_icons_fondo_size = 0; }
     if (!IconBase) return;
     for (i = 1; i <= _DASH_ICONS_MAX; i++)
         if (_dash_icons[i]) {
@@ -5202,8 +6628,8 @@ static UBYTE *_dash_icon_scaled(LONG id, LONG w, LONG h) {
     if (!d || iw <= 0 || ih <= 0) return NULL;
     n = iw * ih * 3;
     bm = AllocBitMap(iw, ih, GetBitMapAttr(_dash_rp->BitMap, BMA_DEPTH), BMF_CLEAR, _dash_rp->BitMap);
-    negro = (UBYTE *)AllocVec(n * 2, MEMF_ANY | MEMF_CLEAR);
-    px = (UBYTE *)AllocVec(w * h * 4, MEMF_ANY);
+    negro = (UBYTE *)_dash_vec_alloc(n * 2, MEMF_ANY | MEMF_CLEAR);
+    px = (UBYTE *)_dash_vec_alloc(w * h * 4, MEMF_ANY);
     if (!bm || !negro || !px) {
         if (bm) FreeBitMap(bm);
         if (negro) FreeVec(negro);
@@ -5266,17 +6692,26 @@ static void _dash_icon_draw_size(LONG id, LONG x, LONG y, LONG w, LONG h) {
         return;
     }
     n = w * h;
-    if (!(fondo = (UBYTE *)AllocVec(n * 3, MEMF_ANY))) return;
+    /* (the buffer stays: an icon redrawn every frame asked for one and freed it each time) */
+    if (_dash_icons_fondo_size < (ULONG)n * 3) {
+        if (_dash_icons_fondo) FreeVec(_dash_icons_fondo);
+        _dash_icons_fondo_size = 0;
+        if (!(_dash_icons_fondo = (UBYTE *)_dash_vec_alloc(n * 3, MEMF_ANY))) return;
+        _dash_icons_fondo_size = n * 3;
+    }
+    fondo = _dash_icons_fondo;
     _dash_rgb_block(FALSE, fondo, w * 3, x, y, w, h);
     for (i = 0; i < n; i++) {
         UBYTE *s = px + i * 4, *f = fondo + i * 3;
-        LONG k = 255 - s[0];
-        f[0] = s[1] + (f[0] * k + 127) / 255;
-        f[1] = s[2] + (f[1] * k + 127) / 255;
-        f[2] = s[3] + (f[2] * k + 127) / 255;
+        UWORD k = 255 - s[0];
+        ULONG v;
+        /* f * k / 255 rounded, with no division: (v + (v >> 8)) >> 8 with v = f * k + 128 (the same for 0-65535) */
+        if (k == 0) { f[0] = s[1]; f[1] = s[2]; f[2] = s[3]; continue; }
+        v = (UWORD)f[0] * k + 128; f[0] = s[1] + ((v + (v >> 8)) >> 8);
+        v = (UWORD)f[1] * k + 128; f[1] = s[2] + ((v + (v >> 8)) >> 8);
+        v = (UWORD)f[2] * k + 128; f[2] = s[3] + ((v + (v >> 8)) >> 8);
     }
     _dash_rgb_block(TRUE, fondo, w * 3, x, y, w, h);
-    FreeVec(fondo);
 }
 
 static void _dash_icon_free(LONG id) {
@@ -5965,7 +7400,7 @@ static BOOL _dash_icon_save(STRPTR path, STRPTR base, LONG type, STRPTR tool, ST
     if (tooltypes && *tooltypes) {
         LONG len = strlen(tooltypes);
         for (n = 1, k = 0; k < len; k++) n += tooltypes[k] == '\n';
-        tt = (STRPTR *)AllocVec((n + 1) * sizeof(STRPTR) + len + 1, MEMF_ANY);
+        tt = (STRPTR *)_dash_vec_alloc((n + 1) * sizeof(STRPTR) + len + 1, MEMF_ANY);
         if (!tt) goto done;
         text = (STRPTR)(tt + n + 1);
         CopyMem(tooltypes, text, len + 1);
@@ -6487,7 +7922,7 @@ static BOOL _dash_catalog_read(STRPTR path, LONG version) {
     if (!f) return FALSE;
     Seek(f, 0, OFFSET_END);
     size = Seek(f, 0, OFFSET_BEGINNING);
-    if (size < 12 || size > 0x00FFFFFFL || !(d = (UBYTE *)AllocVec(size + 1, MEMF_ANY))) { Close(f); return FALSE; }
+    if (size < 12 || size > 0x00FFFFFFL || !(d = (UBYTE *)_dash_vec_alloc(size + 1, MEMF_ANY))) { Close(f); return FALSE; }
     ok = Read(f, d, size) == size;
     Close(f);
     if (!ok || memcmp(d, "FORM", 4) || memcmp(d + 8, "CTLG", 4)) { FreeVec(d); return FALSE; }
@@ -6506,7 +7941,7 @@ static BOOL _dash_catalog_read(STRPTR path, LONG version) {
     }
     if (!strs || (version > 0 && ver != version)) { FreeVec(d); return FALSE; }
     for (q = strs; q + 8 <= strs + strs_len; q += 8 + ((_dash_cat_be32(q + 4) + 3) & ~3UL)) n++;
-    if (!(tab = (struct _DashCatText *)AllocVec((n ? n : 1) * sizeof(*tab), MEMF_ANY))) { FreeVec(d); return FALSE; }
+    if (!(tab = (struct _DashCatText *)_dash_vec_alloc((n ? n : 1) * sizeof(*tab), MEMF_ANY))) { FreeVec(d); return FALSE; }
     for (q = strs, i = 0; q + 8 <= strs + strs_len && i < n; q += 8 + ((_dash_cat_be32(q + 4) + 3) & ~3UL)) {
         ULONG len = _dash_cat_be32(q + 4), room = (len + 3) & ~3UL;
         if (q + 8 + room > strs + strs_len && q + 8 + len > strs + strs_len) break;
@@ -6538,15 +7973,32 @@ static BOOL _dash_cat_same(STRPTR a, STRPTR b) {
     return *a == *b;
 }
 
+/* The catalog name in one language, beside the program or in LOCALE: */
+static BOOL _dash_catalog_in(STRPTR name, LONG version, STRPTR lang) {
+    char path[256];
+    LONG k;
+    BOOL found = FALSE;
+    if (strlen((char *)lang) > 100) return FALSE;
+    for (k = 0; k < 2 && !found; k++) {
+        strcpy(path, k ? "LOCALE:Catalogs/" : "PROGDIR:Catalogs/");
+        strcat(path, (char *)lang);
+        strcat(path, "/");
+        strcat(path, (char *)name);
+        found = _dash_catalog_read((STRPTR)path, version);
+    }
+    if (found && !_dash_cat_lang[0]) { strncpy(_dash_cat_lang, (char *)lang, 31); _dash_cat_lang[31] = 0; }
+    return found;
+}
+
 /* The catalog name (version 0: any) in the user's languages; builtin: the language of the program's own
-   texts ("español"), for which no catalog is looked for (NULL: "english", as locale.library says).
+   texts ("español"), for which no catalog is looked for (NULL: "english", as locale.library says). With none of
+   the user's languages, the English one: a French user reads English rather than the program's Spanish.
    FALSE without one (the texts stay the program's own) */
 static BOOL _dash_catalog_open_v(STRPTR name, LONG version, STRPTR builtin) {
     static BOOL at_exit = FALSE;
     struct Locale *loc;
-    char path[256];
-    LONG i, k;
-    BOOL found = FALSE;
+    LONG i;
+    BOOL found = FALSE, own = FALSE;
     _dash_catalog_tried = TRUE;
     if (!at_exit) at_exit = _dash_atexit(_dash_catalog_cleanup) == 0;
     _dash_catalog_cleanup();
@@ -6554,18 +8006,12 @@ static BOOL _dash_catalog_open_v(STRPTR name, LONG version, STRPTR builtin) {
     if (!_dash_locale_open() || !(loc = OpenLocale(NULL))) return FALSE;
     for (i = 0; i < 10 && !found && loc->loc_PrefLanguages[i]; i++) {
         STRPTR lang = loc->loc_PrefLanguages[i];
-        if (_dash_cat_same(lang, builtin && *builtin ? builtin : (STRPTR)"english")) break;
-        if (strlen((char *)lang) > 100) continue;
-        for (k = 0; k < 2 && !found; k++) {
-            strcpy(path, k ? "LOCALE:Catalogs/" : "PROGDIR:Catalogs/");
-            strcat(path, (char *)lang);
-            strcat(path, "/");
-            strcat(path, (char *)name);
-            found = _dash_catalog_read((STRPTR)path, version);
-        }
-        if (found && !_dash_cat_lang[0]) { strncpy(_dash_cat_lang, (char *)lang, 31); _dash_cat_lang[31] = 0; }
+        if ((own = _dash_cat_same(lang, builtin && *builtin ? builtin : (STRPTR)"english"))) break;
+        found = _dash_catalog_in(name, version, lang);
     }
     CloseLocale(loc);
+    if (!found && !own && builtin && *builtin && !_dash_cat_same(builtin, (STRPTR)"english"))
+        found = _dash_catalog_in(name, version, (STRPTR)"english");
     return found;
 }
 
@@ -7100,11 +8546,116 @@ static BOOL _dash_run_program(STRPTR command) {
 
 static void _dash_program_relaunch(void) { _dash_relaunch = TRUE; }
 
+/* wb_let_close (Trasfondo): VisualPrefs, Plumage and others apply their changes closing the Workbench screen and
+   opening it again, and CloseWorkBench fails while a program has a window or a lock there. Intuition tells nobody;
+   screennotify.library (Stefan Becker, 1995; CoffinOS has it) does: it patches CloseWorkBench, which sends
+   each client a message and waits for its reply, and tells them again when the screen is open (or could not close).
+   Its message ends the program with a Ctrl-C, as another copy of it would (single_instance); at the very end,
+   without windows or locks, the reply lets the screen close; the program starts again when it is open.
+   The port is a software interrupt: the "open" ones are answered at once and do not break a running program. */
+struct _DashWbNote { struct Message msg; ULONG type; APTR open; };
+static struct Library *_dash_wbn_base = NULL;
+static struct MsgPort _dash_wbn_port;
+static struct Interrupt _dash_wbn_int;
+static struct Task *_dash_wbn_task;
+static struct Message *volatile _dash_wbn_msg = NULL;   /* a CloseWorkBench that waits for this program */
+static volatile BOOL _dash_wbn_closed = FALSE, _dash_wbn_ended = FALSE;
+static APTR _dash_wbn_client;
+static BYTE _dash_wbn_bit = -1;
+
+static LONG _dash_wbn_server(void) {
+    struct _DashWbNote *m;
+    while ((m = (struct _DashWbNote *)GetMsg(&_dash_wbn_port))) {
+        if (m->open) _dash_wbn_closed = FALSE;
+        else {
+            _dash_wbn_closed = TRUE;
+            if (!_dash_wbn_ended) {
+                _dash_wbn_msg = &m->msg;
+                Signal(_dash_wbn_task, SIGBREAKF_CTRL_C);
+                continue;
+            }
+        }
+        ReplyMsg(&m->msg);
+        Signal(_dash_wbn_task, 1UL << _dash_wbn_bit);
+    }
+    return 0;
+}
+
+static APTR _dash_wbn_add(struct MsgPort *port) {           /* AddWorkbenchClient(port, priority) */
+    register struct MsgPort *a0 __asm("a0") = port;
+    register ULONG d0 __asm("d0") = 0;
+    register struct Library *a6 __asm("a6") = _dash_wbn_base;
+    __asm volatile ("jsr a6@(-54:W)" : "+r"(a0), "+r"(d0) : "r"(a6) : "d1", "a1", "cc", "memory");
+    return (APTR)d0;
+}
+
+static BOOL _dash_wbn_remove(APTR client) {                 /* RemWorkbenchClient(client): FALSE, busy */
+    register APTR a0 __asm("a0") = client;
+    register ULONG d0 __asm("d0");
+    register struct Library *a6 __asm("a6") = _dash_wbn_base;
+    __asm volatile ("jsr a6@(-60:W)" : "=r"(d0), "+r"(a0) : "r"(a6) : "d1", "a1", "cc", "memory");
+    return (UWORD)d0 != 0;
+}
+
+/* The end of the program: the Workbench may close now; if it was closing, wait until it is open again. A Ctrl-C
+   meanwhile ends the program for good */
+static void _dash_wbn_end(void) {
+    ULONG bit;
+    BOOL closing;
+    if (!_dash_wbn_base) return;
+    bit = 1UL << _dash_wbn_bit;
+    Disable();
+    _dash_wbn_ended = TRUE;
+    closing = _dash_wbn_msg != NULL;
+    Enable();
+    if (closing) {
+        SetSignal(0, SIGBREAKF_CTRL_C | bit);
+        ReplyMsg(_dash_wbn_msg);
+        _dash_wbn_msg = NULL;
+        do {
+            while (_dash_wbn_closed && closing)
+                if (Wait(bit | SIGBREAKF_CTRL_C) & SIGBREAKF_CTRL_C) closing = FALSE;
+            /* (a second for the Workbench's own windows, and for a program that tries to close it several times) */
+            if (closing) Delay(50);
+        } while (_dash_wbn_closed && closing);
+        if (closing) _dash_relaunch = TRUE;
+    }
+    while (!_dash_wbn_remove(_dash_wbn_client)) Delay(5);   /* (it is telling the other clients) */
+    CloseLibrary(_dash_wbn_base);
+    _dash_wbn_base = NULL;
+    FreeSignal(_dash_wbn_bit);
+}
+
+static BOOL _dash_wb_let_close(void) {
+    if (_dash_wbn_base) return TRUE;
+    if (!(_dash_wbn_base = OpenLibrary((CONST_STRPTR)"screennotify.library", 1))) return FALSE;
+    if ((_dash_wbn_bit = AllocSignal(-1)) != -1) {
+        _dash_wbn_task = FindTask(NULL);
+        _dash_wbn_int.is_Node.ln_Type = NT_INTERRUPT;
+        _dash_wbn_int.is_Code = (void (*)())_dash_wbn_server;
+        _dash_wbn_port.mp_Node.ln_Type = NT_MSGPORT;
+        _dash_wbn_port.mp_Flags = PA_SOFTINT;
+        _dash_wbn_port.mp_SigTask = (void *)&_dash_wbn_int;
+        _dash_wbn_port.mp_MsgList.lh_Head = (struct Node *)&_dash_wbn_port.mp_MsgList.lh_Tail;    /* (NewList) */
+        _dash_wbn_port.mp_MsgList.lh_Tail = NULL;
+        _dash_wbn_port.mp_MsgList.lh_TailPred = (struct Node *)&_dash_wbn_port.mp_MsgList.lh_Head;
+        if ((_dash_wbn_client = _dash_wbn_add(&_dash_wbn_port))) {
+            _dash_atexit(_dash_wbn_end);            /* (an end without the usual cleanup) */
+            return TRUE;
+        }
+        FreeSignal(_dash_wbn_bit);
+    }
+    CloseLibrary(_dash_wbn_base);
+    _dash_wbn_base = NULL;
+    return FALSE;
+}
+
 /* At the very end of the program (the last thing of its cleanup) */
 static void _dash_relaunch_now(void) {
     static char path[512], cmd[1100];
     STRPTR args;
     LONG n;
+    _dash_wbn_end();
     if (!_dash_relaunch) return;
     _dash_relaunch = FALSE;
     if (_WBenchMsg && _WBenchMsg->sm_NumArgs > 0) {
@@ -7315,7 +8866,7 @@ static STRPTR _dash_env_get(STRPTR name) {
     STRPTR buf, r;
     if (!name || !*name) return _dash_str_dup((STRPTR)"", TRUE);
     for (;;) {
-        if (!(buf = (STRPTR)AllocVec(size, MEMF_ANY))) return _dash_str_dup((STRPTR)"", TRUE);
+        if (!(buf = (STRPTR)_dash_vec_alloc(size, MEMF_ANY))) return _dash_str_dup((STRPTR)"", TRUE);
         n = GetVar(name, buf, size, 0);
         if (n < size - 1 || size >= 262144) break;
         FreeVec(buf);          /* it may not have fitted */
@@ -7334,7 +8885,7 @@ static STRPTR _dash_env_get_text(STRPTR name) {
     STRPTR buf, r;
     if (!name || !*name) return _dash_str_dup((STRPTR)"", TRUE);
     for (;;) {
-        if (!(buf = (STRPTR)AllocVec(size, MEMF_ANY))) return _dash_str_dup((STRPTR)"", TRUE);
+        if (!(buf = (STRPTR)_dash_vec_alloc(size, MEMF_ANY))) return _dash_str_dup((STRPTR)"", TRUE);
         n = GetVar(name, buf, size, GVF_BINARY_VAR);
         if (n < size - 1 || size >= 4194304) break;
         FreeVec(buf);          /* it may not have fitted */
@@ -7675,7 +9226,7 @@ static BOOL _dash_notify_send(STRPTR title, STRPTR text) {
         }
     }
     if (!quien[0]) _dash_notify_clean(quien, (STRPTR)pr->pr_Task.tc_Node.ln_Name, 60, TRUE);
-    if (!(linea = (char *)AllocVec(1024, MEMF_ANY))) return FALSE;
+    if (!(linea = (char *)_dash_vec_alloc(1024, MEMF_ANY))) return FALSE;
     _dash_notify_clean(t, title, 250, TRUE);
     _dash_notify_clean(x, text, 500, TRUE);
     Forbid();
@@ -7718,9 +9269,9 @@ static void _dash_systab_free(_DashSysTab *t) {
 /* Room for n rows of k texts and k numbers, and size bytes of text */
 static BOOL _dash_systab_alloc(_DashSysTab *t, LONG n, LONG k, LONG size) {
     _dash_systab_free(t);
-    t->text = (char **)AllocVec((n * k + 1) * sizeof(char *), MEMF_ANY | MEMF_CLEAR);
-    t->num = (LONG *)AllocVec((n * k + 1) * sizeof(LONG), MEMF_ANY | MEMF_CLEAR);
-    t->pool = (char *)AllocVec(size + 1, MEMF_ANY);
+    t->text = (char **)_dash_vec_alloc((n * k + 1) * sizeof(char *), MEMF_ANY | MEMF_CLEAR);
+    t->num = (LONG *)_dash_vec_alloc((n * k + 1) * sizeof(LONG), MEMF_ANY | MEMF_CLEAR);
+    t->pool = (char *)_dash_vec_alloc(size + 1, MEMF_ANY);
     if (!t->text || !t->num || !t->pool) { _dash_systab_free(t); return FALSE; }
     return TRUE;
 }
@@ -7770,14 +9321,22 @@ static LONG _dash_ports_read(void) {
 
 static STRPTR _dash_port_name(LONG i) { return _dash_systab_text(&_dash_ports_tab, 1, i, 0); }
 
-/* Tasks: name, command of a Shell process, state; priority, CLI number */
-static void _dash_tasks_add(struct Task *tk, char **at, char *end, LONG n, const char *state) {
+/* Tasks: name, command of a Shell process, state; priority, CLI number. An interrupt wakes tasks up, from one list of
+   exec to the other, also with Forbid: with interrupts off only which there are is noted (_dash_tasks_note), and what is
+   known of each is copied afterwards (with Forbid, none goes away) */
+static void _dash_tasks_note(struct Node *nd, LONG n, const char *state) {
     _DashSysTab *t = &_dash_tasks_tab;
-    LONG r = t->n;
-    if (r >= n) return;
+    for (; nd->ln_Succ && t->n < n; nd = nd->ln_Succ) {
+        t->text[t->n * 3] = (char *)nd;
+        t->text[t->n++ * 3 + 2] = (char *)state;
+    }
+}
+
+static void _dash_tasks_fill(LONG r, char **at, char *end) {
+    _DashSysTab *t = &_dash_tasks_tab;
+    struct Task *tk = (struct Task *)t->text[r * 3];
     t->text[r * 3] = _dash_systab_put(at, end, tk->tc_Node.ln_Name ? tk->tc_Node.ln_Name : "", -1);
     t->text[r * 3 + 1] = NULL;
-    t->text[r * 3 + 2] = (char *)state;
     t->num[r * 3] = tk->tc_Node.ln_Pri;
     t->num[r * 3 + 1] = 0;
     if (tk->tc_Node.ln_Type == NT_PROCESS) {
@@ -7789,29 +9348,31 @@ static void _dash_tasks_add(struct Task *tk, char **at, char *end, LONG n, const
             if (b && b[0]) t->text[r * 3 + 1] = _dash_systab_put(at, end, (char *)b + 1, b[0]);
         }
     }
-    t->n++;
 }
 
 static LONG _dash_tasks_read(void) {
     struct Node *nd;
     LONG n = 1;
-    LONG size;
+    LONG size, i;
     char *at, *end;
-    Forbid();
+    Disable();
     for (nd = SysBase->TaskReady.lh_Head; nd->ln_Succ; nd = nd->ln_Succ) n++;
     for (nd = SysBase->TaskWait.lh_Head; nd->ln_Succ; nd = nd->ln_Succ) n++;
-    Permit();
+    Enable();
     n += 16;
     size = n * 160;
     if (!_dash_systab_alloc(&_dash_tasks_tab, n, 3, size)) return -1;
     at = _dash_tasks_tab.pool;
     end = at + size;
     Forbid();
-    _dash_tasks_add(SysBase->ThisTask, &at, end, n, "running");
-    for (nd = SysBase->TaskReady.lh_Head; nd->ln_Succ; nd = nd->ln_Succ)
-        _dash_tasks_add((struct Task *)nd, &at, end, n, "ready");
-    for (nd = SysBase->TaskWait.lh_Head; nd->ln_Succ; nd = nd->ln_Succ)
-        _dash_tasks_add((struct Task *)nd, &at, end, n, "waiting");
+    _dash_tasks_tab.text[0] = (char *)SysBase->ThisTask;
+    _dash_tasks_tab.text[2] = (char *)"running";
+    _dash_tasks_tab.n = 1;
+    Disable();
+    _dash_tasks_note(SysBase->TaskReady.lh_Head, n, "ready");
+    _dash_tasks_note(SysBase->TaskWait.lh_Head, n, "waiting");
+    Enable();
+    for (i = 0; i < _dash_tasks_tab.n; i++) _dash_tasks_fill(i, &at, end);
     Permit();
     return _dash_tasks_tab.n;
 }
@@ -8045,6 +9606,10 @@ static LONG _dash_gl_key(void) {
     return k;
 }
 
+/* (los monitores de los lados son del escritorio: en el Amiga, ninguno) */
+static LONG _dash_gl_side_open(void) { return 0; }
+static void _dash_gl_side(LONG side) { (void)side; }
+
 static void _dash_gl_enable(LONG cap) { if (_dash_gl_c) _GL_STATE(cap, 1); }
 static void _dash_gl_disable(LONG cap) { if (_dash_gl_c) _GL_STATE(cap, 0); }
 
@@ -8155,6 +9720,10 @@ static void _dash_gl_vertex(float x, float y, float z) {
     if (_dash_gl_c) _GLF(85, (APTR, float, float, float, float))(_dash_gl_c, x, y, z, 1.0f);
 }
 
+static void _dash_gl_vertex_w(float x, float y, float z, float w) {
+    if (_dash_gl_c) _GLF(85, (APTR, float, float, float, float))(_dash_gl_c, x * w, y * w, z * w, w);
+}
+
 static void _dash_gl_color_alpha(float r, float g, float b, float a) {
     if (_dash_gl_c) _GLF(11, (APTR, float, float, float, float))(_dash_gl_c, r, g, b, a);
 }
@@ -8179,7 +9748,7 @@ static LONG _dash_gl_texture(APTR pixels, LONG w, LONG h, BOOL alpha) {
     if (!_dash_gl_c || !px || w <= 0 || h <= 0) return 0;
     while (tw * 2 <= w && tw < 256) tw *= 2;
     while (th * 2 <= h && th < 256) th *= 2;
-    if (!(buf = (UBYTE *)AllocVec(tw * th * 4, MEMF_ANY))) return 0;
+    if (!(buf = (UBYTE *)_dash_vec_alloc(tw * th * 4, MEMF_ANY))) return 0;
     d = buf;
     for (y = 0; y < th; y++) {
         const UBYTE *row = px + (y * h / th) * w * bpp;
@@ -8474,7 +10043,7 @@ static BOOL _dbg_read_info(STRPTR path) {
     if (!f) { _dbg_fail("no puedo abrir el programa"); return FALSE; }
     Seek(f, 0, OFFSET_END);
     size = Seek(f, 0, OFFSET_BEGINNING);
-    if (size > 20 && (d = (ULONG *)AllocVec(size + 4, MEMF_ANY)) && Read(f, d, size) == size) ;
+    if (size > 20 && (d = (ULONG *)_dash_vec_alloc(size + 4, MEMF_ANY)) && Read(f, d, size) == size) ;
     else { if (d) FreeVec(d); d = NULL; }
     Close(f);
     if (!d || d[0] != 0x3F3) { if (d) FreeVec(d); _dbg_fail("no es un programa de Amiga"); return FALSE; }
@@ -8490,7 +10059,7 @@ static BOOL _dbg_read_info(STRPTR path) {
         else if (type == 0x3F1) {
             n = d[at];
             if (!strncmp((char *)&d[at + 1], "DASH-DEBUG", 10)) {
-                if ((t = (char *)AllocVec(n * 4 + 2, MEMF_ANY))) {
+                if ((t = (char *)_dash_vec_alloc(n * 4 + 2, MEMF_ANY))) {
                     CopyMem(&d[at + 1], t, n * 4);
                     t[n * 4] = 0;
                 }
@@ -8510,11 +10079,11 @@ static BOOL _dbg_read_info(STRPTR path) {
         else if (*ln == 'V' || *ln == 'G') nv++;
         else if (*ln == 'S') ns++;
     }
-    _dbg.lines = (_DbgLine *)AllocVec((nl + 1) * sizeof(_DbgLine), MEMF_ANY | MEMF_CLEAR);
-    _dbg.bp = (UBYTE *)AllocVec(nl + 1, MEMF_ANY | MEMF_CLEAR);
-    _dbg.funcs = (_DbgFunc *)AllocVec((nf + 1) * sizeof(_DbgFunc), MEMF_ANY | MEMF_CLEAR);
-    _dbg.vars = (_DbgVar *)AllocVec((nv + 1) * sizeof(_DbgVar), MEMF_ANY | MEMF_CLEAR);
-    _dbg.fields = (_DbgField *)AllocVec((ns + 1) * sizeof(_DbgField), MEMF_ANY | MEMF_CLEAR);
+    _dbg.lines = (_DbgLine *)_dash_vec_alloc((nl + 1) * sizeof(_DbgLine), MEMF_ANY | MEMF_CLEAR);
+    _dbg.bp = (UBYTE *)_dash_vec_alloc(nl + 1, MEMF_ANY | MEMF_CLEAR);
+    _dbg.funcs = (_DbgFunc *)_dash_vec_alloc((nf + 1) * sizeof(_DbgFunc), MEMF_ANY | MEMF_CLEAR);
+    _dbg.vars = (_DbgVar *)_dash_vec_alloc((nv + 1) * sizeof(_DbgVar), MEMF_ANY | MEMF_CLEAR);
+    _dbg.fields = (_DbgField *)_dash_vec_alloc((ns + 1) * sizeof(_DbgField), MEMF_ANY | MEMF_CLEAR);
     if (!_dbg.lines || !_dbg.bp || !_dbg.funcs || !_dbg.vars || !_dbg.fields) { _dbg_fail("sin memoria"); return FALSE; }
     for (ln = t; *ln; ln = next) {
         char *p = ln + 2, k = *ln;
@@ -8651,7 +10220,7 @@ static LONG _dash_dbg_start(LONG path_, LONG args_) {
     if (!(_dbg.seg = LoadSeg(path))) { _dbg_free(FALSE); _dbg_fail("no puedo cargar el programa"); return FALSE; }
     _dbg.code = (ULONG)BADDR(_dbg.seg) + 4;
     _dbg.data = *(BPTR *)BADDR(_dbg.seg) ? (ULONG)BADDR(*(BPTR *)BADDR(_dbg.seg)) + 4 : 0;
-    _dbg.path = (char *)AllocVec(strlen((char *)path) + 1, MEMF_ANY);
+    _dbg.path = (char *)_dash_vec_alloc(strlen((char *)path) + 1, MEMF_ANY);
     _dbg.args = (char *)AllocVec((args ? strlen((char *)args) : 0) + 2, MEMF_ANY);
     if (!_dbg.path || !_dbg.args) { _dbg_free(FALSE); _dbg_fail("sin memoria"); return FALSE; }
     strcpy(_dbg.path, (char *)path);
@@ -9237,7 +10806,7 @@ static void _dash_json_fail(const char *why) {
 static LONG _dash_json_node(LONG kind) {
     if (_dash_json_n == _dash_json_cap) {
         LONG cap = _dash_json_cap ? _dash_json_cap * 2 : 64;
-        _DashJsonNode *v = (_DashJsonNode *)AllocVec(cap * sizeof(_DashJsonNode), MEMF_ANY);
+        _DashJsonNode *v = (_DashJsonNode *)_dash_vec_alloc(cap * sizeof(_DashJsonNode), MEMF_ANY);
         if (!v) { _dash_json_fail("out of memory"); return -1; }
         if (_dash_json_n) CopyMem(_dash_json_nodes, v, _dash_json_n * sizeof(_DashJsonNode));
         if (_dash_json_nodes) FreeVec(_dash_json_nodes);
@@ -9256,7 +10825,7 @@ static BOOL _dash_json_put(const void *p, LONG n) {
         LONG cap = _dash_json_bcap ? _dash_json_bcap * 2 : 1024;
         char *b;
         while (cap < _dash_json_blen + n) cap *= 2;
-        if (!(b = (char *)AllocVec(cap, MEMF_ANY))) { _dash_json_fail("out of memory"); return FALSE; }
+        if (!(b = (char *)_dash_vec_alloc(cap, MEMF_ANY))) { _dash_json_fail("out of memory"); return FALSE; }
         if (_dash_json_blen) CopyMem(_dash_json_buf, b, _dash_json_blen);
         if (_dash_json_buf) FreeVec(_dash_json_buf);
         _dash_json_buf = b;
@@ -9725,7 +11294,7 @@ static LONG _dash_base64_to_file(STRPTR text, STRPTR file) {
     BPTR fh;
     if (!text || !file) return -1;
     len = strlen((char *)text);
-    if (!(out = (UBYTE *)AllocVec(len / 4 * 3 + 3, MEMF_ANY))) return -1;
+    if (!(out = (UBYTE *)_dash_vec_alloc(len / 4 * 3 + 3, MEMF_ANY))) return -1;
     for (p = text, o = out; (c = (UBYTE)*p); p++) {
         if (c == ' ' || c == '\\t' || c == '\\r' || c == '\\n') continue;
         if (c == '=') { pads++; continue; }
@@ -10887,7 +12456,7 @@ static BOOL _dash_shot_split(struct Screen *sc, struct BitMap *bm, LONG x0, LONG
         }
         if (at < 0) {
             if (r == 0x108) smod = (WORD)v;
-            if (r == 0x102) sdelay = v & 15;
+            if (r == 0x102) sdelay = (v & 15) | (((v >> 10) & 3) << 4);   /* (AGA: 2 more bits) */
             if (r == 0x0E0 && c[i * 2 + 2] == 0x0E2) {
                 ULONG a = ((ULONG)v << 16) | c[i * 2 + 3];
                 if (!spt && a >= lo && a < hi) spt = a;
@@ -10899,7 +12468,7 @@ static BOOL _dash_shot_split(struct Screen *sc, struct BitMap *bm, LONG x0, LONG
             pt[(r - 0x0E0) >> 2] = ((ULONG)v << 16) | c[i * 2 + 3];
             got |= 1 << ((r - 0x0E0) >> 2);
         }
-        if (r == 0x102) delay = v & 15;
+        if (r == 0x102) delay = (v & 15) | (((v >> 10) & 3) << 4);
         if (r == 0x108) m1 = (WORD)v;
         if (r == 0x10A) m2 = (WORD)v;
     }
@@ -10951,7 +12520,7 @@ static BOOL _dash_shot_read(struct Screen *sc, UBYTE *raw, LONG w, LONG h) {
             y0 = ri->RyOffset;
         }
         if (!_dash_shot_split(sc, bm, x0, y0, depth, &row0, pt, stride, &bit)) row0 = 0x7FFF;
-        if (!(line = (UBYTE *)AllocVec(bpr * depth + bpr + 1, MEMF_ANY))) return FALSE;
+        if (!(line = (UBYTE *)_dash_vec_alloc(bpr * depth + bpr + 1, MEMF_ANY))) return FALSE;
         tmp = line + bpr * depth;
         for (y = 0; y < h; y++) {
             for (p = 0; p < depth; p++) {
@@ -11008,14 +12577,14 @@ static BOOL _dash_screen_save_png(STRPTR name) {
     if (w <= 0 || h <= 0) return FALSE;
     row = 1 + w * 3;
     n = row * h;
-    if (!(raw = (UBYTE *)AllocVec(n, MEMF_ANY))) return FALSE;
+    if (!(raw = (UBYTE *)_dash_vec_alloc(n, MEMF_ANY))) return FALSE;
     lock = LockIBase(0);
     if (IntuitionBase->FirstScreen == sc && sc->Width == w && sc->Height == h) ok = _dash_shot_read(sc, raw, w, h);
     UnlockIBase(lock);
     if (ok) {
         ok = FALSE;
         max = n + n / 8 + 1024;
-        if ((zbuf = (UBYTE *)AllocVec(max + 6, MEMF_ANY))) {
+        if ((zbuf = (UBYTE *)_dash_vec_alloc(max + 6, MEMF_ANY))) {
             /* zlib's stream: its 2-byte header, the raw deflate, the Adler-32 of the rows */
             if ((z = dash_zlib_deflate(raw, n, zbuf + 2, max, 6)) > 0) {
                 zbuf[0] = 0x78; zbuf[1] = 0x9C;
@@ -11060,6 +12629,7 @@ typedef struct {
     UBYTE *in; LONG in_len, in_cap;
     volatile LONG drop;
     volatile LONG polled;   /* the program asked it for what came (net_bg_recv, net_bg_pending) */
+    LONG full;              /* (the task's) no memory for more of what comes: it is not read until the program takes some */
     char error[160];
     char peer[16];          /* the IPv4 it connected to ("a.b.c.d"), once connected (net_bg_peer) */
 } _DashNbgSlot;
@@ -11077,6 +12647,43 @@ static LONG (*_dash_nbg_tls_poll)(LONG t) = NULL;
 static void (*_dash_nbg_tls_close)(LONG t) = NULL;
 static LONG (*_dash_nbg_tls_send)(LONG t, APTR data, LONG len) = NULL;
 static LONG (*_dash_nbg_tls_read)(LONG t, APTR buf, LONG max) = NULL;
+#ifndef _DASH_HOST
+static LONG (*_dash_nbg_tls_wants)(LONG t) = NULL;   /* what it waits for: _NBG_FOR_... */
+enum { _NBG_FOR_NOTHING, _NBG_FOR_READ, _NBG_FOR_WRITE };
+#endif
+
+/* What the task has moved, counted: net_bg_wait looks at it (on a desktop, with a lock and a condition of the system;
+   on the Amiga, every tick). The program wakes the task (_DASH_NBG_POKE) when it leaves something for it */
+static volatile LONG _dash_nbg_moves = 0;
+#ifdef _DASH_HOST
+static void *_dash_nbg_mlock = NULL, *_dash_nbg_mcond = NULL;
+#define _DASH_NBG_POKE() dash_red_avisar()
+#define _DASH_NBG_ROOM(s) 1
+#else
+static BYTE _dash_nbg_sigbit = -1;      /* the task's own signal, while it runs (-1: none left, it looks every tick) */
+static LONG _dash_nbg_empty = 0;        /* the times a socket woke the task and there was nothing to do */
+/* (another task calls it, and the network's may be ending: both are read with the switches off) */
+static void _dash_nbg_poke(void) {
+    Forbid();
+    if (_dash_nbg_task && _dash_nbg_sigbit >= 0) Signal(_dash_nbg_task, 1UL << _dash_nbg_sigbit);
+    Permit();
+}
+#define _DASH_NBG_POKE() _dash_nbg_poke()
+#define _DASH_NBG_ROOM(s) ((s)->in_cap - (s)->in_len >= 4096)
+#endif
+static void _dash_nbg_moved(void) {
+#ifdef _DASH_HOST
+    if (_dash_nbg_mlock && _dash_nbg_mcond) {
+        dash_plat_lock(_dash_nbg_mlock);
+        _dash_nbg_moves++;
+        dash_plat_cond_wake(_dash_nbg_mcond);
+        dash_plat_unlock(_dash_nbg_mlock);
+    }
+#else
+    _dash_nbg_moves++;
+#endif
+    _dash_task_wake();
+}
 
 static void _dash_nbg_free_slot(_DashNbgSlot *s) {
     if (s->out) FreeVec(s->out);
@@ -11112,11 +12719,84 @@ static void _dash_nbg_in_room(_DashNbgSlot *s, LONG n) {
     }
 }
 
+/* The task, with nothing to move: until one of its connections or the program has something for it (on a desktop, the
+   lookup of a name too), a tick at most: the timeouts, and on the Amiga the lookups, are looked at in each turn. A
+   whole tick each time cost every request of a browser some 50 ms on the Amiga, and a new connection 70. FALSE if
+   something ended it before its tick */
+static BOOL _dash_nbg_rest(void) {
+#ifdef _DASH_HOST
+    long socks[_DASH_NBG_MAX];
+    char out[_DASH_NBG_MAX];
+    LONG i, n = 0;
+    for (i = 0; i < _DASH_NBG_MAX; i++) {
+        _DashNbgSlot *s = &_dash_nbg[i];
+        LONG e = s->state;
+        if (s->sock < 0 || e < _NBG_CONNECTING || e > _NBG_OPEN) continue;
+        if (e == _NBG_CONNECTING && _dash_net_connect_stage(s->sock) == 0) continue;    /* (looking the name up) */
+        socks[n] = s->sock;
+        out[n++] = e == _NBG_CONNECTING;
+    }
+    dash_red_vigilar(socks, out, n, 20);
+    return TRUE;
+#else
+    fd_set rd, wr;
+    struct timeval tv;
+    ULONG sig, brk;
+    LONG i, r, top = -1;
+    /* (no signal left, or a socket that wakes it again and again for nothing: it never turns without a wait) */
+    if (_dash_nbg_sigbit < 0 || _dash_nbg_empty > 8) { _dash_nbg_empty = 0; Delay(1); return TRUE; }
+    FD_ZERO(&rd);
+    FD_ZERO(&wr);
+    for (i = 0; i < _DASH_NBG_MAX; i++) {
+        _DashNbgSlot *s = &_dash_nbg[i];
+        LONG e = s->state, what = _NBG_FOR_READ;
+        if (s->sock < 0 || e < _NBG_CONNECTING || e > _NBG_OPEN) continue;
+        if (e == _NBG_CONNECTING) {
+            if (_dash_net_connect_stage(s->sock) == 0) continue;    /* (looking the name up) */
+            what = _NBG_FOR_WRITE;
+        } else if (e == _NBG_OPEN && s->full) {
+            if (s->out_len <= 0) continue;    /* (what waits in the socket would not let it rest) */
+            what = _NBG_FOR_WRITE;
+        } else if (s->tls >= 0 && _dash_nbg_tls_wants) {
+            what = _dash_nbg_tls_wants(s->tls);
+            if (what == _NBG_FOR_NOTHING) { _dash_nbg_empty++; return FALSE; }    /* (already inside: the next turn reads it) */
+        }
+        if (what == _NBG_FOR_WRITE || (e == _NBG_OPEN && s->out_len > 0)) FD_SET(s->sock, &wr);
+        if (what == _NBG_FOR_READ) FD_SET(s->sock, &rd);
+        if (s->sock > top) top = s->sock;
+    }
+    if (top < 0) { Delay(1); return TRUE; }
+    tv.tv_sec = 0;
+    tv.tv_usec = 20000;
+    /* the stack's signal (NetShutdown) or, without it, Ctrl-C, among the wait's own: posted again for the turn that
+       comes, where _dash_net_select sees it on each connection, as when this was a Delay */
+    brk = _DASH_NET_DOWN_MASK();
+    if (!brk) brk = SIGBREAKF_CTRL_C;
+    sig = 1UL << _dash_nbg_sigbit | brk;
+    r = WaitSelect(top + 1, &rd, &wr, NULL, &tv, &sig);
+    if (r < 0 || (sig & brk)) {
+        /* (r < 0: that signal, still there; EINTR for nothing, in Amiberry; or a socket that is no more, which that turn
+           sees too.) A tick in any case: what makes it fail may still be there */
+        if (r >= 0) SetSignal(sig & brk, sig & brk);
+        Delay(1);
+        return TRUE;
+    }
+    if (r > 0) _dash_nbg_empty++;
+    else if (!sig) { _dash_nbg_empty = 0; return TRUE; }
+    return FALSE;
+#endif
+}
+
 /* The task: moves every connection on until net_bg_stop or the idle time without any */
 static LONG _dash_nbg_loop(LONG arg) {
     LONG i, idle = 0, done, active, r, n, t;
+    BOOL ticked = TRUE;
     struct DateStamp ds;
     (void)arg;
+#ifndef _DASH_HOST
+    _dash_nbg_sigbit = AllocSignal(-1);
+    _dash_nbg_empty = 0;
+#endif
     _dash_nbg_task = FindTask(NULL);
     while (!_dash_nbg_quit) {
         done = 0;
@@ -11228,8 +12908,10 @@ static LONG _dash_nbg_loop(LONG arg) {
                     UBYTE tmp[4096];
                     ObtainSemaphore(&_dash_nbg_sem);
                     _dash_nbg_in_room(s, 4096);
+                    s->full = !_DASH_NBG_ROOM(s);
                     ReleaseSemaphore(&_dash_nbg_sem);
-                    if (s->tls >= 0) n = _dash_nbg_tls_read(s->tls, tmp, sizeof(tmp));
+                    if (s->full) n = 0;
+                    else if (s->tls >= 0) n = _dash_nbg_tls_read(s->tls, tmp, sizeof(tmp));
                     else n = _dash_net_recv_buffer(s->sock, tmp, sizeof(tmp), 0);
                     if (n > 0) {
                         ObtainSemaphore(&_dash_nbg_sem);
@@ -11254,15 +12936,18 @@ static LONG _dash_nbg_loop(LONG arg) {
             }
         }
         if (done) {
-            _dash_task_wake();
+            _dash_nbg_moved();
             idle = 0;
+#ifndef _DASH_HOST
+            _dash_nbg_empty = 0;
+#endif
             continue;
         }
         if (active == 0) {
-            idle += 20;
+            if (ticked) idle += 20;
             if (idle >= _dash_nbg_idle_ms) break;
         } else idle = 0;
-        Delay(1);
+        ticked = _dash_nbg_rest();
     }
     /* at the end: everything closed in its own process (the network goes with the task) */
     for (i = 0; i < _DASH_NBG_MAX; i++) {
@@ -11282,7 +12967,20 @@ static LONG _dash_nbg_loop(LONG arg) {
     for (i = 0; i < _DASH_NBG_MAX; i++)
         if (_dash_nbg[i].state != _NBG_FREE && _dash_nbg[i].drop) _dash_nbg_free_slot(&_dash_nbg[i]);
     ReleaseSemaphore(&_dash_nbg_sem);
+    _dash_nbg_moved();
+#ifndef _DASH_HOST
+    {
+        LONG bit;
+        Forbid();       /* (nobody signals it from here on: _dash_nbg_poke) */
+        bit = _dash_nbg_sigbit;
+        _dash_nbg_sigbit = -1;
+        _dash_nbg_task = NULL;
+        Permit();
+        if (bit >= 0) FreeSignal(bit);
+    }
+#else
     _dash_nbg_task = NULL;
+#endif
     return 0;
 }
 
@@ -11291,6 +12989,10 @@ static void _dash_nbg_ensure(void) {
     if (!_dash_nbg_sem_ready) {
         InitSemaphore(&_dash_nbg_sem);
         _dash_nbg_sem_ready = 1;
+#ifdef _DASH_HOST
+        _dash_nbg_mlock = dash_plat_lock_new();
+        _dash_nbg_mcond = dash_plat_cond_new();
+#endif
     }
     if (_dash_nbg_alive) return;
     if (_dash_nbg_taskh) {
@@ -11319,6 +13021,7 @@ static LONG _dash_net_bg_open_ex(STRPTR host, LONG port, LONG tls, LONG timeout_
         s->tls = -1;
         s->state = _NBG_ASKED;
         ReleaseSemaphore(&_dash_nbg_sem);
+        _DASH_NBG_POKE();
         return i;
     }
     ReleaseSemaphore(&_dash_nbg_sem);
@@ -11335,6 +13038,42 @@ static LONG _dash_net_bg_state(LONG c) {
     if (c < 0 || c >= _DASH_NBG_MAX) return 0;
     if (_dash_nbg[c].state == _NBG_ASKED && !_dash_nbg_alive) _dash_nbg_ensure();
     return _dash_nbg[c].state;
+}
+
+/* Until the task moves something (a connection opens, fails or closes, something was sent or came), ms at most: TRUE
+   if it did. What it moved since the net_bg_wait before counts too: nothing is lost between looking and waiting */
+static BOOL _dash_net_bg_wait(LONG ms) {
+#ifdef _DASH_HOST
+    static __thread LONG seen = 0;
+    unsigned long long end = dash_plat_now_us() + (ms > 0 ? ms : 0) * 1000ULL, now;
+#else
+    static LONG seen = 0;
+    LONG left = ms > 0 ? (ms + 19) / 20 : 0;
+#endif
+    LONG i;
+    BOOL moved;
+    if (!_dash_nbg_alive)
+        for (i = 0; i < _DASH_NBG_MAX; i++)
+            if (_dash_nbg[i].state == _NBG_ASKED) { _dash_nbg_ensure(); break; }
+#ifdef _DASH_HOST
+    Delay(0);                             /* (a program with windows: what is drawn and its events, as in time_delay) */
+    if (!_dash_nbg_mlock || !_dash_nbg_mcond) {
+        dash_plat_sleep((unsigned long)(ms > 0 ? ms : 0) * 1000UL);
+        return FALSE;
+    }
+    dash_plat_lock(_dash_nbg_mlock);
+    while (_dash_nbg_moves == seen && (now = dash_plat_now_us()) < end)
+        dash_plat_cond_wait_ms(_dash_nbg_mcond, _dash_nbg_mlock, (long)((end - now + 999) / 1000));
+    moved = _dash_nbg_moves != seen;
+    seen = _dash_nbg_moves;
+    dash_plat_unlock(_dash_nbg_mlock);
+    Delay(0);
+#else
+    while (_dash_nbg_moves == seen && left-- > 0) Delay(1);
+    moved = _dash_nbg_moves != seen;
+    seen = _dash_nbg_moves;
+#endif
+    return moved;
 }
 
 static LONG _dash_net_bg_stage(LONG c) {
@@ -11383,6 +13122,7 @@ static BOOL _dash_net_bg_send_buffer(LONG c, APTR data, LONG n) {
     if (n) memcpy(s->out + s->out_len, data, n);
     s->out_len += n;
     ReleaseSemaphore(&_dash_nbg_sem);
+    _DASH_NBG_POKE();
     return TRUE;
 }
 
@@ -11430,6 +13170,7 @@ static void _dash_net_bg_close(LONG c) {
         else _dash_nbg_free_slot(&_dash_nbg[c]);    /* (no task: here) */
     }
     ReleaseSemaphore(&_dash_nbg_sem);
+    _DASH_NBG_POKE();
 }
 
 static void _dash_net_bg_idle(LONG ms) { _dash_nbg_idle_ms = ms > 0 ? ms : 1; }
@@ -11437,6 +13178,7 @@ static void _dash_net_bg_idle(LONG ms) { _dash_nbg_idle_ms = ms > 0 ? ms : 1; }
 /* The task ends (it closes what is open) and the program waits for it */
 static void _dash_net_bg_stop(void) {
     _dash_nbg_quit = 1;
+    _DASH_NBG_POKE();
     if (_dash_nbg_taskh) {
         _dash_task_free(_dash_nbg_taskh);
         _dash_nbg_taskh = 0;
@@ -11474,8 +13216,22 @@ static LONG _dash_nbg_tls_read_nb(LONG t, APTR buf, LONG max) {
         if (!_dash_tls_saved[t]) _dash_tls_sess_keep(t);
         return n;
     }
+#ifndef _DASH_HOST
+    if (e == SSL_ERROR_WANT_READ && _dash_tls_cut(fd)) return -1;
+#endif
     return (e == SSL_ERROR_WANT_READ || e == SSL_ERROR_WANT_WRITE) ? 0 : -1;
 }
+
+#ifndef _DASH_HOST
+/* What the connection waits for, to wait on its socket: a handshake may have to write, and what SSL_pending has is
+   not in the socket any more */
+static LONG _dash_nbg_tls_wants_what(LONG t) {
+    SSL *ssl = _dash_tls_get(t);
+    if (!ssl) return _NBG_FOR_READ;
+    if (SSL_pending(ssl)) return _NBG_FOR_NOTHING;
+    return _dash_tls_shaking[t] && SSL_want(ssl) == SSL_WRITING ? _NBG_FOR_WRITE : _NBG_FOR_READ;
+}
+#endif
 
 static LONG _dash_net_bg_open_tls(STRPTR host, LONG port, LONG timeout_ms) {
     _dash_nbg_tls_start = _dash_tls_connect_start;
@@ -11483,8 +13239,33 @@ static LONG _dash_net_bg_open_tls(STRPTR host, LONG port, LONG timeout_ms) {
     _dash_nbg_tls_close = _dash_tls_close;
     _dash_nbg_tls_send = _dash_tls_send_buffer;
     _dash_nbg_tls_read = _dash_nbg_tls_read_nb;
+#ifndef _DASH_HOST
+    _dash_nbg_tls_wants = _dash_nbg_tls_wants_what;
+#endif
     return _dash_net_bg_open_ex(host, port, 1, timeout_ms);
 }
+
+"""
+
+    # Before the graphics runtime: its Text (and the one of @native) with the fonts of font_from_ttf
+    FONTWEB_TEXT_RUNTIME = """\
+/* Dash Web Font Text Runtime */
+#include <proto/graphics.h>
+/* The letters of these fonts are drawn the first time they are written: every Text from here on, that of gfx_text and
+   that of @native, asks for the ones that are missing. Through a pointer that the first font sets, so that a program
+   that writes without them does not carry stb_truetype and Brotli (./dash takes from its runtime what is called) */
+static void (*_dash_fontweb_text)(void *font, const char *text, long n) = NULL;
+#ifdef __amigaos4__     /* (there Text gives nothing back) */
+#define _DASH_TEXT_RC void
+#else
+#define _DASH_TEXT_RC LONG
+#endif
+static _DASH_TEXT_RC _dash_text(struct RastPort *rp, CONST_STRPTR s, ULONG n) {
+    if (_dash_fontweb_text && rp) _dash_fontweb_text(rp->Font, (const char *)s, (long)n);
+    return (_DASH_TEXT_RC)Text(rp, s, n);
+}
+#undef Text
+#define Text(rp, s, n) _dash_text((rp), (CONST_STRPTR)(s), (ULONG)(n))
 
 """
 
@@ -11496,11 +13277,23 @@ void *dash_fontweb_icon(const char *file, long size, long code);
 void dash_fontweb_free(void *f);
 void dash_fontweb_forget(const char *file);
 void dash_fontweb_cleanup(void);
+void dash_fontweb_ready(void *font, const char *text, long n);
+void dash_fontweb_ready_all(void *font);
 
 /* (an Int: on a 64-bit desktop the font is below 2 GB, in the memory of Dash's buffers; through _DashUP, the size of
    a pointer) */
-static LONG _dash_font_from_ttf(STRPTR file, LONG size, LONG width) { return (LONG)(_DashUP)dash_fontweb_open((const char *)file, size, width); }
-static LONG _dash_font_ttf_icon(STRPTR file, LONG size, LONG code) { return (LONG)(_DashUP)dash_fontweb_icon((const char *)file, size, code); }
+static LONG _dash_font_from_ttf(STRPTR file, LONG size, LONG width) {
+    void *f = dash_fontweb_open((const char *)file, size, width);
+#ifdef _DASH_FONTWEB_ALL
+    dash_fontweb_ready_all(f);
+#endif
+    _dash_fontweb_text = dash_fontweb_ready;
+    return (LONG)(_DashUP)f;
+}
+static LONG _dash_font_ttf_icon(STRPTR file, LONG size, LONG code) {
+    _dash_fontweb_text = dash_fontweb_ready;
+    return (LONG)(_DashUP)dash_fontweb_icon((const char *)file, size, code);
+}
 static void _dash_font_ttf_free(LONG f) { dash_fontweb_free((void *)(_DashUP)(ULONG)f); }
 static void _dash_font_ttf_forget(STRPTR file) { dash_fontweb_forget((const char *)file); }
 static void _dash_fontweb_cleanup(void) { dash_fontweb_cleanup(); }
@@ -11546,7 +13339,7 @@ static LONG _dash_image_decode_start(STRPTR file, LONG maxw, LONG maxh) {
     _DashImgDecJob *j;
     LONG t;
     if (!file) return 0;
-    if (!(j = (_DashImgDecJob *)AllocVec(sizeof(_DashImgDecJob) + strlen((const char *)file), MEMF_ANY))) return 0;
+    if (!(j = (_DashImgDecJob *)_dash_vec_alloc(sizeof(_DashImgDecJob) + strlen((const char *)file), MEMF_ANY))) return 0;
     j->maxw = maxw;
     j->maxh = maxh;
     strcpy(j->file, (const char *)file);
@@ -11868,6 +13661,8 @@ static struct {
     LONG gs[_DASH_RE_MAXGROUPS + 1], ge[_DASH_RE_MAXGROUPS + 1];   /* of the last match, -1 if not */
     UBYTE *mtext;               /* a copy of the last match (from byte mbase of its text) */
     LONG mtext_size, mbase;
+    UBYTE *seen;                /* the map of (position, instruction) tried, kept from one call to the next */
+    ULONG seen_size;
 } _dash_re;
 
 static void _dash_re_fail(const char *msg) {
@@ -12292,14 +14087,26 @@ static void _dash_re_keep(const UBYTE *s) {
 /* Runs the program from pc at pos: TRUE and the match in mstart, mend (and its groups). whole: only a match
    that ends the text. A group's SAVE leaves on the stack the value it changes, put back when going back. */
 static BOOL _dash_re_run(const UBYTE *s, LONG len, LONG pos, LONG pc, BOOL whole) {
-    LONG nbits = _dash_re.n * (len + 1), stack_size = 64, sp = 0, steps = 0, c, n, g;
+    /* The map covers only the positions from where it starts (pos never goes back), by position: it is cleared
+       as the search gets further, so finding the next match near from costs what it walks, not the whole text
+       (regex_find in a loop was quadratic). The buffer stays for the next call. */
+    LONG pos0 = pos, nbits = _dash_re.n * (len + 1 - pos), stack_size = 64, sp = 0, steps = 0, c, n, g;
+    ULONG bytes = ((ULONG)nbits + 7) / 8, clr = 0;
     UBYTE *seen = NULL;
     LONG *stack;
     BOOL found = FALSE;
     for (g = 0; g < 2 * (_dash_re.ngroups + 1); g++) _dash_re.cap[g] = -1;
-    if (nbits <= 4L * 1024 * 1024) seen = (UBYTE *)_dash_re_alloc((nbits + 7) / 8);
+    if (nbits <= 4L * 1024 * 1024) {
+        if (_dash_re.seen_size < bytes) {
+            if (_dash_re.seen) _dash_re_free(_dash_re.seen, _dash_re.seen_size);
+            _dash_re.seen_size = bytes < 256 ? 256 : bytes;
+            _dash_re.seen = (UBYTE *)_dash_block_get(_dash_re.seen_size);
+            if (!_dash_re.seen) _dash_re.seen_size = 0;
+        }
+        seen = _dash_re.seen;
+    }
     stack = (LONG *)_dash_re_alloc(stack_size * 2 * sizeof(LONG));
-    if (!stack) { if (seen) _dash_re_free(seen, (nbits + 7) / 8); return FALSE; }
+    if (!stack) return FALSE;
     stack[sp++] = pc; stack[sp++] = pos;
     while (sp && !found) {
         pos = stack[--sp];
@@ -12311,7 +14118,14 @@ static BOOL _dash_re_run(const UBYTE *s, LONG len, LONG pos, LONG pc, BOOL whole
         for (;;) {
             _DashReInst *in;
             if (seen) {
-                LONG bit = pc * (len + 1) + pos;
+                LONG bit = (pos - pos0) * _dash_re.n + pc;
+                if ((ULONG)(bit >> 3) >= clr) {
+                    ULONG to = (ULONG)(bit >> 3) + 64;
+                    if (to < clr * 2) to = clr * 2;
+                    if (to > bytes) to = bytes;
+                    memset(seen + clr, 0, to - clr);
+                    clr = to;
+                }
                 if (seen[bit >> 3] & (1 << (bit & 7))) break;
                 seen[bit >> 3] |= 1 << (bit & 7);
             } else if (++steps > 2000000L) {
@@ -12385,7 +14199,11 @@ static BOOL _dash_re_run(const UBYTE *s, LONG len, LONG pos, LONG pc, BOOL whole
         }
     }
     _dash_re_free(stack, stack_size * 2 * sizeof(LONG));
-    if (seen) _dash_re_free(seen, (nbits + 7) / 8);
+    if (_dash_re.seen_size > 65536) {      /* (a very long text: not kept) */
+        _dash_re_free(_dash_re.seen, _dash_re.seen_size);
+        _dash_re.seen = NULL;
+        _dash_re.seen_size = 0;
+    }
     return found;
 }
 
@@ -12394,7 +14212,7 @@ static BOOL _dash_regex_match(STRPTR pattern, STRPTR text, LONG icase) {
     _dash_re.mstart = _dash_re.mend = -1;
     if (!_dash_re_compile(pattern, icase)) return FALSE;
     if (!text) text = (STRPTR)"";
-    if (_dash_re_run((const UBYTE *)text, strlen((char *)text), 0, 3, TRUE)) return TRUE;
+    if (_dash_re_run((const UBYTE *)text, _dash_str_len(text), 0, 3, TRUE)) return TRUE;
     _dash_re.mstart = _dash_re.mend = -1;
     return FALSE;
 }
@@ -12405,7 +14223,7 @@ static LONG _dash_regex_find(STRPTR pattern, STRPTR text, LONG from, LONG icase)
     _dash_re.mstart = _dash_re.mend = -1;
     if (!_dash_re_compile(pattern, icase)) return -1;
     if (!text) text = (STRPTR)"";
-    len = strlen((char *)text);
+    len = _dash_str_len(text);
     if (from < 0) from = 0;
     if (from > len) return -1;
     if (_dash_re_run((const UBYTE *)text, len, from, 0, FALSE)) return _dash_re.mstart;
@@ -12497,7 +14315,7 @@ static BOOL _dash_wildcard_match(STRPTR pattern, STRPTR text, LONG icase) {
     # Lorraine D1, D3: Double is a C double (64-bit IEEE): the FPU with --fpu, else GCC's fp-bit for double
     # (compiler/softfloat.py). To and from text with Ryu (runtime/ryu, compiler/clibs.py links it when the C has
     # this template's first line).
-    DOUBLE_RUNTIME = """\
+    DOUBLE_RUNTIME = CONV_RUNTIME + """\
 /* Dash Double Runtime */
 void dash_ryu_d2d(double d, unsigned long long *mant, LONG *exp);
 int dash_ryu_s2d(const char *s, int len, double *out);
@@ -12552,13 +14370,10 @@ static const char *_dash_double_special(double d, BOOL *neg) {
 /* The shortest decimal that reads back as d: fixed while the point is within 17 digits of the first one
    (0.1, 150.0, 1234567.5, 0.00001), else with an exponent (1.5e300, 1.0e-7) */
 static STRPTR DashString_from_double(double d) {
-    static char buffers[16][32];
-    static LONG next = 0;
-    char *s = buffers[next], *p = s, digits[20];
+    char *s = _DASH_CONV_NEXT(d, nd), *p = s, digits[20];
     const char *special;
     BOOL neg;
     LONG e, n, point, i;
-    next = (next + 1) & 15;
     special = _dash_double_special(d, &neg);
     if (neg) *p++ = '-';
     if (special) {
@@ -12899,19 +14714,39 @@ static struct _DashCpuSlot *_dash_cpu_add_in(struct _DashCpuSlot *tab, LONG *use
 }
 #define _dash_cpu_add(t) _dash_cpu_add_in(_dash_cpu_slots, &_dash_cpu_used, (t))
 
-/* A task of the lists: hooked if it has no hooks; seen if it is ours (in Disable) */
+/* The hooks of a task (or the main one) of a Dash program with task_start (TASK_RUNTIME's _dash_hook_code): they
+   swap its heap and then jump through a cell, an rts of its own until we point it at our hook. The cell, or NULL if
+   the code is not that one */
+static ULONG *_dash_cpu_cell(APTR code) {
+    UWORD *c = (UWORD *)code;
+    if (!c || ((ULONG)c & 1) || c[0] != 0x48E7 || c[11] != 0x2F39 || c[18] != 0x4468 || c[19] != 0x486B) return NULL;
+    return (ULONG *)(c + 16);
+}
+#define _DASH_CPU_RTS(code) ((ULONG)((UWORD *)(code) + 15))   /* the cell when nobody counts the task */
+
+/* A task of the lists: hooked if it has no hooks, or chained if it has a program's heap hooks; seen if it is ours (in
+   Disable) */
 static void _dash_cpu_hook(struct Task *t) {
     struct _DashCpuSlot *s;
+    ULONG *sw = NULL, *la = NULL;
     if (t->tc_Flags & (TF_SWITCH | TF_LAUNCH)) {
-        if (t->tc_Switch != (APTR)_dash_cpu_switch) return;     /* another program's */
-        s = _dash_cpu_find(t);
-        if (!s) return;
+        if (t->tc_Switch == (APTR)_dash_cpu_switch
+            || ((sw = _dash_cpu_cell(t->tc_Switch)) && *sw == (ULONG)_dash_cpu_switch)) {
+            s = _dash_cpu_find(t);
+            if (s) s->seen = TRUE;
+            return;
+        }
+        if (!sw || *sw != _DASH_CPU_RTS(t->tc_Switch) || !(la = _dash_cpu_cell(t->tc_Launch))) return;   /* another's */
+    }
+    /* new; a slot of the same address is an ended task whose memory this one took */
+    if (_dash_cpu_used >= _DASH_CPU_SLOTS * 3 / 4) return;
+    s = _dash_cpu_find(t);
+    if (s) s->time = s->before = 0;
+    else s = _dash_cpu_add(t);
+    if (sw) {
+        *la = (ULONG)_dash_cpu_launch;
+        *sw = (ULONG)_dash_cpu_switch;
     } else {
-        /* new; a slot of the same address is an ended task whose memory this one took */
-        if (_dash_cpu_used >= _DASH_CPU_SLOTS * 3 / 4) return;
-        s = _dash_cpu_find(t);
-        if (s) s->time = s->before = 0;
-        else s = _dash_cpu_add(t);
         t->tc_Switch = (APTR)_dash_cpu_switch;
         t->tc_Launch = (APTR)_dash_cpu_launch;
         t->tc_Flags |= TF_SWITCH | TF_LAUNCH;
@@ -12920,10 +14755,16 @@ static void _dash_cpu_hook(struct Task *t) {
 }
 
 static void _dash_cpu_unhook(struct Task *t) {
-    if ((t->tc_Flags & TF_SWITCH) && t->tc_Switch == (APTR)_dash_cpu_switch) {
+    ULONG *sw, *la;
+    if (!(t->tc_Flags & TF_SWITCH)) return;
+    if (t->tc_Switch == (APTR)_dash_cpu_switch) {
         t->tc_Flags &= ~(TF_SWITCH | TF_LAUNCH);
         t->tc_Switch = NULL;
         t->tc_Launch = NULL;
+    } else if ((sw = _dash_cpu_cell(t->tc_Switch)) && *sw == (ULONG)_dash_cpu_switch
+               && (la = _dash_cpu_cell(t->tc_Launch))) {
+        *sw = _DASH_CPU_RTS(t->tc_Switch);
+        *la = _DASH_CPU_RTS(t->tc_Launch);
     }
 }
 
@@ -13050,6 +14891,8 @@ static BOOL _dash_cpu_start(void) {
     if (_dash_cpu_on) return TRUE;
     _dash_time_init();
     if (!_dash_time_freq || SysBase->LibNode.lib_Version < 37) return FALSE;
+    /* (AmigaOS 4, MorphOS: the scheduler is PowerPC code; hooks of 68k code freeze the first, the second ignores them) */
+    if (FindResident((CONST_STRPTR)"MorphOS") || FindResident((CONST_STRPTR)"elf.library")) return FALSE;
     if (!at_exit) at_exit = _dash_atexit(_dash_cpu_stop) == 0;
     _dash_cpu_n = _dash_cpu_sum = 0;
     {
@@ -13449,8 +15292,20 @@ static void _dash_input_key(LONG code, LONG q) {
     LONG i;
     for (i = 0; i < 4; i++)
         if (q & (1 << i)) { qual |= _dash_input_mods[i][1]; _dash_input_raw(_dash_input_mods[i][0], qual); }
-    _dash_input_raw((UWORD)(code & 0x7F), qual);
-    _dash_input_raw((UWORD)(code & 0x7F) | IECODE_UP_PREFIX, qual);
+#ifdef __amigaos4__
+    if (code == 0x7A || code == 0x7B) {      /* the mouse wheel: there, an event of its own */
+        struct InputEvent ie;
+        memset(&ie, 0, sizeof(ie));
+        ie.ie_Class = IECLASS_MOUSEWHEEL;
+        ie.ie_Qualifier = qual;
+        ie.ie_Y = code == 0x7A ? -1 : 1;
+        _dash_input_send(&ie);
+    } else
+#endif
+    {
+        _dash_input_raw((UWORD)(code & 0x7F), qual);
+        _dash_input_raw((UWORD)(code & 0x7F) | IECODE_UP_PREFIX, qual);
+    }
     for (i = 3; i >= 0; i--)
         if (q & (1 << i)) { qual &= ~_dash_input_mods[i][1]; _dash_input_raw(_dash_input_mods[i][0] | IECODE_UP_PREFIX, qual); }
 }
@@ -13831,7 +15686,7 @@ static BOOL _dash_clip_put(LONG unit, ULONG type, ULONG ck, const UBYTE *data, L
     ULONG id = clid ? _dash_clip_text_sum() : 0;
     UBYTE *buf, *p;
     BOOL ok = FALSE;
-    if (n < 0 || (n && !data) || !(buf = (UBYTE *)AllocVec(8 + size, MEMF_ANY | MEMF_CLEAR))) return FALSE;
+    if (n < 0 || (n && !data) || !(buf = (UBYTE *)_dash_vec_alloc(8 + size, MEMF_ANY | MEMF_CLEAR))) return FALSE;
     h = (ULONG *)buf;
     h[0] = _DASH_CLIP_ID('F', 'O', 'R', 'M'); h[1] = size; h[2] = type;
     p = buf + 12;
@@ -13871,7 +15726,7 @@ static UBYTE *_dash_clip_get(LONG unit, ULONG *len) {
     if (DoIO((struct IORequest *)io) == 0 && io->io_Actual == 8 && head[1] < 0x01000000UL
         && (head[0] == _DASH_CLIP_ID('F', 'O', 'R', 'M') || head[0] == _DASH_CLIP_ID('C', 'A', 'T', ' ')
             || head[0] == _DASH_CLIP_ID('L', 'I', 'S', 'T'))
-        && (buf = (UBYTE *)AllocVec(head[1] + 8, MEMF_ANY))) {
+        && (buf = (UBYTE *)_dash_vec_alloc(head[1] + 8, MEMF_ANY))) {
         ((ULONG *)buf)[0] = head[0]; ((ULONG *)buf)[1] = head[1];
         io->io_Data = (STRPTR)buf + 8;
         io->io_Length = head[1];
@@ -14185,6 +16040,61 @@ static BOOL _dash_file_write_text(STRPTR name, STRPTR text) {
     return w == n;
 }
 
+/* One line of the Shell's input (console_read_line): without its line feed (nor a CR
+   before it), "" for an empty line, nil at the end of the input. Through dos's buffer (FGets), in pieces of 255
+   bytes: no limit on the length. What was printed goes out first (the question before the answer).
+   The Shell puts the program's arguments in that buffer (for ReadArgs) before starting it: the first time, a
+   first line that is the arguments (GetArgStr; "" without any) is not part of the input. Outside the Amiga
+   (Dash 3.0) GetArgStr is NULL: the arguments are not in the input. */
+static BOOL _dash_crl_args_seen = FALSE;
+static STRPTR _dash_console_read_line(void) {
+    BPTR in = Input();
+    UBYTE part[257];                    /* (FGets of V36/V37 may write one byte past the length it is given) */
+    UBYTE *buf = NULL, *grown;          /* the line so far, in a block that grows */
+    LONG n, cap = 0, k;
+    STRPTR r;
+    if (!in) return NULL;
+    if (Output()) Flush(Output());
+again:
+    n = 0;
+    while (FGets(in, (STRPTR)part, 256) && (k = strlen((char *)part)) > 0) {
+        if (n + k > cap) {
+            LONG want = cap ? cap * 2 : 512;
+            while (want < n + k) want *= 2;
+            if (!(grown = (UBYTE *)_dash_vec_alloc(want, MEMF_ANY))) break;
+            if (n) CopyMem(buf, grown, n);
+            if (buf) FreeVec(buf);
+            buf = grown;
+            cap = want;
+        }
+        CopyMem(part, buf + n, k);
+        n += k;
+        if (buf[n - 1] == '\\n') break;
+    }
+    if (!n) {                           /* nothing before the end of the input */
+        if (buf) FreeVec(buf);
+        return NULL;
+    }
+    if (buf[n - 1] == '\\n') n--;
+    if (!_dash_crl_args_seen) {
+        STRPTR a = (STRPTR)GetArgStr();
+        LONG m = a ? (LONG)strlen((char *)a) : 0;
+        _dash_crl_args_seen = TRUE;
+        while (m && (a[m - 1] == '\\n' || a[m - 1] == '\\r')) m--;
+        if (a && n == m && (!m || !memcmp(buf, a, m))) goto again;
+    }
+    if (n && buf[n - 1] == '\\r') n--;
+    r = _dash_str_alloc(n, TRUE);
+    if (r) {
+        if (n) CopyMem(buf, r, n);
+        r[n] = 0;
+        _dash_str_nul_to_space(r, n);
+        _dash_str_setlen(r, n);
+    }
+    FreeVec(buf);
+    return r;
+}
+
 /* length bytes of a buffer from offset, as a String */
 static STRPTR _dash_str_from_buffer(APTR buffer, LONG offset, LONG length) {
     STRPTR r;
@@ -14223,6 +16133,28 @@ static LONG _dash_str_to_buffer(STRPTR s, APTR buffer, LONG offset) {
 """ + BRIEF_SOCKET_C + """
 struct Library *SocketBase = NULL;
 static const char *_dash_net_err = "";
+#ifdef _DASH_TURN_RUNTIME
+/* (the waits of the network, without the turn: TURN_RUNTIME; with the SocketBase of who calls,
+   that of its own process: the one that looks names up has another) */
+static __inline struct hostent *_dash_t_gethost(struct Library *SocketBase, CONST_STRPTR n) { _DASH_TURN(struct hostent *, gethostbyname((STRPTR)n)); }
+static __inline LONG _dash_t_select(struct Library *SocketBase, LONG n, APTR r, APTR w, APTR e, struct timeval *t, ULONG *s) { _DASH_TURN(LONG, WaitSelect(n, r, w, e, t, s)); }
+static __inline LONG _dash_t_connect(struct Library *SocketBase, LONG s, struct sockaddr *a, LONG n) { _DASH_TURN(LONG, connect(s, a, n)); }
+static __inline LONG _dash_t_accept(struct Library *SocketBase, LONG s, struct sockaddr *a, LONG *n) { _DASH_TURN(LONG, accept(s, a, (APTR)n)); }
+static __inline LONG _dash_t_send(struct Library *SocketBase, LONG s, APTR b, LONG n, LONG f) { _DASH_TURN(LONG, send(s, b, n, f)); }
+static __inline LONG _dash_t_recv(struct Library *SocketBase, LONG s, APTR b, LONG n, LONG f) { _DASH_TURN(LONG, recv(s, b, n, f)); }
+#undef gethostbyname
+#define gethostbyname(n) _dash_t_gethost(SocketBase, (CONST_STRPTR)(n))
+#undef WaitSelect
+#define WaitSelect(n, r, w, e, t, s) _dash_t_select(SocketBase, (n), (r), (w), (e), (APTR)(t), (s))
+#undef connect
+#define connect(s, a, n) _dash_t_connect(SocketBase, (s), (a), (n))
+#undef accept
+#define accept(s, a, n) _dash_t_accept(SocketBase, (s), (a), (LONG *)(n))
+#undef send
+#define send(s, b, n, f) _dash_t_send(SocketBase, (s), (APTR)(b), (n), (f))
+#undef recv
+#define recv(s, b, n, f) _dash_t_recv(SocketBase, (s), (APTR)(b), (n), (f))
+#endif
 
 /* The network belongs to one process at a time (D69): the program, or a task of task_start that uses it
    first. Each AmigaOS process needs its own bsdsocket.library, and its sockets, lookups and TLS are its
@@ -14355,31 +16287,64 @@ static BOOL _dash_net_lookup(STRPTR host, struct in_addr *addr) {
     return TRUE;
 }
 
+/* What is sent goes at once (TCP_NODELAY): by default a small piece waits until the server has confirmed the one before,
+   and the server holds that confirmation back some 40 ms. TLS is that case: the end of its handshake and the request
+   are two small pieces in a row. A stack without the option goes on as before */
+static void _dash_net_no_delay(LONG sock) {
+    LONG on = 1;
+    setsockopt(sock, 6 /* IPPROTO_TCP */, 1 /* TCP_NODELAY */, (char *)&on, sizeof(on));
+}
+
 /* Waits until the socket can be read (or written); 1 ready, 0 time out, -1 error */
 static LONG _dash_net_select(LONG sock, BOOL write, LONG ms) {
     fd_set set;
     struct timeval tv;
-    ULONG brk;
-    LONG r;
+    struct DateStamp t0, t, t1;
+    ULONG brk, down;
+    LONG r, left = ms, tries = 0, idle = 0;
     if (sock < 0 || !_DASH_NET_MINE()) return -1;
-    FD_ZERO(&set);
-    FD_SET(sock, &set);
-    tv.tv_sec = ms / 1000;
-    tv.tv_usec = (ms % 1000) * 1000;
-    /* with the break mask of NetShutdown (_dash_net_init), Ctrl-C as one of the wait's own signals; it is
-       taken from the task when it comes, and posted again for the program to see */
-    brk = _dash_net_downbit >= 0 ? SIGBREAKF_CTRL_C : 0;
-    r = WaitSelect(sock + 1, write ? NULL : &set, write ? &set : NULL, NULL, ms < 0 ? NULL : &tv, brk ? &brk : NULL);
-    if (r >= 0 && (brk & SIGBREAKF_CTRL_C)) {
-        SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
-        if (r == 0) r = -1;
-    }
-    if (r < 0) {
-        ULONG down = _DASH_NET_DOWN_MASK();
-        if (down && (Errno() == EINTR || (SetSignal(0L, 0L) & down))) {
-            SetSignal(down, down);     /* (Roadshow leaves it, FS-UAE's stack takes it): for the next safe point */
-            _dash_net_err = "la red se ha apagado";
-        } else _dash_net_err = "error de red";
+    DateStamp(&t0);
+    for (;;) {
+        DateStamp(&t1);
+        FD_ZERO(&set);
+        FD_SET(sock, &set);
+        tv.tv_sec = left / 1000;
+        tv.tv_usec = (left % 1000) * 1000;
+        /* with the break mask of NetShutdown (_dash_net_init), it and Ctrl-C as the wait's own signals, so that it
+           says which one came; it is taken from the task when it comes, and posted again: NetShutdown's for the next
+           safe point, Ctrl-C for the program to see */
+        down = _DASH_NET_DOWN_MASK();
+        brk = down ? down | SIGBREAKF_CTRL_C : 0;
+        r = WaitSelect(sock + 1, write ? NULL : &set, write ? &set : NULL, NULL, ms < 0 ? NULL : &tv, brk ? &brk : NULL);
+        if (r >= 0) {
+            if (brk) SetSignal(brk, brk);
+            if (r == 0 && brk) {
+                if (brk & down) _dash_net_err = "la red se ha apagado";
+                r = -1;
+            }
+            break;
+        }
+        if (down && (SetSignal(0L, 0L) & (down | SIGBREAKF_CTRL_C))) {     /* (Roadshow leaves it) */
+            _dash_net_err = SetSignal(0L, 0L) & down ? "la red se ha apagado" : "error de red";
+            break;
+        }
+        /* EINTR without that signal is no NetShutdown: Amiberry's stack answers it when the PC interrupts its own wait
+           (Tachyon lost all its connections at once): what is left of the wait goes on */
+        if (!down || Errno() != EINTR) { _dash_net_err = "error de red"; break; }
+        tries++;
+        DateStamp(&t);
+        /* (without a time limit: a stack that never gets to wait is not a wait. Some 5 s in a row) */
+        idle = t.ds_Tick - t1.ds_Tick <= 2 && t.ds_Minute == t1.ds_Minute ? idle + 1 : 0;
+        if (ms < 0 && idle > 250) { _dash_net_err = "error de red"; break; }
+        Delay(1);
+        if (ms >= 0) {
+            DateStamp(&t);
+            left = ms - (((t.ds_Days - t0.ds_Days) * 1440 + t.ds_Minute - t0.ds_Minute) * 60000 +
+                         (t.ds_Tick - t0.ds_Tick) * 20);
+            if (left < 0) left = 0;
+            if (left > ms) left = ms;                  /* (the clock was set back) */
+            if (left == 0 && tries > 1) { r = 0; break; }
+        }
     }
     return r > 0 ? 1 : r;
 }
@@ -14422,6 +16387,7 @@ static LONG _dash_net_connect(STRPTR host, LONG port, LONG timeout_ms) {
     sa.sin_port = htons(port);
     memset(sa.sin_zero, 0, sizeof(sa.sin_zero));
     IoctlSocket(sock, FIONBIO, (char *)&on);
+    _dash_net_no_delay(sock);
     if (connect(sock, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
         if (Errno() != EINPROGRESS) err = 1;
         else if (_dash_net_select(sock, TRUE, timeout_ms) != 1) err = 2;
@@ -14484,6 +16450,7 @@ struct _DashDns {
     volatile LONG done, ok, abandoned;
     struct in_addr addr;
     struct Task *owner;            /* signalled (net_signal) when the lookup ends */
+    struct _DashDns *next;
     BYTE pri;
     char host[1];
 };
@@ -14495,7 +16462,7 @@ static struct {
     struct _DashDns *dns;
 } _dash_net_pend[_DASH_NET_PENDING];
 static UBYTE _dash_net_npend = 0;
-static struct _DashDns *volatile _dash_net_dns_next;
+static struct _DashDns *volatile _dash_net_dns_next = NULL;   /* the lookups no helper has taken yet */
 static volatile LONG _dash_net_dns_live = 0;
 
 /* A small cache of names already found (a page asks the same server many times) */
@@ -14522,7 +16489,7 @@ static BOOL _dash_net_cached(STRPTR host, struct in_addr *addr) {
 
 static void _dash_net_remember(STRPTR host, struct in_addr addr) {
     LONG n = strlen((char *)host) + 1;
-    STRPTR copy = (STRPTR)AllocVec(n, MEMF_ANY);
+    STRPTR copy = (STRPTR)_dash_vec_alloc(n, MEMF_ANY);
     if (!copy) return;
     CopyMem(host, copy, n);
     if (_dash_net_cache_host[_dash_net_cache_next]) FreeVec(_dash_net_cache_host[_dash_net_cache_next]);
@@ -14531,43 +16498,71 @@ static void _dash_net_remember(STRPTR host, struct in_addr addr) {
     _dash_net_cache_next = (_dash_net_cache_next + 1) % _DASH_NET_CACHE;
 }
 
-/* The helper process: starts above the program's priority, so it takes its job before the
-   program goes on, and drops to the program's priority to wait for the name server */
+/* The first lookup nobody has taken, out of the queue; the ones given up before that go away here */
+static struct _DashDns *_dash_net_dns_take(void) {
+    struct _DashDns *d;
+    Forbid();
+    while ((d = _dash_net_dns_next)) {
+        _dash_net_dns_next = d->next;
+        if (!d->abandoned) break;
+        FreeVec(d);
+    }
+    Permit();
+    return d;
+}
+
+/* The helper process: starts above the program's priority and drops to it to wait for the name server. It takes
+   its job from a queue: on AmigaOS 4 the program may go on, and ask for another one, before this has begun */
 static void _dash_net_dns_proc(void) {
-    struct _DashDns *d = _dash_net_dns_next;
+    struct _DashDns *d = _dash_net_dns_take();
     struct Library *SocketBase;
     struct hostent *he;
-    SetTaskPri(FindTask(NULL), d->pri);
-    if ((SocketBase = OpenLibrary((CONST_STRPTR)"bsdsocket.library", 4))) {
-        he = gethostbyname((STRPTR)d->host);
-        if (he && he->h_length == 4) {
-            memcpy(&d->addr, he->h_addr, 4);
-            d->ok = 1;
+    if (d) {
+        SetTaskPri(FindTask(NULL), d->pri);
+        if ((SocketBase = OpenLibrary((CONST_STRPTR)"bsdsocket.library", 4))) {
+            he = gethostbyname((STRPTR)d->host);
+            if (he && he->h_length == 4) {
+                memcpy(&d->addr, he->h_addr, 4);
+                d->ok = 1;
+            }
+            CloseLibrary(SocketBase);
         }
-        CloseLibrary(SocketBase);
     }
     Forbid();                      /* the program may only end once this process has gone */
-    d->done = 1;
-    if (_dash_net_sigmask) Signal(d->owner, _dash_net_sigmask);
-    if (d->abandoned) FreeVec(d);
+    if (d) {
+        d->done = 1;
+        if (d->abandoned) FreeVec(d);     /* (whoever asked may have gone: no signal) */
+        else if (_dash_net_sigmask) Signal(d->owner, _dash_net_sigmask);
+    }
     _dash_net_dns_live--;
 }
 
 static struct _DashDns *_dash_net_dns_start(STRPTR host) {
     struct Task *me = FindTask(NULL);
     LONG n = strlen((char *)host);
+    struct _DashDns *volatile *p;
     struct _DashDns *d = (struct _DashDns *)AllocVec(sizeof(struct _DashDns) + n, MEMF_PUBLIC | MEMF_CLEAR);
+    BYTE pri = me->tc_Node.ln_Pri;
     if (!d) return NULL;
     CopyMem(host, d->host, n + 1);
-    d->pri = me->tc_Node.ln_Pri;
+    d->pri = pri;
     d->owner = me;
-    _dash_net_dns_next = d;
+    Forbid();
+    for (p = &_dash_net_dns_next; *p; p = (struct _DashDns *volatile *)&(*p)->next) ;
+    *p = d;
     _dash_net_dns_live++;
+    Permit();
     if (!CreateNewProcTags(NP_Entry, (ULONG)_dash_net_dns_proc, NP_Name, (ULONG)"dash_dns",
-                           NP_Priority, d->pri + 1, NP_StackSize, 16384, TAG_DONE)) {
+                           NP_Priority, pri + 1, NP_StackSize, 16384, TAG_DONE)) {
+        Forbid();
         _dash_net_dns_live--;
-        FreeVec(d);
-        return NULL;
+        for (p = &_dash_net_dns_next; *p && *p != d; p = (struct _DashDns *volatile *)&(*p)->next) ;
+        if (*p) {                  /* (if not, an earlier helper took it: it goes on) */
+            *p = d->next;
+            FreeVec(d);
+            d = NULL;
+        }
+        Permit();
     }
     return d;
 }
@@ -14608,6 +16603,7 @@ static BOOL _dash_net_connect_begin(LONG i, struct in_addr addr) {
     sa.sin_addr = addr;
     memset(sa.sin_zero, 0, sizeof(sa.sin_zero));
     IoctlSocket(_dash_net_pend[i].sock, FIONBIO, (char *)&on);
+    _dash_net_no_delay(_dash_net_pend[i].sock);
     _dash_net_pend[i].stage = 1;
     if (connect(_dash_net_pend[i].sock, (struct sockaddr *)&sa, sizeof(sa)) < 0 && Errno() != EINPROGRESS) {
         _dash_net_err = "conexión rechazada";
@@ -14900,8 +16896,23 @@ static LONG _dash_net_udp_from_port(void) { return _dash_net_from_port; }
 #include <libraries/amisslmaster.h>
 #include <libraries/amissl.h>
 #include <amissl/amissl.h>
+#include <openssl/core_names.h>   /* (only names: the provider of _dash_ec_load) */
 static BOOL _dash_tls_v4 = FALSE;    /* AmiSSL 6 opened (its API, OpenSSL 4), not AmiSSL 5 */
 #include <dash_amissl.h>
+#ifdef _DASH_TURN_RUNTIME
+static __inline int _dash_t_ssl_connect(SSL *s) { _DASH_TURN(int, SSL_connect(s)); }
+static __inline int _dash_t_ssl_read(SSL *s, void *b, int n) { _DASH_TURN(int, SSL_read(s, b, n)); }
+static __inline int _dash_t_ssl_write(SSL *s, const void *b, int n) { _DASH_TURN(int, SSL_write(s, b, n)); }
+static __inline int _dash_t_ssl_shutdown(SSL *s) { _DASH_TURN(int, SSL_shutdown(s)); }
+#undef SSL_connect
+#define SSL_connect(s) _dash_t_ssl_connect(s)
+#undef SSL_read
+#define SSL_read(s, b, n) _dash_t_ssl_read((s), (b), (n))
+#undef SSL_write
+#define SSL_write(s, b, n) _dash_t_ssl_write((s), (b), (n))
+#undef SSL_shutdown
+#define SSL_shutdown(s) _dash_t_ssl_shutdown(s)
+#endif
 #include <utility/tagitem.h>
 #include <errno.h>
 #include <devices/timer.h>
@@ -14918,6 +16929,7 @@ static LONG _dash_tls_state[_DASH_TLS_MAX];
 static LONG _dash_tls_polled[_DASH_TLS_MAX];     /* when tls_connect_poll looked last */
 static BOOL _dash_tls_shaking[_DASH_TLS_MAX];
 static BYTE _dash_tls_saved[_DASH_TLS_MAX];      /* its session is in the cache (or cannot be) */
+static long _dash_tls_vr[_DASH_TLS_MAX];         /* how its chain verified (after the handshake) */
 
 /* Sessions to resume, one per server (host and port): a connection to a server already met skips
    the key exchange (dashweb D55). TLS 1.3 sends them after the handshake, so a session is kept when
@@ -14926,6 +16938,9 @@ static BYTE _dash_tls_saved[_DASH_TLS_MAX];      /* its session is in the cache 
 static SSL_SESSION *_dash_tls_sess[_DASH_TLS_SESS_MAX];
 static char _dash_tls_sess_host[_DASH_TLS_SESS_MAX][64];
 static UWORD _dash_tls_sess_port[_DASH_TLS_SESS_MAX];
+static long _dash_tls_sess_vr[_DASH_TLS_SESS_MAX];   /* how the chain of its connection verified */
+static UBYTE *_dash_tls_sess_der[_DASH_TLS_SESS_MAX];  /* one read from the file, not decoded yet */
+static LONG _dash_tls_sess_derlen[_DASH_TLS_SESS_MAX];
 static LONG _dash_tls_sess_next = 0;
 static STRPTR _dash_tls_host[_DASH_TLS_MAX];     /* copies of the hosts of the connections */
 
@@ -14939,8 +16954,85 @@ static UWORD _dash_tls_peer_port(SSL *ssl) {
 static LONG _dash_tls_sess_find(STRPTR host, UWORD port) {
     LONG i;
     for (i = 0; i < _DASH_TLS_SESS_MAX; i++)
-        if (_dash_tls_sess[i] && _dash_tls_sess_port[i] == port && !strcmp(_dash_tls_sess_host[i], (char *)host)) return i;
+        if ((_dash_tls_sess[i] || _dash_tls_sess_der[i]) && _dash_tls_sess_port[i] == port && !strcmp(_dash_tls_sess_host[i], (char *)host)) return i;
     return -1;
+}
+
+/* Slot i empty */
+static void _dash_tls_sess_free(LONG i) {
+    if (_dash_tls_sess[i]) { SSL_SESSION_free(_dash_tls_sess[i]); _dash_tls_sess[i] = NULL; }
+    if (_dash_tls_sess_der[i]) { FreeVec(_dash_tls_sess_der[i]); _dash_tls_sess_der[i] = NULL; }
+}
+
+/* The sessions are shared by the programs: they go to ENV:Dash/tls_sesiones each time one is kept or dropped,
+   and a program reads them before its first connection. A program that connects again to a server another one
+   met does not need its certificate (on a 68020: 4 s less for its signature). Only in ENV:, in memory: a session
+   is a secret (whoever has it can pass for that server on a resumed connection), and it must not stay on a disk.
+   OpenSSL does not offer one that is too old. They are decoded when they are used (a session holds the server's
+   certificate: decoding the eight of the file took 1.5 s on a 68020). A file of records: the host (its length, a byte), the port, how its
+   chain verified, the length of the session and the session (i2d_SSL_SESSION) */
+#define _DASH_TLS_SESS_FILE "ENV:Dash/tls_sesiones"
+#define _DASH_TLS_SESS_DER_MAX 16384
+static BOOL _dash_tls_sess_read = FALSE;
+
+static void _dash_tls_sess_save(void) {
+    BPTR fh, lock;
+    LONG i, n, vr;
+    UBYTE *der, *p, len;
+    if (!(lock = Lock((CONST_STRPTR)"ENV:Dash", ACCESS_READ)) && !(lock = CreateDir((CONST_STRPTR)"ENV:Dash"))) return;
+    UnLock(lock);
+    if (!(fh = Open((CONST_STRPTR)_DASH_TLS_SESS_FILE, MODE_NEWFILE))) return;
+    Write(fh, "DTS1", 4);
+    for (i = 0; i < _DASH_TLS_SESS_MAX; i++) {
+        if (_dash_tls_sess_der[i]) der = _dash_tls_sess_der[i], n = _dash_tls_sess_derlen[i];
+        else {
+            if (!_dash_tls_sess[i] || (n = i2d_SSL_SESSION(_dash_tls_sess[i], NULL)) <= 0 || n > _DASH_TLS_SESS_DER_MAX) continue;
+            if (!(der = (UBYTE *)_dash_vec_alloc(n, MEMF_ANY))) continue;
+            p = der;
+            if (i2d_SSL_SESSION(_dash_tls_sess[i], &p) != n) n = 0;
+        }
+        if (n > 0) {
+            len = (UBYTE)strlen(_dash_tls_sess_host[i]);
+            Write(fh, &len, 1);
+            Write(fh, _dash_tls_sess_host[i], len);
+            Write(fh, &_dash_tls_sess_port[i], 2);
+            vr = (LONG)_dash_tls_sess_vr[i];
+            Write(fh, &vr, 4);
+            Write(fh, &n, 4);
+            Write(fh, der, n);
+        }
+        if (der != _dash_tls_sess_der[i]) FreeVec(der);
+    }
+    Close(fh);
+}
+
+static void _dash_tls_sess_load(void) {
+    BPTR fh;
+    char magic[4], host[64];
+    UBYTE len, *der;
+    UWORD port;
+    LONG vr;   /* (4 bytes in the file: a long is 8 on Linux, and the other half was whatever there was) */
+    LONG n, i;
+    if (_dash_tls_sess_read) return;
+    _dash_tls_sess_read = TRUE;
+    if (!(fh = Open((CONST_STRPTR)_DASH_TLS_SESS_FILE, MODE_OLDFILE))) return;
+    if (Read(fh, magic, 4) == 4 && !memcmp(magic, "DTS1", 4))
+        while (Read(fh, &len, 1) == 1 && len < 64 && Read(fh, host, len) == len && Read(fh, &port, 2) == 2 &&
+               Read(fh, &vr, 4) == 4 && Read(fh, &n, 4) == 4 && n > 0 && n <= _DASH_TLS_SESS_DER_MAX) {
+            host[len] = 0;
+            if (!(der = (UBYTE *)_dash_vec_alloc(n, MEMF_ANY))) break;
+            if (Read(fh, der, n) != n) { FreeVec(der); break; }
+            if (_dash_tls_sess_find((STRPTR)host, port) >= 0) { FreeVec(der); continue; }
+            i = _dash_tls_sess_next;
+            _dash_tls_sess_next = (_dash_tls_sess_next + 1) % _DASH_TLS_SESS_MAX;
+            _dash_tls_sess_free(i);
+            _dash_tls_sess_der[i] = der;
+            _dash_tls_sess_derlen[i] = n;
+            strcpy(_dash_tls_sess_host[i], host);
+            _dash_tls_sess_port[i] = port;
+            _dash_tls_sess_vr[i] = vr;
+        }
+    Close(fh);
 }
 
 /* Keep the session of connection t for its server, once it can be resumed */
@@ -14957,20 +17049,35 @@ static void _dash_tls_sess_keep(LONG t) {
     port = _dash_tls_peer_port(ssl);
     i = _dash_tls_sess_find(_dash_tls_host[t], port);
     if (i < 0) { i = _dash_tls_sess_next; _dash_tls_sess_next = (_dash_tls_sess_next + 1) % _DASH_TLS_SESS_MAX; }
-    if (_dash_tls_sess[i]) SSL_SESSION_free(_dash_tls_sess[i]);
+    _dash_tls_sess_free(i);
     _dash_tls_sess[i] = sess;
+    _dash_tls_sess_vr[i] = _dash_tls_vr[t];
     strcpy(_dash_tls_sess_host[i], (char *)_dash_tls_host[t]);
     _dash_tls_sess_port[i] = port;
+    _dash_tls_sess_save();
 }
 
 /* A new connection t to host: the host kept, and the server's session to resume if there is one */
 static void _dash_tls_sess_use(LONG t, SSL *ssl, STRPTR host) {
     LONG i, n = strlen((char *)host);
     _dash_tls_saved[t] = 0;
-    _dash_tls_host[t] = (STRPTR)AllocVec(n + 1, MEMF_ANY);
+    _dash_tls_host[t] = (STRPTR)_dash_vec_alloc(n + 1, MEMF_ANY);
     if (_dash_tls_host[t]) CopyMem(host, _dash_tls_host[t], n + 1);
+    _dash_tls_vr[t] = X509_V_OK;
+    _dash_tls_sess_load();
     i = _dash_tls_sess_find(host, _dash_tls_peer_port(ssl));
-    if (i >= 0) SSL_set_session(ssl, _dash_tls_sess[i]);
+    if (i >= 0 && !_dash_tls_sess[i]) {   /* (read from the file: decoded now) */
+        const unsigned char *p = _dash_tls_sess_der[i];
+        SSL_SESSION *sess = d2i_SSL_SESSION(NULL, &p, _dash_tls_sess_derlen[i]);
+        FreeVec(_dash_tls_sess_der[i]);
+        _dash_tls_sess_der[i] = NULL;
+        if (sess && !SSL_SESSION_is_resumable(sess)) { SSL_SESSION_free(sess); sess = NULL; }
+        if (!(_dash_tls_sess[i] = sess)) i = -1;
+    }
+    if (i >= 0) {
+        SSL_set_session(ssl, _dash_tls_sess[i]);
+        _dash_tls_vr[t] = _dash_tls_sess_vr[i];   /* (if the server resumes it) */
+    }
 }
 
 /* Connection t is over: its session kept if it can be resumed, its host freed */
@@ -14980,8 +17087,8 @@ static void _dash_tls_sess_drop(LONG t, SSL *ssl) {
     if (!_dash_tls_host[t]) return;
     _dash_tls_saved[t] = 1;   /* (and this connection's is not kept) */
     if ((i = _dash_tls_sess_find(_dash_tls_host[t], _dash_tls_peer_port(ssl))) >= 0) {
-        SSL_SESSION_free(_dash_tls_sess[i]);
-        _dash_tls_sess[i] = NULL;
+        _dash_tls_sess_free(i);
+        _dash_tls_sess_save();
     }
 }
 
@@ -15020,9 +17127,13 @@ static void _dash_tls_seed(void) {
 /* Certificates the program accepts although they cannot be verified (tls_trust), as a browser's exceptions: the
    SHA-256 of the server's own certificate. The verify callback lets that certificate through, whatever failed in
    its chain (another issuer, its name, its dates); any other one is checked as always. They last while the program
-   runs: it keeps them in its settings and calls tls_trust again at start. The network task reads them: Forbid. */
+   runs: it keeps them in its settings and calls tls_trust again at start. The network task reads them: Forbid.
+   With tls_trust_host the exception is only for that server (the name the program connects to, as tls_connect
+   got it): the same certificate on another name is checked as always, also for its name (a router's or a NAS's
+   factory certificate, the same key in all of them, does not stand for every web). tls_trust: host "", any. */
 #define _DASH_TLS_TRUST_MAX 64
 static UBYTE _dash_tls_trusted[_DASH_TLS_TRUST_MAX][32];
+static char _dash_tls_trusted_host[_DASH_TLS_TRUST_MAX][64];
 static LONG _dash_tls_ntrusted = 0;
 /* The last certificates that could not be verified (tls_last_cert), one per server, the last 4: written by the
    process that owns the network, read by the program (Forbid). By server, not only the last one: with the
@@ -15078,45 +17189,83 @@ static BOOL _dash_tls_fp_parse(STRPTR s, UBYTE *md) {
     return n == 64;
 }
 
-static LONG _dash_tls_trust_find(const UBYTE *md) {   /* (with Forbid) */
-    LONG i, j;
-    for (i = 0; i < _dash_tls_ntrusted; i++) {
-        for (j = 0; j < 32 && _dash_tls_trusted[i][j] == md[j]; j++) ;
-        if (j == 32) return i;
+/* Two server names, as DNS: without case (ASCII) */
+static BOOL _dash_tls_same_host(const char *a, const char *b) {
+    UBYTE x, y;
+    for (;; a++, b++) {
+        x = (UBYTE)*a;
+        y = (UBYTE)*b;
+        if (x >= 'A' && x <= 'Z') x += 32;
+        if (y >= 'A' && y <= 'Z') y += 32;
+        if (x != y) return FALSE;
+        if (!x) return TRUE;
     }
+}
+
+/* The exception for that certificate and exactly that host ("": tls_trust's, for any); -1 (with Forbid) */
+static LONG _dash_tls_trust_find(const UBYTE *md, const char *host) {
+    LONG i;
+    for (i = 0; i < _dash_tls_ntrusted; i++)
+        if (!memcmp(_dash_tls_trusted[i], md, 32) && _dash_tls_same_host(_dash_tls_trusted_host[i], host)) return i;
     return -1;
 }
 
-static BOOL _dash_tls_is_trusted(const UBYTE *md) {
+/* Does an exception let this certificate through on a connection to host? tls_trust's (any host) or
+   tls_trust_host's for that very host */
+static BOOL _dash_tls_is_trusted(const UBYTE *md, const char *host) {
     LONG i;
+    BOOL ok = FALSE;
+    if (!host) host = "";
     Forbid();
-    i = _dash_tls_trust_find(md);
+    for (i = 0; i < _dash_tls_ntrusted && !ok; i++)
+        if (!memcmp(_dash_tls_trusted[i], md, 32) &&
+            (!_dash_tls_trusted_host[i][0] || (*host && _dash_tls_same_host(_dash_tls_trusted_host[i], host)))) ok = TRUE;
     Permit();
-    return i >= 0;
+    return ok;
 }
 
-static BOOL _dash_tls_trust(STRPTR fp) {
+static BOOL _dash_tls_trust_put(STRPTR fp, const char *host) {
     UBYTE md[32];
     BOOL ok = TRUE;
-    if (!_dash_tls_fp_parse(fp, md)) return FALSE;
+    if (!_dash_tls_fp_parse(fp, md) || strlen(host) > 63) return FALSE;
     Forbid();
-    if (_dash_tls_trust_find(md) < 0) {
-        if (_dash_tls_ntrusted < _DASH_TLS_TRUST_MAX) CopyMem(md, _dash_tls_trusted[_dash_tls_ntrusted++], 32);
-        else ok = FALSE;
+    if (_dash_tls_trust_find(md, host) < 0) {
+        if (_dash_tls_ntrusted < _DASH_TLS_TRUST_MAX) {
+            CopyMem(md, _dash_tls_trusted[_dash_tls_ntrusted], 32);
+            strcpy(_dash_tls_trusted_host[_dash_tls_ntrusted], host);
+            _dash_tls_ntrusted++;
+        } else ok = FALSE;
     }
     Permit();
     return ok;
 }
 
+static BOOL _dash_tls_trust(STRPTR fp) {
+    return _dash_tls_trust_put(fp, "");
+}
+
+static BOOL _dash_tls_trust_host(STRPTR fp, STRPTR host) {
+    if (!host || !*host) return FALSE;
+    return _dash_tls_trust_put(fp, (const char *)host);
+}
+
+/* All the exceptions of that certificate go, for any host */
 static BOOL _dash_tls_untrust(STRPTR fp) {
     UBYTE md[32];
     LONG i;
+    BOOL was = FALSE;
     if (!_dash_tls_fp_parse(fp, md)) return FALSE;
     Forbid();
-    if ((i = _dash_tls_trust_find(md)) >= 0 && i != --_dash_tls_ntrusted)
-        CopyMem(_dash_tls_trusted[_dash_tls_ntrusted], _dash_tls_trusted[i], 32);
+    for (i = 0; i < _dash_tls_ntrusted; )
+        if (!memcmp(_dash_tls_trusted[i], md, 32)) {
+            was = TRUE;
+            if (i != --_dash_tls_ntrusted) {
+                CopyMem(_dash_tls_trusted[_dash_tls_ntrusted], _dash_tls_trusted[i], 32);
+                strcpy(_dash_tls_trusted_host[i], _dash_tls_trusted_host[_dash_tls_ntrusted]);
+            }
+        } else i++;
     Permit();
-    return i >= 0;
+    return was;
 }
 
 static void _dash_tls_trust_clear(void) {
@@ -15221,7 +17370,7 @@ static int _dash_tls_verify(int ok, X509_STORE_CTX *x) {
     if (ok) return 1;
     c = X509_STORE_CTX_get0_cert(x);
     if (!_dash_tls_digest(c, md)) return 0;
-    if (_dash_tls_is_trusted(md)) {
+    if (_dash_tls_is_trusted(md, _dash_tls_cur >= 0 ? (const char *)_dash_tls_host[_dash_tls_cur] : "")) {
         if (_dash_tls_cur >= 0) _dash_tls_let[_dash_tls_cur] = 1;
         return 1;
     }
@@ -15230,6 +17379,276 @@ static int _dash_tls_verify(int ok, X509_STORE_CTX *x) {
 }
 
 static void _dash_tls_sess_drop(LONG t, SSL *ssl);
+
+/* Certificates already verified (TLS on a 68020). On a 68020 checking a server's chain takes long: ECDSA signatures, 4 s
+   with P-256 and 9 s with P-384 (api.github.com, 13 s in FS-UAE at full speed), and servers do not wait: GitHub
+   hangs up if the client's Finished takes more than 10 s after its answer, Google 7 s. So the chain is checked after the handshake (the handshake itself checks only the server's
+   signature, which proves it holds the certificate's key), and what verified is remembered, in ENV:Dash and
+   ENVARC:Dash (tls_verificados), for 30 days: the server's own certificate for its name (that one does not need
+   its chain again) and the intermediate CAs (another server of the same CA checks only its own signature). The
+   dates of the certificates still count. A text file, a line each: "day SHA-256 host", "*" for a CA. */
+#define _DASH_TLS_OK_MAX 48
+#define _DASH_TLS_OK_DAYS 30
+typedef struct { UBYTE md[32]; LONG day; char host[64]; BYTE no_rsa; } _DashTlsOk;   /* no_rsa: see _dash_tls_rsa_first */
+static _DashTlsOk _dash_tls_ok[_DASH_TLS_OK_MAX];
+static LONG _dash_tls_nok = 0;
+static BOOL _dash_tls_ok_read = FALSE;
+
+static LONG _dash_tls_today(void) {
+    struct DateStamp ds;
+    DateStamp(&ds);
+    return ds.ds_Days;
+}
+
+/* host "" for a CA; md NULL and no_rsa for a server without an RSA certificate */
+static LONG _dash_tls_ok_find(const UBYTE *md, const char *host, BYTE no_rsa) {
+    LONG i, today = _dash_tls_today();
+    for (i = 0; i < _dash_tls_nok; i++)
+        if (_dash_tls_ok[i].no_rsa == no_rsa && (no_rsa || !memcmp(_dash_tls_ok[i].md, md, 32)) &&
+            !strcmp(_dash_tls_ok[i].host, host) &&
+            today >= _dash_tls_ok[i].day && today - _dash_tls_ok[i].day <= _DASH_TLS_OK_DAYS) return i;
+    return -1;
+}
+
+static BOOL _dash_tls_ok_put(const UBYTE *md, const char *host, LONG day, BYTE no_rsa) {
+    LONG i, old = 0;
+    if (strlen(host) > 63) return FALSE;
+    for (i = 0; i < _dash_tls_nok; i++) {
+        if (_dash_tls_ok[i].no_rsa == no_rsa && (no_rsa || !memcmp(_dash_tls_ok[i].md, md, 32)) &&
+            !strcmp(_dash_tls_ok[i].host, host)) break;
+        if (_dash_tls_ok[i].day < _dash_tls_ok[old].day) old = i;
+    }
+    if (i < _dash_tls_nok) {
+        if (_dash_tls_ok[i].day == day) return FALSE;
+    } else if (_dash_tls_nok < _DASH_TLS_OK_MAX) i = _dash_tls_nok++;
+    else i = old;   /* (full: the oldest goes) */
+    if (no_rsa) memset(_dash_tls_ok[i].md, 0, 32);
+    else CopyMem((APTR)md, _dash_tls_ok[i].md, 32);
+    strcpy(_dash_tls_ok[i].host, host);
+    _dash_tls_ok[i].day = day;
+    _dash_tls_ok[i].no_rsa = no_rsa;
+    return TRUE;
+}
+
+static void _dash_tls_ok_load(void) {
+    static const char *files[] = { "ENV:Dash/tls_verificados", "ENVARC:Dash/tls_verificados" };
+    char *buf, *line, *next;
+    LONG f, i, n = 0, day;
+    BPTR fh = 0;
+    UBYTE md[32];
+    if (_dash_tls_ok_read) return;
+    _dash_tls_ok_read = TRUE;
+    for (f = 0; f < 2 && !fh; f++) fh = Open((CONST_STRPTR)files[f], MODE_OLDFILE);
+    if (!fh) return;
+    buf = (char *)_dash_vec_alloc(_DASH_TLS_OK_MAX * 110 + 1, MEMF_ANY);
+    if (buf) n = Read(fh, buf, _DASH_TLS_OK_MAX * 110);
+    Close(fh);
+    if (!buf) return;
+    if (n < 0) n = 0;
+    buf[n] = 0;
+    for (line = buf; *line; line = next) {
+        char *hex, *host;
+        for (next = line; *next && *next != '\\n'; next++) ;
+        if (*next) *next++ = 0;
+        day = 0;
+        for (hex = line; *hex >= '0' && *hex <= '9'; hex++) day = day * 10 + (*hex - '0');
+        if (*hex++ != ' ') continue;
+        for (host = hex; *host && *host != ' '; host++) ;
+        if (*host != ' ') continue;
+        *host++ = 0;
+        for (i = 0; host[i] > ' '; i++) ;
+        host[i] = 0;
+        if (!strcmp(hex, "ecdsa")) _dash_tls_ok_put(NULL, host, day, 1);
+        else if (_dash_tls_fp_parse((STRPTR)hex, md)) _dash_tls_ok_put(md, strcmp(host, "*") ? host : "", day, 0);
+    }
+    FreeVec(buf);
+}
+
+static void _dash_tls_ok_save(void) {
+    static const char *dirs[] = { "ENV:Dash", "ENVARC:Dash" };
+    char *buf, *o;
+    LONG d, i, j;
+    BPTR fh;
+    buf = (char *)_dash_vec_alloc(_DASH_TLS_OK_MAX * 110 + 1, MEMF_ANY);
+    if (!buf) return;
+    for (o = buf, i = 0; i < _dash_tls_nok; i++) {
+        sprintf(o, "%ld ", (long)_dash_tls_ok[i].day);
+        o += strlen(o);
+        if (_dash_tls_ok[i].no_rsa) { strcpy(o, "ecdsa"); o += 5; }
+        else for (j = 0; j < 32; j++) { sprintf(o, "%02x", (unsigned)_dash_tls_ok[i].md[j]); o += 2; }
+        sprintf(o, " %s\\n", _dash_tls_ok[i].host[0] ? _dash_tls_ok[i].host : "*");
+        o += strlen(o);
+    }
+    for (d = 0; d < 2; d++) {
+        char name[48];
+        BPTR lock = Lock((CONST_STRPTR)dirs[d], ACCESS_READ);
+        if (!lock) lock = CreateDir((CONST_STRPTR)dirs[d]);
+        if (!lock) continue;
+        UnLock(lock);
+        sprintf(name, "%s/tls_verificados", dirs[d]);
+        if ((fh = Open((CONST_STRPTR)name, MODE_NEWFILE))) {
+            Write(fh, buf, o - buf);
+            Close(fh);
+        }
+    }
+    FreeVec(buf);
+}
+
+/* > 0 if time t is still to come, < 0 if it has passed (0: now, or it could not tell) */
+static LONG _dash_tls_from_now(const ASN1_TIME *t) {
+    int days = 0, secs = 0;
+    if (!t || !ASN1_TIME_diff(&days, &secs, NULL, t)) return 0;
+    return days ? days : secs;
+}
+
+/* RSA before ECDSA on a slow CPU. The server proves it holds its certificate's key with a signature that the
+   client checks before its Finished, and its chain has more: on a 68020 an RSA signature verifies in 0.8 s (2048
+   bits) or 2 s (4096) and an ECDSA one in 4 s (P-256) or 9 s (P-384). GitHub and Google have both certificates
+   but give the RSA one only to a client that does not take ECDSA (api.github.com: 7.8 s instead of 11, and it
+   hangs up at 10). So a 68000-68030 asks for RSA only; a server without an RSA certificate (Let's Encrypt's ECDSA
+   ones: hangar.freemem.space) fails, and the handshake starts again with every signature on a new connection to
+   the same address, put in the same socket number (Dup2Socket), and that server is remembered with the verified
+   certificates. A 68040 or 68060 checks ECDSA fast enough.
+   And the ciphers of TLS 1.3: a 68000-68030 offers only ChaCha20 and AES-128 (SHA-256). Servers that choose by
+   their own order take AES-256 with SHA-384 if it is offered, and there the handshake takes 1 s more and the data
+   go 26 % slower (15 KB: 3.4 s with AES-256, 3.2 s with AES-128, 2.5 s with ChaCha20, hangar.freemem.space).
+   Every TLS 1.3 server must take AES-128; one that does not, gets the same second try with OpenSSL's defaults.
+   A 68040 or 68060 offers the three, ChaCha20 first (OpenSSL puts AES-256): 1 MB takes it less than half the time on a
+   68040 without JIT (0.86 s, AES-128 1.9 s, AES-256 2.0 s) and less with JIT too (0.19 s, 0.29 s, 0.44 s). */
+#define _DASH_TLS_RSA_SIGALGS "rsa_pss_rsae_sha256:rsa_pss_rsae_sha384:rsa_pss_rsae_sha512:RSA+SHA256:RSA+SHA384:RSA+SHA512"
+#define _DASH_TLS_SLOW_SUITES "TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256"
+#define _DASH_TLS_040_SUITES "TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384"
+#define _DASH_TLS_ALL_SUITES "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256"
+static BYTE _dash_tls_rsa[_DASH_TLS_MAX];   /* 1 first try on a slow CPU (RSA, ChaCha20), 2 again with the defaults */
+static struct sockaddr_in _dash_tls_addr[_DASH_TLS_MAX];  /* the server's address, to connect again */
+
+/* AmigaOS 4 and MorphOS: AmiSSL is PowerPC code there, whatever 68k CPU they say they emulate */
+static BOOL _dash_tls_ppc(void) {
+#ifdef __amigaos__
+    return FindResident((CONST_STRPTR)"MorphOS") || FindResident((CONST_STRPTR)"elf.library");
+#else
+    return FALSE;                                /* (Dash 3.0 on a PC) */
+#endif
+}
+
+static BOOL _dash_tls_slow(void) {
+    return !(SysBase->AttnFlags & AFF_68040) && !_dash_tls_ppc();
+}
+
+static BOOL _dash_tls_rsa_first(STRPTR host) {
+    _dash_tls_ok_load();
+    return _dash_tls_ok_find(NULL, (const char *)host, 1) < 0;
+}
+
+/* The server of connection t, connected again in the same socket (the server hung up after its refusal) */
+static BOOL _dash_tls_reconnect(LONG t, LONG sock) {
+    LONG s2;
+    BOOL ok;
+    if ((s2 = socket(AF_INET, SOCK_STREAM, 0)) < 0) return FALSE;
+    _dash_net_watch(s2);
+    ok = connect(s2, (struct sockaddr *)&_dash_tls_addr[t], sizeof(struct sockaddr_in)) == 0 && Dup2Socket(s2, sock) >= 0;
+    CloseSocket(s2);
+    return ok;
+}
+
+/* A new TLS connection over sock for slot t: host, the session to resume and the signatures it takes. NULL if
+   there is no memory */
+static void _dash_tls_name(SSL *ssl, STRPTR host);
+static SSL *_dash_tls_new(LONG t, LONG sock, STRPTR host, BOOL again) {
+    SSL *ssl = SSL_new(_dash_tls_ctx);
+    socklen_t len = sizeof(struct sockaddr_in);
+    if (!ssl) return NULL;
+    SSL_set_fd(ssl, sock);
+    _dash_tls_name(ssl, host);
+    _dash_tls_sess_use(t, ssl, host);
+    _dash_tls_rsa[t] = again ? 2 : 0;
+    if (again) SSL_set_ciphersuites(ssl, _DASH_TLS_ALL_SUITES);
+    else if (_dash_tls_slow() && getpeername(sock, (struct sockaddr *)&_dash_tls_addr[t], &len) == 0) {
+        _dash_tls_rsa[t] = 1;
+        if (_dash_tls_rsa_first(host)) SSL_set1_sigalgs_list(ssl, _DASH_TLS_RSA_SIGALGS);
+    }
+    _dash_tls_let[t] = 0;
+    return ssl;
+}
+
+/* The handshake of slot t went through: a server that needed ECDSA is remembered */
+static void _dash_tls_no_rsa(LONG t) {
+    if (_dash_tls_rsa[t] == 2 && _dash_tls_host[t] && _dash_tls_ok_put(NULL, (const char *)_dash_tls_host[t], _dash_tls_today(), 1))
+        _dash_tls_ok_save();
+    _dash_tls_rsa[t] = 0;
+}
+
+/* During the handshake OpenSSL checks no chain: _dash_tls_chain does after it */
+static int _dash_tls_later(X509_STORE_CTX *x, void *arg) {
+    return 1;
+}
+
+/* The chain of connection t, once its handshake is done: how it verified (X509_V_OK...). A certificate already
+   verified for this host goes on without its chain; with a CA the server sends already verified, the chain stops
+   there (and if that fails, the whole chain is checked) */
+static long _dash_tls_chain(LONG t, SSL *ssl) {
+    X509 *leaf = SSL_get0_peer_certificate(ssl);
+    STACK_OF(X509) *sent = SSL_get_peer_cert_chain(ssl), *known = NULL, *got;
+    X509_STORE_CTX *x;
+    const char *host = _dash_tls_host[t] ? (const char *)_dash_tls_host[t] : "";
+    UBYTE md[32], leaf_md[32];
+    BOOL have_md, changed = FALSE;
+    LONG i, n, pass, today = _dash_tls_today();
+    long v = X509_V_ERR_UNSPECIFIED;
+    int ok;
+    if (!leaf) return v;
+    _dash_tls_ok_load();
+    have_md = _dash_tls_digest(leaf, leaf_md);
+    if (have_md && *host && _dash_tls_ok_find(leaf_md, host, 0) >= 0 &&
+        _dash_tls_from_now(X509_get0_notBefore(leaf)) < 0 && _dash_tls_from_now(X509_get0_notAfter(leaf)) > 0)
+        return X509_V_OK;
+    n = sent ? sk_X509_num(sent) : 0;
+    for (i = 0; i < n; i++) {
+        X509 *c = sk_X509_value(sent, i);
+        if (c != leaf && _dash_tls_digest(c, md) && _dash_tls_ok_find(md, "", 0) >= 0 && (known || (known = sk_X509_new_null())))
+            sk_X509_push(known, c);
+    }
+    if (!(x = X509_STORE_CTX_new())) { if (known) sk_X509_free(known); return v; }
+    for (pass = known ? 0 : 1; pass < 2; pass++) {
+        if (!X509_STORE_CTX_init(x, SSL_CTX_get_cert_store(_dash_tls_ctx), leaf, sent)) break;
+        X509_STORE_CTX_set_default(x, "ssl_server");
+        X509_VERIFY_PARAM_set1(X509_STORE_CTX_get0_param(x), SSL_get0_param(ssl));
+        if (pass == 0) {   /* (quiet: a failure goes on to the whole chain) */
+            X509_STORE_CTX_set0_trusted_stack(x, known);
+            X509_STORE_CTX_set_flags(x, X509_V_FLAG_PARTIAL_CHAIN);
+        } else X509_STORE_CTX_set_verify_cb(x, _dash_tls_verify);
+        ok = X509_verify_cert(x);
+        v = X509_STORE_CTX_get_error(x);
+        if (ok <= 0 && v == X509_V_OK) v = X509_V_ERR_UNSPECIFIED;   /* (a failure without a reason is still one) */
+        if (ok > 0 && v == X509_V_OK) {
+            if (pass == 1 && (got = X509_STORE_CTX_get0_chain(x)))   /* its CAs (not the root, which is in the store) */
+                for (i = 1; i < sk_X509_num(got) - 1; i++)
+                    if (_dash_tls_digest(sk_X509_value(got, i), md) && _dash_tls_ok_put(md, "", today, 0)) changed = TRUE;
+            if (have_md && *host && _dash_tls_ok_put(leaf_md, host, today, 0)) changed = TRUE;
+            X509_STORE_CTX_cleanup(x);
+            break;
+        }
+        X509_STORE_CTX_cleanup(x);
+        if (pass == 0) v = X509_V_ERR_UNSPECIFIED;
+    }
+    X509_STORE_CTX_free(x);
+    if (known) sk_X509_free(known);
+    if (changed) _dash_tls_ok_save();
+    return v;
+}
+
+/* SSL_connect said 1: the chain checked and then _dash_tls_accepted. A resumed session brings how its chain
+   verified when it was made */
+static BOOL _dash_tls_accepted(LONG t, SSL *ssl);
+static BOOL _dash_tls_done(LONG t, SSL *ssl) {
+    if (!SSL_session_reused(ssl)) {
+        _dash_tls_cur = t;
+        _dash_tls_vr[t] = _dash_tls_chain(t, ssl);
+        _dash_tls_cur = -1;
+    }
+    SSL_set_verify_result(ssl, _dash_tls_vr[t]);
+    return _dash_tls_accepted(t, ssl);
+}
 
 /* Once the handshake is done: a certificate that did not verify goes on only if it is trusted now. A resumed
    session does not go through the callback (it brings the certificate of the session it resumes, and its
@@ -15241,7 +17660,7 @@ static BOOL _dash_tls_accepted(LONG t, SSL *ssl) {
     if (v == X509_V_OK) return TRUE;
     c = SSL_get0_peer_certificate(ssl);
     if (_dash_tls_digest(c, md)) {
-        if (_dash_tls_is_trusted(md)) return TRUE;
+        if (_dash_tls_is_trusted(md, (const char *)_dash_tls_host[t])) return TRUE;
         _dash_tls_note(t, c, md, _dash_tls_reason(v));
     }
     _dash_net_err = _dash_tls_reason(v);
@@ -15253,6 +17672,426 @@ static BOOL _dash_tls_accepted(LONG t, SSL *ssl) {
 static const char *_dash_tls_failed(LONG t, SSL *ssl) {
     long v = SSL_get_verify_result(ssl);
     return v != X509_V_OK && !_dash_tls_let[t] ? _dash_tls_reason(v) : "fallo al negociar TLS";
+}
+
+/* X25519 and ECDSA verification of P-256 and P-384 by Dash on a 68020 or 68030 (runtime/tlsec, mulu.l): AmiSSL's
+   generic arithmetic takes 2.2 s for each X25519 and 4.2 s for a P-256 signature there. An OpenSSL provider of
+   the program's own ("zdash"), preferred with the property dash.rapido. Its EC keys are only public ones of
+   P-256 and P-384, to verify (any other one, the default provider's ECDSA); making EC keys and ECDH stay with the
+   default provider. ENV:Dash/tls_rapido "0" turns it off. */
+extern int dash_tlsec_x25519(unsigned char *out, const unsigned char *scalar, const unsigned char *point);
+extern int dash_tlsec_ecdsa(int bits, const unsigned char *pub, int publen, const unsigned char *hash, int hlen,
+                            const unsigned char *sig, int siglen);
+
+typedef struct { BYTE ec, has_pub, has_priv; UWORD bits; UBYTE publen; UBYTE pub[97]; UBYTE priv[32]; } _DashEcKey;
+typedef struct { _DashEcKey *mine, *peer; } _DashEcKex;
+typedef struct { _DashEcKey *k; EVP_MD_CTX *md; } _DashEcSig;
+#define _DASH_EC_FN(f) ((void (*)(void))(f))
+
+/* the parameters, without calling AmiSSL */
+static OSSL_PARAM *_dash_ec_par(const OSSL_PARAM *p, const char *key) {
+    for (; p && p->key; p++) if (!strcmp(p->key, key)) return (OSSL_PARAM *)p;
+    return NULL;
+}
+
+static BOOL _dash_ec_oct(const OSSL_PARAM *p, const UBYTE **v, ULONG *n) {
+    if (!p || p->data_type != OSSL_PARAM_OCTET_STRING || !p->data) return FALSE;
+    *v = p->data; *n = p->data_size;
+    return TRUE;
+}
+
+static BOOL _dash_ec_set_oct(OSSL_PARAM *p, const void *v, ULONG n) {
+    if (p->data_type != OSSL_PARAM_OCTET_STRING) return FALSE;
+    p->return_size = n;
+    if (!p->data) return TRUE;
+    if (p->data_size < n) return FALSE;
+    memcpy(p->data, v, n);
+    return TRUE;
+}
+
+static BOOL _dash_ec_set_int(OSSL_PARAM *p, LONG v) {
+    if (p->data_type != OSSL_PARAM_INTEGER && p->data_type != OSSL_PARAM_UNSIGNED_INTEGER) return FALSE;
+    if (p->data_size == 4) *(LONG *)p->data = v;
+    else if (p->data_size == 8) { ((LONG *)p->data)[0] = v < 0 ? -1 : 0; ((LONG *)p->data)[1] = v; }
+    else return FALSE;
+    p->return_size = p->data_size;
+    return TRUE;
+}
+
+static const char *_dash_ec_utf8(const OSSL_PARAM *p) {
+    if (!p || !p->data) return NULL;
+    if (p->data_type == OSSL_PARAM_UTF8_STRING) return p->data;
+    if (p->data_type == OSSL_PARAM_UTF8_PTR) return *(const char **)p->data;
+    return NULL;
+}
+
+static BOOL _dash_ec_set_utf8(OSSL_PARAM *p, const char *s) {
+    ULONG n = strlen(s);
+    if (p->data_type != OSSL_PARAM_UTF8_STRING) return FALSE;
+    p->return_size = n;
+    if (!p->data) return TRUE;
+    if (p->data_size < n) return FALSE;
+    memcpy(p->data, s, n);
+    if (p->data_size > n) ((char *)p->data)[n] = 0;
+    return TRUE;
+}
+
+/* keys */
+static void *_dash_ec_new_x(void *pc) { return _dash_vec_alloc(sizeof(_DashEcKey), MEMF_ANY | MEMF_CLEAR); }
+
+static void *_dash_ec_new_ec(void *pc) {
+    _DashEcKey *k = _dash_vec_alloc(sizeof(_DashEcKey), MEMF_ANY | MEMF_CLEAR);
+    if (k) k->ec = 1;
+    return k;
+}
+
+static void _dash_ec_free(void *kd) {
+    if (kd) { memset(kd, 0, sizeof(_DashEcKey)); FreeVec(kd); }
+}
+
+static int _dash_ec_has(const void *kd, int sel) {
+    const _DashEcKey *k = kd;
+    if (!k) return 0;
+    if ((sel & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) && !k->has_pub) return 0;
+    if ((sel & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) && !k->has_priv) return 0;
+    return 1;
+}
+
+static int _dash_ec_match(const void *a, const void *b, int sel) {
+    const _DashEcKey *x = a, *y = b;
+    if (x->ec != y->ec || x->bits != y->bits) return 0;
+    if (sel & OSSL_KEYMGMT_SELECT_KEYPAIR) {
+        if (x->has_pub && y->has_pub) return x->publen == y->publen && !memcmp(x->pub, y->pub, x->publen);
+        if (x->has_priv && y->has_priv) return !memcmp(x->priv, y->priv, 32);
+        return 0;
+    }
+    return 1;
+}
+
+static int _dash_ec_validate(const void *kd, int sel, int checktype) { return _dash_ec_has(kd, sel); }
+
+static void *_dash_ec_dup(const void *kd, int sel) {
+    _DashEcKey *n = _dash_vec_alloc(sizeof(_DashEcKey), MEMF_ANY);
+    if (n) {
+        memcpy(n, kd, sizeof(_DashEcKey));
+        if (!(sel & OSSL_KEYMGMT_SELECT_PUBLIC_KEY)) n->has_pub = 0;
+        if (!(sel & OSSL_KEYMGMT_SELECT_PRIVATE_KEY)) { n->has_priv = 0; memset(n->priv, 0, 32); }
+    }
+    return n;
+}
+
+/* X25519 */
+static int _dash_ec_x_import(void *kd, int sel, const OSSL_PARAM *params) {
+    _DashEcKey *k = kd;
+    const UBYTE *v;
+    ULONG n;
+    if ((sel & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) && _dash_ec_oct(_dash_ec_par(params, OSSL_PKEY_PARAM_PUB_KEY), &v, &n)) {
+        if (n != 32) return 0;
+        memcpy(k->pub, v, 32); k->publen = 32; k->has_pub = 1;
+    }
+    if ((sel & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) && _dash_ec_oct(_dash_ec_par(params, OSSL_PKEY_PARAM_PRIV_KEY), &v, &n)) {
+        if (n != 32) return 0;
+        memcpy(k->priv, v, 32); k->has_priv = 1;
+    }
+    return 1;
+}
+
+static int _dash_ec_x_export(void *kd, int sel, OSSL_CALLBACK *cb, void *arg) {
+    _DashEcKey *k = kd;
+    OSSL_PARAM p[3];
+    LONG i = 0;
+    memset(p, 0, sizeof(p));
+    if ((sel & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) && k->has_pub) {
+        p[i].key = OSSL_PKEY_PARAM_PUB_KEY; p[i].data_type = OSSL_PARAM_OCTET_STRING; p[i].data = k->pub;
+        p[i].data_size = 32; p[i++].return_size = OSSL_PARAM_UNMODIFIED;
+    }
+    if ((sel & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) && k->has_priv) {
+        p[i].key = OSSL_PKEY_PARAM_PRIV_KEY; p[i].data_type = OSSL_PARAM_OCTET_STRING; p[i].data = k->priv;
+        p[i].data_size = 32; p[i++].return_size = OSSL_PARAM_UNMODIFIED;
+    }
+    return cb(p, arg);
+}
+
+static const OSSL_PARAM _dash_ec_x_types[] = {
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PUB_KEY, NULL, 0),
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PRIV_KEY, NULL, 0), OSSL_PARAM_END };
+static const OSSL_PARAM *_dash_ec_x_types_f(int sel) { return _dash_ec_x_types; }
+
+static int _dash_ec_x_get(void *kd, OSSL_PARAM *params) {
+    _DashEcKey *k = kd;
+    OSSL_PARAM *p;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_BITS)) && !_dash_ec_set_int(p, 253)) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_SECURITY_BITS)) && !_dash_ec_set_int(p, 128)) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_MAX_SIZE)) && !_dash_ec_set_int(p, 32)) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY)) && (!k->has_pub || !_dash_ec_set_oct(p, k->pub, 32))) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_PUB_KEY)) && (!k->has_pub || !_dash_ec_set_oct(p, k->pub, 32))) return 0;
+    return 1;
+}
+
+static const OSSL_PARAM _dash_ec_x_gettable[] = {
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_BITS, NULL), OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_BITS, NULL),
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_MAX_SIZE, NULL), OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, NULL, 0),
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PUB_KEY, NULL, 0), OSSL_PARAM_END };
+static const OSSL_PARAM *_dash_ec_x_gettable_f(void *pc) { return _dash_ec_x_gettable; }
+
+static int _dash_ec_x_set(void *kd, const OSSL_PARAM *params) {
+    _DashEcKey *k = kd;
+    const UBYTE *v;
+    ULONG n;
+    if (_dash_ec_oct(_dash_ec_par(params, OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY), &v, &n)) {
+        if (n != 32) return 0;
+        memcpy(k->pub, v, 32); k->publen = 32; k->has_pub = 1; k->has_priv = 0;
+    }
+    return 1;
+}
+
+static const OSSL_PARAM _dash_ec_x_settable[] = {
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, NULL, 0), OSSL_PARAM_END };
+static const OSSL_PARAM *_dash_ec_x_settable_f(void *pc) { return _dash_ec_x_settable; }
+
+static void *_dash_ec_x_gen_init(void *pc, int sel, const OSSL_PARAM *params) {
+    return (sel & OSSL_KEYMGMT_SELECT_KEYPAIR) ? pc : NULL;
+}
+static int _dash_ec_x_gen_set(void *g, const OSSL_PARAM *params) { return 1; }
+static const OSSL_PARAM _dash_ec_x_gen_settable[] = { OSSL_PARAM_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, NULL, 0), OSSL_PARAM_END };
+static const OSSL_PARAM *_dash_ec_x_gen_settable_f(void *g, void *pc) { return _dash_ec_x_gen_settable; }
+
+/* A key is made by the default provider when it can: it multiplies the base point with tables, faster than our
+   ladder (0.3 s less on a 68020). Ours if not. */
+static void *_dash_ec_x_gen(void *g, OSSL_CALLBACK *cb, void *arg) {
+    static const UBYTE base[32] = { 9 };
+    _DashEcKey *k = _dash_ec_new_x(NULL);
+    EVP_PKEY_CTX *c;
+    EVP_PKEY *p = NULL;
+    size_t n1 = 32, n2 = 32;
+    if (!k) return NULL;
+    if ((c = EVP_PKEY_CTX_new_from_name(NULL, "X25519", "provider=default"))) {
+        if (EVP_PKEY_keygen_init(c) > 0 && EVP_PKEY_generate(c, &p) > 0 && EVP_PKEY_get_raw_private_key(p, k->priv, &n1) > 0 &&
+            EVP_PKEY_get_raw_public_key(p, k->pub, &n2) > 0 && n1 == 32 && n2 == 32)
+            k->has_pub = k->has_priv = 1;
+        if (p) EVP_PKEY_free(p);
+        EVP_PKEY_CTX_free(c);
+    }
+    if (!k->has_priv) {
+        if (RAND_priv_bytes(k->priv, 32) <= 0 || !dash_tlsec_x25519(k->pub, k->priv, base)) { _dash_ec_free(k); return NULL; }
+        k->has_pub = k->has_priv = 1;
+    }
+    k->publen = 32;
+    return k;
+}
+static void _dash_ec_x_gen_cleanup(void *g) {}
+static const char *_dash_ec_x_opname(int op) { return op == OSSL_OP_KEYEXCH ? "X25519" : NULL; }
+
+static const OSSL_DISPATCH _dash_ec_x_kmgmt[] = {
+    { OSSL_FUNC_KEYMGMT_NEW, _DASH_EC_FN(_dash_ec_new_x) }, { OSSL_FUNC_KEYMGMT_FREE, _DASH_EC_FN(_dash_ec_free) },
+    { OSSL_FUNC_KEYMGMT_HAS, _DASH_EC_FN(_dash_ec_has) }, { OSSL_FUNC_KEYMGMT_MATCH, _DASH_EC_FN(_dash_ec_match) },
+    { OSSL_FUNC_KEYMGMT_VALIDATE, _DASH_EC_FN(_dash_ec_validate) }, { OSSL_FUNC_KEYMGMT_DUP, _DASH_EC_FN(_dash_ec_dup) },
+    { OSSL_FUNC_KEYMGMT_IMPORT, _DASH_EC_FN(_dash_ec_x_import) },
+    { OSSL_FUNC_KEYMGMT_IMPORT_TYPES, _DASH_EC_FN(_dash_ec_x_types_f) },
+    { OSSL_FUNC_KEYMGMT_EXPORT, _DASH_EC_FN(_dash_ec_x_export) },
+    { OSSL_FUNC_KEYMGMT_EXPORT_TYPES, _DASH_EC_FN(_dash_ec_x_types_f) },
+    { OSSL_FUNC_KEYMGMT_GET_PARAMS, _DASH_EC_FN(_dash_ec_x_get) },
+    { OSSL_FUNC_KEYMGMT_GETTABLE_PARAMS, _DASH_EC_FN(_dash_ec_x_gettable_f) },
+    { OSSL_FUNC_KEYMGMT_SET_PARAMS, _DASH_EC_FN(_dash_ec_x_set) },
+    { OSSL_FUNC_KEYMGMT_SETTABLE_PARAMS, _DASH_EC_FN(_dash_ec_x_settable_f) },
+    { OSSL_FUNC_KEYMGMT_GEN_INIT, _DASH_EC_FN(_dash_ec_x_gen_init) },
+    { OSSL_FUNC_KEYMGMT_GEN_SET_PARAMS, _DASH_EC_FN(_dash_ec_x_gen_set) },
+    { OSSL_FUNC_KEYMGMT_GEN_SETTABLE_PARAMS, _DASH_EC_FN(_dash_ec_x_gen_settable_f) },
+    { OSSL_FUNC_KEYMGMT_GEN, _DASH_EC_FN(_dash_ec_x_gen) },
+    { OSSL_FUNC_KEYMGMT_GEN_CLEANUP, _DASH_EC_FN(_dash_ec_x_gen_cleanup) },
+    { OSSL_FUNC_KEYMGMT_QUERY_OPERATION_NAME, _DASH_EC_FN(_dash_ec_x_opname) }, { 0, NULL } };
+
+static void *_dash_ec_kex_new(void *pc) { return _dash_vec_alloc(sizeof(_DashEcKex), MEMF_ANY | MEMF_CLEAR); }
+static void _dash_ec_kex_free(void *c) { FreeVec(c); }
+static void *_dash_ec_kex_dup(void *c) {
+    void *n = _dash_vec_alloc(sizeof(_DashEcKex), MEMF_ANY);
+    if (n) memcpy(n, c, sizeof(_DashEcKex));
+    return n;
+}
+static int _dash_ec_kex_init(void *c, void *kd, const OSSL_PARAM *params) {
+    if (!kd || !((_DashEcKey *)kd)->has_priv) return 0;
+    ((_DashEcKex *)c)->mine = kd;
+    return 1;
+}
+static int _dash_ec_kex_peer(void *c, void *kd) {
+    if (!kd || !((_DashEcKey *)kd)->has_pub) return 0;
+    ((_DashEcKex *)c)->peer = kd;
+    return 1;
+}
+static int _dash_ec_kex_derive(void *c, unsigned char *out, size_t *outl, size_t outsz) {
+    _DashEcKex *x = c;
+    if (!out) { *outl = 32; return 1; }
+    if (outsz < 32 || !x->mine || !x->peer) return 0;
+    if (!dash_tlsec_x25519(out, x->mine->priv, x->peer->pub)) return 0;   /* (all zeros: a point of small order) */
+    *outl = 32;
+    return 1;
+}
+static const OSSL_DISPATCH _dash_ec_x_kex[] = {
+    { OSSL_FUNC_KEYEXCH_NEWCTX, _DASH_EC_FN(_dash_ec_kex_new) }, { OSSL_FUNC_KEYEXCH_FREECTX, _DASH_EC_FN(_dash_ec_kex_free) },
+    { OSSL_FUNC_KEYEXCH_DUPCTX, _DASH_EC_FN(_dash_ec_kex_dup) }, { OSSL_FUNC_KEYEXCH_INIT, _DASH_EC_FN(_dash_ec_kex_init) },
+    { OSSL_FUNC_KEYEXCH_SET_PEER, _DASH_EC_FN(_dash_ec_kex_peer) },
+    { OSSL_FUNC_KEYEXCH_DERIVE, _DASH_EC_FN(_dash_ec_kex_derive) }, { 0, NULL } };
+
+/* EC: public keys of P-256 and P-384 */
+static int _dash_ec_ec_import(void *kd, int sel, const OSSL_PARAM *params) {
+    _DashEcKey *k = kd;
+    const char *g;
+    const UBYTE *v;
+    ULONG n, want;
+    if (!(sel & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) || _dash_ec_par(params, OSSL_PKEY_PARAM_PRIV_KEY)) return 0;
+    g = _dash_ec_utf8(_dash_ec_par(params, OSSL_PKEY_PARAM_GROUP_NAME));
+    if (!g) return 0;
+    if (!strcmp(g, "prime256v1") || !strcmp(g, "P-256") || !strcmp(g, "secp256r1")) { k->bits = 256; want = 65; }
+    else if (!strcmp(g, "secp384r1") || !strcmp(g, "P-384")) { k->bits = 384; want = 97; }
+    else return 0;
+    if (!_dash_ec_oct(_dash_ec_par(params, OSSL_PKEY_PARAM_PUB_KEY), &v, &n) || n != want || v[0] != 4) return 0;
+    memcpy(k->pub, v, n); k->publen = n; k->has_pub = 1;
+    return 1;
+}
+
+static const char *_dash_ec_gname(_DashEcKey *k) { return k->bits == 256 ? "prime256v1" : "secp384r1"; }
+
+static int _dash_ec_ec_export(void *kd, int sel, OSSL_CALLBACK *cb, void *arg) {
+    _DashEcKey *k = kd;
+    OSSL_PARAM p[3];
+    memset(p, 0, sizeof(p));
+    if (!k->has_pub) return 0;
+    p[0].key = OSSL_PKEY_PARAM_GROUP_NAME; p[0].data_type = OSSL_PARAM_UTF8_STRING;
+    p[0].data = (void *)_dash_ec_gname(k); p[0].data_size = strlen(p[0].data); p[0].return_size = OSSL_PARAM_UNMODIFIED;
+    if (sel & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) {
+        p[1].key = OSSL_PKEY_PARAM_PUB_KEY; p[1].data_type = OSSL_PARAM_OCTET_STRING; p[1].data = k->pub;
+        p[1].data_size = k->publen; p[1].return_size = OSSL_PARAM_UNMODIFIED;
+    }
+    return cb(p, arg);
+}
+
+static const OSSL_PARAM _dash_ec_ec_types[] = {
+    OSSL_PARAM_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, NULL, 0),
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PUB_KEY, NULL, 0), OSSL_PARAM_END };
+static const OSSL_PARAM *_dash_ec_ec_types_f(int sel) { return _dash_ec_ec_types; }
+
+static int _dash_ec_ec_get(void *kd, OSSL_PARAM *params) {
+    _DashEcKey *k = kd;
+    OSSL_PARAM *p;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_BITS)) && !_dash_ec_set_int(p, k->bits)) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_SECURITY_BITS)) && !_dash_ec_set_int(p, k->bits / 2)) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_MAX_SIZE)) && !_dash_ec_set_int(p, k->bits == 256 ? 72 : 104)) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_GROUP_NAME)) && !_dash_ec_set_utf8(p, _dash_ec_gname(k))) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY)) && !_dash_ec_set_oct(p, k->pub, k->publen)) return 0;
+    if ((p = _dash_ec_par(params, OSSL_PKEY_PARAM_PUB_KEY)) && !_dash_ec_set_oct(p, k->pub, k->publen)) return 0;
+    return 1;
+}
+
+static const OSSL_PARAM _dash_ec_ec_gettable[] = {
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_BITS, NULL), OSSL_PARAM_int(OSSL_PKEY_PARAM_SECURITY_BITS, NULL),
+    OSSL_PARAM_int(OSSL_PKEY_PARAM_MAX_SIZE, NULL), OSSL_PARAM_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, NULL, 0),
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, NULL, 0),
+    OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PUB_KEY, NULL, 0), OSSL_PARAM_END };
+static const OSSL_PARAM *_dash_ec_ec_gettable_f(void *pc) { return _dash_ec_ec_gettable; }
+static const char *_dash_ec_ec_opname(int op) { return op == OSSL_OP_SIGNATURE ? "ECDSA" : NULL; }
+
+static const OSSL_DISPATCH _dash_ec_ec_kmgmt[] = {
+    { OSSL_FUNC_KEYMGMT_NEW, _DASH_EC_FN(_dash_ec_new_ec) }, { OSSL_FUNC_KEYMGMT_FREE, _DASH_EC_FN(_dash_ec_free) },
+    { OSSL_FUNC_KEYMGMT_HAS, _DASH_EC_FN(_dash_ec_has) }, { OSSL_FUNC_KEYMGMT_MATCH, _DASH_EC_FN(_dash_ec_match) },
+    { OSSL_FUNC_KEYMGMT_VALIDATE, _DASH_EC_FN(_dash_ec_validate) }, { OSSL_FUNC_KEYMGMT_DUP, _DASH_EC_FN(_dash_ec_dup) },
+    { OSSL_FUNC_KEYMGMT_IMPORT, _DASH_EC_FN(_dash_ec_ec_import) },
+    { OSSL_FUNC_KEYMGMT_IMPORT_TYPES, _DASH_EC_FN(_dash_ec_ec_types_f) },
+    { OSSL_FUNC_KEYMGMT_EXPORT, _DASH_EC_FN(_dash_ec_ec_export) },
+    { OSSL_FUNC_KEYMGMT_EXPORT_TYPES, _DASH_EC_FN(_dash_ec_ec_types_f) },
+    { OSSL_FUNC_KEYMGMT_GET_PARAMS, _DASH_EC_FN(_dash_ec_ec_get) },
+    { OSSL_FUNC_KEYMGMT_GETTABLE_PARAMS, _DASH_EC_FN(_dash_ec_ec_gettable_f) },
+    { OSSL_FUNC_KEYMGMT_QUERY_OPERATION_NAME, _DASH_EC_FN(_dash_ec_ec_opname) }, { 0, NULL } };
+
+/* ECDSA: only verifying */
+static void *_dash_ec_sig_new(void *pc, const char *propq) { return _dash_vec_alloc(sizeof(_DashEcSig), MEMF_ANY | MEMF_CLEAR); }
+static void _dash_ec_sig_free(void *c) {
+    _DashEcSig *s = c;
+    if (s) { if (s->md) EVP_MD_CTX_free(s->md); FreeVec(s); }
+}
+static int _dash_ec_sig_vinit(void *c, void *kd, const OSSL_PARAM *params) {
+    if (!kd || !((_DashEcKey *)kd)->has_pub) return 0;
+    ((_DashEcSig *)c)->k = kd;
+    return 1;
+}
+static int _dash_ec_sig_verify(void *c, const unsigned char *sig, size_t siglen, const unsigned char *tbs, size_t tbslen) {
+    _DashEcKey *k = ((_DashEcSig *)c)->k;
+    return dash_tlsec_ecdsa(k->bits, k->pub, k->publen, tbs, (int)tbslen, sig, (int)siglen) ? 1 : 0;
+}
+static int _dash_ec_sig_dvinit(void *c, const char *mdname, void *kd, const OSSL_PARAM *params) {
+    _DashEcSig *s = c;
+    EVP_MD *md;
+    int ok;
+    if (!_dash_ec_sig_vinit(c, kd, params)) return 0;
+    md = EVP_MD_fetch(NULL, mdname ? mdname : "SHA256", "provider=default");
+    if (!md) return 0;
+    if (!s->md) s->md = EVP_MD_CTX_new();
+    ok = s->md && EVP_DigestInit_ex(s->md, md, NULL);
+    EVP_MD_free(md);
+    return ok;
+}
+static int _dash_ec_sig_dvupdate(void *c, const unsigned char *d, size_t n) {
+    return EVP_DigestUpdate(((_DashEcSig *)c)->md, d, n);
+}
+static int _dash_ec_sig_dvfinal(void *c, const unsigned char *sig, size_t siglen) {
+    unsigned char h[64];
+    unsigned int hl = 0;
+    if (!EVP_DigestFinal_ex(((_DashEcSig *)c)->md, h, &hl)) return 0;
+    return _dash_ec_sig_verify(c, sig, siglen, h, hl);
+}
+static const OSSL_DISPATCH _dash_ec_ecdsa[] = {
+    { OSSL_FUNC_SIGNATURE_NEWCTX, _DASH_EC_FN(_dash_ec_sig_new) }, { OSSL_FUNC_SIGNATURE_FREECTX, _DASH_EC_FN(_dash_ec_sig_free) },
+    { OSSL_FUNC_SIGNATURE_VERIFY_INIT, _DASH_EC_FN(_dash_ec_sig_vinit) },
+    { OSSL_FUNC_SIGNATURE_VERIFY, _DASH_EC_FN(_dash_ec_sig_verify) },
+    { OSSL_FUNC_SIGNATURE_DIGEST_VERIFY_INIT, _DASH_EC_FN(_dash_ec_sig_dvinit) },
+    { OSSL_FUNC_SIGNATURE_DIGEST_VERIFY_UPDATE, _DASH_EC_FN(_dash_ec_sig_dvupdate) },
+    { OSSL_FUNC_SIGNATURE_DIGEST_VERIFY_FINAL, _DASH_EC_FN(_dash_ec_sig_dvfinal) }, { 0, NULL } };
+
+static const OSSL_ALGORITHM _dash_ec_a_kmgmt[] = {
+    { "X25519:1.3.101.110", "provider=zdash,dash.rapido=1", _dash_ec_x_kmgmt, "X25519 de Dash" },
+    { "EC:id-ecPublicKey:1.2.840.10045.2.1", "provider=zdash", _dash_ec_ec_kmgmt, "EC de Dash (verificar)" },
+    { NULL, NULL, NULL, NULL } };
+static const OSSL_ALGORITHM _dash_ec_a_kex[] = {
+    { "X25519:1.3.101.110", "provider=zdash,dash.rapido=1", _dash_ec_x_kex, "X25519 de Dash" }, { NULL, NULL, NULL, NULL } };
+static const OSSL_ALGORITHM _dash_ec_a_sig[] = {
+    { "ECDSA", "provider=zdash,dash.rapido=1", _dash_ec_ecdsa, "ECDSA de Dash (verificar)" }, { NULL, NULL, NULL, NULL } };
+
+static const OSSL_ALGORITHM *_dash_ec_query(void *pc, int id, int *no_cache) {
+    *no_cache = 0;
+    return id == OSSL_OP_KEYMGMT ? _dash_ec_a_kmgmt : id == OSSL_OP_KEYEXCH ? _dash_ec_a_kex
+         : id == OSSL_OP_SIGNATURE ? _dash_ec_a_sig : NULL;
+}
+static void _dash_ec_teardown(void *pc) {}
+static const OSSL_DISPATCH _dash_ec_prov[] = {
+    { OSSL_FUNC_PROVIDER_QUERY_OPERATION, _DASH_EC_FN(_dash_ec_query) },
+    { OSSL_FUNC_PROVIDER_TEARDOWN, _DASH_EC_FN(_dash_ec_teardown) }, { 0, NULL } };
+static int _dash_ec_init(const OSSL_CORE_HANDLE *h, const OSSL_DISPATCH *in, const OSSL_DISPATCH **out, void **pc) {
+    *out = _dash_ec_prov;
+    *pc = (void *)h;
+    return 1;
+}
+
+/* On a 68020 or 68030 (with AmiSSL's own arithmetic), unless ENV:Dash/tls_rapido says "0". Of two implementations
+   equally good for a query, OpenSSL takes the one of the provider whose name comes first: "zdash" goes after
+   "default", so that the EC keys to make (ECDH with P-256) stay with the default provider. Checked: if not, out.
+   Not on AmigaOS 4 nor MorphOS: slower there than AmiSSL's own, and the 68k emulator of AmigaOS 4 gets the squares
+   wrong (mulu.l dN,dH:dN): no server's handshake worked. */
+static void _dash_ec_load(void) {
+    OSSL_PROVIDER *mine;
+    EVP_KEYMGMT *km;
+    BOOL ok;
+    char v[4];
+    if (!(SysBase->AttnFlags & AFF_68020) || (SysBase->AttnFlags & AFF_68040) || _dash_tls_ppc()) return;
+    if (GetVar((CONST_STRPTR)"Dash/tls_rapido", (STRPTR)v, sizeof(v), 0) > 0 && v[0] == '0') return;
+    if (!OSSL_PROVIDER_add_builtin(NULL, "zdash", _dash_ec_init)) return;
+    if (!OSSL_PROVIDER_load(NULL, "default") || !(mine = OSSL_PROVIDER_load(NULL, "zdash"))) return;
+    EVP_set_default_properties(NULL, "?dash.rapido=1");
+    km = EVP_KEYMGMT_fetch(NULL, "EC", NULL);
+    ok = km && EVP_KEYMGMT_get0_provider(km) != mine;
+    if (km) EVP_KEYMGMT_free(km);
+    if (!ok) {
+        EVP_set_default_properties(NULL, "");
+        OSSL_PROVIDER_unload(mine);
+    }
 }
 
 static BOOL _dash_tls_init(void) {
@@ -15281,16 +18120,22 @@ static BOOL _dash_tls_init(void) {
         }
     }
     OPENSSL_init_ssl(OPENSSL_INIT_SSL_DEFAULT, NULL);
+    _dash_ec_load();
     _dash_tls_seed();
     _dash_tls_ctx = SSL_CTX_new(TLS_client_method());
     if (!_dash_tls_ctx) { _dash_net_err = "error de TLS"; return FALSE; }
     SSL_CTX_set_default_verify_paths(_dash_tls_ctx);
     SSL_CTX_set_verify(_dash_tls_ctx, SSL_VERIFY_PEER, _dash_tls_verify);
+    SSL_CTX_set_cert_verify_callback(_dash_tls_ctx, _dash_tls_later, NULL);   /* (the chain, after it: _dash_tls_chain) */
     /* Only the classic key exchanges (dashweb D87). AmiSSL 5.27 (OpenSSL 3.5) offers X25519MLKEM768 first,
        with a 1.2 KB key share, and the servers that speak it (Cloudflare: example.com, dash.freemem.space)
        take it: on a 68020 making and opening that key takes tens of seconds and the server hangs up while
        it waits (about 5 s). X25519 first and the NIST curves for the rest */
     SSL_CTX_set1_groups_list(_dash_tls_ctx, "X25519:P-256:P-384");
+    if (_dash_tls_slow()) SSL_CTX_set_ciphersuites(_dash_tls_ctx, _DASH_TLS_SLOW_SUITES);
+#ifdef __amigaos__
+    else if (!_dash_tls_ppc()) SSL_CTX_set_ciphersuites(_dash_tls_ctx, _DASH_TLS_040_SUITES);
+#endif
     return TRUE;
 }
 
@@ -15314,8 +18159,11 @@ static void _dash_tls_cleanup(void) {
         if (_dash_tls_ssl[i]) { SSL_free(_dash_tls_ssl[i]); _dash_tls_ssl[i] = NULL; }
         _dash_tls_forget(i, FALSE);
     }
-    for (i = 0; i < _DASH_TLS_SESS_MAX; i++) if (_dash_tls_sess[i]) { SSL_SESSION_free(_dash_tls_sess[i]); _dash_tls_sess[i] = NULL; }
+    for (i = 0; i < _DASH_TLS_SESS_MAX; i++) _dash_tls_sess_free(i);
+    _dash_tls_sess_read = FALSE;   /* (the next one reads the shared sessions again) */
     if (_dash_tls_ctx) { SSL_CTX_free(_dash_tls_ctx); _dash_tls_ctx = NULL; }
+    _dash_tls_ok_read = FALSE;   /* (the next one reads the verified certificates again) */
+    _dash_tls_nok = 0;
     if (_dash_tls_open) { CloseAmiSSL(); _dash_tls_open = FALSE; }
     if (AmiSSLMasterBase) { CloseLibrary(AmiSSLMasterBase); AmiSSLMasterBase = NULL; }
 }
@@ -15347,16 +18195,20 @@ static LONG _dash_tls_connect(LONG sock, STRPTR host) {
     if (sock < 0 || !host || !_dash_tls_init()) return -1;
     for (slot = 0; slot < _DASH_TLS_MAX && _dash_tls_ssl[slot]; slot++) ;
     if (slot == _DASH_TLS_MAX) { _dash_net_err = "demasiadas conexiones TLS"; return -1; }
-    ssl = SSL_new(_dash_tls_ctx);
+    ssl = _dash_tls_new(slot, sock, host, FALSE);
     if (!ssl) { _dash_net_err = "error de TLS"; return -1; }
-    SSL_set_fd(ssl, sock);
-    _dash_tls_name(ssl, host);
-    _dash_tls_sess_use(slot, ssl, host);
-    _dash_tls_let[slot] = 0;
     _dash_tls_cur = slot;
     r = SSL_connect(ssl);
+    if (r != 1 && _dash_tls_rsa[slot] == 1) {   /* (no RSA certificate, or no ChaCha20 nor AES-128: again) */
+        _dash_tls_forget(slot, FALSE);
+        SSL_free(ssl);
+        if (!_dash_tls_reconnect(slot, sock)) { _dash_tls_cur = -1; _dash_net_err = "fallo al negociar TLS"; return -1; }
+        if (!(ssl = _dash_tls_new(slot, sock, host, TRUE))) { _dash_tls_cur = -1; _dash_net_err = "error de TLS"; return -1; }
+        r = SSL_connect(ssl);
+    }
     _dash_tls_cur = -1;
-    if (r != 1 || !_dash_tls_accepted(slot, ssl)) {
+    if (r == 1) _dash_tls_no_rsa(slot);
+    if (r != 1 || !_dash_tls_done(slot, ssl)) {
         if (r != 1) _dash_net_err = _dash_tls_failed(slot, ssl);
         _dash_tls_forget(slot, FALSE);
         SSL_free(ssl);
@@ -15380,22 +18232,28 @@ static LONG _dash_tls_connect_start(LONG sock, STRPTR host, LONG timeout_ms) {
     if (sock < 0 || !host || !_dash_tls_init()) return -1;
     for (slot = 0; slot < _DASH_TLS_MAX && _dash_tls_ssl[slot]; slot++) ;
     if (slot == _DASH_TLS_MAX) { _dash_net_err = "demasiadas conexiones TLS"; return -1; }
-    ssl = SSL_new(_dash_tls_ctx);
+    ssl = _dash_tls_new(slot, sock, host, FALSE);
     if (!ssl) { _dash_net_err = "error de TLS"; return -1; }
     IoctlSocket(sock, FIONBIO, (char *)&on);
-    SSL_set_fd(ssl, sock);
-    _dash_tls_name(ssl, host);
-    _dash_tls_sess_use(slot, ssl, host);
     SSL_set_connect_state(ssl);
     _dash_tls_ssl[slot] = ssl;
     _dash_tls_shaking[slot] = TRUE;
-    _dash_tls_let[slot] = 0;
     _dash_tls_timeout[slot] = timeout_ms;
     _dash_tls_deadline[slot] = _dash_net_now() + timeout_ms;
     _dash_tls_state[slot] = -1;
     _dash_tls_polled[slot] = _dash_net_now();
     return slot;
 }
+
+#ifndef _DASH_HOST
+/* TRUE if the server closed the connection and there is nothing left to read. OpenSSL takes that end for "nothing yet"
+   (WANT_READ, for ever) if the error code of the stack says EWOULDBLOCK: it looks at it also when recv gives 0, and it may
+   be an old one (the bsdsocket.library of FS-UAE and its family writes it after each call). Only the socket tells */
+static BOOL _dash_tls_cut(LONG fd) {
+    char b;
+    return _dash_net_select(fd, FALSE, 0) > 0 && recv(fd, &b, 1, MSG_PEEK) == 0;
+}
+#endif
 
 /* 1 done (the socket waits again), 0 not yet, -1 failed: the TLS connection is freed (the socket
    stays open) and net_error() says why. The time limit counts from the last step of the handshake,
@@ -15414,21 +18272,52 @@ static LONG _dash_tls_connect_poll(LONG t) {
     _dash_tls_cur = t;
     r = SSL_connect(ssl);
     _dash_tls_cur = -1;
-    if (r == 1 && _dash_tls_accepted(t, ssl)) {
+    if (r != 1 && _dash_tls_rsa[t] == 1 && (e = SSL_get_error(ssl, r)) != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE) {
+        /* no RSA certificate (or no ChaCha20 nor AES-128): again with the defaults, on a new connection (that waits:
+           it is quick) */
+        LONG sock = SSL_get_fd(ssl), on = 1;
+        STRPTR host = _dash_tls_host[t];
+        _dash_tls_host[t] = NULL;   /* (kept for the new one) */
+        _dash_tls_forget(t, FALSE);
+        SSL_free(ssl);
+        _dash_tls_ssl[t] = NULL;
+        IoctlSocket(sock, FIONBIO, (char *)&off);
+        if (!host || !_dash_tls_reconnect(t, sock) || !(ssl = _dash_tls_new(t, sock, host, TRUE))) {
+            if (host) FreeVec(host);
+            _dash_tls_shaking[t] = FALSE;
+            _dash_net_err = "fallo al negociar TLS";
+            return -1;
+        }
+        FreeVec(host);
+        IoctlSocket(sock, FIONBIO, (char *)&on);
+        SSL_set_connect_state(ssl);
+        _dash_tls_ssl[t] = ssl;
+        _dash_tls_state[t] = -1;
+        _dash_tls_deadline[t] = _dash_net_now() + _dash_tls_timeout[t];
+        return 0;
+    }
+    if (r == 1) _dash_tls_no_rsa(t);
+    if (r == 1 && _dash_tls_done(t, ssl)) {
         IoctlSocket(SSL_get_fd(ssl), FIONBIO, (char *)&off);
         _dash_tls_shaking[t] = FALSE;
         _dash_tls_sess_keep(t);
         return 1;
     }
-    if (r == 1) ;   /* (a certificate no longer trusted: _dash_tls_accepted said why) */
+    if (r == 1) ;   /* (a certificate that did not verify or is no longer trusted: _dash_tls_accepted said why) */
     else if ((e = SSL_get_error(ssl, r)) == SSL_ERROR_WANT_READ || e == SSL_ERROR_WANT_WRITE) {
         LONG state = (LONG)SSL_get_state(ssl);
         if (state != _dash_tls_state[t]) {
             _dash_tls_state[t] = state;
             _dash_tls_deadline[t] = _dash_net_now() + _dash_tls_timeout[t];
         }
-        if (_dash_net_now() - _dash_tls_deadline[t] < 0) return 0;
-        _dash_net_err = "tiempo agotado al negociar TLS";
+#ifndef _DASH_HOST
+        if (e == SSL_ERROR_WANT_READ && _dash_tls_cut(SSL_get_fd(ssl))) _dash_net_err = _dash_tls_failed(t, ssl);
+        else
+#endif
+        {
+            if (_dash_net_now() - _dash_tls_deadline[t] < 0) return 0;
+            _dash_net_err = "tiempo agotado al negociar TLS";
+        }
     } else _dash_net_err = _dash_tls_failed(t, ssl);
     _dash_tls_forget(t, FALSE);
     SSL_free(ssl);
@@ -15579,10 +18468,23 @@ static void _dash_str_append(STRPTR *var, STRPTR add) {
     *var = r;
 }
 
-/* s[i]: the byte (0 outside the text) */
+/* s[i]: the byte (0 outside the text). Of a text of C (no length in a header), measured only up to i, and going on from
+   there if the next ones are read in order: a loop over one of 600 KB (a page that Tachyon puts with innerHTML)
+   measured it whole for each letter. The first _DASH_CODE_NEAR, always from the start: C may have written another
+   text there, shorter (a static char of a @native function), and what is after its end is still the old one. Further
+   on, from the start too if it goes back more than a little or the end known changed */
+#define _DASH_CODE_BACK 64
+#define _DASH_CODE_NEAR 256
 static LONG _dash_str_code_f(STRPTR s, LONG i) {
-    if (!s || i < 0 || i >= _dash_str_len(s)) return 0;
-    return ((UBYTE *)s)[i];
+    LONG n;
+    if (!s || i < 0) return 0;
+    if (_DASH_STR_OURS(s)) return i < _dash_str_len(s) ? ((UBYTE *)s)[i] : 0;
+    n = _dash_hh.code_n;
+    if (s != _dash_hh.code_s || i < _DASH_CODE_NEAR || n < 1 || i + _DASH_CODE_BACK < n || !s[n - 1]) n = 0;
+    while (n <= i && s[n]) n++;
+    _dash_hh.code_s = s;
+    _dash_hh.code_n = n;
+    return i < n ? ((UBYTE *)s)[i] : 0;
 }
 
 /* In line when s is a text of Dash (its length in the header) */
@@ -15597,6 +18499,59 @@ static LONG _dash_str_find_from(STRPTR s, STRPTR sub, LONG from) {
     if (!s || !sub || n > len) return -1;
     for (i = from; i + n <= len; i++) {
         if (s[i] == sub[0] && !strncmp((char *)s + i, (char *)sub, n)) return i;
+    }
+    return -1;
+}
+
+/* The sets of str_find_any that are a literal have a table, made the first time: t[g][c] has the set's bit if the byte
+   c is in it. The first 16 of each task (their addresses say which: a literal's never changes); for the others, and
+   for a set that is not a literal, a map of 256 bits is made each time */
+struct _DashAny {
+    const UBYTE *set[16];
+    UBYTE bit[16];
+    LONG n;
+    UBYTE t[2][256];
+};
+static const UBYTE *_dash_any_table(const UBYTE *set, UBYTE *bit) {
+    struct _DashAny *a = _dash_hh.any;
+    LONG i, n = a ? a->n : 0;
+    UBYTE *t;
+    for (i = 0; i < n; i++) if (a->set[i] == set) { *bit = a->bit[i]; return a->t[i >> 3]; }
+    if (n == 16 || !_DASH_STR_LIT(set)) return NULL;
+    if (!a) {
+        if (!(a = (struct _DashAny *)_dash_alloc(sizeof(struct _DashAny)))) return NULL;
+        memset(a, 0, sizeof(struct _DashAny));
+        _dash_hh.any = a;
+    }
+    a->set[n] = set;
+    *bit = a->bit[n] = 1 << (n & 7);
+    a->n = n + 1;
+    for (t = a->t[n >> 3]; *set; set++) t[*set] |= *bit;
+    return a->t[n >> 3];
+}
+
+/* Position in s, from from, of the first byte that is one of those of the text bytes, or -1 */
+static LONG _dash_str_find_any(STRPTR s, STRPTR bytes, LONG from) {
+    const UBYTE *p, *b, *t, *e = NULL;
+    UBYTE bit;
+    if (!s || !bytes) return -1;
+    if (from < 0) from = 0;
+    if (_DASH_STR_OURS(s)) {
+        if (from >= _dash_str_len(s)) return -1;
+        e = (const UBYTE *)s + _dash_str_len(s);
+    } else if (from && !_dash_str_code_f(s, from - 1)) return -1;     /* (a text of C: not measured whole each time) */
+    p = (const UBYTE *)s + from;
+    if ((t = _dash_any_table((const UBYTE *)bytes, &bit))) {
+        if (e) { while (p < e) if (t[*p++] & bit) return (LONG)(p - (const UBYTE *)s) - 1; }
+        else for (; *p; p++) if (t[*p] & bit) return (LONG)(p - (const UBYTE *)s);
+    } else {
+        ULONG m[8], c;
+        m[0] = m[1] = m[2] = m[3] = m[4] = m[5] = m[6] = m[7] = 0;
+        for (b = (const UBYTE *)bytes; (c = *b); b++) m[c >> 5] |= 1UL << (c & 31);
+        for (; e ? p < e : *p; p++) {
+            c = *p;
+            if (m[c >> 5] & (1UL << (c & 31))) return (LONG)(p - (const UBYTE *)s);
+        }
     }
     return -1;
 }
@@ -15761,7 +18716,7 @@ static STRPTR _dash_str_replace(STRPTR s, STRPTR from, STRPTR to) {
 
     # Fixed runtime: Fixed is a 16.16 number in a LONG (task 31 of docs/MEJORAS_LOOP.md).
     # + - and comparisons are integer operations; these are the rest.
-    FIXED_RUNTIME = """\
+    FIXED_RUNTIME = CONV_RUNTIME + """\
 /* Dash Fixed Runtime: 16.16 fixed point in a LONG */
 typedef LONG DashFixed;
 
@@ -15890,12 +18845,9 @@ static __inline__ LONG _dash_fx_int(DashFixed f) {
 /* Up to 4 decimals, rounded, without trailing zeros (1.5, -0.25, 3.0); rotating buffers.
    The step is 1/65536 (0.0000153): a 5th decimal would show 0.1 as 0.09999 */
 static STRPTR DashString_from_fixed(DashFixed f) {
-    static char buffers[16][16];
-    static LONG next = 0;
-    char *s = buffers[next], *p = s, digits[8];
+    char *s = _DASH_CONV_NEXT(x, nx), *p = s, digits[8];
     ULONG u = f < 0 ? -(ULONG)f : (ULONG)f, ip = u >> 16, frac;
     LONG n, i;
-    next = (next + 1) & 15;
     frac = ((u & 0xFFFF) * 10000 + 32768) >> 16;  /* x 10000 / 65536, rounded */
     if (frac >= 10000) { ip++; frac -= 10000; }
     if (f < 0 && (ip || frac)) *p++ = '-';
@@ -15982,19 +18934,16 @@ static DashFixed _dash_fx_cos(DashFixed a) {
     # Float runtime: Float is a C float (32-bit IEEE). A 68000 has no FPU, so GCC
     # links its software floating point routines; text conversion is done here
     # (libnix printf has no %f) with about 7 significant digits, like a float.
-    FLOAT_RUNTIME = """\
+    FLOAT_RUNTIME = CONV_RUNTIME + """\
 /* Dash Float Runtime */
 /* A list of Floats keeps each one's bits in a LONG (Lorraine D2) */
 static __inline__ LONG _dash_f2l(float f) { union { float f; LONG l; } u; u.f = f; return u.l; }
 static __inline__ float _dash_l2f(LONG l) { union { float f; LONG l; } u; u.l = l; return u.f; }
 
 static STRPTR DashString_from_float(float f) {
-    static char buffers[16][24];
-    static LONG next = 0;
-    char *s = buffers[next], *p = s, digits[12];
+    char *s = _DASH_CONV_NEXT(f, nf), *p = s, digits[12];
     LONG exp10 = 0, decimals, n, i;
     ULONG ip, frac, scale;
-    next = (next + 1) & 15;
     if (f != f) { s[0] = 'n'; s[1] = 'a'; s[2] = 'n'; s[3] = 0; return s; }
     if (f < 0.0f) { *p++ = '-'; f = -f; }
     if (f > 3.4e38f) { p[0] = 'i'; p[1] = 'n'; p[2] = 'f'; p[3] = 0; return s; }
@@ -16050,9 +18999,9 @@ typedef struct {
 } _Dash_Arena;
 
 static _Dash_Arena *_dash_arena_new(LONG size) {
-    _Dash_Arena *arena = (_Dash_Arena *)AllocMem(sizeof(_Dash_Arena), MEMF_CLEAR);
+    _Dash_Arena *arena = (_Dash_Arena *)_dash_mem_alloc(sizeof(_Dash_Arena), MEMF_CLEAR);
     if (!arena) return NULL;
-    arena->base = (UBYTE *)AllocMem(size, MEMF_CLEAR);
+    arena->base = size > 0 ? (UBYTE *)_dash_mem_alloc(size, MEMF_CLEAR) : NULL;
     if (!arena->base) {
         FreeMem(arena, sizeof(_Dash_Arena));
         return NULL;
@@ -16486,7 +19435,7 @@ static BOOL _dash_bitmap_load(LONG id, STRPTR filename) {
             }
             if (campo == 2) fw = n;
         } else if (type == 0x424F4459) {                             /* BODY */
-            body = (UBYTE *)AllocVec(len, MEMF_ANY);
+            body = (UBYTE *)_dash_vec_alloc(len, MEMF_ANY);
             if (!body || Read(fh, body, len) != (LONG)len) goto done;
             body_len = len;
             break;
@@ -17701,7 +20650,7 @@ static void _dash_tilemap_free(LONG id) {
 
 /* A layer of empty cells, visible, of type 0 (tiles), no name */
 static BOOL _dash_tilemap_new_layer(_DashTilemap *m, LONG l) {
-    m->cells[l] = (UWORD *)AllocVec(m->w * m->h * 2, MEMF_ANY | MEMF_CLEAR);
+    m->cells[l] = (UWORD *)_dash_vec_alloc(m->w * m->h * 2, MEMF_ANY | MEMF_CLEAR);
     m->name[l][0] = 0;
     m->type[l] = 0;
     m->visible[l] = 1;
@@ -17722,7 +20671,7 @@ static _DashTilemap *_dash_tilemap_make(LONG id, LONG w, LONG h, LONG tile, LONG
     if (id < 0 || id >= _DASH_MAX_TILEMAPS || !_dash_tilemap_size_ok(w, h)) return NULL;
     if ((tile != 8 && tile != 16 && tile != 32) || layers < 1 || layers > _DASH_TILEMAP_LAYERS) return NULL;
     _dash_tilemap_free(id);
-    m = (_DashTilemap *)AllocVec(sizeof(_DashTilemap), MEMF_ANY | MEMF_CLEAR);
+    m = (_DashTilemap *)_dash_vec_alloc(sizeof(_DashTilemap), MEMF_ANY | MEMF_CLEAR);
     if (!m) return NULL;
     m->w = w; m->h = h; m->tile = tile; m->layers = layers;
     _dash_tilemaps[id] = m;
@@ -17840,7 +20789,7 @@ static BOOL _dash_tilemap_resize(LONG id, LONG w, LONG h) {
     LONG l, y, cw, ch;
     if (!m || !_dash_tilemap_size_ok(w, h)) return FALSE;
     for (l = 0; l < m->layers; l++) {
-        nc[l] = (UWORD *)AllocVec(w * h * 2, MEMF_ANY | MEMF_CLEAR);
+        nc[l] = (UWORD *)_dash_vec_alloc(w * h * 2, MEMF_ANY | MEMF_CLEAR);
         if (!nc[l]) { while (--l >= 0) FreeVec(nc[l]); return FALSE; }
     }
     cw = w < m->w ? w : m->w;
@@ -17871,8 +20820,7 @@ static LONG _dash_tilemap_object_add(LONG id, LONG x, LONG y, STRPTR kind) {
     _DashTilemap *m = _dash_tilemap_get(id);
     struct _DashMapObject *o;
     if (!m) return -1;
-    if (!m->objects && !(m->objects = (struct _DashMapObject *)AllocVec(_DASH_MAP_OBJECTS * sizeof(struct _DashMapObject),
-                                                                         MEMF_ANY | MEMF_CLEAR))) return -1;
+    if (!m->objects && !(m->objects = (struct _DashMapObject *)_dash_vec_alloc(_DASH_MAP_OBJECTS * sizeof(struct _DashMapObject), MEMF_ANY | MEMF_CLEAR))) return -1;
     if (m->nobjects >= _DASH_MAP_OBJECTS) return -1;
     o = &m->objects[m->nobjects];
     memset(o, 0, sizeof(*o));
@@ -18060,7 +21008,7 @@ static BOOL _dash_tilemap_load(LONG id, STRPTR filename) {
             if ((LONG)(len + pad) > hn + cells) Seek(f, len + pad - hn - cells, OFFSET_CURRENT);
             layer++;
         } else if (ch[0] == 0x4F424A53UL && m && len >= 2) {              /* OBJS */
-            UBYTE *b = (UBYTE *)AllocVec(len + pad, MEMF_ANY);
+            UBYTE *b = (UBYTE *)_dash_vec_alloc(len + pad, MEMF_ANY);
             ULONG p = 2;
             LONG cnt, i;
             if (!b || Read(f, b, len + pad) != (LONG)(len + pad)) { if (b) FreeVec(b); ok = FALSE; break; }
@@ -18083,7 +21031,7 @@ static BOOL _dash_tilemap_load(LONG id, STRPTR filename) {
             }
             FreeVec(b);
         } else if (ch[0] == 0x4F424A58UL && m && len >= 2) {              /* OBJX */
-            UBYTE *b = (UBYTE *)AllocVec(len + pad, MEMF_ANY);
+            UBYTE *b = (UBYTE *)_dash_vec_alloc(len + pad, MEMF_ANY);
             LONG cnt, i;
             if (!b || Read(f, b, len + pad) != (LONG)(len + pad)) { if (b) FreeVec(b); ok = FALSE; break; }
             cnt = (b[0] << 8) | b[1];
@@ -18315,6 +21263,9 @@ static void _dash_smap_column(struct BitMap *bm, LONG c) {
     _DashBob *o = &_dash_bobs[_dash_smap_bob];
     _DashBitmap *b = &_dash_bitmaps[_dash_smap_bob];
     LONG ts = o->fw, P = _DASH_MULUW(_dash_smap_cols, ts), r, by, d = bm->Depth;
+    LONG lim = (LONG)_DASH_MULUW(m->h, ts) < _dash_scr_th ? (LONG)_DASH_MULUW(m->h, ts) : _dash_scr_th;
+                                                      /* (the map's rows: below them the bitmap is the program's, a band
+                                                         for scroll_strip_at) */
     LONG bx = _DASH_MULUW(c % _dash_smap_cols, ts);
     UWORD *cell = (c >= 0 && c < m->w) ? m->cells[_dash_smap_layer] + c : NULL, *cp;
     BOOL fast = !(ts & 15) && b->h >= ts && b->depth == d && _DASH_MULUW(ts, d) <= 1024 && _dash_bm_interleaved(bm) &&
@@ -18335,7 +21286,7 @@ static void _dash_smap_column(struct BitMap *bm, LONG c) {
         cu->bltalwm = 0xFFFF;
         cu->bltamod = 0;
         cu->bltdmod = (WORD)(_dash_chip_rb - (W << 1));
-        for (r = 0, by = 0, cp = cell; by + ts <= _dash_scr_th; r++, by += ts, dst += row) {
+        for (r = 0, by = 0, cp = cell; by + ts <= lim; r++, by += ts, dst += row) {
             UWORD n = (cp && r < m->h) ? *cp : 0, k;
             UBYTE *src = n ? img + _DASH_MULUW(n - 1, o->fbytes) : NULL;
             for (k = 0; k < (copy ? 2 : 1); k++) {
@@ -18352,13 +21303,13 @@ static void _dash_smap_column(struct BitMap *bm, LONG c) {
             if (cp) cp += m->w;
         }
         DisownBlitter();
-        if (by >= _dash_scr_th) return;
+        if (by >= lim) return;
         cell = cp;                                             /* (a last part row: below, tile by tile) */
     } else {
         r = 0;
         by = 0;
     }
-    for (; by < _dash_scr_th; r++, by += ts) {
+    for (; by < lim; r++, by += ts) {
         UWORD v = (cell && r < m->h) ? *cell : 0;
         _dash_smap_tile(bm, bx, by, v, _dash_scr_tw, _dash_scr_th);
         if (bx + P < _dash_scr_tw) _dash_smap_tile(bm, bx + P, by, v, _dash_scr_tw, _dash_scr_th);
@@ -18790,6 +21741,8 @@ static BOOL _dash_audio_open(void) {
     if (OpenDevice((CONST_STRPTR)"audio.device", 0, (struct IORequest *)_dash_aopen, 0) != 0) {
         DeleteIORequest((struct IORequest *)_dash_aopen);
         _dash_aopen = NULL;
+        DeleteMsgPort(_dash_aport);      /* (each try left a signal taken) */
+        _dash_aport = NULL;
         return FALSE;
     }
     for (c = 0; c < 4; c++) {
@@ -19662,14 +22615,14 @@ static LONG _dash_dir_read(STRPTR path) {
         _DashDirEnt *e;
         if (_dash_dir_n == _dash_dir_cap) {
             LONG cap = _dash_dir_cap ? _dash_dir_cap * 2 : 32;
-            _DashDirEnt **v = (_DashDirEnt **)AllocVec(cap * sizeof(APTR), MEMF_ANY);
+            _DashDirEnt **v = (_DashDirEnt **)_dash_vec_alloc(cap * sizeof(APTR), MEMF_ANY);
             if (!v) break;
             if (_dash_dir_n) CopyMem(_dash_dir_ents, v, _dash_dir_n * sizeof(APTR));
             if (_dash_dir_ents) FreeVec(_dash_dir_ents);
             _dash_dir_ents = v;
             _dash_dir_cap = cap;
         }
-        if (!(e = (_DashDirEnt *)AllocVec(sizeof(_DashDirEnt) + strlen(fib->fib_FileName) + 1 +
+        if (!(e = (_DashDirEnt *)_dash_vec_alloc(sizeof(_DashDirEnt) + strlen(fib->fib_FileName) + 1 +
                                           strlen(fib->fib_Comment), MEMF_ANY))) break;
         strcpy(e->name, fib->fib_FileName);
         e->comment = e->name + strlen(e->name) + 1;          /* (after the name, in the same block) */
@@ -19807,7 +22760,7 @@ static LONG _dash_file_copy_begin(STRPTR src, STRPTR dest) {
     if (!src || !dest) return 0;
     for (n = 0; n < _DASH_CP_N && _dash_cp[n].in; n++) ;
     if (n == _DASH_CP_N) return 0;
-    _dash_cp[n].buf = (UBYTE *)AllocVec(_DASH_CP_BUF + strlen(src) + strlen(dest) + 2, MEMF_ANY);
+    _dash_cp[n].buf = (UBYTE *)_dash_vec_alloc(_DASH_CP_BUF + strlen(src) + strlen(dest) + 2, MEMF_ANY);
     if (!_dash_cp[n].buf) return 0;
     _dash_cp[n].src = (char *)_dash_cp[n].buf + _DASH_CP_BUF;
     strcpy(_dash_cp[n].src, src);
@@ -20078,8 +23031,9 @@ static ULONG _dash_desk_hook_fn(struct Hook *h __asm("a0"), struct RastPort *rp 
 
 /* The desktop's backdrop window, with the screen's LayerInfo locked (no window opens or closes meanwhile;
    LockIBase here could deadlock with Intuition opening one): the frontmost backdrop window as wide as the
-   screen and down to its bottom, the Workbench's or the one of a program in its place (Directory Opus 5,
-   Scalos: no WFLG_WBENCHWINDOW). NULL: the Workbench is a window, the desktop is the screen's background */
+   screen, from its title bar (or higher) down to its bottom, the Workbench's or the one of a program in its
+   place (Directory Opus 5, Scalos: no WFLG_WBENCHWINDOW). One that starts lower is a program's panel (fxPaint's
+   layers), not the desktop. NULL: the Workbench is a window, the desktop is the screen's background */
 static struct Window *_dash_desk_find(void) {
     struct Layer *l;
     struct Window *w = NULL;
@@ -20088,7 +23042,7 @@ static struct Window *_dash_desk_find(void) {
     for (l = s->LayerInfo.top_layer; l && !w; l = l->back) {
         struct Window *v = (struct Window *)l->Window;
         if (v && (v->Flags & WFLG_BACKDROP) && v->LeftEdge <= 0 && v->LeftEdge + v->Width >= s->Width &&
-            v->TopEdge + v->Height >= s->Height)
+            v->TopEdge <= s->BarHeight + 1 && v->TopEdge + v->Height >= s->Height)
             w = v;
     }
     Permit();
@@ -20573,8 +23527,8 @@ static APTR _dash_desk_canvas(LONG x, LONG y, LONG w, LONG h) {
                      d->icons->BytesPerRow == d->mask->BytesPerRow;
     } else if (ok) {
         LONG size = w * h * d->bpp + 16;    /* (Read/WritePixelLine8 write up to 15 bytes past a row) */
-        ok = (d->cb = AllocVec(size, MEMF_ANY)) && (d->cf = AllocVec(size, MEMF_ANY)) &&
-             (d->cw = AllocVec(size, MEMF_ANY)) && (d->cs = AllocVec(size, MEMF_ANY)) &&
+        ok = (d->cb = _dash_vec_alloc(size, MEMF_ANY)) && (d->cf = _dash_vec_alloc(size, MEMF_ANY)) &&
+             (d->cw = _dash_vec_alloc(size, MEMF_ANY)) && (d->cs = _dash_vec_alloc(size, MEMF_ANY)) &&
              (d->ci = AllocVec(w * h + 16, MEMF_CLEAR));
         if (ok && d->bpp == 1) {
             InitRastPort(&d->line);
@@ -21092,6 +24046,53 @@ static void _dash_gfx_rect(LONG x1, LONG y1, LONG x2, LONG y2) {
         RectFill(_dash_rp, x1, y1, x2, y2);
 }
 
+/* gfx_bits_draw: an image of one bit a pixel in one call, the ones with the pen and the zeros as the
+   drawing mode says. BltTemplate; on a planar bitmap the blitter reads the bits, so they have to be in chip memory, in
+   words, and go in pieces of 1008 x 1024 at most (the older Agnus). What is not like that is copied first, in bands of
+   fewer rows if there is not that much chip memory free. */
+static void _dash_gfx_bits_draw(LONG buffer, LONG row, LONG w, LONG h, LONG x, LONG y) {
+    struct RastPort *rp;
+    UBYTE *bits = (UBYTE *)buffer, *tmp = NULL;
+    LONG sx, sy, i, n, r, dx, dy, nb, bpr = row, rows = h < 1024 ? h : 1024;
+    BOOL planar, copy;
+    if (!bits || w <= 0 || h <= 0 || row < ((w + 7) >> 3)) return;
+    if (!_DASH_CLIP_RP(rp, x, y, x + w - 1, y + h - 1)) return;
+    planar = rp->BitMap && (GetBitMapAttr(rp->BitMap, BMA_FLAGS) & BMF_STANDARD) != 0;
+    copy = (row & 1) || ((ULONG)bits & 1) || (planar && !(TypeOfMem(bits) & MEMF_CHIP));
+    if (copy) {
+        bpr = w < 1008 ? ((w + 15) >> 4) << 1 : 126;
+        while (rows > 0) {
+            n = bpr * rows;
+            if ((tmp = (UBYTE *)_dash_vec_alloc(n, planar ? MEMF_CHIP : MEMF_ANY)) != NULL) break;
+            rows >>= 1;
+        }
+    }
+    if (rows > 0) {
+        for (sx = 0; sx < w; sx += 1008) {
+            n = w - sx < 1008 ? w - sx : 1008;
+            nb = (n + 7) >> 3;
+            dx = x + sx;
+            for (sy = 0; sy < h; sy += rows) {
+                UBYTE *src = bits + sy * row + (sx >> 3);
+                r = h - sy < rows ? h - sy : rows;
+                dy = y + sy;
+                if (copy) {
+                    UBYTE *d = tmp;
+                    if (row == bpr && nb == bpr) {
+                        i = r * bpr;
+                        CopyMem(src, d, i);
+                    } else for (i = 0; i < r; i++, src += row, d += bpr) CopyMem(src, d, nb);
+                    src = tmp;
+                }
+                BltTemplate((PLANEPTR)src, 0, bpr, rp, dx, dy, n, r);
+                if (planar) WaitBlit();                  /* it may still be reading the bits */
+            }
+        }
+    }
+    if (tmp) FreeVec(tmp);
+    _DASH_CLIP_END(rp);
+}
+
 static void _dash_gfx_ellipse(LONG cx, LONG cy, LONG rx, LONG ry) {
     struct RastPort *rp;
     if (!_DASH_CLIP_RP(rp, cx - rx, cy - ry, cx + rx, cy + ry)) return;
@@ -21406,14 +24407,19 @@ static struct _DashMuxSet _dash_mux_set[2];
 static LONG _dash_mux_shown = 0;                    /* the set Dash's list shows; sprite_put fills the other */
 static UWORD *_dash_mux_fmt[64];                    /* the shapes as the sprites read them (chip memory) */
 static LONG _dash_mux_v0 = 0, _dash_mux_h0 = 0, _dash_mux_ww = 1;   /* (where a sprite at 0, 0 goes; its words) */
+static LONG _dash_mux_cbase = 16;                   /* the sprites' first colour (BPLCON4) */
+#include <graphics/videocontrol.h>
 static BOOL _dash_mux_cop = FALSE;                  /* Dash's copper list points the sprites at their chains */
 static BOOL _dash_cfx_pal_ok = FALSE;               /* the copy of the palette (gfx_rgb, gfx_rgb8 change it) */
 static void (*_dash_screen_mux_off)(void) = NULL;
 
 /* ScrollVPort takes 5 ms on an A500 (1.3 on an A1200): too late for the frame that starts, and a frame lost every
-   time. Once it has built the copper list with a fetch one word early (the scroll's, when x is not a multiple of
-   16), the window is moved by writing in that list the plane pointers and BPLCON1: a few microseconds. Checked first
-   (_dash_scop_find): graphics did it as on OCS (1x fetch); if not, ScrollVPort every time */
+   time. Once it has built the copper list with a fetch started early (the scroll's, when x is not a multiple of the
+   fetch unit), the window is moved by writing in that list the plane pointers and BPLCON1: a few microseconds.
+   _dash_scop_find reads from that list how many pixels the fetch starts before the window (E: 16 with OCS's 1x
+   fetch; 64 with AGA's 4x, FMODE 3, that 256 colours in low resolution need) and the fetch unit (16, 32 or 64
+   pixels: the pointers go by whole units, BPLCON1 shows the rest, up to 63 with AGA's high bits); if it does not
+   understand the list, ScrollVPort every time */
 #include <graphics/copper.h>
 #ifndef _DASH_MULUW
 #define _DASH_MULUW(a, b) ((ULONG)(UWORD)(a) * (ULONG)(UWORD)(b))
@@ -21421,10 +24427,34 @@ static void (*_dash_screen_mux_off)(void) = NULL;
 static struct {
     LONG mode;                   /* -1 not looked at yet, 0 ScrollVPort, 1 written here */
     UWORD *start;                /* the list (LOFCprList) where the instructions were found */
-    LONG pth[8], ptl[8], con1, ddf, mod1;
+    LONG pth[8], ptl[8], con1, ddf, mod1, fmode;
+    LONG e, u;                   /* the fetch starts e pixels before the window, in units of u */
     UWORD ddfval;
     LONG wait;                   /* the line the copper waits for before loading them (-1: none) */
 } _dash_scop = { -1 };
+
+/* BPLCON1's delays in low resolution pixels: 4 bits (H2-H5) and, on AGA, 2 more (H6-H7: bits 10-11 the front
+   playfield's, 14-15 the back one's). H0-H1 (bits 8-9, 12-13: a quarter of a pixel) are left as graphics put them */
+#define _DASH_CON1_KEEP 0x3300
+static __inline__ LONG _dash_con1_delay(UWORD v) {
+    return (v & 15) | (((v >> 10) & 3) << 4);
+}
+static __inline__ UWORD _dash_con1_bits(LONG d1, LONG d2) {
+    return (UWORD)((d1 & 15) | ((d2 & 15) << 4) | (((d1 >> 4) & 3) << 10) | (((d2 >> 4) & 3) << 14));
+}
+/* The fetch unit (pixels of low resolution) of FMODE's bitplane bits */
+static __inline__ LONG _dash_fetch_unit(UWORD fmode) {
+    return (fmode & 3) == 3 ? 64 : (fmode & 3) ? 32 : 16;
+}
+/* A window at x when the fetch starts e pixels before it in units of u pixels: the bytes from the row's start to the
+   pointer (whole units, also before the row) and the delay (BPLCON1) */
+static LONG _dash_fetch_at(LONG x, LONG e, LONG u, LONG *delay) {
+    LONG s = x - e, sh = u == 64 ? 6 : u == 32 ? 5 : 4, w;
+    w = s >= 0 ? (s + u - 1) >> sh : -((-s) >> sh);
+    *delay = (w << sh) - s;
+    return w << (sh - 3);
+}
+
 
 /* What screen_flip leaves for the vertical blank interrupt to write in the list (_dash_scop_server): at the top of
    the frame, before the copper gets to the screen's pointers. From the task, after a WaitTOF, it was late one frame
@@ -21452,8 +24482,8 @@ static LONG _dash_scop_server(void) {
                 c[_dash_scop.pth[p] * 2 + 1] = (UWORD)(_dash_scop_next.pt[p] >> 16);
                 c[_dash_scop.ptl[p] * 2 + 1] = (UWORD)_dash_scop_next.pt[p];
             }
-            c[_dash_scop.con1 * 2 + 1] = (UWORD)((c[_dash_scop.con1 * 2 + 1] & (_dash_scr_dpf ? 0xFFF0 : 0xFF00)) |
-                                                 (_dash_scop_next.con1 & (_dash_scr_dpf ? 0x0F : 0xFF)));
+            c[_dash_scop.con1 * 2 + 1] = (UWORD)((c[_dash_scop.con1 * 2 + 1] & (_dash_scr_dpf ? 0xF3F0 : _DASH_CON1_KEEP)) |
+                                                 (_dash_scop_next.con1 & (_dash_scr_dpf ? 0x0C0F : 0xCCFF)));
         } else {
             _dash_scop_next.bad = 1;
         }
@@ -21488,30 +24518,32 @@ static BOOL _dash_scop_int_start(void) {
     return TRUE;
 }
 
-/* The pointer to plane 0 and the value of BPLCON1 of a window at x, y: a fetch one word early that shows from
-   16 - delay pixels after the pointer */
+/* The pointer to plane 0 and BPLCON1's bits of a window at x, y in the list _dash_scop_find read */
 static ULONG _dash_scop_off(struct BitMap *bm, LONG x, LONG y) {
-    return _DASH_MULUW(y, bm->BytesPerRow) + (((x + 15) >> 4) << 1) - 2;
+    LONG d;
+    return _DASH_MULUW(y, bm->BytesPerRow) + _dash_fetch_at(x, _dash_scop.e, _dash_scop.u, &d);
 }
 static UWORD _dash_scop_con1(LONG x) {
-    UWORD d = (UWORD)((16 - (x & 15)) & 15);
-    return (UWORD)(d | (d << 4));
+    LONG d;
+    _dash_fetch_at(x, _dash_scop.e, _dash_scop.u, &d);
+    return _dash_con1_bits(d, d);
 }
 
 /* After a ScrollVPort with x not a multiple of 16: the moves of the list that load bm's plane pointers, BPLCON1,
-   DDFSTRT and BPL1MOD (the nearest to them), and whether their values are what _dash_scop_off and _dash_scop_con1
-   say. What comes after a wait past the pointers is not the screen's own (scroll_bar's, a user copper list) */
+   DDFSTRT, BPL1MOD and FMODE (the nearest to them); from them E and the fetch unit, and whether that list shows any
+   window: all the planes at the same place of theirs, and a line fetches the window and E. What comes after a wait
+   past the pointers is not the screen's own (scroll_bar's, a user copper list) */
 static BOOL _dash_scop_find(struct BitMap *bm, LONG x, LONG y) {
     struct View *v = GfxBase->ActiView;
     struct cprlist *cl = v ? v->LOFCprList : NULL;
     UWORD *c;
-    ULONG lo = (ULONG)bm->Planes[0] - 2, hi = (ULONG)bm->Planes[0] + (ULONG)bm->BytesPerRow * bm->Rows, ph[8];
-    LONG i, n, p, d = bm->Depth, found = 0, k, nc = 0, nd = 0, nm = 0, cs[16], ds[16], ms[16], hk[8];
+    ULONG lo = (ULONG)bm->Planes[0] - 64, hi = (ULONG)bm->Planes[0] + (ULONG)bm->BytesPerRow * bm->Rows, ph[8];
+    LONG i, n, p, d = bm->Depth, found = 0, k, nc = 0, nd = 0, nm = 0, cs[16], ds[16], ms[16], hk[8], off, fetch;
     if (!cl || v->SHFCprList || d > 8) return FALSE;      /* (interlaced: two lists; not here) */
     c = cl->start;
     n = cl->MaxCount;
     for (p = 0; p < 8; p++) _dash_scop.pth[p] = _dash_scop.ptl[p] = hk[p] = -1;
-    _dash_scop.con1 = _dash_scop.ddf = _dash_scop.mod1 = -1;
+    _dash_scop.con1 = _dash_scop.ddf = _dash_scop.mod1 = _dash_scop.fmode = -1;
     _dash_scop.wait = -1;
     for (i = 0; i < n; i++) {
         UWORD r = c[i * 2], val = c[i * 2 + 1];
@@ -21540,6 +24572,8 @@ static BOOL _dash_scop_find(struct BitMap *bm, LONG x, LONG y) {
             ds[nd++] = i;
         } else if (r == 0x108 && nm < 16) {
             ms[nm++] = i;
+        } else if (r == 0x1FC) {
+            _dash_scop.fmode = i;
         }
     }
     if (found != (1 << d) - 1) return FALSE;
@@ -21558,12 +24592,19 @@ static BOOL _dash_scop_find(struct BitMap *bm, LONG x, LONG y) {
                                    (_dash_scop.mod1 > _dash_scop.pth[0] ? _dash_scop.mod1 - _dash_scop.pth[0]
                                                                         : _dash_scop.pth[0] - _dash_scop.mod1))
             _dash_scop.mod1 = ms[k];
-    if (_dash_scop.con1 < 0 || _dash_scop.ddf < 0) return FALSE;
-    for (p = 0; p < d; p++) {
+    if (_dash_scop.con1 < 0 || _dash_scop.ddf < 0 || _dash_scop.mod1 < 0) return FALSE;
+    off = (LONG)((((ULONG)c[_dash_scop.pth[0] * 2 + 1] << 16) | c[_dash_scop.ptl[0] * 2 + 1]) - (ULONG)bm->Planes[0]);
+    for (p = 1; p < d; p++) {
         ULONG a = ((ULONG)c[_dash_scop.pth[p] * 2 + 1] << 16) | c[_dash_scop.ptl[p] * 2 + 1];
-        if (a != (ULONG)bm->Planes[p] + _dash_scop_off(bm, x, y)) return FALSE;
+        if (a != (ULONG)bm->Planes[p] + off) return FALSE;
     }
-    if ((c[_dash_scop.con1 * 2 + 1] & (_dash_scr_dpf ? 0x0F : 0xFF)) != (_dash_scop_con1(x) & (_dash_scr_dpf ? 0x0F : 0xFF)))
+    if (_dash_scr_dpf && (c[_dash_scop.con1 * 2 + 1] & 0x0C0F) != ((c[_dash_scop.con1 * 2 + 1] >> 4) & 0x0C0F))
+        return FALSE;                               /* (the two playfields at the same place) */
+    _dash_scop.u = _dash_scop.fmode >= 0 ? _dash_fetch_unit(c[_dash_scop.fmode * 2 + 1]) : 16;
+    _dash_scop.e = x + _dash_con1_delay(c[_dash_scop.con1 * 2 + 1]) - 8 * (off - (LONG)_DASH_MULUW(y, bm->BytesPerRow));
+    fetch = (LONG)bm->BytesPerRow - (WORD)c[_dash_scop.mod1 * 2 + 1];
+    if (_dash_scop.e < _dash_scop.u || _dash_scop.e > 128 || (_dash_scop.e & 15) ||
+        8 * fetch < _dash_scop.e + _dash_scr_w)
         return FALSE;
     _dash_scop.start = c;
     _dash_scop.ddfval = c[_dash_scop.ddf * 2 + 1];
@@ -21606,8 +24647,8 @@ static void _dash_scroll_show(struct BitMap *bm) {
             c[_dash_scop.pth[p] * 2 + 1] = (UWORD)(a >> 16);
             c[_dash_scop.ptl[p] * 2 + 1] = (UWORD)a;
         }
-        c[_dash_scop.con1 * 2 + 1] = (UWORD)((c[_dash_scop.con1 * 2 + 1] & (_dash_scr_dpf ? 0xFFF0 : 0xFF00)) |
-                                             (_dash_scop_con1(x) & (_dash_scr_dpf ? 0x0F : 0xFF)));
+        c[_dash_scop.con1 * 2 + 1] = (UWORD)((c[_dash_scop.con1 * 2 + 1] & (_dash_scr_dpf ? 0xF3F0 : _DASH_CON1_KEEP)) |
+                                             (_dash_scop_con1(x) & (_dash_scr_dpf ? 0x0C0F : 0xCCFF)));
     } else {
         ScrollVPort(vp);
         sv = TRUE;
@@ -21884,6 +24925,16 @@ static BOOL _dash_scroll_screen_open(LONG width, LONG height, LONG tw, LONG th, 
     ULONG modeID;
     struct BitMap *bm;
     if (width < 16 || height < 8 || depth < 1 || depth > 8) return FALSE;
+    /* 6 to 8 planes in low resolution (64 to 256 colours): AGA, that the system may not have turned on (an A1200
+       started without SetPatch); on OCS and ECS, no */
+    if (depth >= 6 && !(GfxBase->ChipRevBits0 & GFXF_AA_ALICE)) {
+        SetChipRev(SETCHIPREV_BEST);
+        if (!(GfxBase->ChipRevBits0 & GFXF_AA_ALICE)) {
+            if (Output()) FPuts(Output(), (STRPTR)"scroll_screen_open: de 6 a 8 planos hace falta un Amiga con AGA "
+                                                 "(A1200, A4000, CD32); con OCS o ECS, 5 como mucho\\n");
+            return FALSE;
+        }
+    }
     if (tw < width) tw = width;
     if (th < height) th = height;
     tw = (tw + 15) & ~15L;
@@ -21965,7 +25016,7 @@ static BOOL _dash_bar_fix_list(void) {
     struct BitMap *bm = _dash_screen->ViewPort.RasInfo->BitMap, *bar = _dash_bar_bm;
     ULONG lo, hi, pt, b0;
     UWORD *c;
-    LONG i, n, p, sp = -1, con1 = -1, mod = -1, stop = -1, at = -1, e, q, db, fetch;
+    LONG i, n, p, sp = -1, con1 = -1, mod = -1, stop = -1, fm = -1, at = -1, e, q, db, fetch, u;
     if (!cl || !bm || !bar || v->SHFCprList) return FALSE;
     c = cl->start;
     n = cl->MaxCount;
@@ -21978,6 +25029,7 @@ static BOOL _dash_bar_fix_list(void) {
         if (r == 0x102) con1 = i;
         if (r == 0x108) mod = i;
         if (r == 0x094) stop = i;
+        if (r == 0x1FC) fm = i;
         if (r == 0x0E0 && c[i * 2 + 2] == 0x0E2) {
             ULONG a = ((ULONG)val << 16) | c[i * 2 + 3];
             if (sp < 0 && a >= lo && a < hi) sp = i;
@@ -21985,14 +25037,16 @@ static BOOL _dash_bar_fix_list(void) {
         }
     }
     if (sp < 0 || at < 0 || con1 < 0 || mod < 0 || con1 > at || mod > at) return FALSE;
-    /* E: where the window starts from the first pixel fetched (x and y: the screen's) */
+    /* E: where the window starts from the first pixel fetched (x and y: the screen's); the panel's pointers go by
+       whole fetch units (64 pixels with AGA's 4x fetch: its rows must start at multiples of 8 bytes) */
+    u = fm >= 0 ? _dash_fetch_unit(c[fm * 2 + 1]) : 16;
     pt = ((ULONG)c[sp * 2 + 1] << 16) | c[sp * 2 + 3];
-    e = _dash_scr_x + (c[con1 * 2 + 1] & 15) -
+    e = _dash_scr_x + _dash_con1_delay(c[con1 * 2 + 1]) -
         8 * (LONG)(pt - ((ULONG)bm->Planes[0] + _DASH_MULUW(_dash_scr_y, bm->BytesPerRow)));
     fetch = (LONG)bm->BytesPerRow - (WORD)c[mod * 2 + 1];
     if (e < 0 || e > 255 || fetch < 4) return FALSE;
-    q = (e >> 4) << 1;
-    db = e & 15;
+    if ((bar->BytesPerRow & ((u >> 3) - 1)) || ((ULONG)b0 & ((u >> 3) - 1))) return FALSE;
+    q = -_dash_fetch_at(0, e, u, &db);
     /* the wait: at the end of the line before, once its last fetch is done (DDFSTOP and 8 more), so that the moves are
        all there before the panel's first fetch (on Kickstart 3.2 the fetch starts at 0x18: a wait at the line's
        start was late for the last planes) */
@@ -22008,7 +25062,7 @@ static BOOL _dash_bar_fix_list(void) {
             ULONG a = (ULONG)bar->Planes[(r - 0x0E0) >> 2] - q;
             c[i * 2 + 1] = (UWORD)((r & 2) ? a : a >> 16);
         } else if (r == 0x102) {
-            c[i * 2 + 1] = (UWORD)((c[i * 2 + 1] & 0xFF00) | db | (db << 4));
+            c[i * 2 + 1] = (UWORD)((c[i * 2 + 1] & _DASH_CON1_KEEP) | _dash_con1_bits(db, db));
         } else if (r == 0x108 || r == 0x10A) {
             c[i * 2 + 1] = (UWORD)(bar->BytesPerRow - fetch);
         }
@@ -22112,6 +25166,7 @@ static void _dash_bar_remove(void) {
 
 /* The last lines of the scroll screen show bar (a planar bitmap in chip memory, as deep as the screen at least and
    as wide); lines 0: none. FALSE if it cannot (then there is none) */
+static BOOL _dash_cfx_begin(void);
 static BOOL _dash_scroll_bar_set(struct BitMap *bar, LONG lines) {
     struct ViewPort *vp;
     LONG d;
@@ -22133,6 +25188,11 @@ static BOOL _dash_scroll_bar_set(struct BitMap *bar, LONG lines) {
     }
     _dash_bar_bm = bar;
     _dash_bar_lines = lines;
+    /* 6 to 8 planes, or AGA's wider fetch: the panel in Dash's list, that has a line to change the pointers */
+    if ((d > 5 || (_dash_scop.mode == 1 && _dash_scop.u > 16)) && !_dash_cfx_on && !_dash_cfx_begin()) {
+        _dash_bar_remove();
+        return FALSE;
+    }
     if (!_dash_scr_ucl_make() || !_dash_bar_ok) {
         _dash_bar_remove();
         return FALSE;
@@ -22157,6 +25217,7 @@ static LONG _dash_back_w = 0, _dash_back_h = 0, _dash_back_x = 0, _dash_back_y =
 static struct RasInfo _dash_back_ri;
 static WORD _dash_strip_line[_DASH_CFX_STRIPS];
 static LONG _dash_strip_x[_DASH_CFX_STRIPS];
+static LONG _dash_strip_y[_DASH_CFX_STRIPS];       /* the bitmap's row at the strip's first line; -1: the window's */
 static LONG _dash_nstrips = 0;
 static WORD _dash_rast_line[_DASH_CFX_RASTER];
 static ULONG _dash_rast_cw[_DASH_CFX_RASTER][4];   /* the moves of each colour change (_dash_cfx_rgb) */
@@ -22172,8 +25233,8 @@ static volatile LONG _dash_cfx_tail[2] = {-1, -1};   /* where each list jumps ba
 static UWORD *volatile _dash_cfx_start = NULL;
 static volatile LONG _dash_cfx_jh = -1;          /* the MOVE to COP2LCH of the jump (then COP2LCL and COPJMP2) */
 static volatile ULONG _dash_cfx_finds = 0;       /* (how many times it was looked for: for the tests) */
-static LONG _dash_cfx_e = 16, _dash_cfx_hw = 0xDA, _dash_cfx_fetch = 0;
-static UWORD _dash_cfx_con1hi = 0, _dash_cfx_con3 = 0;
+static LONG _dash_cfx_e = 16, _dash_cfx_u = 16, _dash_cfx_hw = 0xDA, _dash_cfx_fetch = 0;
+static UWORD _dash_cfx_con1hi = 0, _dash_cfx_con3 = 0, _dash_cfx_con0 = 0x0200;
 static BOOL _dash_cfx_con3_ok = FALSE, _dash_cfx_aga = FALSE;
 static UBYTE *_dash_cfx_zero = NULL;             /* zeros: what shows above or below a shaken picture */
 static ULONG _dash_cfx_zero_size = 0;
@@ -22268,7 +25329,7 @@ static BOOL _dash_cfx_geometry(void) {
     struct BitMap *bm = _dash_screen->ViewPort.RasInfo->BitMap;
     ULONG lo, hi, pt;
     UWORD *c;
-    LONG i, n, sp = -1, con1 = -1, mod = -1, stop = -1, con3 = -1, e, fetch, end;
+    LONG i, n, sp = -1, con1 = -1, mod = -1, stop = -1, con3 = -1, fm = -1, con0 = -1, e, fetch, end;
     if (!cl || !bm || v->SHFCprList) return FALSE;
     c = cl->start;
     n = cl->MaxCount;
@@ -22282,6 +25343,8 @@ static BOOL _dash_cfx_geometry(void) {
         else if (r == 0x108) mod = i;
         else if (r == 0x094) stop = i;
         else if (r == 0x106) con3 = i;
+        else if (r == 0x1FC) fm = i;
+        else if (r == 0x100) con0 = i;
         else if (r == 0x0E0 && c[i * 2 + 2] == 0x0E2 && sp < 0) {
             ULONG a = ((ULONG)val << 16) | c[i * 2 + 3];
             if (a >= lo && a < hi) sp = i;
@@ -22290,13 +25353,15 @@ static BOOL _dash_cfx_geometry(void) {
     _dash_cfx_aga = (GfxBase->ChipRevBits0 & GFXF_AA_ALICE) != 0;
     if (sp < 0 || con1 < 0 || mod < 0) return FALSE;
     pt = ((ULONG)c[sp * 2 + 1] << 16) | c[sp * 2 + 3];
-    e = _dash_scr_x + (c[con1 * 2 + 1] & 15) -
+    e = _dash_scr_x + _dash_con1_delay(c[con1 * 2 + 1]) -
         8 * (LONG)(pt - ((ULONG)bm->Planes[0] + _DASH_MULUW(_dash_scr_y, bm->BytesPerRow)));
     fetch = (LONG)bm->BytesPerRow - (WORD)c[mod * 2 + 1];
     if (e < 0 || e > 255 || fetch < 4) return FALSE;
     _dash_cfx_e = e;
+    _dash_cfx_u = fm >= 0 ? _dash_fetch_unit(c[fm * 2 + 1]) : 16;
     _dash_cfx_fetch = fetch;
-    _dash_cfx_con1hi = (UWORD)(c[con1 * 2 + 1] & 0xFF00);
+    _dash_cfx_con1hi = (UWORD)(c[con1 * 2 + 1] & _DASH_CON1_KEEP);
+    if (con0 >= 0) _dash_cfx_con0 = c[con0 * 2 + 1];
     _dash_cfx_hw = stop >= 0 ? (c[stop * 2 + 1] & 0xFE) + 10 : 0xDA;
     if (_dash_cfx_hw > 0xE2) _dash_cfx_hw = 0xE2;
     _dash_cfx_con3_ok = con3 >= 0;
@@ -22308,9 +25373,9 @@ static BOOL _dash_cfx_geometry(void) {
 /* A plane pointer that shows x from row of plane (bpr bytes a row) with the fetch E pixels before the window, and
    the delay it needs (BPLCON1) */
 static __inline__ ULONG _dash_cfx_ptr(PLANEPTR plane, LONG bpr, LONG row, LONG x, UWORD *delay) {
-    LONG s = x - _dash_cfx_e, w = s >= 0 ? (s + 15) >> 4 : -((-s) >> 4);
-    *delay = (UWORD)((w << 4) - s);
-    return (ULONG)plane + _DASH_MULUW(row, bpr) + (w << 1);
+    LONG d, off = _dash_fetch_at(x, _dash_cfx_e, _dash_cfx_u, &d);
+    *delay = (UWORD)d;
+    return (ULONG)plane + _DASH_MULUW(row, bpr) + off;
 }
 
 static UWORD *_dash_cfx_wait(UWORD *w, LONG line, LONG hpos, BOOL *wrap) {
@@ -22518,7 +25583,8 @@ static void _dash_cfx_build(LONG k, struct BitMap *bm, LONG x, LONG y) {
     struct _DashCfxRun r;
     LONG h = _dash_scr_h, hb = bar ? h - _dash_bar_lines : h, d = bm->Depth, dbk = back ? back->Depth : 0;
     LONG dx = _dash_shake_x, dy = _dash_shake_y, fx = x + dx, P = _dash_scr_period, j, p, L, prev = -1, top;
-    LONG is = 0, ns = back ? _dash_nstrips : 0, sx = _dash_back_x, ncol = 32;
+    LONG is = 0, ns = _dash_nstrips, sx = _dash_back_x, sy = -1, sl = 0, ncol = 32;
+    LONG ffx = -1, fy = -1, fl = 0;                    /* (no back playfield: the front's strip, its x, row and line) */
     LONG s1 = dy > 0 && dy < hb ? dy : -1, s2 = dy < 0 && h + dy < hb ? h + dy : -1;
     UWORD reg0 = (UWORD)(back ? 8 : 4);
     static ULONG pal[32];
@@ -22561,7 +25627,7 @@ static void _dash_cfx_build(LONG k, struct BitMap *bm, LONG x, LONG y) {
     r.nxm = 0x7FFF;
     if (_dash_mux_cop && _dash_mux_nch) _dash_cfx_nextm(&r);
     for (;;) {
-        BOOL fr, bk, blank;
+        BOOL fr, bk, blank, sw, slow;
         LONG cl;
         if (prev < 0) {
             L = 0;
@@ -22576,38 +25642,71 @@ static void _dash_cfx_build(LONG k, struct BitMap *bm, LONG x, LONG y) {
             _dash_cfx_run(&r, L, 0);                  /* (the sprites and colours before it) */
         }
         if (L >= h || r.w >= r.lim) break;
-        if (L > 0) _dash_cfx_run(&r, L, 1);           /* (the sprites of that line) */
-        w = r.w;
-        wrap = r.wrap;
         cl = L - dy;                                  /* the picture's line shown at L */
         blank = (dy > 0 && L < dy) || (dy < 0 && L >= h + dy);
         fr = (L == 0 || L == s1 || L == s2) && L < hb;
         bk = fr;
         while (is < ns && _dash_strip_line[is] <= cl) {  /* the strip of that line of the picture */
-            sx = _dash_strip_x[is++];
-            bk = L < hb;
+            if (back) {
+                sx = _dash_strip_x[is];
+                sy = _dash_strip_y[is];
+                sl = _dash_strip_line[is];
+                bk = L < hb;
+            } else {                                  /* (the front playfield's own strip) */
+                ffx = _dash_strip_x[is];
+                fy = _dash_strip_y[is];
+                fl = _dash_strip_line[is];
+                fr = L < hb;
+            }
+            is++;
         }
-        if (L > 0 && (fr || (back && bk) || (L == hb && bar))) _DASH_CFX_W(top + L, _dash_cfx_hw);
-        if (fr)
+        /* The moves at the edge of two lines: with 6 to 8 planes (or AGA's wider fetch) there are too many for the
+           copper between the end of one line's fetch and the start of the next one's, and a line came out mixed.
+           Then the line before is left with no planes (colour 0): the moves go while it shows, BPLCON0 again at its
+           end */
+        sw = L > 0 && (fr || (back && bk) || (L == hb && bar));
+        slow = sw && L > 1 && (d + dbk > 5 || _dash_cfx_u > 16);
+        w = r.w;
+        wrap = r.wrap;
+        if (slow) {
+            _DASH_CFX_W(top + L - 1, _dash_cfx_hw);
+            _DASH_CFX_M(0x100, _dash_cfx_con0 & ~0x7010);
+        } else {
+            if (L > 0) _dash_cfx_run(&r, L, 1);       /* (the sprites of that line) */
+            w = r.w;
+            wrap = r.wrap;
+            if (sw) _DASH_CFX_W(top + L, _dash_cfx_hw);
+        }
+        if (fr) {
+            LONG sxx = fx, row = y + cl;
+            if (ffx >= 0) {                           /* (a strip: its column, shaken, inside the bitmap) */
+                sxx = ffx + dx;
+                if (sxx > _dash_scr_tw - _dash_scr_w) sxx = _dash_scr_tw - _dash_scr_w;
+                if (sxx < 0) sxx = 0;
+                if (fy >= 0) row = fy + cl - fl;
+            }
             for (p = 0; p < d; p++) {
                 UWORD dd, rg = (UWORD)(0x0E0 + reg0 * p);
-                ULONG a = blank ? (ULONG)zero : _dash_cfx_ptr(bm->Planes[p], bm->BytesPerRow, y + cl, fx, &dd);
+                ULONG a = _dash_cfx_ptr(bm->Planes[p], bm->BytesPerRow, row, sxx, &dd);
+                if (blank) a = (ULONG)zero;
+                if (!p) d1 = dd;
                 _DASH_CFX_M(rg, a >> 16);
                 _DASH_CFX_M(rg + 2, a);
             }
+        }
         if (back && bk) {
-            LONG bx = sx + dx;
+            LONG bx = sx + dx, brow = sy >= 0 ? sy + cl - sl : _dash_back_y + cl;
             if (bx > _dash_back_w - _dash_scr_w) bx = _dash_back_w - _dash_scr_w;
             if (bx < 0) bx = 0;
             for (p = 0; p < dbk; p++) {
                 UWORD rg = (UWORD)(0x0E4 + 8 * p);
-                ULONG a = _dash_cfx_ptr(back->Planes[p], back->BytesPerRow, _dash_back_y + cl, bx, &d2);
+                ULONG a = _dash_cfx_ptr(back->Planes[p], back->BytesPerRow, brow, bx, &d2);
                 if (blank) a = (ULONG)zero;
                 _DASH_CFX_M(rg, a >> 16);
                 _DASH_CFX_M(rg + 2, a);
             }
         }
-        if (fr || (back && bk)) _DASH_CFX_M(0x102, _dash_cfx_con1hi | d1 | ((back ? d2 : d1) << 4));
+        if (fr || (back && bk)) _DASH_CFX_M(0x102, _dash_cfx_con1hi | _dash_con1_bits(d1, back ? d2 : d1));
         r.w = w;
         r.wrap = wrap;
         if (L == 0) {                                 /* the sprites from the top */
@@ -22631,7 +25730,7 @@ static void _dash_cfx_build(LONG k, struct BitMap *bm, LONG x, LONG y) {
             }
             _dash_cfx_ptr(bar->Planes[0], bar->BytesPerRow, 0, 0, &db);
             hi = (UWORD)(bar->BytesPerRow - _dash_cfx_fetch);
-            _DASH_CFX_M(0x102, _dash_cfx_con1hi | db | (db << 4));
+            _DASH_CFX_M(0x102, _dash_cfx_con1hi | _dash_con1_bits(db, db));
             _DASH_CFX_M(0x108, hi);
             _DASH_CFX_M(0x10A, back ? -_dash_cfx_fetch : hi);
             if (flash) r.chg = 0xFFFFFFFFUL;
@@ -22640,6 +25739,15 @@ static void _dash_cfx_build(LONG k, struct BitMap *bm, LONG x, LONG y) {
             for (j = 0; j < _dash_nrast && w < r.lim; j++)   /* (AGA: the colours past 31, one by one) */
                 if (_dash_rast_idx[j] >= 32)
                     w = _dash_cfx_rgb(w, _dash_rast_idx[j], _dash_cfx_pal(_dash_rast_idx[j]), TRUE);
+        }
+        if (slow) {                                   /* (the sprites of the line, then the planes again) */
+            r.w = w;
+            r.wrap = wrap;
+            _dash_cfx_run(&r, L, 1);
+            w = r.w;
+            wrap = r.wrap;
+            _DASH_CFX_W(top + L, _dash_cfx_hw);
+            _DASH_CFX_M(0x100, _dash_cfx_con0);
         }
         if (L == 0 && flash)
             for (j = 0; j < ncol; j++)
@@ -22836,35 +25944,47 @@ static void _dash_scroll_back_pos(LONG x, LONG y) {
     _dash_cfx_changed();
 }
 
-/* scroll_strip: from the screen's line down, the back playfield shows from its column x (x < 0: the strip goes).
+/* scroll_strip: from the screen's line down, the back playfield (or, with no back playfield, the screen's own) shows
+   from its column x (x < 0: the strip goes) and, with y >= 0, from its row y at that line (else the window's rows).
    Kept in order of their lines */
-static void _dash_scroll_strip(LONG line, LONG x) {
-    LONG i, j;
+static void _dash_scroll_strip_at(LONG line, LONG x, LONG y) {
+    LONG i, j, mx = (_dash_back_bm ? _dash_back_w : _dash_scr_tw) - _dash_scr_w;
+    LONG my = (_dash_back_bm ? _dash_back_h : _dash_scr_th) - 1;   /* (down to the next strip, the program's) */
     if (line < 0 || line >= _dash_scr_h || !_dash_cfx_begin()) return;
-    if (x > _dash_back_w - _dash_scr_w) x = _dash_back_w - _dash_scr_w;
+    if (x > mx) x = mx;
+    if (y > my) y = my;
+    if (y < 0) y = -1;
     for (i = 0; i < _dash_nstrips && _dash_strip_line[i] < line; i++) ;
     if (i < _dash_nstrips && _dash_strip_line[i] == line) {
         if (x < 0) {
             for (j = i + 1; j < _dash_nstrips; j++) {
                 _dash_strip_line[j - 1] = _dash_strip_line[j];
                 _dash_strip_x[j - 1] = _dash_strip_x[j];
+                _dash_strip_y[j - 1] = _dash_strip_y[j];
             }
             _dash_nstrips--;
         } else {
-            if (_dash_strip_x[i] == x) return;
+            if (_dash_strip_x[i] == x && _dash_strip_y[i] == y) return;
             _dash_strip_x[i] = x;
+            _dash_strip_y[i] = y;
         }
     } else {
         if (x < 0 || _dash_nstrips >= _DASH_CFX_STRIPS) return;
         for (j = _dash_nstrips; j > i; j--) {
             _dash_strip_line[j] = _dash_strip_line[j - 1];
             _dash_strip_x[j] = _dash_strip_x[j - 1];
+            _dash_strip_y[j] = _dash_strip_y[j - 1];
         }
         _dash_strip_line[i] = (WORD)line;
         _dash_strip_x[i] = x;
+        _dash_strip_y[i] = y;
         _dash_nstrips++;
     }
     _dash_cfx_changed();
+}
+
+static void _dash_scroll_strip(LONG line, LONG x) {
+    _dash_scroll_strip_at(line, x, -1);
 }
 
 /* scroll_raster: from the line down, colour index is rgb (0xRRGGBB; rgb < 0: as in the palette again). Kept in
@@ -23117,6 +26237,7 @@ static LONG _dash_sprite_mux(LONG width) {
     _dash_mux_free();
     if (width <= 0 || !_dash_screen) return 0;
     if (width != 16 && width != 32 && width != 64) return 0;
+    if (width > 16 && !(GfxBase->ChipRevBits0 & GFXF_AA_ALICE)) SetChipRev(SETCHIPREV_BEST);   /* (AGA, if it is) */
     if (width > 16 && !(GfxBase->ChipRevBits0 & GFXF_AA_ALICE)) return 0;
     vp = &_dash_screen->ViewPort;
     rows = _dash_screen->Height + 2;
@@ -23171,14 +26292,30 @@ static LONG _dash_sprite_mux(LONG width) {
         ChangeExtSprite(vp, _dash_mux_es[c][0], _dash_mux_es[c][1], TAG_DONE);
     }
     _dash_mux_cur = 1;
-    /* the colours 17-19 for every pair of sprites (21-23, 25-27, 29-31): a part may get any sprite */
-    if (vp->ColorMap && vp->ColorMap->Count >= 32) {
+    /* the sprites' colours: from 16 (17-19), or, on an AGA screen of 6 planes or more, past the playfield's (BPLCON4:
+       from 64 with 6 planes, 128 with 7, 240 with 8: 241-243). Those of the first pair go to every pair (21-23,
+       25-27, 29-31 from 16): a part may get any sprite */
+    _dash_mux_cbase = 16;
+    if (_dash_screen->RastPort.BitMap && _dash_screen->RastPort.BitMap->Depth >= 6 &&
+        (GfxBase->ChipRevBits0 & GFXF_AA_ALICE) && vp->ColorMap) {
+        LONG dp = _dash_screen->RastPort.BitMap->Depth;
+        struct TagItem vt[3];
+        _dash_mux_cbase = dp >= 8 ? 240 : 1L << dp;
+        vt[0].ti_Tag = VTAG_SPEVEN_BASE_SET; vt[0].ti_Data = _dash_mux_cbase;
+        vt[1].ti_Tag = VTAG_SPODD_BASE_SET;  vt[1].ti_Data = _dash_mux_cbase;
+        vt[2].ti_Tag = TAG_DONE;
+        VideoControl(vp->ColorMap, vt);
+        if (_dash_scr_bm[0]) _dash_bar_rethink();       /* (graphics' list again, with BPLCON4) */
+        else { MakeScreen(_dash_screen); RethinkDisplay(); }
+    }
+    if (vp->ColorMap && vp->ColorMap->Count >= _dash_mux_cbase + 16) {
         ULONG t[9];
-        GetRGB32(vp->ColorMap, 17, 3, t);
+        LONG b0 = _dash_mux_cbase;
+        GetRGB32(vp->ColorMap, b0 + 1, 3, t);
         for (c = 1; c < 4; c++) {
-            SetRGB32(vp, 17 + 4 * c, t[0], t[1], t[2]);
-            SetRGB32(vp, 18 + 4 * c, t[3], t[4], t[5]);
-            SetRGB32(vp, 19 + 4 * c, t[6], t[7], t[8]);
+            SetRGB32(vp, b0 + 1 + 4 * c, t[0], t[1], t[2]);
+            SetRGB32(vp, b0 + 2 + 4 * c, t[3], t[4], t[5]);
+            SetRGB32(vp, b0 + 3 + 4 * c, t[6], t[7], t[8]);
         }
     }
     _dash_mux_hook = _dash_mux_commit;
@@ -23360,13 +26497,17 @@ static LONG _dash_wait_key(void) {
     return 0;
 }
 
+/* Is colour index one the screen of vp has? SetRGB4 and SetRGB32 do not look: past the end of the ColorMap they
+   write over memory that is not theirs (gfx_rgb8 of colour 32 to 39 on a Workbench of 32 colours hung the
+   Amiga: test_motor3d, m3d_tonos) */
+static BOOL _dash_vp_has_color(struct ViewPort *vp, LONG index) {
+    return vp && vp->ColorMap && index >= 0 && index < (LONG)vp->ColorMap->Count;
+}
+
 static void _dash_set_color(LONG index, LONG r, LONG g, LONG b) {
+    struct ViewPort *vp = _dash_screen ? &_dash_screen->ViewPort : (_dash_win ? &_dash_win->WScreen->ViewPort : NULL);
     _dash_cfx_pal_ok = FALSE;
-    if (_dash_screen) {
-        SetRGB4(&_dash_screen->ViewPort, index, r, g, b);
-    } else if (_dash_win) {
-        SetRGB4(&_dash_win->WScreen->ViewPort, index, r, g, b);
-    }
+    if (_dash_vp_has_color(vp, index)) SetRGB4(vp, index, r, g, b);
 }
 
 /* gfx_rgb8: the same with 8-bit components. It used _dash_win->WScreen and hung with a screen of its own and no
@@ -23374,7 +26515,8 @@ static void _dash_set_color(LONG index, LONG r, LONG g, LONG b) {
 static void _dash_set_color8(LONG index, LONG r, LONG g, LONG b) {
     struct ViewPort *vp = _dash_screen ? &_dash_screen->ViewPort : (_dash_win ? &_dash_win->WScreen->ViewPort : NULL);
     _dash_cfx_pal_ok = FALSE;
-    if (vp) SetRGB32(vp, index, (ULONG)(r & 255) << 24, (ULONG)(g & 255) << 24, (ULONG)(b & 255) << 24);
+    if (_dash_vp_has_color(vp, index))
+        SetRGB32(vp, index, (ULONG)(r & 255) << 24, (ULONG)(g & 255) << 24, (ULONG)(b & 255) << 24);
 }
 
 /* Area Fill Support */
@@ -24336,7 +27478,59 @@ static BOOL _dash_mouse_button(LONG btn) {
         UWORD potgor = *((volatile UWORD *)0xDFF016);
         return !(potgor & (1 << 10));
     }
+    /* Middle button (a three-button mouse): POTGOR bit 8 */
+    if (btn == 2) {
+        UWORD potgor = *((volatile UWORD *)0xDFF016);
+        return !(potgor & (1 << 8));
+    }
     return FALSE;
+}
+
+/* mouse_dx / mouse_dy: how far the mouse moved since the last call, from the mouse port's counters (JOY0DAT: X in
+   the low byte, Y in the high one, each going round at 256), as Amiga games read it: they count with the pointer
+   at the edge of the screen or hidden. The first call gives 0. More than 127 between two calls would come back the
+   other way: a call a frame is enough */
+static UBYTE _dash_mouse_cnt[2];
+static BOOL _dash_mouse_cnt_ok[2];
+static LONG _dash_mouse_delta(LONG i) {
+    UWORD d = *((volatile UWORD *)0xDFF00A);
+    UBYTE c = (UBYTE)(i ? d >> 8 : d & 0xFF);
+    LONG r = _dash_mouse_cnt_ok[i] ? (LONG)(BYTE)(c - _dash_mouse_cnt[i]) : 0;
+    _dash_mouse_cnt[i] = c;
+    _dash_mouse_cnt_ok[i] = TRUE;
+    return r;
+}
+
+/* mouse_hide: an empty pointer in the current window (2 control words, 1 row, 2 end words, in chip memory), or
+   the usual one back. With no window on the program's own screen, its window of nothing (borderless, behind
+   everything, the scroll screens' one) with an empty pointer: it closes with the screen. On a desktop the window
+   of an own screen then also keeps the mouse (mouse_dx counts on) */
+static UWORD *_dash_mouse_blank = NULL;
+static struct Window *_dash_mouse_blank_win = NULL;
+static void _dash_mouse_blank_free(void) {
+    if (_dash_mouse_blank_win && _dash_mouse_blank_win == _dash_win) ClearPointer(_dash_mouse_blank_win);
+    _dash_mouse_blank_win = NULL;
+    if (_dash_mouse_blank) FreeMem(_dash_mouse_blank, 12);
+    _dash_mouse_blank = NULL;
+}
+static void _dash_mouse_hide(BOOL hide) {
+    static BOOL at_exit = FALSE;
+    if (!_dash_win) {
+        if (!_dash_screen) return;
+        if (!hide) { if (_dash_scr_win) ClearPointer(_dash_scr_win); return; }
+        if (!_dash_scr_win) _dash_scroll_win_open();
+        else if (_dash_scr_blank) SetPointer(_dash_scr_win, _dash_scr_blank, 1, 16, 0, 0);
+        return;
+    }
+    if (!hide) {
+        if (_dash_mouse_blank_win == _dash_win) ClearPointer(_dash_win);
+        _dash_mouse_blank_win = NULL;
+        return;
+    }
+    if (!_dash_mouse_blank && !(_dash_mouse_blank = (UWORD *)AllocMem(12, MEMF_CHIP | MEMF_CLEAR))) return;
+    if (!at_exit) at_exit = _dash_atexit(_dash_mouse_blank_free) == 0;
+    SetPointer(_dash_win, _dash_mouse_blank, 1, 16, 0, 0);
+    _dash_mouse_blank_win = _dash_win;
 }
 
 /* Joystick: JOY0DAT (port 0, the mouse's) and JOY1DAT (port 1) are words. Right is bit 1, left bit 9, down bit 1
@@ -24601,7 +27795,7 @@ static LONG _dash_gt_cycle_str(LONG x, LONG y, LONG w, LONG h, STRPTR label, STR
     len = strlen((char *)options);
     for (p = options; *p; p++) if (*p == '|') n++;
     /* one block: the array of pointers, then the text */
-    labels = (STRPTR *)AllocVec((n + 1) * sizeof(STRPTR) + len + 1, MEMF_ANY);
+    labels = (STRPTR *)_dash_vec_alloc((n + 1) * sizeof(STRPTR) + len + 1, MEMF_ANY);
     if (!labels) return -1;
     copy = (STRPTR)(labels + n + 1);
     memcpy(copy, options, len + 1);
@@ -24950,7 +28144,8 @@ static LONG _dash_listview_row(_DashGad *g, WORD mouse_y) {
     return (row >= 0 && row < n) ? row : -1;
 }
 
-/* EventLoop: a message from a gadget updates its state; returns its handle (or 0) */
+/* EventLoop: a message from a gadget updates its state; returns nonzero if it is one of ours (gadget_id() is then
+   its handle, or the number of a gt_* gadget, which can be 0) */
 static LONG _dash_gadget_event(struct IntuiMessage *msg) {
     ULONG cls = msg->Class;
     UWORD code = msg->Code;
@@ -24966,6 +28161,20 @@ static LONG _dash_gadget_event(struct IntuiMessage *msg) {
         for (i = 1; i <= _DASH_MAX_GADS; i++)
             if (_dash_gads[i].gad == gad) { g = &_dash_gads[i]; break; }
     }
+#ifdef FLOW_MAX_GADGETS
+    if (!g) {
+        /* a gadget of gt_button, gt_slider... (gt_init): On Gadget with its number, as gt_event gives it (lo vio
+           rapido-tachyon al hacer la web de Dash: with only the handles above, the EventLoop let it pass) */
+        LONG i;
+        for (i = 0; i < _dash_gadget_count; i++)
+            if (_dash_gadgets[i] == gad) {
+                if (cls == IDCMP_GADGETDOWN && _dash_gadget_kinds[i] != SLIDER_KIND && _dash_gadget_kinds[i] != MX_KIND)
+                    return 0;   /* the click ends in GADGETUP */
+                _dash_gadget_last = i;
+                return 1;
+            }
+    }
+#endif
     if (!g) return 0;
     if (g->kind == _DASH_GK_CHECKBOX) g->value = (gad->Flags & GFLG_SELECTED) ? 1 : 0;
     else if (g->kind == _DASH_GK_SLIDER) g->value = (WORD)code;
@@ -25131,6 +28340,36 @@ static void _dash_listview_add(LONG h, STRPTR text) {
     GT_SetGadgetAttrs(g->gad, g->win, NULL, GTLV_Labels, (ULONG)&g->items, TAG_DONE);
 }
 
+/* listview_add_lines: every line of text (separated by line breaks) at the end, all at once (listview_add takes the
+   list out of the gadget and puts it back, drawn again, for each line) */
+static void _dash_listview_add_lines(LONG h, STRPTR text) {
+    _DashGad *g = _dash_gad_get(h);
+    STRPTR p, start;
+    if (!g || g->kind != _DASH_GK_LIST || !text || !*text) return;
+    GT_SetGadgetAttrs(g->gad, g->win, NULL, GTLV_Labels, ~0, TAG_DONE);
+    for (start = p = text; ; p++) {
+        if (*p == '\\n' || *p == 0) {
+            LONG len = p - start;
+            struct Node *n;
+            STRPTR copy;
+            if (!*p && !len) break;                       /* (a last line break: no empty line after it) */
+            if (len && start[len - 1] == '\\r') len--;
+            n = (struct Node *)_dash_alloc(sizeof(struct Node));
+            copy = _dash_str_alloc(len, FALSE);
+            if (!n || !copy) {
+                if (copy) _dash_str_free(copy);
+                break;
+            }
+            CopyMem(start, copy, len);
+            n->ln_Name = (char *)copy;
+            AddTail(&g->items, n);
+            if (!*p) break;
+            start = p + 1;
+        }
+    }
+    GT_SetGadgetAttrs(g->gad, g->win, NULL, GTLV_Labels, (ULONG)&g->items, TAG_DONE);
+}
+
 static void _dash_listview_clear(LONG h) {
     _DashGad *g = _dash_gad_get(h);
     struct Node *n;
@@ -25138,7 +28377,7 @@ static void _dash_listview_clear(LONG h) {
     GT_SetGadgetAttrs(g->gad, g->win, NULL, GTLV_Labels, ~0, TAG_DONE);
     while ((n = RemHead(&g->items))) {
         _dash_str_free((STRPTR)n->ln_Name);
-        FreePooled(_dash_pool, n, sizeof(struct Node));
+        _dash_pool_free(n, sizeof(struct Node));
     }
     GT_SetGadgetAttrs(g->gad, g->win, NULL, GTLV_Labels, (ULONG)&g->items,
                       GTLV_Selected, ~0, TAG_DONE);
@@ -25181,7 +28420,7 @@ static LONG _dash_gad_with_labels(LONG win, LONG kind, ULONG gt_kind, LONG x, LO
         hd = _dash_gad_new(win, kind, gt_kind, x, y, w, h, NULL, 0, tags);
     }
     if (!hd) {
-        FreePooled(_dash_pool, labels, (count + 1) * sizeof(STRPTR));
+        _dash_pool_free(labels, (count + 1) * sizeof(STRPTR));
         _dash_str_free(text);
         return 0;
     }
@@ -25261,7 +28500,7 @@ static void _dash_gadgets_cleanup(void) {
             while ((n = RemHead(&g->items))) _dash_str_free((STRPTR)n->ln_Name);
         }
         if (g->labels) {
-            FreePooled(_dash_pool, g->labels, (g->nlabels + 1) * sizeof(STRPTR));
+            _dash_pool_free(g->labels, (g->nlabels + 1) * sizeof(STRPTR));
             _dash_str_free(g->labels_text);
         }
         g->last->NextGadget = NULL;   /* or FreeGadgets would follow into the next list */
@@ -25415,7 +28654,8 @@ static BOOL _dash_file_request_at(STRPTR title, STRPTR pattern, BOOL save, STRPT
     BOOL result = AslRequestTags(_dash_freq,
         ASLFR_TitleText, (ULONG)title,
         drawer && *drawer ? ASLFR_InitialDrawer : TAG_IGNORE, (ULONG)drawer,
-        file && *file ? ASLFR_InitialFile : TAG_IGNORE, (ULONG)file,
+        /* "": none (the requester is kept, and with it the last name); NULL, dialog_file: as it was left */
+        file ? ASLFR_InitialFile : TAG_IGNORE, (ULONG)file,
         ASLFR_InitialPattern, (ULONG)pattern,
         ASLFR_DoPatterns, TRUE,
         ASLFR_DoSaveMode, save,
@@ -25718,7 +28958,7 @@ static BOOL _dash_file_copy(STRPTR src, STRPTR dest) {
 }
 
 static APTR _dash_alloc_buffer(LONG size) {
-    return AllocVec(size, MEMF_ANY | MEMF_CLEAR);
+    return _dash_vec_alloc(size, MEMF_ANY | MEMF_CLEAR);
 }
 
 static void _dash_free_buffer(APTR buffer) {
@@ -25771,9 +29011,10 @@ static void _dash_buffer_set_word(APTR buffer, LONG offset, UWORD value) {
     p[1] = value & 0xFF;
 }
 
-static ULONG _dash_buffer_get_long(APTR buffer, LONG offset) {
+/* (LONG, an Int of Dash: with ULONG, "buffer_get_long(b, 0) < 0" was never true) */
+static LONG _dash_buffer_get_long(APTR buffer, LONG offset) {
     UBYTE *p = (UBYTE *)buffer + offset;
-    return (p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3];  /* Big-endian */
+    return (LONG)(((ULONG)p[0] << 24) | ((ULONG)p[1] << 16) | ((ULONG)p[2] << 8) | p[3]);  /* Big-endian */
 }
 
 static void _dash_buffer_set_long(APTR buffer, LONG offset, ULONG value) {
@@ -26583,6 +29824,43 @@ static LONG ra_listbrowser_add(LONG id, STRPTR text) {
     return 1;
 }
 
+/* Every line of text (separated by line breaks) at the end, all at once: ra_listbrowser_add takes the list out of
+   the gadget and puts it back for each line. How many it added. */
+static LONG ra_listbrowser_add_lines(LONG id, STRPTR text) {
+    Object *lb;
+    STRPTR p, start, copy;
+    LONG n = 0, len;
+    BOOL last;
+    if ((ULONG)id >= RA_MAX_GADGETS || _ra_kinds[id] != RA_K_LISTBROWSER || !(lb = _ra_gadgets[id])) return 0;
+    if (!text || !*text) return 0;
+    len = _dash_str_len(text);
+    /* (cut in a copy: the class copies each line, LBNCA_CopyText) */
+    if (!(copy = (STRPTR)_dash_vec_alloc(len + 1, MEMF_ANY))) return 0;
+    CopyMem(text, copy, len + 1);
+    SetGadgetAttrs((struct Gadget *)lb, _RA_GWIN(id), NULL, LISTBROWSER_Labels, ~0, TAG_DONE);
+    for (start = p = copy; ; p++) {
+        if (*p == '\\n' || *p == 0) {
+            struct Node *node;
+            last = *p == 0;
+            if (last && p == start) break;                /* (a last line break: no empty line after it) */
+            if (p > start && p[-1] == '\\r') p[-1] = 0;
+            *p = 0;
+            {
+                ULONG tags[] = { LBNCA_CopyText, TRUE, LBNCA_Text, (ULONG)start, TAG_DONE };
+                node = AllocListBrowserNodeA(1, (struct TagItem *)tags);
+            }
+            if (!node) break;
+            AddTail(&_ra_node_lists[id], node);
+            n++;
+            if (last) break;
+            start = p + 1;
+        }
+    }
+    SetGadgetAttrs((struct Gadget *)lb, _RA_GWIN(id), NULL, LISTBROWSER_Labels, (ULONG)&_ra_node_lists[id], TAG_DONE);
+    FreeVec(copy);
+    return n;
+}
+
 static void ra_listbrowser_clear(LONG id) {
     struct Node *node;
     Object *lb;
@@ -26689,11 +29967,27 @@ static STRPTR ra_get_string(LONG id) {
     return text ? text : (STRPTR)"";
 }
 
-/* Set gadget value */
+/* With the window open, a gadget changed from the program is drawn again: SetGadgetAttrs leaves it to the caller
+   (a checkbox ticked or disabled with ra_set_value or ra_disable_gadget did not show it; distro32, Órbita's
+   installer). Window NULL (not open yet): the attribute changes and it is drawn on opening. */
+static void _ra_redraw(LONG id) {
+    struct Window *w = _RA_GWIN(id);
+    if (w) RefreshGList((struct Gadget *)_ra_gadgets[id], w, NULL, 1);
+}
+
+/* Set gadget value (a listbrowser also scrolls to the line chosen) */
 static void ra_set_value(LONG id, LONG value) {
-    ULONG attr;
-    if ((ULONG)id >= RA_MAX_GADGETS || !_ra_gadgets[id] || !(attr = _ra_value_attr(id))) return;   /* window NULL: no redraw */
-    SetGadgetAttrs((struct Gadget *)_ra_gadgets[id], _RA_GWIN(id), NULL, attr, value, TAG_DONE);
+    ULONG attr, r;
+    if ((ULONG)id >= RA_MAX_GADGETS || !_ra_gadgets[id] || !(attr = _ra_value_attr(id))) return;
+    if (_ra_kinds[id] == RA_K_LISTBROWSER && value >= 0)
+        r = SetGadgetAttrs((struct Gadget *)_ra_gadgets[id], _RA_GWIN(id), NULL, attr, value,
+                           LISTBROWSER_MakeVisible, value, TAG_DONE);
+    else
+        r = SetGadgetAttrs((struct Gadget *)_ra_gadgets[id], _RA_GWIN(id), NULL, attr, value, TAG_DONE);
+    /* (non-zero: the class asks for it; a checkbox and a listbrowser always, a fuel gauge never: it draws itself,
+       and twice would flicker) */
+    if (_ra_kinds[id] != RA_K_FUEL && (r || _ra_kinds[id] == RA_K_CHECKBOX || _ra_kinds[id] == RA_K_LISTBROWSER))
+        _ra_redraw(id);
 }
 
 /* Refresh window layout after adding gadgets */
@@ -26916,20 +30210,22 @@ static void ra_set_scroller(LONG id, LONG pos) {
 
 /* Enable gadget */
 static void ra_enable_gadget(LONG id) {
-    if ((ULONG)id >= RA_MAX_GADGETS || !_ra_gadgets[id] || !_RA_GWIN(id)) return;
+    if ((ULONG)id >= RA_MAX_GADGETS || !_ra_gadgets[id]) return;
 
     SetGadgetAttrs((struct Gadget *)_ra_gadgets[id], _RA_GWIN(id), NULL,
         GA_Disabled, FALSE,
         TAG_DONE);
+    _ra_redraw(id);
 }
 
 /* Disable gadget */
 static void ra_disable_gadget(LONG id) {
-    if ((ULONG)id >= RA_MAX_GADGETS || !_ra_gadgets[id] || !_RA_GWIN(id)) return;
+    if ((ULONG)id >= RA_MAX_GADGETS || !_ra_gadgets[id]) return;
 
     SetGadgetAttrs((struct Gadget *)_ra_gadgets[id], _RA_GWIN(id), NULL,
         GA_Disabled, TRUE,
         TAG_DONE);
+    _ra_redraw(id);
 }
 
 /* Set string gadget text */
@@ -26972,6 +30268,9 @@ static void ra_set_palette_color(LONG id, LONG color) {
 #define RA_MAX_LAYOUT_DEPTH 16
 static Object *_ra_layout_stack[RA_MAX_LAYOUT_DEPTH];
 static LONG _ra_layout_weights[RA_MAX_LAYOUT_DEPTH];
+/* 1 si el grupo de esa profundidad es horizontal (0 = la raíz, vertical): el peso de un grupo va solo en el eje de
+   su padre; en el otro, 100, que es lo que ReAction da por defecto (con 0 se queda en su tamaño mínimo) */
+static UBYTE _ra_layout_horiz[RA_MAX_LAYOUT_DEPTH + 1];
 static LONG _ra_layout_depth = 0;
 struct Library *SpaceBase = NULL;
 
@@ -27147,6 +30446,7 @@ static LONG ra_layout_hgroup_begin(void) {
 
     if (hgroup) {
         _ra_layout_stack[_ra_layout_depth++] = _ra_layout;
+        _ra_layout_horiz[_ra_layout_depth] = 1;
         _ra_layout = hgroup;
         return 1;
     }
@@ -27165,6 +30465,7 @@ static LONG ra_layout_vgroup_begin(void) {
 
     if (vgroup) {
         _ra_layout_stack[_ra_layout_depth++] = _ra_layout;
+        _ra_layout_horiz[_ra_layout_depth] = 0;
         _ra_layout = vgroup;
         return 1;
     }
@@ -27223,6 +30524,7 @@ static LONG ra_layout_hgroup_weighted(LONG weight) {
         _ra_layout_stack[_ra_layout_depth] = _ra_layout;
         _ra_layout_weights[_ra_layout_depth] = weight;
         _ra_layout_depth++;
+        _ra_layout_horiz[_ra_layout_depth] = 1;
         _ra_layout = hgroup;
         return 1;
     }
@@ -27245,6 +30547,7 @@ static LONG ra_layout_vgroup_weighted(LONG weight) {
         _ra_layout_stack[_ra_layout_depth] = _ra_layout;
         _ra_layout_weights[_ra_layout_depth] = weight;
         _ra_layout_depth++;
+        _ra_layout_horiz[_ra_layout_depth] = 0;
         _ra_layout = vgroup;
         return 1;
     }
@@ -27262,8 +30565,8 @@ static LONG ra_layout_group_end_weighted(void) {
 
     SetGadgetAttrs((struct Gadget *)_ra_layout, _ra_window, NULL,
         LAYOUT_AddChild, current,
-        CHILD_WeightedWidth, weight,
-        CHILD_WeightedHeight, weight,
+        CHILD_WeightedWidth, _ra_layout_horiz[_ra_layout_depth] ? weight : 100,
+        CHILD_WeightedHeight, _ra_layout_horiz[_ra_layout_depth] ? 100 : weight,
         TAG_DONE);
 
     return 1;
@@ -27622,6 +30925,17 @@ static void _dash_mui_close_notify(Object *win, LONG close, LONG id) {
                  MUIM_CallHook, (IPTR)&_dash_mui_close_hook, close, id);
 }
 
+/* The height of the default public screen without its bar */
+static LONG _dash_mui_zoom_height(void) {
+    struct Screen *s = LockPubScreen(NULL);
+    LONG h = MUIV_Window_AltHeight_Visible(100);
+    if (s) {
+        h = s->Height - s->BarHeight - 1;
+        UnlockPubScreen(NULL, s);
+    }
+    return h;
+}
+
 static APTR _dash_mui_window_begin(STRPTR title, LONG id) {
     Object *root, *strip, *win;
     if (!_dash_mui_app) { _dash_mui_error("mui_window_begin before mui_app_begin"); return NULL; }
@@ -27633,6 +30947,9 @@ static APTR _dash_mui_window_begin(STRPTR title, LONG id) {
     win = _DASH_MUI_NEW(MUIC_Window,
         MUIA_Window_Title, (IPTR)_dash_mui_keep(title),
         MUIA_Window_ID, (id > 0 && id < 256) ? MAKE_ID('D', 'A', 'S', id) : 0,
+        /* the zoom gadget: all the screen under its bar (only at creation; without it MUI takes the smallest size) */
+        MUIA_Window_AltLeftEdge, 0, MUIA_Window_AltTopEdge, MUIV_Window_AltTopEdge_Delta(0),
+        MUIA_Window_AltWidth, MUIV_Window_AltWidth_Visible(100), MUIA_Window_AltHeight, _dash_mui_zoom_height(),
         MUIA_Window_RootObject, (IPTR)root,
         MUIA_Window_Menustrip, (IPTR)strip,
         MUIA_Window_AppWindow, TRUE,       /* icons can be dropped on it (mui_on_drop); only at creation */
@@ -27690,6 +31007,7 @@ static LONG _dash_mui_window_open_back(APTR win) {
     return open != 0;
 }
 
+#include <graphics/clip.h>
 /* Make it the active window, in front (opening it if it is closed) */
 static void _dash_mui_window_activate(APTR win) {
     struct Window *w = NULL;
@@ -27698,7 +31016,15 @@ static void _dash_mui_window_activate(APTR win) {
     GetAttr(MUIA_Window_Open, (Object *)win, &open);
     if (!open) { _dash_mui_window_open(win); return; }
     GetAttr(MUIA_Window_Window, (Object *)win, (IPTR *)&w);
-    if (w) WindowToFront(w);
+    /* (not if it is there already: Intuition does it later, and a file requester opened meanwhile was left behind,
+       in AmigaOS 4) */
+    if (w && w->WLayer) {
+        struct Layer *l;
+        Forbid();
+        for (l = w->WLayer->front; l && (l->Window == (APTR)w || l == w->WScreen->BarLayer); l = l->front) ;
+        Permit();
+        if (l) WindowToFront(w);
+    }
     SetAttrs(win, MUIA_Window_Activate, TRUE, TAG_DONE);
 }
 
@@ -28358,9 +31684,13 @@ static void _dash_mui_set_value(APTR obj, LONG value) {
 
 /* List of texts; MUI keeps its own copy of each line. Lines count from 0; the
    value (mui_get_value) is the selected line, -1 when none */
-static APTR _dash_mui_list(void) {
+#ifndef MUIA_List_HScrollerVisibility
+#define MUIA_List_HScrollerVisibility 0x804280a6
+#endif
+static APTR _dash_mui_list_bar(LONG hbar) {             /* 0: the bar at the bottom when it is needed; 2: never */
     Object *list = _DASH_MUI_NEW(MUIC_List,
         MUIA_Frame, MUIV_Frame_InputList,
+        MUIA_List_HScrollerVisibility, hbar,
         MUIA_List_ConstructHook, MUIV_List_ConstructHook_String,
         MUIA_List_DestructHook, MUIV_List_DestructHook_String);
     if (!list) return _dash_mui_add(NULL);
@@ -28369,6 +31699,9 @@ static APTR _dash_mui_list(void) {
         MUIA_CycleChain, 1,
         MUIA_Listview_List, (IPTR)list), _DASH_MUI_LIST);
 }
+
+static APTR _dash_mui_list(void) { return _dash_mui_list_bar(0); }
+static APTR _dash_mui_list_no_hbar(void) { return _dash_mui_list_bar(2); }
 
 static void _dash_mui_list_insert(APTR obj, LONG pos, STRPTR text) {
     Object *list = _dash_mui_list_of(obj);
@@ -28386,7 +31719,7 @@ static void _dash_mui_list_add_lines(APTR obj, STRPTR text) {
     if (!list || !text || !*text) return;
     for (p = text; *p; p++) if (*p == '\\n') n++;
     len = p - text;
-    lines = (STRPTR *)AllocVec((n + 1) * sizeof(STRPTR) + len + 1, MEMF_ANY);
+    lines = (STRPTR *)_dash_vec_alloc((n + 1) * sizeof(STRPTR) + len + 1, MEMF_ANY);
     if (!lines) return;
     copy = (STRPTR)(lines + n + 1);
     CopyMem(text, copy, len + 1);
@@ -28850,7 +32183,7 @@ static void _dash_mui_set_text_now(APTR obj, STRPTR text) {
     if (attr == MUIA_Text_Contents && (pen = _dash_mui_pen_of(obj))) {
         /* (MUI copies the text: a buffer of its own for the escape in front) */
         ULONG len = text ? strlen((char *)text) : 0, plen = strlen(pen);
-        STRPTR both = (STRPTR)AllocVec(len + plen + 1, MEMF_ANY);
+        STRPTR both = (STRPTR)_dash_vec_alloc(len + plen + 1, MEMF_ANY);
         if (both) {
             strcpy((char *)both, pen);
             if (len) strcpy((char *)both + plen, (char *)text);
@@ -28903,7 +32236,7 @@ static void _dash_mui_set_text_pen(APTR obj, LONG r, LONG g, LONG b) {
     {
         /* (the text as it is now, without the colour before: it is replaced) */
         ULONG len = strlen((char *)text);
-        STRPTR copy = (STRPTR)AllocVec(len + 1, MEMF_ANY);
+        STRPTR copy = (STRPTR)_dash_vec_alloc(len + 1, MEMF_ANY);
         if (!copy) return;
         strcpy((char *)copy, (char *)text);
         if (!(pen = _dash_mui_pen_of(obj))) {
@@ -29330,6 +32663,12 @@ static LONG _dash_mui_signals(void) {
 #include <proto/layers.h>    /* the buffer's layer (mui_canvas_buffered) */
 #include <intuition/pointerclass.h>
 
+#ifdef __amigaos4__
+#define _DASH_CANVAS_WHEEL IDCMP_EXTENDEDMOUSE   /* the mouse wheel; elsewhere, a key (NM_WHEEL_UP/DOWN) */
+#else
+#define _DASH_CANVAS_WHEEL 0
+#endif
+
 struct _DashCanvas {
     APTR draw;                      /* Dash function (x, y, width, height) or NULL */
     WORD min_width, min_height;
@@ -29585,7 +32924,7 @@ static ULONG _dash_canvas_dispatch(struct IClass *cl __asm("a0"), Object *obj __
             data->handler.ehn_Class = cl;
             /* moves: MOUSEMOVE (with the window's ReportMouse, at MUIM_Show), and the ticks (10 a second) in case
                something turns ReportMouse off; leaving the window (inactive) is leaving the area */
-            data->handler.ehn_Events = (data->input_id ? IDCMP_MOUSEBUTTONS | IDCMP_RAWKEY : 0) |
+            data->handler.ehn_Events = (data->input_id ? IDCMP_MOUSEBUTTONS | IDCMP_RAWKEY | _DASH_CANVAS_WHEEL : 0) |
                 (data->move_id ? IDCMP_MOUSEMOVE | IDCMP_INTUITICKS | IDCMP_INACTIVEWINDOW : 0) |
                 (data->drag_id ? IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_INACTIVEWINDOW : 0) |
                 (data->pointer ? IDCMP_MOUSEMOVE : 0) |
@@ -29636,7 +32975,7 @@ static ULONG _dash_canvas_dispatch(struct IClass *cl __asm("a0"), Object *obj __
         break;
     case MUIM_HandleEvent: {
         struct IntuiMessage *im = ((struct MUIP_HandleEvent *)msg)->imsg;
-        LONG x, y, inside;
+        LONG x, y, inside, times = 1;
         data = INST_DATA(cl, obj);
         if (!im) return 0;
         x = im->MouseX - _DASH_MLEFT(obj);
@@ -29690,6 +33029,16 @@ static ULONG _dash_canvas_dispatch(struct IClass *cl __asm("a0"), Object *obj __
             data->mouse_x = x; data->mouse_y = y;
             data->button = 0; data->wheel = im->Code == 0x7A ? 1 : -1; data->key = -1;
             data->qual = im->Qualifier;
+#ifdef __amigaos4__
+        } else if (im->Class == IDCMP_EXTENDEDMOUSE) {   /* there the wheel is not a key */
+            struct IntuiWheelData *wd = (struct IntuiWheelData *)im->IAddress;
+            if (!inside || im->Code != IMSGCODE_INTUIWHEELDATA || !wd || !wd->WheelY) return 0;
+            data->mouse_x = x; data->mouse_y = y;
+            data->button = 0; data->wheel = wd->WheelY < 0 ? 1 : -1; data->key = -1;
+            times = wd->WheelY < 0 ? -wd->WheelY : wd->WheelY;   /* turned fast, several notches come at once */
+            if (times > 20) times = 20;
+            data->qual = im->Qualifier;
+#endif
         } else if (im->Class == IDCMP_RAWKEY && !(im->Code & IECODE_UP_PREFIX) &&
                    (inside || (data->take_keys && _dash_canvas_keys_free(obj)))) {
             if (im->Code >= 0x60 && im->Code <= 0x67) return 0;   /* Shift, Ctrl, Alt, Amiga alone: they come
@@ -29704,7 +33053,7 @@ static ULONG _dash_canvas_dispatch(struct IClass *cl __asm("a0"), Object *obj __
         } else {
             return 0;
         }
-        _DASH_MUI_DO(_dash_mui_app, MUIM_Application_ReturnID, data->input_id);
+        while (times-- > 0) _DASH_MUI_DO(_dash_mui_app, MUIM_Application_ReturnID, data->input_id);
         return MUI_EventHandlerRC_Eat;
     }
     }
@@ -30468,6 +33817,7 @@ _RUNTIME_FLAGS = [
     ("HANDLER_RUNTIME", "uses_handler"),    # DOS handlers in Dash (docs/HANDLER_LOOP.md)
     ("SHOT_RUNTIME", "uses_shot"),          # screen_save_png (JaviTecH)
     ("IMGDEC_RUNTIME", "uses_imgdec"),      # Dash 2.0: image_decode
+    ("FONTWEB_TEXT_RUNTIME", "uses_fontweb"),
     ("FONTWEB_RUNTIME", "uses_fontweb"),    # Dash 2.0: font_from_ttf
     ("NETBG_RUNTIME", "uses_netbg"),        # Dash 2.0: net_bg_*
     ("NETBG_TLS_RUNTIME", "uses_netbg_tls"),  # Dash 2.0: net_bg_open_tls
@@ -30744,7 +34094,7 @@ class CodeGenerator(ASTVisitor):
                 if self.debug_lines:     # ./dash --debug: this statement's line of Dash (compiler/debuglines.py)
                     self.emit(debuglines.mark(location.line, os.path.abspath(location.filename)))
                 if self.memcheck:
-                    where = f"{location.filename}:{location.line}".replace("\\", "\\\\").replace('"', '\\"')
+                    where = f"{visible(location.filename, self.main_file)}:{location.line}".replace("\\", "\\\\").replace('"', '\\"')
                     self.emit(f'{self.context.indent}_DASH_MC_WHERE("{where}");\n')
         return super().visit(node)
 
@@ -30780,6 +34130,7 @@ class CodeGenerator(ASTVisitor):
         self.auto_break = False      # Ctrl-C in loops (BREAK_RUNTIME): decided in generate()
         self.cur_where = 0       # file << 16 | line of the statement being generated (for _DASH_NN)
         self.src_files: List[str] = []   # the files of cur_where (_dash_srcfiles)
+        self.main_file = ""              # the program's own file (compiler/main.py): the others are named from it
         self.globals: List[str] = []
         self.prototypes: List[str] = []
         self.functions: List[str] = []
@@ -30804,6 +34155,8 @@ class CodeGenerator(ASTVisitor):
         self.uses_fonts: bool = False    # font_*, color_pen (FONT_RUNTIME)
         self.uses_blend: bool = False    # gfx_blend_rect, gfx_gradient_rect, gfx_pixel_rgb (BLEND_RUNTIME)
         self.uses_tasks: bool = False    # task_start... (TASK_RUNTIME, dashweb D47)
+        self.uses_task_values: bool = False   # a task with texts, lists or structs (MSG_RUNTIME, T2)
+        self.uses_channels: bool = False      # Channel[T] (CHAN_RUNTIME, T3; compiler/channels.py)
         self.uses_irq: bool = False      # int_server_add... (IRQ_RUNTIME)
         self.uses_images: bool = False   # image_* (IMAGE_RUNTIME)
         self.uses_click: bool = False    # On Click, click_x/y (CLICK_RUNTIME)
@@ -31008,6 +34361,8 @@ class CodeGenerator(ASTVisitor):
 
     def _assemble_program(self) -> str:
         """Assemble all parts into the final program."""
+        if self.uses_double:
+            self.uses_strings = True   # (DOUBLE_RUNTIME makes texts: str_from_double; a program with Double and no texts)
         parts = [CTemplates.PROGRAM_HEADER, CTemplates.STACK_REQUEST]
         if self.workbench_output is not None:
             # started from the Workbench, libnix opens this for input and output (its own default
@@ -31071,6 +34426,8 @@ class CodeGenerator(ASTVisitor):
         if self._uses_pool():
             memory = CTemplates.MEMORY_RUNTIME
             parts.append(memory)
+            if self.uses_tasks:
+                parts.append(CTemplates.TURN_RUNTIME)
         else:
             # Loops and functions mark and release temporaries: nothing to do without strings
             parts.append("#define _dash_tmp_mark() 0UL\n#define _dash_tmp_release(m) ((void)(m))\n")
@@ -31090,7 +34447,7 @@ class CodeGenerator(ASTVisitor):
             parts.append(CTemplates.ARRAY_RUNTIME)
         if self.uses_array_concat:
             parts.append(CTemplates.ARRAY_CONCAT_RUNTIME)
-        if self.uses_list_methods:
+        if self.uses_list_methods or self.uses_dbl_list:     # (DBL_LIST_RUNTIME uses open())
             parts.append(CTemplates.LIST_RUNTIME)
         if self.uses_dbl_list:
             parts.append(CTemplates.DBL_LIST_RUNTIME)
@@ -31178,12 +34535,18 @@ class CodeGenerator(ASTVisitor):
             parts.append(CTemplates.KEY_RUNTIME)
 
         # Add graphics runtime if needed
+        if self.uses_fontweb:
+            parts.append(CTemplates.FONTWEB_TEXT_RUNTIME)
         if self.needs_gfx:
             parts.append(CTemplates.GRAPHICS_RUNTIME)
         if self.uses_fonts:
             parts.append(CTemplates.FONT_RUNTIME)
         if self.uses_blend:
             parts.append(CTemplates.BLEND_RUNTIME)
+        if self.uses_task_values:
+            parts.append(CTemplates.MSG_RUNTIME)
+        if self.uses_channels:
+            parts.append(CTemplates.CHAN_RUNTIME)
         if self.uses_tasks:
             parts.append(CTemplates.TASK_RUNTIME)
         if self.uses_irq:
@@ -31261,6 +34624,12 @@ class CodeGenerator(ASTVisitor):
         if self.uses_imgdec:
             parts.append(CTemplates.IMGDEC_RUNTIME)
         if self.uses_fontweb:
+            # C of the program that takes fonts on its own (@native, @c) finds all the letters drawn, as always; the one
+            # that knows dash_fontweb_ready asks for its own
+            import re
+            own_c = "\n".join(list(self.c_blocks) + list(self.native_funcs))
+            if re.search(r"\b(TextFont|SetFont|MUIA_Font|tf_CharData)\b", own_c) and "dash_fontweb_ready" not in own_c:
+                parts.append("#define _DASH_FONTWEB_ALL 1\n")
             parts.append(CTemplates.FONTWEB_RUNTIME)
         if self.uses_netbg:
             parts.append(CTemplates.NETBG_RUNTIME)
@@ -31493,6 +34862,11 @@ static LONG _dash_event_window_handle(void) {{
             cleanup.append("    _dash_lt_cleanup();\n")
         if self.uses_tasks:
             cleanup.insert(0, "    _dash_task_cleanup();\n")   # first: they may use what the rest frees
+        if self.uses_channels:
+            # closed before the tasks are waited for (one waiting in a receive wakes up), freed after them
+            at = cleanup.index("    _dash_task_cleanup();\n") + 1 if self.uses_tasks else 0
+            cleanup.insert(at, "    _dash_chan_cleanup();\n")
+            cleanup.insert(0, "    _dash_chan_close_all();\n")
         if self.uses_irq:
             cleanup.insert(0, "    _dash_irq_cleanup();\n")    # before anything: the servers run the program's code
         if self.uses_runcap:
@@ -31557,7 +34931,7 @@ static LONG _dash_event_window_handle(void) {{
 
         program = "\n".join(parts)
         # the files of the lines in runtime errors (_dash_fail_at), before main
-        files = ", ".join('"' + f.replace("\\", "\\\\").replace('"', '\\"') + '"' for f in self.src_files) or "0"
+        files = ", ".join('"' + f.replace("\\", "\\\\").replace('"', '\\"') + '"' for f in (visible(x, self.main_file) for x in self.src_files)) or "0"
         program = program.replace("int main(", CTemplates.FAIL_AT.replace("$files", files) + "\n" +
                                   CTemplates.TRAP_RUNTIME + "\nint main(", 1)
         brace = program.index("{\n", program.index("\nint main(")) + 2
@@ -31627,7 +35001,7 @@ static LONG _dash_event_window_handle(void) {{
         head = "#include <proto/exec.h>\n#include <proto/intuition.h>\n#include <proto/dos.h>\n" \
                "#include <string.h>\n#include <stdlib.h>\n#include <stabs.h>\n"
         assert program.count(head) == 1, "dashos: the program header changed"
-        program = program.replace(head, '#include "dash_dashos.h"\n' +
+        program = program.replace(head, ("#define _DASH_HOST 1\n" if self.host else "") + '#include "dash_dashos.h"\n' +
                                   ("#include <stdio.h>\n#include <stdlib.h>\n" if self.host else ""), 1)
         program = program.replace("ADD2EXIT(_dash_atexit_run, 0);\n", "", 1)
         stack = program.index("/* Stack: at least DASH_STACK")
@@ -31640,12 +35014,12 @@ static LONG _dash_event_window_handle(void) {{
         # Buffers (A7): in DashOS's buffer memory (below 2 GB: a buffer fits in an Int). The files go through
         # runtime/dashos/dos.c (docs/DASHOS_VENTANAS_LOOP.md, phase 2)
         if CTemplates.FILEIO_RUNTIME in program:
-            program = program.replace("    return AllocVec(size, MEMF_ANY | MEMF_CLEAR);\n",
+            program = program.replace("    return _dash_vec_alloc(size, MEMF_ANY | MEMF_CLEAR);\n",
                                       "    return size > 0 ? dash_plat_buffer_alloc((unsigned long)size) : NULL;\n", 1)
             program = program.replace("    if (buffer) FreeVec(buffer);\n", "    dash_plat_buffer_free(buffer);\n", 1)
         # Catalogs (tr, @catalog): the file through the platform (runtime/dashos/plat.c) and the user's languages
         if CTemplates.CATALOG_RUNTIME in program:
-            program = program.replace(CTemplates.CATALOG_RUNTIME, self._dashos_catalog(), 1)
+            program = program.replace(CTemplates.CATALOG_RUNTIME, self._dashos_catalog(self.host), 1)
         # The system runtime on a desktop (Dash 3.0): time_unix, run_command, env_get... over its libc
         if self.host and CTemplates.SYSINFO_RUNTIME in program:
             program = program.replace(CTemplates.SYSINFO_RUNTIME, self.HOST_SYSINFO_RUNTIME, 1)
@@ -31654,6 +35028,9 @@ static LONG _dash_event_window_handle(void) {{
             program = program.replace(CTemplates.DATE_RUNTIME, self.HOST_DATE_RUNTIME, 1)
         if self.host and CTemplates.COLLATE_RUNTIME in program:
             program = program.replace(CTemplates.COLLATE_RUNTIME, self.HOST_COLLATE_RUNTIME, 1)
+        # The file dialogs on a desktop: the system's (dash_plat_dialogo), not DashOS's selector
+        if self.host and CTemplates.DASHOS_ASL_RUNTIME in program:
+            program = program.replace(CTemplates.DASHOS_ASL_RUNTIME, self.HOST_ASL_RUNTIME, 1)
         # dos_requesters on a desktop: there are no "Insert volume" requesters there, nothing to switch off
         if self.host and CTemplates.DOSREQ_RUNTIME in program:
             program = program.replace(CTemplates.DOSREQ_RUNTIME, self.HOST_DOSREQ_RUNTIME, 1)
@@ -31748,6 +35125,8 @@ void dash_red_cerrar(long s);
 void dash_red_sin_espera(long s, int on);
 int dash_red_conectar(long s, unsigned ip, int puerto);
 int dash_red_esperar(long s, int escribir, long ms);
+void dash_red_avisar(void);
+void dash_red_vigilar(const long *s, const char *escribir, int n, long ms);
 int dash_red_error_pendiente(long s);
 long dash_red_enviar(long s, const void *datos, long n);
 long dash_red_recibir(long s, void *buf, long max);
@@ -31934,7 +35313,7 @@ static BOOL _dash_net_cached(STRPTR host, ULONG *addr) {
 
 static void _dash_net_remember(STRPTR host, ULONG addr) {
     LONG n = strlen((char *)host) + 1;
-    STRPTR copy = (STRPTR)AllocVec(n, MEMF_ANY);
+    STRPTR copy = (STRPTR)_dash_vec_alloc(n, MEMF_ANY);
     if (!copy) return;
     CopyMem(host, copy, n);
     if (_dash_net_cache_host[_dash_net_cache_next]) FreeVec(_dash_net_cache_host[_dash_net_cache_next]);
@@ -31948,6 +35327,7 @@ static void *_dash_net_dns_thread(void *arg) {
     unsigned a;
     if (dash_red_buscar(d->host, &a) == 0) { d->addr = a; d->ok = 1; }
     if (__atomic_fetch_or(&d->state, 1, __ATOMIC_ACQ_REL) & 2) FreeVec(d);
+    dash_red_avisar();      /* (the task of net_bg_*, if it waits for it) */
     __atomic_fetch_sub(&_dash_net_dns_live, 1, __ATOMIC_ACQ_REL);
     return NULL;
 }
@@ -31976,7 +35356,8 @@ static void _dash_net_dns_drop(struct _DashDns *d) {
 
 static void _dash_net_dns_wait(void) {
     LONG i;
-    while (__atomic_load_n(&_dash_net_dns_live, __ATOMIC_ACQUIRE) > 0) dash_plat_yield();
+    /* (a name may take seconds: asleep, not going round, which kept a CPU busy; Tachyon) */
+    while (__atomic_load_n(&_dash_net_dns_live, __ATOMIC_ACQUIRE) > 0) dash_plat_sleep(2000);
     for (i = 0; i < _DASH_NET_CACHE; i++)
         if (_dash_net_cache_host[i]) { FreeVec(_dash_net_cache_host[i]); _dash_net_cache_host[i] = NULL; }
 }
@@ -32234,7 +35615,7 @@ static void _dash_clip_close(struct IOClipReq *io, struct MsgPort *port) { (void
 static BOOL _dash_clip_room(LONG unit, ULONG n) {
     UBYTE *b;
     if (n <= _dash_clip_mem[unit].cap) return TRUE;
-    if (!(b = (UBYTE *)AllocVec(n + 256, MEMF_ANY))) return FALSE;
+    if (!(b = (UBYTE *)_dash_vec_alloc(n + 256, MEMF_ANY))) return FALSE;
     if (_dash_clip_mem[unit].buf) {
         CopyMem(_dash_clip_mem[unit].buf, b, _dash_clip_mem[unit].len);
         FreeVec(_dash_clip_mem[unit].buf);
@@ -32282,7 +35663,7 @@ static void _dash_clip_to_sys(void) {
     ULONG len = _dash_clip_mem[0].len, at = 12, k = 0, i;
     char *t;
     if (!dash_gui_clip_set || len < 12 || ((ULONG *)b)[0] != _DASH_CLIP_ID('F', 'O', 'R', 'M')
-        || ((ULONG *)b)[2] != _DASH_CLIP_ID('F', 'T', 'X', 'T') || !(t = (char *)AllocVec(2 * len + 1, MEMF_ANY)))
+        || ((ULONG *)b)[2] != _DASH_CLIP_ID('F', 'T', 'X', 'T') || !(t = (char *)_dash_vec_alloc(2 * len + 1, MEMF_ANY)))
         return;
     while (at + 8 <= len) {
         ULONG id = ((ULONG *)(b + at))[0], size = ((ULONG *)(b + at))[1];
@@ -32427,6 +35808,7 @@ static BOOL _dash_run_program(STRPTR command) {
     return _dash_spawn((const char *)command, NULL, TRUE) != 0;
 }
 static void _dash_program_relaunch(void) { _dash_relaunch = TRUE; }
+static BOOL _dash_wb_let_close(void) { return FALSE; }
 /* (at the very end: the program again, without its arguments) */
 static void _dash_relaunch_now(void) {
     char p[4096], cmd[4200];
@@ -32646,8 +36028,8 @@ static void _dash_nbg_unlock(void) {
 /* (Windows: OpenSSL's e_ostime.h wants winsock2.h only for struct timeval, which the ucrt's time.h gives too, and
    its windows.h clashes with the Amiga's types: ULONG, BOOL...) */
 #define _WINSOCKAPI_
-#include <time.h>
 #endif
+#include <time.h>
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
 #include <openssl/rand.h>
@@ -32662,21 +36044,31 @@ static void _dash_tls_win_root(const unsigned char *der, long len, void *ctx) {
     if (x) { X509_STORE_add_cert((X509_STORE *)ctx, x); X509_free(x); }
 }
 /* A chain OpenSSL could not verify with the ROOT store: Windows checks it (and fetches a root it lacks; win32.c).
-   Once per verification (the callback comes once for each error of the same chain) */
+   Once per verification (the callback comes once for each error of the same chain): the answer goes in the
+   X509_STORE_CTX itself, which OpenSSL empties for each one. Never by its address: the next connection usually gets
+   the same, and with it the answer for another server. The name of the certificate is OpenSSL's to check: Windows
+   has none to look at when the server is an IP address */
 int dash_win_verify(const unsigned char *const *ders, const long *lens, int n, const char *host);
+static int _dash_tls_win_idx = -1;   /* (from _dash_tls_init) */
+static char _dash_tls_win_yes, _dash_tls_win_no;
+/* What Windows said of this verification: _dash_tls_win_yes, _dash_tls_win_no, or NULL if it was not asked */
+static void *_dash_tls_win_said(X509_STORE_CTX *x) {
+    return _dash_tls_win_idx < 0 ? NULL : X509_STORE_CTX_get_ex_data(x, _dash_tls_win_idx);
+}
 static int _dash_tls_win_chain(X509_STORE_CTX *x) {
-    static __thread X509_STORE_CTX *seen;
-    static __thread int seen_ok;
+    void *seen = _dash_tls_win_said(x);
+    int ok = 0;
     SSL *ssl = X509_STORE_CTX_get_ex_data(x, SSL_get_ex_data_X509_STORE_CTX_idx());
     STACK_OF(X509) *sk = X509_STORE_CTX_get0_untrusted(x);
     X509 *leaf = X509_STORE_CTX_get0_cert(x);
     unsigned char *ders[12];
     long lens[12];
     int i, n = 0;
-    if (x == seen) return seen_ok;
-    seen = x;
-    seen_ok = 0;
-    if (!leaf || !ssl) return 0;
+    switch (X509_STORE_CTX_get_error(x)) {
+        case X509_V_ERR_HOSTNAME_MISMATCH: case X509_V_ERR_IP_ADDRESS_MISMATCH: case X509_V_ERR_EMAIL_MISMATCH: return 0;
+    }
+    if (seen) return seen == &_dash_tls_win_yes;
+    if (!leaf || !ssl || _dash_tls_win_idx < 0) return 0;
     for (i = -1; i < (sk ? sk_X509_num(sk) : 0) && n < 12; i++) {
         X509 *c = i < 0 ? leaf : sk_X509_value(sk, i);
         unsigned char *p;
@@ -32687,10 +36079,11 @@ static int _dash_tls_win_chain(X509_STORE_CTX *x) {
         lens[n] = i2d_X509(c, &p);
         n++;
     }
-    seen_ok = dash_win_verify((const unsigned char *const *)ders, lens, n,
-                              SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name));
+    ok = dash_win_verify((const unsigned char *const *)ders, lens, n,
+                         SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name));
     for (i = 0; i < n; i++) OPENSSL_free(ders[i]);
-    return seen_ok;
+    if (!X509_STORE_CTX_set_ex_data(x, _dash_tls_win_idx, ok ? &_dash_tls_win_yes : &_dash_tls_win_no)) return 0;
+    return ok;
 }
 #endif
 /* the trusted certificates and the last ones seen are shared with the task of net_bg_*: a lock of the threads */
@@ -32738,7 +36131,9 @@ static void _dash_tls_unlock(void) {
         rt = rt.replace("    if (AmiSSLMasterBase) { CloseLibrary(AmiSSLMasterBase); AmiSSLMasterBase = NULL; }\n", "", 1)
         rt = rt.replace("    SSL_CTX_set_default_verify_paths(_dash_tls_ctx);\n",
                         "    SSL_CTX_set_default_verify_paths(_dash_tls_ctx);\n#ifdef _WIN32\n"
-                        "    dash_win_roots(_dash_tls_win_root, SSL_CTX_get_cert_store(_dash_tls_ctx));\n#endif\n", 1)
+                        "    dash_win_roots(_dash_tls_win_root, SSL_CTX_get_cert_store(_dash_tls_ctx));\n"
+                        "    if (_dash_tls_win_idx < 0) _dash_tls_win_idx = X509_STORE_CTX_get_ex_new_index(0, NULL, NULL, NULL, NULL);\n"
+                        "#endif\n", 1)
         # (Windows: what OpenSSL did not verify, Windows may: it fetches the roots it lacks)
         rt = rt.replace("""    UBYTE md[32];
     if (ok) return 1;
@@ -32748,7 +36143,37 @@ static void _dash_tls_unlock(void) {
     if (_dash_tls_win_chain(x)) { X509_STORE_CTX_set_error(x, X509_V_OK); return 1; }
 #endif
     c = X509_STORE_CTX_get0_cert(x);""", 1)
+        # (the chain is checked after the handshake, in an X509_STORE_CTX of its own: Windows needs to know of which
+        # connection. And the CAs of a chain that only Windows took are not kept as verified: Windows builds its own
+        # chain, and what the server sent above its certificate may be anything)
+        for old, new in (("""        X509_VERIFY_PARAM_set1(X509_STORE_CTX_get0_param(x), SSL_get0_param(ssl));
+""", """        X509_VERIFY_PARAM_set1(X509_STORE_CTX_get0_param(x), SSL_get0_param(ssl));
+#ifdef _WIN32
+        X509_STORE_CTX_set_ex_data(x, SSL_get_ex_data_X509_STORE_CTX_idx(), ssl);
+#endif
+"""), ("""            if (pass == 1 && (got = X509_STORE_CTX_get0_chain(x)))""", """#ifdef _WIN32
+            if (pass == 1 && _dash_tls_win_said(x)) ;
+            else
+#endif
+            if (pass == 1 && (got = X509_STORE_CTX_get0_chain(x)))""")):
+            assert rt.count(old) == 1, old
+            rt = rt.replace(old, new)
         rt = rt.replace("IoctlSocket(sock, FIONBIO, (char *)&on);", "dash_red_sin_espera(sock, on);")
+        rt = rt.replace("IoctlSocket(sock, FIONBIO, (char *)&off);", "dash_red_sin_espera(sock, off);")
+        # (lo del 68020 y el 68030, de main: la aritmética de curvas propia (runtime/tlsec) y pedir RSA primero con
+        # una segunda conexión; en el escritorio, OpenSSL tal cual)
+        rt = cut(rt, "/* X25519 and ECDSA verification of P-256 and P-384 by Dash on a 68020 or 68030",
+                 "        OSSL_PROVIDER_unload(mine);\n    }\n}\n", "static void _dash_ec_load(void) { }\n")
+        rt = cut(rt, "static BOOL _dash_tls_slow(void) {", "\n}\n", "static BOOL _dash_tls_slow(void) { return FALSE; }\n")
+        rt = cut(rt, "static BOOL _dash_tls_reconnect(LONG t, LONG sock) {", "\n}\n",
+                 "static BOOL _dash_tls_reconnect(LONG t, LONG sock) { return FALSE; }\n")
+        rt = rt.replace("static struct sockaddr_in _dash_tls_addr[_DASH_TLS_MAX];  /* the server's address, to connect again */\n", "", 1)
+        rt = rt.replace("    socklen_t len = sizeof(struct sockaddr_in);\n    if (!ssl) return NULL;", "    int len = 0;\n    if (!ssl) return NULL;", 1)
+        # (los días desde 1978, como DateStamp: del reloj del sistema)
+        rt = cut(rt, "static LONG _dash_tls_today(void) {", "\n}\n",
+                 "static LONG _dash_tls_today(void) { return (LONG)(time(NULL) / 86400) - 2922; }\n")
+        rt = rt.replace("    else if (_dash_tls_slow() && getpeername(sock, (struct sockaddr *)&_dash_tls_addr[t], &len) == 0) {",
+                        "    else if (_dash_tls_slow() && len) {", 1)
         rt = rt.replace("IoctlSocket(SSL_get_fd(ssl), FIONBIO, (char *)&off);", "dash_red_sin_espera(SSL_get_fd(ssl), off);")
         rt = rt.replace("Forbid();", "_dash_tls_lock();").replace("Permit();", "_dash_tls_unlock();")
         # (OpenSSL 4's names and entries are const)
@@ -32797,7 +36222,7 @@ static void _dash_tls_unlock(void) {
         # Fonts, images and RGB buffers travel as an Int (32 bits): their memory is under 2 GB here, like a
         # buffer_alloc (amiga_gui.c gives its font from there; an image comes from dash_plat_buffer_alloc)
         program = self._HOST_HANDLE_FN.sub(self._host_handle_body, program)
-        program = re.sub(r"(\b_dash_(?:font|img|image|gfx_pens|rgb_draw|pens_rgb)\w*\()\(APTR\)", r"\1(APTR)(_DashP)",
+        program = re.sub(r"(\b_dash_(?:font|img|image|gfx_pens|gfx_bits|rgb_draw|pens_rgb)\w*\()\(APTR\)", r"\1(APTR)(_DashP)",
                          program)
         program = program.replace("(APTR)(LONG)", "(APTR)(_DashP)")      # (GadTools: an Int in nm_UserData)
         # An image from pixels is of direct colour even if the screen is not (the one imitated is of 8 bits): the
@@ -32809,7 +36234,7 @@ static void _dash_tls_unlock(void) {
             "    if (!bm) return 0;\n", 1)
         return program
 
-    _HOST_HANDLE_FN = re.compile(r"^(?:static |)[^\n;{}()]*\b_dash_(?:font|img|image|gfx_pens|rgb_draw|pens_rgb|"
+    _HOST_HANDLE_FN = re.compile(r"^(?:static |)[^\n;{}()]*\b_dash_(?:font|img|image|gfx_pens|gfx_bits|rgb_draw|pens_rgb|"
                                  r"window_find|window_found|wm|gadget_(?:nth|index|xy|selected))\w*\([^;{}]*\)\s*\{(?:[^\n]*\}\n|\n.*?^\}\n)",
                                  re.M | re.S)
 
@@ -32848,7 +36273,7 @@ static void _dash_tls_unlock(void) {
             ("_DashImgDecJob *j = (_DashImgDecJob *)arg;", "_DashImgDecJob *j = (_DashImgDecJob *)(_DashP)arg;"),
             ("    dash_imgdec_free((void *)result);\n    FreeVec((APTR)arg);",
              "    dash_imgdec_free((void *)(_DashP)result);\n    dash_plat_buffer_free((APTR)(_DashP)arg);"),
-            ("(_DashImgDecJob *)AllocVec(sizeof(_DashImgDecJob) + strlen((const char *)file), MEMF_ANY)",
+            ("(_DashImgDecJob *)_dash_vec_alloc(sizeof(_DashImgDecJob) + strlen((const char *)file), MEMF_ANY)",
              "(_DashImgDecJob *)dash_plat_buffer_alloc(sizeof(_DashImgDecJob) + strlen((const char *)file))"),
             ("(APTR)_dash_imgdec_job, (LONG)j, 262144, -1))) FreeVec(j);",
              "(APTR)_dash_imgdec_job, (LONG)(_DashP)j, 262144, -1))) dash_plat_buffer_free(j);"),
@@ -32930,12 +36355,14 @@ static int _dash_snprintf(char *b, size_t n, const char *f, ...) {
         "TASK_RUNTIME": ("Dash Task Runtime (no tasks: task_start gives 0)", {}),
     }
 
-    @staticmethod
-    def _dashos_catalog() -> str:
+    @classmethod
+    def _dashos_catalog(cls, host: bool = False) -> str:
         """CATALOG_RUNTIME for DashOS (docs/DASHOS_VENTANAS_LOOP.md): the same reading of the .catalog (IFF CTLG), with
         the file from dash_plat_file_load and the user's languages from _dash_dashos_languages instead of
         locale.library. DashOS's texts are UTF-8: a catalog that does not say so in its CSET (106, as AmigaOS 4) is
-        an Amiga one, in Latin-1, and its texts are turned to UTF-8."""
+        an Amiga one, in Latin-1, and its texts are turned to UTF-8. host: on a desktop (Dash 3.0), the language
+        without locale.prefs nor $DASH_LANGUAGE is the system's, not DashOS's Spanish; english if it does not say, as
+        on an Amiga without preferences."""
         text = CTemplates.CATALOG_RUNTIME
         a = text.index("#ifndef _DASH_LOCALE_BASE")
         b = text.index("#endif\n", a) + len("#endif\n")
@@ -32949,7 +36376,7 @@ static int _dash_snprintf(char *b, size_t n, const char *f, ...) {
             ("""    if (!f) return FALSE;
     Seek(f, 0, OFFSET_END);
     size = Seek(f, 0, OFFSET_BEGINNING);
-    if (size < 12 || size > 0x00FFFFFFL || !(d = (UBYTE *)AllocVec(size + 1, MEMF_ANY))) { Close(f); return FALSE; }
+    if (size < 12 || size > 0x00FFFFFFL || !(d = (UBYTE *)_dash_vec_alloc(size + 1, MEMF_ANY))) { Close(f); return FALSE; }
     ok = Read(f, d, size) == size;
     Close(f);
 """, """    if (!(d = (UBYTE *)dash_plat_file_load((const char *)path, &size_l))) return FALSE;
@@ -32967,7 +36394,7 @@ static int _dash_snprintf(char *b, size_t n, const char *f, ...) {
         char l2[32];
         for (k = 0; k < i; k++)
             for (t = tab[k].text, need++; *t; t++) need += *t < 0x80 ? 1 : 2;
-        if (!(u = (UBYTE *)AllocVec(need, MEMF_ANY))) { FreeVec(tab); FreeVec(d); return FALSE; }
+        if (!(u = (UBYTE *)_dash_vec_alloc(need, MEMF_ANY))) { FreeVec(tab); FreeVec(d); return FALSE; }
         for (o = u, k = 0; k < i; k++) {
             t = tab[k].text;
             tab[k].text = (STRPTR)o;
@@ -33001,7 +36428,7 @@ static int _dash_snprintf(char *b, size_t n, const char *f, ...) {
         STRPTR lang = (STRPTR)langs[i];
 """),
             ("""    CloseLocale(loc);
-    return found;""", """    return found;"""),
+    if (!found""", """    if (!found"""),
             ("""/* The same language, without telling capitals apart""", r"""/* A language name to UTF-8 (the Amiga's are Latin-1; a valid UTF-8 one stays), at most 31 bytes */
 static void _dash_cat_lang_utf8(char *out, const UBYTE *s, LONG max) {
     LONG i, j = 0;
@@ -33057,6 +36484,11 @@ static LONG _dash_dashos_languages(char langs[10][32]) {
         for old, new in swaps:
             assert text.count(old) == 1, old[:60]
             text = text.replace(old, new, 1)
+        if host:
+            old = r'    if (!n) strcpy(langs[n++], "espa\xc3\xb1ol");'
+            assert text.count(old) == 1
+            text = cls.HOST_LANGUAGE_C + text.replace(
+                old, '    if (!n) { e = _dash_system_language(); strcpy(langs[n++], *e ? e : "english"); }')
         return text
 
     # time_ms on DashOS (docs/AARCH64_LOOP.md, A7): milliseconds since the program started, from the generic timer
@@ -33253,7 +36685,7 @@ static BOOL _dash_icon_save(STRPTR path, STRPTR base, LONG type, STRPTR tool, ST
                "        if (!px) return FALSE;\n"
                "        row = 1 + w * 3;\n"
                "        n = row * h;\n"
-               "        if (!(raw = (UBYTE *)AllocVec(n, MEMF_ANY))) { free(px); return FALSE; }\n"
+               "        if (!(raw = (UBYTE *)_dash_vec_alloc(n, MEMF_ANY))) { free(px); return FALSE; }\n"
                "        for (y = 0; y < h; y++) {\n"
                "            UBYTE *d = raw + y * row;\n"
                "            *d++ = 0;\n"
@@ -33300,6 +36732,10 @@ struct _DashTask {
     int joined;                      /* (its thread waited for: dash_plat_thread_join, once) */
     struct _DashTask *next;          /* all of them, for the exit */
     void (*drop)(LONG result, LONG arg);   /* at the exit, for one the program never took: frees its result */
+#ifdef _DASH_MSG_RUNTIME
+    APTR msg_in, msg_out;            /* a task of values (T2): func is its bridge, msg_in -> msg_out (MSG_RUNTIME) */
+    BOOL bridged;
+#endif
 };
 static struct _DashTask *_dash_tasks = NULL;
 static volatile ULONG _dash_task_sigmask = 0;
@@ -33307,7 +36743,16 @@ static BYTE _dash_task_sigbit = -1;
 
 static void *_dash_task_proc(void *p) {
     struct _DashTask *t = (struct _DashTask *)p;
+#ifdef _DASH_MSG_RUNTIME
+    if (t->bridged == 2)
+        t->msg_out = _dash_msg_pack(((_DashP (*)(_DashP))(void *)t->func)(_dash_msg_unpack(t->msg_in)), t->arg - 1);
+    else if (t->bridged) t->msg_out = ((APTR (*)(APTR))(void *)t->func)(t->msg_in);
+    else
+#endif
     t->result = t->func(t->arg);
+#if defined(_DASH_MEMORY_RUNTIME) && !defined(_DASH_HEAP_GLOBAL)
+    _dash_heap_empty();              /* all the memory of this thread's heap at once */
+#endif
     __atomic_store_n(&t->done, 1, __ATOMIC_RELEASE);
 #ifdef DASH_AMIGA_GUI_H
     if (_dash_task_sigmask) Signal(FindTask(NULL), _dash_task_sigmask);
@@ -33333,11 +36778,18 @@ static LONG _dash_task_signal(void) {
     return (LONG)_dash_task_sigmask;
 }
 
-static LONG _dash_task_start_with(APTR func, LONG arg, LONG stack, LONG pri) {
+static LONG _dash_task_start_in(APTR func, LONG arg, LONG stack, LONG pri, APTR msg) {
     struct _DashTask *t;
     (void)pri;
     if (!func) return 0;
     if (!(t = (struct _DashTask *)dash_plat_buffer_alloc(sizeof(struct _DashTask)))) return 0;
+#ifdef _DASH_MSG_RUNTIME
+    t->msg_in = msg;
+    t->msg_out = NULL;
+    t->bridged = msg ? (arg ? 2 : 1) : 0;   /* 2: func is a Dash function, arg - 1 the kind of its result */
+#else
+    (void)msg;
+#endif
     t->func = (LONG (*)(LONG))func;
     t->arg = arg;
     t->next = _dash_tasks;
@@ -33351,8 +36803,18 @@ static LONG _dash_task_start_with(APTR func, LONG arg, LONG stack, LONG pri) {
     return (LONG)(_DashP)t;
 }
 
+static LONG _dash_task_start_with(APTR func, LONG arg, LONG stack, LONG pri) {
+    return _dash_task_start_in(func, arg, stack, pri, NULL);
+}
+
 static LONG _dash_task_start(APTR func, LONG arg) {
     return _dash_task_start_with(func, arg, 0, 0);
+}
+
+/* (here the system shares the cores among the threads: nobody is left without its turn) */
+static void _dash_task_set_priority(LONG h, LONG pri) {
+    (void)h;
+    (void)pri;
 }
 
 static LONG _dash_task_done(LONG h) {
@@ -33370,6 +36832,12 @@ static void _dash_task_wait(struct _DashTask *t) {
 static LONG _dash_task_result(LONG h) {
     if (!h) return 0;
     _dash_task_wait((struct _DashTask *)(_DashP)h);
+#ifdef _DASH_MSG_RUNTIME
+    if (((struct _DashTask *)(_DashP)h)->bridged) {   /* (a task of values kept where its type is not known) */
+        _DashMsg *m = (_DashMsg *)((struct _DashTask *)(_DashP)h)->msg_out;
+        return m && m->kind == _DASH_MSG_VAL ? (LONG)m->top : 0;
+    }
+#endif
     return ((struct _DashTask *)(_DashP)h)->result;
 }
 
@@ -33380,11 +36848,45 @@ static void _dash_task_free(LONG h) {
     _dash_task_wait(t);
     for (p = &_dash_tasks; *p; p = &(*p)->next)
         if (*p == t) { *p = t->next; break; }
+#ifdef _DASH_MSG_RUNTIME
+    _dash_msg_free(t->msg_in);
+    _dash_msg_free(t->msg_out);
+#endif
     dash_plat_buffer_free(t);
 }
 
 /* At exit: the threads run code of the program; each one is waited for (image_decode_start's have been told to stop
    before: _dash_imgdec_stop). What one leaves that the program never took (a decoded image), freed by its drop */
+
+#ifdef _DASH_MSG_RUNTIME
+/* A task of values (T2): v (of kind _DASH_MSG_*) travels in a message to bridge, which runs f in the task's heap and
+   gives the message of its result. 0 if it cannot start or there is no memory for the message */
+static LONG _dash_task_start_v(APTR bridge, _DashP v, LONG kind, LONG stack, LONG pri) {
+    APTR m = _dash_msg_pack(v, kind);
+    LONG h;
+    if (!m) return 0;
+    if (!(h = _dash_task_start_in(bridge, 0, stack, pri, m))) _dash_msg_free(m);
+    return h;
+}
+
+/* The same without a bridge of its own (dashc): f, a Dash function, takes the copy of v and gives a value of kind
+   rkind */
+static LONG _dash_task_start_g(APTR f, _DashP v, LONG kind, LONG rkind, LONG stack, LONG pri) {
+    APTR m = _dash_msg_pack(v, kind);
+    LONG h;
+    if (!m) return 0;
+    if (!(h = _dash_task_start_in(f, rkind + 1, stack, pri, m))) _dash_msg_free(m);
+    return h;
+}
+
+/* Its result, a copy made in the heap of whoever asks (waits for it if it has not finished) */
+static _DashP _dash_task_result_v(LONG h) {
+    struct _DashTask *t = (struct _DashTask *)(_DashP)h;
+    if (!t) return 0;
+    _dash_task_wait(t);
+    return t->bridged ? _dash_msg_unpack(t->msg_out) : (_DashP)t->result;
+}
+#endif
 static void _dash_task_cleanup(void) {
     while (_dash_tasks) {
         struct _DashTask *t = _dash_tasks;
@@ -33408,6 +36910,46 @@ static void _dash_task_cleanup(void) {
 
 """
 
+    # DASHOS_ASL_RUNTIME on a desktop: the system's own file dialog (dash_plat_dialogo: runtime/dashos/dos.c and
+    # runtime/anfitrion/dialogos.c), with title, pattern, drawer and name, and paths of the system
+    HOST_ASL_RUNTIME = """\
+/* Dash ASL Runtime (a desktop: the system's file dialog) */
+static char _dash_dos_full[1024];
+static char _dash_dos_path[1024];
+static char _dash_dos_file[1024];
+
+static BOOL _dash_dos_choose(STRPTR title, STRPTR pattern, BOOL save, STRPTR drawer, STRPTR file) {
+    char buf[1024], *p, *cut;
+    if (dash_plat_dialogo(save ? 1 : 0, (const char *)title, (const char *)pattern, (const char *)drawer,
+                          (const char *)file, buf, sizeof buf) != 1) return FALSE;
+    /* the drawer and the file apart (file_get_path, file_get_name): "/home/ana" and "x.txt"; "/" and "C:/" keep it */
+    strcpy(_dash_dos_full, buf);
+    for (p = cut = buf; *p; p++) if (*p == '/') cut = p + 1;
+    strcpy(_dash_dos_file, cut);
+    if (cut > buf + 1 && cut[-2] != ':') cut--;
+    *cut = 0;
+    strcpy(_dash_dos_path, buf);
+    return TRUE;
+}
+static STRPTR _dash_dos_get_path(void) { return (STRPTR)_dash_dos_path; }
+static STRPTR _dash_dos_get_file(void) { return (STRPTR)_dash_dos_file; }
+static STRPTR _dash_dos_fullpath(void) { return (STRPTR)_dash_dos_full; }
+
+/* dialog_drawer: the folder the user picks ("" if cancelled) */
+static STRPTR _dash_dos_dialog_drawer(STRPTR title, STRPTR initial) {
+    char buf[1024];
+    if (dash_plat_dialogo(2, (const char *)title, NULL, (const char *)initial, NULL, buf, sizeof buf) != 1) buf[0] = 0;
+    return _dash_str_dup((STRPTR)buf, TRUE);
+}
+
+/* dialog_file and dialog_file_at: the full path, "" if cancelled (a temporary string) */
+static STRPTR _dash_dos_dialog_file(STRPTR title, STRPTR pattern, LONG save_mode, STRPTR drawer, STRPTR file) {
+    if (!_dash_dos_choose(title, pattern, save_mode != 0, drawer, file)) return _dash_str_dup((STRPTR)"", TRUE);
+    return _dash_str_dup(_dash_dos_fullpath(), TRUE);
+}
+
+"""
+
     # DOSREQ_RUNTIME on a desktop (Dash 3.0, E12c: Tachyon by the direct path): a desktop has no "Insert volume"
     # requesters, so dos_requesters does nothing
     HOST_DOSREQ_RUNTIME = """\
@@ -33415,6 +36957,38 @@ static void _dash_task_cleanup(void) {
 static void _dash_dosreq_cleanup(void) {}
 static void _dash_dos_requesters(BOOL on) { (void)on; }
 
+"""
+
+    # The language of a desktop, for locale_language and for the catalogs (tr, @catalog): in both runtimes, once
+    HOST_LANGUAGE_C = r"""
+#ifndef _DASH_SYSTEM_LANGUAGE
+#define _DASH_SYSTEM_LANGUAGE
+#include <stdlib.h>
+#ifdef _WIN32
+const char *dash_win_language(void);            /* (runtime/anfitrion/win32.c) */
+#endif
+/* The language the desktop is in, with the Amiga's name (in UTF-8): Windows's own, or $LC_ALL, $LC_MESSAGES or $LANG;
+   "" if it does not say or has no name here */
+static const char *_dash_system_language(void) {
+    static const char *names[][2] = { {"es", "espa\xc3\xb1ol"}, {"en", "english"}, {"de", "deutsch"},
+        {"fr", "fran\xc3\xa7" "ais"}, {"it", "italiano"}, {"pt", "portugu\xc3\xaas"}, {"nl", "nederlands"},
+        {"sv", "svenska"}, {"da", "dansk"}, {"no", "norsk"}, {"nb", "norsk"}, {"fi", "suomi"}, {"pl", "polski"},
+        {"cs", "czech"}, {"el", "greek"}, {"ru", "russian"}, {"ca", "catal\xc3\xa0"}, {"eu", "euskara"},
+        {"gl", "galego"}, {NULL, NULL} };
+    const char *l = NULL;
+    int i;
+#ifdef _WIN32
+    l = dash_win_language();                    /* (LANG is of other systems) */
+#endif
+    if (!l || !*l) l = getenv("LC_ALL");
+    if (!l || !*l) l = getenv("LC_MESSAGES");
+    if (!l || !*l) l = getenv("LANG");
+    if (l && *l)
+        for (i = 0; names[i][0]; i++)
+            if (!strncmp(l, names[i][0], 2) && (l[2] == '_' || l[2] == '.' || !l[2])) return names[i][1];
+    return "";
+}
+#endif
 """
 
     # SYSINFO_RUNTIME on a desktop (Dash 3.0): the same functions over the system's libc. What only an Amiga has
@@ -33426,7 +37000,6 @@ static void _dash_dos_requesters(BOOL on) { (void)on; }
 #include <time.h>
 #include <sys/stat.h>
 #ifdef _WIN32
-const char *dash_win_language(void);            /* (runtime/anfitrion/win32.c) */
 int dash_win_open(const char *path);
 int dash_win_priority(int n);
 #define setenv(n, v, o) _putenv_s(n, v)
@@ -33481,27 +37054,8 @@ static STRPTR _dash_program_path(void) {
     long n = dash_plat_program_path(p, sizeof p);
     return _dash_str_dup((STRPTR)(n > 0 ? p : ""), TRUE);
 }
-/* The user's language as the Amiga names it ("español", "english"...), from $LANG; "" if it does not say */
-static STRPTR _dash_locale_language(void) {
-    static const char *names[][2] = { {"es", "español"}, {"en", "english"}, {"de", "deutsch"}, {"fr", "français"},
-        {"it", "italiano"}, {"pt", "português"}, {"nl", "nederlands"}, {"sv", "svenska"}, {"da", "dansk"},
-        {"no", "norsk"}, {"nb", "norsk"}, {"fi", "suomi"}, {"pl", "polski"}, {"cs", "czech"}, {"el", "greek"},
-        {"ru", "russian"}, {"ca", "català"}, {"eu", "euskara"}, {"gl", "galego"}, {NULL, NULL} };
-#ifdef _WIN32
-    const char *l = dash_win_language();        /* (el de Windows: LANG es de otros sistemas) */
-#else
-    const char *l = getenv("LC_ALL");
-#endif
-    int i;
-    if (!l || !*l) l = getenv("LC_ALL");
-    if (!l || !*l) l = getenv("LC_MESSAGES");
-    if (!l || !*l) l = getenv("LANG");
-    if (l && *l)
-        for (i = 0; names[i][0]; i++)
-            if (!strncmp(l, names[i][0], 2) && (l[2] == '_' || l[2] == '.' || !l[2]))
-                return _dash_str_dup((STRPTR)names[i][1], TRUE);
-    return _dash_str_dup((STRPTR)"", TRUE);
-}
+""" + HOST_LANGUAGE_C + """/* The user's language as the Amiga names it ("español", "english"...), from the system; "" if it does not say */
+static STRPTR _dash_locale_language(void) { return _dash_str_dup((STRPTR)_dash_system_language(), TRUE); }
 static LONG _dash_cpu_model(void) { return 0; }
 static LONG _dash_fpu_model(void) { return 0; }
 static STRPTR _dash_chipset_model(void) { return _dash_str_dup((STRPTR)"", TRUE); }
@@ -33553,7 +37107,7 @@ static STRPTR _dash_env_read(STRPTR name, BOOL whole) {
     if (!(f = Open((CONST_STRPTR)path, MODE_OLDFILE))) return _dash_str_dup((STRPTR)"", TRUE);
     Seek(f, 0, OFFSET_END);
     size = Seek(f, 0, OFFSET_BEGINNING);
-    if (size < 0 || size > 4194304 || !(buf = (STRPTR)AllocVec(size + 1, MEMF_ANY))) {
+    if (size < 0 || size > 4194304 || !(buf = (STRPTR)_dash_vec_alloc(size + 1, MEMF_ANY))) {
         Close(f);
         return _dash_str_dup((STRPTR)"", TRUE);
     }
@@ -33874,7 +37428,134 @@ static _DashP _dash_mui_app_begin(STRPTR title, STRPTR base) {
     return dash_ui_app_begin(_DASH_UI_S(title), _DASH_UI_S(base));
 }
 static void _dash_mui_app_end(void) { if (dash_ui_app_end) dash_ui_app_end(); }
-static _DashP _dash_mui_window_begin(STRPTR title, LONG id) { return dash_ui_window_begin(_DASH_UI_S(title), id); }
+#ifdef _DASH_HOST
+/* Context menus on a desktop. The kit has none, but its menus open anywhere: runtime/anfitrion/kit/dashos/contexto.rs
+   runs one and kit_ventanas.c shows it over its window. Here are the menus as the program built them, their objects,
+   and which one a right click opens: that of the smallest object under it. Their numbers (menus and options) go from
+   _DASH_CTX_ID up, far from the kit's */
+extern _DASH_UI void dash_kit_menu_activa(void);
+extern _DASH_UI int dash_kit_menu_pide(int *, int *);
+extern _DASH_UI int dash_kit_menu_abre(void);
+extern _DASH_UI int dash_kit_menu_elegido(void);
+extern _DASH_UI void dash_kit_abre_de(int);
+extern _DASH_UI void dash_ctx_empieza(void);
+extern _DASH_UI void dash_ctx_opcion(int, int, const char *, const char *, int, int);
+extern _DASH_UI void dash_ctx_separador(int);
+extern _DASH_UI void dash_ctx_submenu(const char *, int);
+extern _DASH_UI int dash_ui_canvas_info(int, int);
+extern _DASH_UI int dash_ui_wait_event_until(int);
+#define _DASH_CTX_ID 0x40000000
+enum { _DASH_CTX_MENU, _DASH_CTX_ITEM, _DASH_CTX_BAR, _DASH_CTX_SUB };
+/* (mark: 0 none, 1 and 2 a check off and on, 3 and 4 a radio off and on; menu and sub: the ones it is in, as numbers) */
+struct _DashCtxOp { char *title, *key; LONG id; int menu, sub; UBYTE kind, enabled, mark; };
+static struct _DashCtxOp *_dash_ctx_ops;
+static struct { int obj, win, menu; } *_dash_ctx_objs;
+static int *_dash_ctx_wins;
+static int _dash_ctx_nops, _dash_ctx_nobjs, _dash_ctx_nwins;
+static int _dash_ctx_menu, _dash_ctx_sub;               /* the one being built */
+static int _dash_ctx_canvas, _dash_ctx_x, _dash_ctx_y;  /* the last right click, over a canvas (mui_canvas_button 2) */
+
+static char *_dash_ctx_text(STRPTR s) {
+    const char *t = _DASH_UI_S(s);
+    char *p = (char *)malloc(strlen(t) + 1);
+    if (p) strcpy(p, t);
+    return p;
+}
+/* Room for one more in a table of n (it grows by doubling) */
+static BOOL _dash_ctx_room(void **p, int n, size_t size) {
+    void *q;
+    if (n && (n < 16 || (n & (n - 1)))) return 1;
+    if (!(q = realloc(*p, (n ? 2 * (size_t)n : 16) * size))) return 0;
+    *p = q;
+    return 1;
+}
+static struct _DashCtxOp *_dash_ctx_op(int h) {
+    h -= _DASH_CTX_ID + 1;
+    return h >= 0 && h < _dash_ctx_nops ? &_dash_ctx_ops[h] : NULL;
+}
+static _DashP _dash_ctx_add(int kind, STRPTR title, STRPTR key, LONG id, int mark) {
+    struct _DashCtxOp *o;
+    if (!_dash_ctx_room((void **)&_dash_ctx_ops, _dash_ctx_nops, sizeof *_dash_ctx_ops)) return 0;
+    o = &_dash_ctx_ops[_dash_ctx_nops++];
+    o->title = _dash_ctx_text(title);
+    o->key = _dash_ctx_text(key);
+    o->id = id;
+    o->menu = _dash_ctx_menu;
+    o->sub = _dash_ctx_sub;
+    o->kind = (UBYTE)kind;
+    o->enabled = 1;
+    o->mark = (UBYTE)mark;
+    return _DASH_CTX_ID + _dash_ctx_nops;
+}
+/* A radio marked: the others of its group (the ones next to it) are not */
+static void _dash_ctx_mark(struct _DashCtxOp *o, BOOL on) {
+    int i = (int)(o - _dash_ctx_ops), k, d;
+    if (o->mark == 1 || o->mark == 2) o->mark = on ? 2 : 1;
+    if (o->mark < 3) return;
+    for (d = -1; on && d <= 1; d += 2)
+        for (k = i + d; k >= 0 && k < _dash_ctx_nops && _dash_ctx_ops[k].mark >= 3 && _dash_ctx_ops[k].menu == o->menu
+                        && _dash_ctx_ops[k].sub == o->sub; k += d) _dash_ctx_ops[k].mark = 3;
+    o->mark = on ? 4 : 3;
+}
+static void _dash_ctx_open(int win, int x, int y) {
+    struct _DashCtxOp *o;
+    int i, best = -1, ox, oy, w, h, bx = 0, by = 0;
+    long long area = 0;
+    for (i = 0; i < _dash_ctx_nobjs; i++) {
+        if (_dash_ctx_objs[i].win != win || !_dash_ctx_objs[i].menu) continue;
+        w = dash_ui_get_size(_dash_ctx_objs[i].obj, 0);
+        h = dash_ui_get_size(_dash_ctx_objs[i].obj, 1);
+        ox = dash_ui_get_size(_dash_ctx_objs[i].obj, 2);
+        oy = dash_ui_get_size(_dash_ctx_objs[i].obj, 3);
+        if (w <= 0 || h <= 0 || x < ox || y < oy || x >= ox + w || y >= oy + h) continue;
+        if (best >= 0 && (long long)w * h >= area) continue;
+        best = i;
+        area = (long long)w * h;
+        bx = ox;
+        by = oy;
+    }
+    if (best < 0 || !(o = _dash_ctx_op(_dash_ctx_objs[best].menu)) || !o->enabled) return;
+    dash_ctx_empieza();
+    for (i = 0; i < _dash_ctx_nops; i++) {
+        o = &_dash_ctx_ops[i];
+        if (o->menu != _dash_ctx_objs[best].menu) continue;
+        if (o->kind == _DASH_CTX_ITEM) dash_ctx_opcion(o->sub != 0, i + 1, o->title, o->key, o->enabled, o->mark);
+        else if (o->kind == _DASH_CTX_BAR) dash_ctx_separador(o->sub != 0);
+        else if (o->kind == _DASH_CTX_SUB) dash_ctx_submenu(o->title, o->enabled);
+    }
+    if (!dash_kit_menu_abre()) return;
+    if (!dash_ui_canvas_info || dash_ui_canvas_info(_dash_ctx_objs[best].obj, 12) <= 0) return;
+    _dash_ctx_canvas = _dash_ctx_objs[best].obj;
+    _dash_ctx_x = x - bx;
+    _dash_ctx_y = y - by;
+}
+/* The event of the option picked (0: none), and a right click to attend to */
+static LONG _dash_ctx_look(void) {
+    struct _DashCtxOp *o;
+    int x, y, n;
+    if ((n = dash_kit_menu_elegido()) && (o = _dash_ctx_op(_DASH_CTX_ID + n))) {
+        if (o->mark) _dash_ctx_mark(o, o->mark != 2);
+        if (o->id) return o->id;
+    }
+    if ((n = dash_kit_menu_pide(&x, &y))) _dash_ctx_open(n, x, y);
+    return 0;
+}
+static LONG _dash_ctx_wait(void) {
+    LONG id;
+    for (;;) {
+        if ((id = _dash_ctx_look())) return id;
+        if ((id = dash_ui_wait_event_until(1000))) return id;
+    }
+}
+#endif
+static _DashP _dash_mui_window_begin(STRPTR title, LONG id) {
+    _DashP win = dash_ui_window_begin(_DASH_UI_S(title), id);
+#ifdef _DASH_HOST
+    if (win && _dash_ctx_room((void **)&_dash_ctx_wins, _dash_ctx_nwins, sizeof *_dash_ctx_wins))
+        _dash_ctx_wins[_dash_ctx_nwins++] = (int)win;
+#endif
+    return win;
+}
 static void _dash_mui_window_end(void) { dash_ui_window_end(); }
 /* mui_window_size: el tamaño al abrirse, en % de la pantalla; en el escritorio lo pone su compositor
    (dash_kit_tam_siguiente de kit_ventanas.c, a la siguiente ventana que se abre). En DashOS aún no */
@@ -33887,6 +37568,15 @@ static LONG _dash_mui_window_open(APTR win) {
             dash_kit_tam_siguiente(_dash_mui_tam[i].pw, _dash_mui_tam[i].ph);
             break;
         }
+#ifdef _DASH_HOST
+    if (dash_kit_abre_de) {         /* (so kit_ventanas.c knows whose the new window is) */
+        LONG ok;
+        dash_kit_abre_de(_DASH_UI_H(win));
+        ok = dash_ui_window_open(_DASH_UI_H(win));
+        dash_kit_abre_de(0);
+        return ok;
+    }
+#endif
     return dash_ui_window_open(_DASH_UI_H(win));
 }
 static void _dash_mui_window_close(APTR win) { dash_ui_window_close(_DASH_UI_H(win)); }
@@ -33899,6 +37589,7 @@ static _DashP _dash_mui_string(STRPTR initial, LONG maxlen) { return dash_ui_str
 static _DashP _dash_mui_checkbox(LONG checked) { return dash_ui_checkbox(checked); }
 static _DashP _dash_mui_cycle(STRPTR options) { return dash_ui_cycle(_DASH_UI_S(options)); }
 static _DashP _dash_mui_list(void) { return dash_ui_list(); }
+static _DashP _dash_mui_list_no_hbar(void) { return dash_ui_list(); }
 static void _dash_mui_list_insert(APTR list, LONG pos, STRPTR text) { dash_ui_list_insert(_DASH_UI_H(list), pos, _DASH_UI_S(text)); }
 /* (DashOS: line by line; kit-c has no insert of many) */
 static void _dash_mui_list_add_lines(APTR list, STRPTR text) {
@@ -33923,9 +37614,66 @@ static void _dash_mui_list_clear(APTR list) { dash_ui_list_clear(_DASH_UI_H(list
 static LONG _dash_mui_list_count(APTR list) { return dash_ui_list_count(_DASH_UI_H(list)); }
 static STRPTR _dash_mui_list_get(APTR list, LONG pos) { return (STRPTR)dash_ui_list_get(_DASH_UI_H(list), pos); }
 static void _dash_mui_on_double(APTR list, LONG id) { dash_ui_on(_DASH_UI_H(list), 3, id); }
-/* (a context menu: the kit has none yet, so its options, from mui_context_menu_begin to its mui_menu_end, are left
-   out instead of going to the window's menus) */
+/* (a context menu, up to its mui_menu_end: on a desktop, above; on DashOS the kit has none yet, so its options are
+   left out instead of going to the window's menus) */
 static int _dash_mui_ctx;
+#ifdef _DASH_HOST
+static _DashP _dash_mui_context_menu_begin(STRPTR title) {
+    _DashP m;
+    _dash_mui_ctx = 1;
+    _dash_ctx_menu = _dash_ctx_sub = 0;
+    m = _dash_ctx_add(_DASH_CTX_MENU, title, NULL, 0, 0);
+    _dash_ctx_menu = (int)m;
+    return m;
+}
+/* (the window of the object: the last one begun before it, as the kit's numbers go up) */
+static void _dash_mui_set_context_menu(APTR obj, APTR menu) {
+    int i, h = _DASH_UI_H(obj), win = 0;
+    if (!h || !dash_kit_menu_activa || !dash_ui_wait_event_until || !dash_ui_get_size) return;
+    for (i = 0; i < _dash_ctx_nwins; i++) if (_dash_ctx_wins[i] < h && _dash_ctx_wins[i] > win) win = _dash_ctx_wins[i];
+    for (i = 0; i < _dash_ctx_nobjs && _dash_ctx_objs[i].obj != h; i++) ;
+    if (i == _dash_ctx_nobjs) {
+        if (!_dash_ctx_room((void **)&_dash_ctx_objs, i, sizeof *_dash_ctx_objs)) return;
+        _dash_ctx_nobjs++;
+    }
+    _dash_ctx_objs[i].obj = h;
+    _dash_ctx_objs[i].win = win;
+    _dash_ctx_objs[i].menu = _DASH_UI_H(menu);
+    dash_kit_menu_activa();
+}
+static _DashP _dash_mui_menu_begin(STRPTR title) { return dash_ui_menu_begin(_DASH_UI_S(title)); }
+static _DashP _dash_mui_menu_item(STRPTR title, STRPTR key, LONG id) {
+    if (_dash_mui_ctx) return _dash_ctx_add(_DASH_CTX_ITEM, title, key, id, 0);
+    return dash_ui_menu_item(_DASH_UI_S(title), _DASH_UI_S(key), id);
+}
+static _DashP _dash_mui_menu_separator(void) {
+    if (_dash_mui_ctx) return _dash_ctx_add(_DASH_CTX_BAR, NULL, NULL, 0, 0);
+    dash_ui_menu_separator();
+    return 0;
+}
+static void _dash_mui_menu_end(void) { if (_dash_mui_ctx) _dash_mui_ctx = 0; else dash_ui_menu_end(); }
+static _DashP _dash_mui_menu_check(STRPTR title, STRPTR key, LONG id, LONG checked) {
+    if (_dash_mui_ctx) return _dash_ctx_add(_DASH_CTX_ITEM, title, key, id, checked ? 2 : 1);
+    if (!dash_ui_menu_check) return _dash_mui_menu_item(title, key, id);
+    return dash_ui_menu_check(_DASH_UI_S(title), _DASH_UI_S(key), id, checked != 0);
+}
+static _DashP _dash_mui_menu_radio(STRPTR title, STRPTR key, LONG id, LONG checked) {
+    if (_dash_mui_ctx) return _dash_ctx_add(_DASH_CTX_ITEM, title, key, id, checked ? 4 : 3);
+    if (!dash_ui_menu_radio) return _dash_mui_menu_item(title, key, id);
+    return dash_ui_menu_radio(_DASH_UI_S(title), _DASH_UI_S(key), id, checked != 0);
+}
+static _DashP _dash_mui_submenu_begin(STRPTR title) {
+    if (_dash_mui_ctx) {
+        _dash_ctx_sub = 0;
+        return _dash_ctx_sub = (int)_dash_ctx_add(_DASH_CTX_SUB, title, NULL, 0, 0);
+    }
+    return dash_ui_menu_sub_begin ? dash_ui_menu_sub_begin(_DASH_UI_S(title)) : 0;
+}
+static void _dash_mui_submenu_end(void) {
+    if (_dash_mui_ctx) _dash_ctx_sub = 0;
+    else if (dash_ui_menu_sub_end) dash_ui_menu_sub_end();
+}
+#else
 static _DashP _dash_mui_context_menu_begin(STRPTR title) { (void)title; _dash_mui_ctx = 1; return 1; }
 static void _dash_mui_set_context_menu(APTR obj, APTR menu) { (void)obj; (void)menu; }
 static _DashP _dash_mui_menu_begin(STRPTR title) { return dash_ui_menu_begin(_DASH_UI_S(title)); }
@@ -33949,6 +37697,7 @@ static _DashP _dash_mui_submenu_begin(STRPTR title) {
     return !_dash_mui_ctx && dash_ui_menu_sub_begin ? dash_ui_menu_sub_begin(_DASH_UI_S(title)) : 0;
 }
 static void _dash_mui_submenu_end(void) { if (!_dash_mui_ctx && dash_ui_menu_sub_end) dash_ui_menu_sub_end(); }
+#endif
 /* (the scroll bars, DASHOS_MUI_CANVAS_RUNTIME: Dash paints them in an area of the kit and keeps their value;
    op 0 get, 1 set, 2 on change; FALSE if obj is no scroll bar) */
 static BOOL (*_dash_mui_ks_valor)(APTR obj, int op, LONG *v) = 0;
@@ -33958,17 +37707,47 @@ static void _dash_mui_on_change(APTR obj, LONG id) {
 static void _dash_mui_on_close(APTR win, LONG id) { dash_ui_on(_DASH_UI_H(win), 2, id); }
 /* (Intro in a field of the kit is a click: E12a C4) */
 static void _dash_mui_on_ack(APTR obj, LONG id) { dash_ui_on(_DASH_UI_H(obj), 0, id); }
-static STRPTR _dash_mui_get_text(APTR obj) { return (STRPTR)dash_ui_get_text(_DASH_UI_H(obj)); }
-static void _dash_mui_set_text(APTR obj, STRPTR text) { dash_ui_set_text(_DASH_UI_H(obj), _DASH_UI_S(text)); }
+static STRPTR _dash_mui_get_text(APTR obj) {
+#ifdef _DASH_HOST
+    struct _DashCtxOp *o = _dash_ctx_op(_DASH_UI_H(obj));
+    if (o) return (STRPTR)(o->title ? o->title : "");
+#endif
+    return (STRPTR)dash_ui_get_text(_DASH_UI_H(obj));
+}
+static void _dash_mui_set_text(APTR obj, STRPTR text) {
+#ifdef _DASH_HOST
+    struct _DashCtxOp *o = _dash_ctx_op(_DASH_UI_H(obj));
+    if (o) {
+        char *t = _dash_ctx_text(text);
+        if (t) { free(o->title); o->title = t; }
+        return;
+    }
+#endif
+    dash_ui_set_text(_DASH_UI_H(obj), _DASH_UI_S(text));
+}
 static LONG _dash_mui_get_value(APTR obj) {
     LONG v;
+#ifdef _DASH_HOST
+    struct _DashCtxOp *o = _dash_ctx_op(_DASH_UI_H(obj));
+    if (o) return o->mark == 2 || o->mark == 4;
+#endif
     if (_dash_mui_ks_valor && _dash_mui_ks_valor(obj, 0, &v)) return v;
     return dash_ui_get_value(_DASH_UI_H(obj));
 }
 static void _dash_mui_set_value(APTR obj, LONG value) {
+#ifdef _DASH_HOST
+    struct _DashCtxOp *o = _dash_ctx_op(_DASH_UI_H(obj));
+    if (o) { _dash_ctx_mark(o, value != 0); return; }
+#endif
     if (!_dash_mui_ks_valor || !_dash_mui_ks_valor(obj, 1, &value)) dash_ui_set_value(_DASH_UI_H(obj), value);
 }
-static void _dash_mui_set_enabled(APTR obj, LONG enabled) { dash_ui_set_enabled(_DASH_UI_H(obj), enabled); }
+static void _dash_mui_set_enabled(APTR obj, LONG enabled) {
+#ifdef _DASH_HOST
+    struct _DashCtxOp *o = _dash_ctx_op(_DASH_UI_H(obj));
+    if (o) { o->enabled = enabled != 0; return; }
+#endif
+    dash_ui_set_enabled(_DASH_UI_H(obj), enabled);
+}
 /* (E12a C4: hide, size, focus and the cursor of a string; with a kit-c from before them, nothing and 0) */
 static void _dash_mui_set_visible(APTR obj, LONG visible) {
     if (dash_ui_set_visible) dash_ui_set_visible(_DASH_UI_H(obj), visible != 0);
@@ -34126,7 +37905,7 @@ static _DashP _dash_mui_picture(STRPTR file, BOOL button) {
     }
     if (button) {
         char name[64];
-        STRPTR p = _DASH_UI_S(file), b = p;
+        STRPTR p = (STRPTR)_DASH_UI_S(file), b = p;
         LONG k = 0;
         for (; *p; p++) if (*p == '/' || *p == ':' || *p == '\\\\') b = p + 1;
         while (b[k] && b[k] != '.' && k < (LONG)sizeof name - 1) { name[k] = b[k]; k++; }
@@ -34176,12 +37955,48 @@ static LONG _dash_mui_wait_event(void) {
     LONG id;
     if (_dash_mui_pendiente) { id = _dash_mui_pendiente; _dash_mui_pendiente = 0; return id; }
     if (!dash_ui_wait_event) return -1;
+#ifdef _DASH_HOST
+    do id = _dash_ctx_nobjs ? _dash_ctx_wait() : dash_ui_wait_event();
+#else
     do id = dash_ui_wait_event();
+#endif
     while ((_dash_mui_kb_hook && _dash_mui_kb_hook(&id)) || (_dash_mui_ks_hook && _dash_mui_ks_hook(&id))
            || (_dash_mui_kz_hook && _dash_mui_kz_hook(id)));
     return id;
 }
-static LONG _dash_mui_wait_event_signals(ULONG mask) { (void)mask; return _dash_mui_wait_event(); }
+/* With a mask (task_signal...), also 0 when one of those signals arrives (mui_signals says which). On a desktop, a
+   task's Signal (amiga_gui.c) wakes the kit's wait at once (dash_ui_wait_event_until, kit_ventanas.c); without the
+   Amiga graphics or with a kit of before, the signals are not watched */
+extern _DASH_UI int dash_ui_wait_event_until(int);
+/* (global and weak: by the direct compiler, mui_signals and the wait can come from two objects of the runtime, the one
+   with windows and the one without) */
+__attribute__((weak)) ULONG _dash_mui_got_k = 0;
+static LONG _dash_mui_wait_event_signals(ULONG mask) {
+#ifdef DASH_AMIGA_GUI_H
+    LONG id;
+    ULONG got;
+    _dash_mui_got_k = 0;
+    if (!mask || !dash_ui_wait_event_until || _dash_mui_pendiente) return _dash_mui_wait_event();
+    for (;;) {
+        if ((got = SetSignal(0, mask) & mask)) {
+            _dash_mui_got_k = got;
+            return 0;
+        }
+#ifdef _DASH_HOST
+        if (_dash_ctx_nobjs && (id = _dash_ctx_look())) return id;
+#endif
+        id = dash_ui_wait_event_until(1000);
+        if (!id) continue;
+        if ((_dash_mui_kb_hook && _dash_mui_kb_hook(&id)) || (_dash_mui_ks_hook && _dash_mui_ks_hook(&id))
+            || (_dash_mui_kz_hook && _dash_mui_kz_hook(id)))
+            continue;
+        return id;
+    }
+#else
+    (void)mask;
+    return _dash_mui_wait_event();
+#endif
+}
 /* (without waiting: 0 when nothing happened; a kit of before E12c has not it: 0) */
 extern _DASH_UI int dash_ui_poll_event(void);
 static LONG _dash_mui_poll_event(void) {
@@ -34191,9 +38006,12 @@ static LONG _dash_mui_poll_event(void) {
     do id = dash_ui_poll_event();
     while (id > 0 && ((_dash_mui_kb_hook && _dash_mui_kb_hook(&id)) || (_dash_mui_ks_hook && _dash_mui_ks_hook(&id))
                       || (_dash_mui_kz_hook && _dash_mui_kz_hook(id))));
+#ifdef _DASH_HOST
+    if (!id && _dash_ctx_nobjs) id = _dash_ctx_look();
+#endif
     return id;
 }
-static ULONG _dash_mui_signals(void) { return 0; }
+static LONG _dash_mui_signals(void) { return (LONG)_dash_mui_got_k; }
 
 """
 
@@ -34274,6 +38092,11 @@ static LONG _dash_kz_evento(LONG id) {
     /* (letting go of the button is no input event of MUI's area: only clicks, the wheel and keys) */
     for (i = 0; i < _dash_kz_n; i++)
         if (_dash_kz[i].input_id == id && dash_ui_canvas_info(_dash_kz[i].h, 0) == 2) return 1;
+#ifdef _DASH_HOST
+    /* (a click, the wheel or a key after a context menu: the right button is over) */
+    for (i = 0; i < _dash_kz_n; i++)
+        if (_dash_kz[i].input_id == id && _dash_kz[i].h == _dash_ctx_canvas) _dash_ctx_canvas = 0;
+#endif
     if (id < _DASH_KZ_ID || id >= _DASH_KZ_ID + _dash_kz_n) return 0;
     _dash_kz_pintar(&_dash_kz[id - _DASH_KZ_ID], FALSE);
     return 1;
@@ -34344,6 +38167,10 @@ static LONG _dash_mui_canvas_input(APTR obj, LONG what) {
     if (!_dash_kz_de(obj)) return 0;
     h = _DASH_UI_H(obj);
     que = dash_ui_canvas_info(h, 0);
+#ifdef _DASH_HOST
+    /* (the right button, as on the Amiga: where it opened the context menu of the area) */
+    if (h == _dash_ctx_canvas && what < 5) return what == 0 ? _dash_ctx_x : what == 1 ? _dash_ctx_y : what == 2 ? 2 : what == 4 ? -1 : 0;
+#endif
     switch (what) {
     case 0: return dash_ui_canvas_info(h, 1);
     case 1: return dash_ui_canvas_info(h, 2);
@@ -34545,7 +38372,8 @@ static void _dash_mui_set_range(APTR obj, LONG total, LONG visible) {
                 pos = f.off + f.size
             if lt.size > pos:
                 fields.append(f"    UBYTE _dash_pad{npad}[{lt.size - pos}];\n")
-            out.append(f"typedef struct __attribute__((packed, aligned(2))) _DashA_{name} {{\n{''.join(fields) or '    UBYTE _dash_empty;\n'}}}"
+            cuerpo = "".join(fields) or "    UBYTE _dash_empty;\n"     # (sin \ dentro de la f-string: Python 3.10)
+            out.append(f"typedef struct __attribute__((packed, aligned(2))) _DashA_{name} {{\n{cuerpo}}}"
                        f" _DashA_{name};   /* {lt.size} bytes */\n")
         self.struct_bodies.insert(0, "".join(out) + "\n")
 
@@ -34898,6 +38726,13 @@ static void _dash_mui_set_range(APTR obj, LONG total, LONG visible) {
             self.needs_gfx = True
         if "_dash_fx_" in native.c_code or "DashFixed" in native.c_code:
             self.uses_fixed = True        # C code may use the Fixed runtime
+        if "_dash_task_result_v" in native.c_code:
+            self.uses_task_values = self.uses_tasks = self.uses_strings = True   # task_result (task_values.py)
+        if "_dash_chan_" in native.c_code:
+            if self.target == "dashos" and not self.host:
+                raise ValueError("Channel: en DashOS las tareas todavía comparten la memoria y no hay canales "
+                                 "(docs/TAREAS_DISEÑO.md)")
+            self.uses_channels = self.uses_task_values = self.uses_strings = True   # a channel (channels.py)
         # Map Dash types to C types
         type_map = self._c_type_map
 
@@ -35040,8 +38875,19 @@ static void _dash_struct_destroy_{struct.name}(void *obj) {{
             vtable_decl = f"static const APTR _dash_vt_{struct.name}[{len(slots)}];\n"
             vtable = f"\nstatic const APTR _dash_vt_{struct.name}[{len(slots)}] = {{ {', '.join(names)} }};\n"
             methods_ptr = f", _dash_vt_{struct.name}"
+        # its text, object and weak fields, for MSG_RUNTIME's copy (only in a program that has it)
+        fmap = []
+        for field in struct.fields:
+            c_type = type_map.get(field.field_type, "LONG")
+            kind = ("_DASH_FM_STR" if c_type == "STRPTR" else "_DASH_FM_WEAK" if self._is_obj_c_type(c_type) and field.weak
+                    else "_DASH_FM_OBJ" if self._is_obj_c_type(c_type) else None)
+            if kind:
+                fmap.append(f"(ULONG)__builtin_offsetof({c_name}, {field.name}) << 2 | {kind}")
+        fm_decl = (f"#ifdef _DASH_MSG_RUNTIME\nstatic const ULONG _dash_fm_{struct.name}[] = {{ {', '.join(fmap)}, 0 }};\n"
+                   f"#define _DASH_FM_{struct.name} , _dash_fm_{struct.name}\n#else\n#define _DASH_FM_{struct.name}\n#endif\n"
+                   if fmap else f"#define _DASH_FM_{struct.name}\n")
         constructor = f"""{destructor}
-{vtable_decl}static const _DashType _dash_type_{struct.name} = {{ {destroy}, sizeof({c_name}){methods_ptr} }};
+{vtable_decl}{fm_decl}static const _DashType _dash_type_{struct.name} = {{ {destroy}, sizeof({c_name}), {methods_ptr[2:] if methods_ptr else "NULL"} _DASH_FM_{struct.name} }};
 
 static {c_name}* _dash_struct_new_{struct.name}({params_str}) {{
     {c_name} *_dash_o = ({c_name} *)_dash_rc_new_obj(sizeof({c_name}), &_dash_type_{struct.name});
@@ -35282,32 +39128,45 @@ static {ret_type} {method_name}({params_str}) {{
         if self.uses_gadgets:
             code = code.replace("GT_ReplyIMsg((struct Message *)msg);", "GT_ReplyIMsg(msg);")
         timers = [h for h in node.handlers if isinstance(h, OnTimerHandler)]
-        if timers:
-            # On Timer: wait for the window or the timer; its body runs when the time comes
-            t = timers[0]
-            self.context.enter_scope("handler")
-            body = "".join(self._generate_statement(stmt) for stmt in t.body)
-            body += self._frees(self.context.current_owned())
-            self.context.exit_scope()
-            interval = t.interval if isinstance(t.interval, int) else self._generate_expression(VarRef(name=t.interval))
-            fired = f"        if (_dash_lt_fired()) {{\n{body}        }}\n"
+        messages = [h for h in node.handlers if isinstance(h, OnMessageHandler)]
+        if timers or messages:
+            # On Timer and On Message: wait for the window, the timer or the channels' signals; their bodies run when
+            # the time comes or there are messages
+            before, signals, after = "", [], ""
+            if timers:
+                t = timers[0]
+                self.context.enter_scope("handler")
+                body = "".join(self._generate_statement(stmt) for stmt in t.body)
+                body += self._frees(self.context.current_owned())
+                self.context.exit_scope()
+                interval = t.interval if isinstance(t.interval, int) else self._generate_expression(VarRef(name=t.interval))
+                before = f"        _dash_lt_send({interval});\n"
+                signals.append("_dash_lt_signal()")
+                after += f"        if (_dash_lt_fired()) {{\n{body}        }}\n"
+            for m in messages:
+                self.context.enter_scope("handler")
+                body = "".join(self._generate_statement(stmt) for stmt in m.body)
+                body += self._frees(self.context.current_owned())
+                self.context.exit_scope()
+                signals.append(f"(ULONG){self._generate_expression(m.signal)}")
+                after += f"        if (running && {self._generate_expression(m.pending)} > 0) {{\n{body}        }}\n"
+            mask = " | ".join(signals)
             if self.uses_winmgr:
                 # also the windows of window_create
                 code = code.replace(f"        _dash_loop_wait(win_{window}, 0);\n",
-                    f"        _dash_lt_send({interval});\n"
-                    f"        _dash_loop_wait(win_{window}, _dash_lt_signal());\n" + fired, 1)
+                    before + f"        _dash_loop_wait(win_{window}, {mask});\n" + after, 1)
             else:
                 code = code.replace(f"        WaitPort(win_{window}->UserPort);\n",
-                    f"        _dash_lt_send({interval});\n"
-                    f"        if (win_{window}) Wait((1UL << win_{window}->UserPort->mp_SigBit) | _dash_lt_signal());\n"
-                    + fired, 1)
-            assert "_dash_lt_send" in code
+                    before + f"        if (win_{window}) Wait((1UL << win_{window}->UserPort->mp_SigBit) | {mask});\n"
+                    + after, 1)
+            assert mask in code
         self.emit(code)
 
         # Generate handlers; all On Key handlers share one "case IDCMP_RAWKEY"
         key_handlers = [h for h in node.handlers if isinstance(h, OnKeyHandler)]
         for handler in node.handlers:
-            if not isinstance(handler, (OnKeyHandler, OnTimerHandler, OnClickHandler, OnRightClickHandler)):
+            if not isinstance(handler, (OnKeyHandler, OnTimerHandler, OnMessageHandler, OnClickHandler,
+                                        OnRightClickHandler)):
                 self.visit(handler)
         self._generate_button_handlers([h for h in node.handlers if isinstance(h, (OnClickHandler, OnRightClickHandler))])
         if key_handlers:
@@ -35435,36 +39294,38 @@ static {ret_type} {method_name}({params_str}) {{
 
     def _print_line(self, node: PrintStmt):
         indent = self.context.indent
+        nl = "\\n" if node.newline else ""     # Print x, newline = false: no newline (same buffer, so the order holds)
         if isinstance(node.message, StringLiteral):
             # String literal is the format itself: escape % and append the newline
             text = node.message.value[1:-1].replace("%", "%%")
-            self.emit(f'{indent}Printf("{text}\\n");\n')
+            if text or nl:
+                self.emit(f'{indent}Printf("{text}{nl}");\n')
         elif self._is_string_expr(node.message) or self._is_string_constant(node.message):
             value = self._generate_expression(node.message)
-            self.emit(f'{indent}Printf("%s\\n", {value});\n')
+            self.emit(f'{indent}Printf("%s{nl}", {value});\n')
         elif self._is_fixed_expr(node.message):
             self.uses_fixed = True
             value = self._generate_expression(node.message)
-            self.emit(f'{indent}Printf("%s\\n", DashString_from_fixed({value}));\n')
+            self.emit(f'{indent}Printf("%s{nl}", DashString_from_fixed({value}));\n')
         elif self._is_double_expr(node.message):
             self.uses_double = True
             value = self._generate_expression(node.message)
-            self.emit(f'{indent}Printf("%s\\n", DashString_from_double({value}));\n')
+            self.emit(f'{indent}Printf("%s{nl}", DashString_from_double({value}));\n')
         elif self._is_float_expr(node.message):
             self.uses_float = True
             value = self._generate_expression(node.message)
-            self.emit(f'{indent}Printf("%s\\n", DashString_from_float({value}));\n')
+            self.emit(f'{indent}Printf("%s{nl}", DashString_from_float({value}));\n')
         elif self._is_bool_expr(node.message):
             value = self._generate_expression(node.message)
-            self.emit(f'{indent}Printf("%s\\n", ({value}) ? "true" : "false");\n')
+            self.emit(f'{indent}Printf("%s{nl}", ({value}) ? "true" : "false");\n')
         elif self._is_char_expr(node.message):
             # dos Printf (RawDoFmt) reads %c as a 16-bit WORD but C passes an int:
             # %lc with an explicit LONG prints the right character
             value = self._generate_expression(node.message)
-            self.emit(f'{indent}Printf("%lc\\n", (LONG)(UBYTE)({value}));\n')
+            self.emit(f'{indent}Printf("%lc{nl}", (LONG)(UBYTE)({value}));\n')
         else:
             value = self._generate_expression(node.message)
-            self.emit(f'{indent}Printf("%ld\\n", {value});\n')
+            self.emit(f'{indent}Printf("%ld{nl}", {value});\n')
 
     def visit_WaitStmt(self, node: WaitStmt):
         """Generate code for Wait statement."""
@@ -35520,7 +39381,8 @@ static {ret_type} {method_name}({params_str}) {{
                 self.context.own(node.name, "str")
                 self.emit(f"{indent}STRPTR {node.name} = NULL;\n")
                 if init is not None:
-                    self.emit(f"{indent}_dash_str_set(&{node.name}, {self._generate_expression(init)});\n")
+                    # (the text of a parameter, copied, as in v = p: see _lent_str)
+                    self.emit(self._str_set_code(indent, f"&{node.name}", init, self._generate_expression(init)))
             else:
                 if c_type == "float":
                     self.var_types[node.name] = "float"
@@ -35603,7 +39465,7 @@ static {ret_type} {method_name}({params_str}) {{
             if self._declared_type_of(node.value):
                 self.decl_types[node.name] = self._declared_type_of(node.value)   # [["a", "1"]]: a [[String]]
             self._mark_num_list(node.name, self._num_list(node.value))
-            value = self._generate_array_literal(node.value)
+            value = self._in_order(node.value, lambda: self._generate_array_literal(node.value))
             self._assign_object(node.name, "DashArrayLong *", value)
             return
 
@@ -35619,7 +39481,11 @@ static {ret_type} {method_name}({params_str}) {{
             self.decl_types.get(node.value.name)
         if declared:
             self.decl_types[node.name] = declared
-        if self._dict_value_kind(node.value) is not None:
+        # (d = {} in a dictionary that already says what it holds, a {String: [Int]} variable, keeps saying it, as l = []
+        # below: its lists were kept as numbers, and with Int keys they were read as texts; lo encontró Tachyon por --gcc)
+        same_dict = (isinstance(node.value, DictLiteral) and not node.value.keys and self.context.is_declared(node.name)
+                     and (self.var_types.get(node.name) or "").startswith("dict:"))
+        if self._dict_value_kind(node.value) is not None and not same_dict:
             if self._dict_int_keys(node.value):
                 self.int_key_dicts.add(node.name)
             else:
@@ -35646,7 +39512,8 @@ static {ret_type} {method_name}({params_str}) {{
             self.var_types[node.name] = self._array_var_type(node.value)
             self._mark_num_list(node.name, self._num_list(node.value))
         elif var_type == "DashDict *":
-            self.var_types[node.name] = "dict:" + (self._dict_value_kind(node.value) or "int")
+            if not same_dict:
+                self.var_types[node.name] = "dict:" + (self._dict_value_kind(node.value) or "int")
         elif self._amiga_of(node.value) is not None:
             self.var_types[node.name] = "aptr:" + self._amiga_of(node.value)
         elif var_type == "APTR" and (isinstance(node.value, (LambdaFunc, FunctionRef))
@@ -35710,6 +39577,10 @@ static {ret_type} {method_name}({params_str}) {{
                 if depth == 0 and c == ")":
                     return i == len(text) - 1
             return False
+        first, last = CodeGenerator._split_order(value)
+        if first:
+            new = CodeGenerator._new_object(last)
+            return f"({{ {first}{new}; }})" if new else None
         if not one_call(value):
             return None
         m = re.match(r"_dash_struct_create_(\w+)\(", value)
@@ -35816,8 +39687,8 @@ static {ret_type} {method_name}({params_str}) {{
                 return self._dash_type_to_c(field.field_type)
             return "LONG"
         elif isinstance(node, MethodCall):
-            if self._dict_value_kind(node.object) is not None and node.method in ("has", "remove", "keys", "clear"):
-                return {"keys": "DashArrayLong *", "has": "BOOL"}.get(node.method, "LONG")
+            if self._dict_value_kind(node.object) is not None and node.method in ("has", "remove", "keys", "clear", "copy"):
+                return {"keys": "DashArrayLong *", "has": "BOOL", "copy": "DashDict *"}.get(node.method, "LONG")
             if self._is_list_method(node):
                 if node.method != "pop":
                     return "LONG"
@@ -35953,6 +39824,9 @@ static {ret_type} {method_name}({params_str}) {{
         self.emit(self._wrap_loop(indent_base, mark, code))
 
     def visit_ForRangeStmt(self, node: ForRangeStmt):
+        self._loop_apart(node, self._visit_ForRangeStmt)
+
+    def _visit_ForRangeStmt(self, node: ForRangeStmt):
         """Generate code for for-range statement.
         (a..b) counts up; it counts down when a and b are both constants and a > b.
         (a..b step s) uses s; with a run-time s the direction is chosen by its sign."""
@@ -35992,6 +39866,29 @@ static {ret_type} {method_name}({params_str}) {{
             indent=indent, var=var, start=init, cond=cond, incr=incr, body=body)
         self.emit(self._wrap_loop(indent, mark, code))
 
+    def _loop_apart(self, node, generate):
+        """A loop whose variable has the name of an owned one from outside (a = x.parent ... for a in all):
+        in C the loop's hides it, and a return in the body released the loop's twice and never the other.
+        Until the loop ends, the one from outside is released by another name."""
+        v = node.variable
+        hidden, copies = [], ""
+        for i in self.context._frames_in_function():
+            scope = self.context.owned_stack[i]
+            for k, (name, kind) in enumerate(scope):
+                if name in (v, f"_arr_{v}", f"_dk_{v}"):
+                    self._hid_counter = getattr(self, "_hid_counter", 0) + 1
+                    other = f"_dash_out{self._hid_counter}"
+                    hidden.append((scope, k, scope[k]))
+                    scope[k] = (other, kind)
+                    copies += f" __typeof__({name}) {other} = {name};"
+        if copies:
+            self.emit(f"{self.context.indent}{{{copies}\n")
+        generate(node)
+        if copies:
+            self.emit(f"{self.context.indent}}}\n")
+        for scope, k, entry in hidden:
+            scope[k] = entry
+
     def _generate_loop_body(self, node, var_type: str, mark: str) -> str:
         """Generate a for-loop body; the loop variable has its own scope and type."""
         saved_type = self.var_types.get(node.variable)
@@ -36008,6 +39905,10 @@ static {ret_type} {method_name}({params_str}) {{
             # list, so it holds a reference for the iteration
             self.context.own(node.variable, "obj")
             body += f"{self.context.indent}_dash_retain({node.variable});\n"
+        elif var_type == "string" and self._others_hold(node.iterable) and not self._loop_keeps_elements(node, True):
+            # a text of a list: the body could put another in its place, and the list frees it: x is a copy, its own
+            self.context.own(node.variable, "str")
+            body += f"{self.context.indent}{node.variable} = _dash_str_dup({node.variable}, FALSE);\n"
         for s in node.body:
             body += self._generate_statement(s)
         body += self._frees(self.context.current_owned())
@@ -36020,6 +39921,9 @@ static {ret_type} {method_name}({params_str}) {{
         return body
 
     def visit_ForEachStmt(self, node: ForEachStmt):
+        self._loop_apart(node, self._visit_ForEachStmt)
+
+    def _visit_ForEachStmt(self, node: ForEachStmt):
         """Generate code for for-each statement."""
         indent = self.context.indent
 
@@ -36088,6 +39992,16 @@ static {ret_type} {method_name}({params_str}) {{
         )
         self.emit(self._wrap_loop(indent, mark, code))
 
+    def _others_hold(self, node) -> bool:
+        """Can something else reach the list a loop goes through (to change its elements)? Not one made just for it: a
+        literal, a slice, the keys or a copy of a dictionary, what a builtin gives (str_split...)."""
+        if isinstance(node, (ArrayLiteral, ArraySlice)):
+            return False
+        if isinstance(node, MethodCall):
+            return not (node.method in ("keys", "copy") and (self._dict_value_kind(node.object) is not None
+                                                             or self._is_obj_expr(node.object)))
+        return not (isinstance(node, FunctionCall) and get_builtin(node.name))
+
     def _keys_in_place(self, node: ForEachStmt) -> bool:
         """for k in d.keys() can go through d's table without making the list of keys when d is a
         local variable or parameter (not a global) and nothing in the body can change d: no
@@ -36124,6 +40038,194 @@ static {ret_type} {method_name}({params_str}) {{
     # Builtins that may run Dash code (callbacks: MUI's drawing area, ReAction's canvas...)
     _CALLBACK_PREFIXES = ("mui_", "ra_")
     _CHANGING_METHODS = ("push", "pop", "insert", "remove", "clear")
+
+    def _calls_out(self, node) -> bool:
+        """True if working the expression out may change what others hold: it calls a function or method of the program
+        that is not pure (_is_pure), a function kept in a variable, a builtin with callbacks, or takes out of a list."""
+        out = getattr(node, "calls_out", None)
+        if out is None:
+            out = node.calls_out = self._calls_out_here(node) or any(self._calls_out(c) for c in self._children(node))
+        return out
+
+    def _calls_out_here(self, node) -> bool:
+        program = self.analysis.program
+        if isinstance(node, FunctionCall):
+            func = program.get_function(node.name)
+            if func is not None:
+                return not self._is_pure(func)
+            if get_builtin(node.name):
+                return node.name.startswith(self._CALLBACK_PREFIXES)
+            return not (program.get_struct(node.name) or self._foreign_func(node.name))
+        if isinstance(node, MethodCall):
+            method = self._method_of(node)
+            if method is not None:
+                return not self._is_pure(method)
+            return (node.method in self._CHANGING_METHODS
+                    or not (node.method in ("has", "keys", "copy", "get") or self._is_list_method(node)))
+        return False
+
+    @staticmethod
+    def _children(node):
+        for attr in vars(node).values():
+            if isinstance(attr, ASTNode):
+                yield attr
+            elif isinstance(attr, list):
+                yield from (a for a in attr if isinstance(a, ASTNode))
+
+    def _copy_what_changes(self, node):
+        """gl[0] + f(): a text that a global, a field or a list holds, in an expression where something else calls the
+        program. The call may change it, and C is free to read it before: it goes as a copy (copy_now), not as the
+        pointer that the call would leave in freed memory."""
+        if isinstance(node, (StringLiteral, NumberLiteral, VarRef)) or not self._calls_out(node):
+            return
+        parts = (_plus_operands(node) if isinstance(node, BinaryOp) and node.operator == "+"
+                 else list(self._children(node)))
+        out = [p for p in parts if self._calls_out(p)]
+        for p in parts:
+            if (out and out != [p] and not isinstance(p, StringLiteral) and self._str_owned(p)
+                    and not (isinstance(p, VarRef) and (self._is_string_constant(p) or self.context.is_owned(p.name)))):
+                self.uses_strings = True
+                p.copy_now = True
+
+    # Builtins that only work out what they get: in what order they run, nobody sees
+    _JUST_COMPUTES = {"sqrt", "pow", "exp", "log", "log10", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "floor",
+                      "ceil", "round", "trunc", "fmod", "abs", "tr"}
+
+    def _just_computes(self, node) -> bool:
+        return (isinstance(node, FunctionCall) and get_builtin(node.name) is not None
+                and (node.name.startswith(("str_", "utf8_")) or node.name in self._JUST_COMPUTES))
+
+    def _acts(self, node) -> bool:
+        """True if when the expression is worked out may be noticed: it calls the program (or a method), or a builtin that
+        does something more than a sum with what it gets (it reads a file, the mouse, the clock...)."""
+        acts = getattr(node, "acts", None)
+        if acts is None:
+            acts = node.acts = not isinstance(node, LambdaFunc) and (
+                isinstance(node, MethodCall) or isinstance(node, FunctionCall) and not self._just_computes(node)
+                or any(self._acts(c) for c in self._children(node)))
+        return acts
+
+    def _pieces(self, node):
+        """What has its moment in an expression, in the order it is written: the outermost calls, what is read from a
+        global, a field or a list, and an and/or whole (its right side may not run)."""
+        if getattr(node, "worked_out", None):
+            return []                                   # (already in the variable of an expression around this one)
+        if isinstance(node, VarRef):
+            return [node] if node.name in self._global_names() else []      # (a parameter of that name: a copy too many)
+        if isinstance(node, (LambdaFunc, FunctionRef)):
+            return []
+        if isinstance(node, (MethodCall, MemberAccess, PropertyAccess, ArrayAccess)) or (
+                isinstance(node, FunctionCall) and not self._just_computes(node)):
+            return [node]
+        pieces = self._pieces_of(node)
+        return [node] if pieces and isinstance(node, BinaryOp) and node.operator in ("and", "or") else pieces
+
+    def _pieces_of(self, node):
+        inside = (_plus_operands(node) if isinstance(node, BinaryOp) and node.operator == "+" else self._children(node))
+        return [p for c in inside for p in self._pieces(c)]
+
+    def _global_names(self):
+        names = self.__dict__.get("_global_names_memo")
+        if names is None:
+            names = self._global_names_memo = {g.name for g in self.analysis.program.global_vars}
+        return names
+
+    def _in_order(self, node, generate, statement: bool = False) -> str:
+        """a(n) + b(n), f(a(n), b(n)), n.x + a(n): from left to right, as they are written. They end as arguments of one C
+        call, whose order C leaves open (GCC on the 68000 starts from the last): what goes before the last call, and the
+        call itself if something is read after it, is kept first in variables."""
+        if (not self._acts(node) or isinstance(node, (LambdaFunc, MemberAccess, PropertyAccess))
+                or isinstance(node, BinaryOp) and node.operator in ("and", "or")):
+            return generate()
+        if isinstance(node, MethodCall) and node.method in ("push", "insert") and self._is_list_method(node):
+            pieces = self._store_pieces(node.arguments[-1], node.object, *node.arguments[:-1])
+        else:
+            pieces = self._pieces_of(node)
+        try:
+            first = self._work_out(pieces)
+            code = generate()
+        finally:
+            self._forget(pieces)
+        if not first:
+            return code
+        return f"{{ {first}{code}; }}" if statement else f"({{ {first}{code}; }})"
+
+    def _work_out(self, pieces) -> str:
+        """The C that keeps in variables the pieces up to the last call; with something read after it (f() + g, g a
+        global), the call too. Until _forget, each one is its variable"""
+        last = max((i for i, p in enumerate(pieces) if self._acts(p)), default=-1)
+        if last >= 0 and last < len(pieces) - 1:
+            last += 1
+        first = ""
+        for piece in pieces[:max(last, 0)]:
+            self._value_n = getattr(self, "_value_n", 0) + 1
+            name = f"_dash_v{self._value_n}"
+            first += f"__auto_type {name} = {self._piece_value(piece)}; "
+            piece.worked_out = name
+        return first
+
+    @staticmethod
+    def _forget(pieces):
+        for piece in pieces:
+            piece.worked_out = None
+
+    def _store_pieces(self, value, *where):
+        """l[i] = v, p.x = v, l.push(v): first the value, and then where it goes"""
+        return [p for part in (value, *where) for p in self._pieces(part)]
+
+    def _store_in_order(self, pieces, store):
+        """A statement that stores something (store emits it), with what has to go first already in variables"""
+        indent = self.context.indent
+        try:
+            first = self._work_out(pieces)
+            if first:
+                self.emit(f"{indent}{{ {first}\n")
+            store()
+            if first:
+                self.emit(f"{indent}}}\n")
+        finally:
+            self._forget(pieces)
+
+    def _piece_value(self, piece) -> str:
+        """A piece of _in_order, for its variable: a text or an object that somebody else holds, held until it is used"""
+        code = self._generate_expression(piece)
+        if isinstance(piece, (FunctionCall, MethodCall, BinaryOp)):
+            return code
+        if self._str_owned(piece):
+            self.uses_strings = True
+            return code if getattr(piece, "copy_now", False) else f"_dash_str_tmpcopy({code})"
+        c_type = self._infer_c_type(piece)
+        return f"(({c_type})_dash_obj_lend({code}))" if self._is_obj_c_type(c_type) else code
+
+    @staticmethod
+    def _split_order(code: str):
+        """What _in_order wrote, ({ first; value; }), in two: ("first; ", "value"). Any other code: ("", code)"""
+        if not (code.startswith("({ __auto_type ") and code.endswith("; })")):
+            return "", code
+        inner, depth, quote, esc, cut = code[3:-4], 0, None, False, 0
+        for i, ch in enumerate(inner):
+            if quote:
+                quote, esc = (quote, False) if esc else (quote, True) if ch == "\\" else (None if ch == quote else quote, False)
+            elif ch in "\"'":
+                quote = ch
+            else:
+                depth += ch in "([{"
+                depth -= ch in ")]}"
+                if depth < 0:                        # (it closed before the end: "({ ... }) + ({ ... })")
+                    return "", code
+                if ch == ";" and depth == 0:
+                    cut = i + 2
+        return inner[:cut], inner[cut:]
+
+    def _value_first(self, holder, node, code: str, c_type: str):
+        """l[i] = f(), n.campo = f(): f may change the very list or field, so its value is worked out first and only then
+        is looked for where it goes (C is free to do it the other way round). (declaration, value, end of the block)"""
+        if (not self._calls_out(node) or isinstance(holder, SelfRef)
+                or isinstance(holder, VarRef) and holder.name not in self.global_objects):
+            return "", code, ""
+        self._value_n = getattr(self, "_value_n", 0) + 1
+        name = f"_dash_v{self._value_n}"
+        return f"{{ {c_type} {name} = {code}; ", name, " }"
 
     def _is_pure(self, fdef) -> bool:
         """A function or method that changes nothing that exists outside it: no field, element or
@@ -36177,24 +40279,26 @@ static {ret_type} {method_name}({params_str}) {{
 
     _REMOVING_METHODS = ("pop", "remove", "clear")
 
-    def _loop_keeps_elements(self, node) -> bool:
+    def _loop_keeps_elements(self, node, texts=False) -> bool:
         """for x in list: the loop holds the list, so an element can only go if something takes it
         out of a list (pop, remove, clear, l[i] = y). If the body cannot, x needs no reference of
         its own: no such change to a list (a dictionary's are fine), x not assigned, and only calls
-        to functions and methods that never take an element out of a list (_never_removes)."""
+        to functions and methods that never take an element out of a list (_never_removes). texts: the
+        same for a list of texts: what the analyzer knows is no list of texts (no_texts) does not count."""
         if node.variable in self._assigned_names(node.body):
             return False
         prog = self.analysis.program
         for n in self._walk_nodes(node.body):
             if isinstance(n, (EventLoop, WindowOpen, WindowClose)):
                 return False
-            if isinstance(n, ArrayAssign) and self._dict_value_kind(n.array) is None:
+            other = texts and getattr(n, "no_texts", False)
+            if isinstance(n, ArrayAssign) and not other and self._dict_value_kind(n.array) is None:
                 return False
             if isinstance(n, MethodCall):
-                if n.method in self._REMOVING_METHODS and self._dict_value_kind(n.object) is None:
+                if n.method in self._REMOVING_METHODS and not other and self._dict_value_kind(n.object) is None:
                     return False
                 method = self._method_of(n)
-                if method is not None and not self._never_removes(method):
+                if method is not None and not self._never_removes(method, texts):
                     return False
             if isinstance(n, FunctionCall):
                 if get_builtin(n.name):
@@ -36202,15 +40306,18 @@ static {ret_type} {method_name}({params_str}) {{
                         return False
                 elif not prog.get_struct(n.name):
                     f = prog.get_function(n.name)
-                    if f is None or not self._never_removes(f):
+                    if f is None or not self._never_removes(f, texts):
                         return False
         return True
 
-    def _never_removes(self, fdef) -> bool:
+    def _never_removes(self, fdef, texts=False) -> bool:
         """A function or method that never takes an element out of a list, itself or through what it
         calls (in its body a list and a dictionary cannot be told apart: any x[i] = y, pop, remove
-        or clear counts). Worked out once for the whole program (fixed point)."""
+        or clear counts, but for texts, a text out of a list, those the analyzer marked no_texts).
+        Worked out once for the whole program (fixed point)."""
         if getattr(self, "_keeps_ids", None) is None:
+            self._keeps_ids = {}
+        if texts not in self._keeps_ids:
             prog = self.analysis.program
             defs = list(prog.functions) + [m for st in prog.structs for m in getattr(st, "methods", [])]
             methods_by_name = {}
@@ -36221,10 +40328,11 @@ static {ret_type} {method_name}({params_str}) {{
 
             def ok(d):
                 for n in self._walk_nodes(d.body):
-                    if isinstance(n, (ArrayAssign, EventLoop, WindowOpen, WindowClose)):
+                    other = texts and getattr(n, "no_texts", False)
+                    if isinstance(n, (EventLoop, WindowOpen, WindowClose)) or isinstance(n, ArrayAssign) and not other:
                         return False
                     if isinstance(n, MethodCall):
-                        if n.method in self._REMOVING_METHODS:
+                        if n.method in self._REMOVING_METHODS and not other:
                             return False
                         if n.method in methods_by_name and not all(id(m) in keeps for m in methods_by_name[n.method]):
                             return False
@@ -36245,8 +40353,8 @@ static {ret_type} {method_name}({params_str}) {{
                     if id(d) in keeps and not ok(d):
                         keeps.discard(id(d))
                         changed = True
-            self._keeps_ids = keeps
-        return id(fdef) in self._keeps_ids
+            self._keeps_ids[texts] = keeps
+        return id(fdef) in self._keeps_ids[texts]
 
     _NUMERIC_TYPES = ("Int", "Bool", "Fixed", "Float")
 
@@ -36677,6 +40785,9 @@ static {ret_type} {method_name}({params_str}) {{
 
     def visit_ArrayAssign(self, node: ArrayAssign):
         """Generate code for array element assignment."""
+        self._store_in_order(self._store_pieces(node.value, node.array, node.index), lambda: self._array_assign(node))
+
+    def _array_assign(self, node: ArrayAssign):
         self.uses_arrays = True
         indent = self.context.indent
         kind = self._dict_value_kind(node.array)
@@ -36690,38 +40801,47 @@ static {ret_type} {method_name}({params_str}) {{
             key = self._dict_key(node.index, bool(i))
             value = self._generate_expression(node.value)
             if kind == "string":
-                self.emit(f"{indent}DashDict_set_str{i}({d}, {key}, {self._str_kept(node.value, value)});\n")
+                a, v, z = self._value_first(node.array, node.value, self._str_kept(node.value, value), "STRPTR")
+                self.emit(f"{indent}{a}DashDict_set_str{i}({d}, {key}, {v});{z}\n")
             elif kind != "int":
-                self.emit(f"{indent}DashDict_set_obj{i}({d}, {key}, (void *)({value}));\n")
+                a, v, z = self._value_first(node.array, node.value, f"(void *)({value})", "void *")
+                self.emit(f"{indent}{a}DashDict_set_obj{i}({d}, {key}, {v});{z}\n")
             else:
-                self.emit(f"{indent}DashDict_set{i}({d}, {key}, {value});\n")
+                a, v, z = self._value_first(node.array, node.value, value, "_DashP")
+                self.emit(f"{indent}{a}DashDict_set{i}({d}, {key}, {v});{z}\n")
             return
         array_name = self._array_ref(node.array)
         index = self._generate_expression(node.index)
         if self._is_fixed_list(node.array):   # l[i] = 2 in a list of Fixed: 2.0
-            self.emit(f"{indent}DashArray_set({array_name}, {index}, {self._fixed_value(node.value)});\n")
+            a, v, z = self._value_first(node.array, node.value, self._fixed_value(node.value), "_DashP")
+            self.emit(f"{indent}{a}DashArray_set({array_name}, {index}, {v});{z}\n")
             return
         if self._num_list(node.array) == "Double":
             self.uses_dbl_list = True
-            self.emit(f"{indent}DashArray_set_dbl({array_name}, {index}, {self._double_value(node.value)});\n")
+            a, v, z = self._value_first(node.array, node.value, self._double_value(node.value), "double")
+            self.emit(f"{indent}{a}DashArray_set_dbl({array_name}, {index}, {v});{z}\n")
             return
         if self._num_list(node.array) == "Float":
             self.uses_float = True
-            self.emit(f"{indent}DashArray_set({array_name}, {index}, _dash_f2l({self._generate_expression(node.value)}));\n")
+            a, v, z = self._value_first(node.array, node.value, f"_dash_f2l({self._generate_expression(node.value)})", "_DashP")
+            self.emit(f"{indent}{a}DashArray_set({array_name}, {index}, {v});{z}\n")
             return
         value = self._generate_expression(node.value)
         elem = self._array_elem_type(node.array)
         if elem == "string":
             self.uses_strings = True
-            self.emit(f"{indent}DashArray_set_str({array_name}, {index}, {self._str_kept(node.value, value)});\n")
+            a, v, z = self._value_first(node.array, node.value, self._str_kept(node.value, value), "STRPTR")
+            self.emit(f"{indent}{a}DashArray_set_str({array_name}, {index}, {v});{z}\n")
             return
         if elem and (self._is_obj_expr(node.value) or isinstance(node.value, NilLiteral)):
             # the array holds a reference to its structs or arrays
-            self.emit(f"{indent}DashArray_set_obj({array_name}, {index}, {value});\n")
+            a, v, z = self._value_first(node.array, node.value, value, "void *")
+            self.emit(f"{indent}{a}DashArray_set_obj({array_name}, {index}, {v});{z}\n")
             return
         if self._is_string_expr(node.value) or self._is_obj_expr(node.value):
             value = f"(_DashP){self._escape_any(node.value, value)}"
-        self.emit(f"{indent}DashArray_set({array_name}, {index}, {value});\n")
+        a, v, z = self._value_first(node.array, node.value, value, "_DashP")
+        self.emit(f"{indent}{a}DashArray_set({array_name}, {index}, {v});{z}\n")
 
     def visit_FunctionCall(self, node: FunctionCall):
         """Generate code for function call (as statement)."""
@@ -36731,14 +40851,14 @@ static {ret_type} {method_name}({params_str}) {{
         # Check if it's a builtin function
         builtin = get_builtin(node.name)
         if builtin:
-            c_code = self._generate_builtin_call(builtin, node.arguments)
-            if builtin.return_type != "void":
-                c_code = f"(void)({c_code})"  # result discarded on purpose
-            indent = self.context.indent
-            self.emit(f"{indent}{c_code};\n")
+            def call():
+                c_code = self._generate_builtin_call(builtin, node.arguments)
+                return f"(void)({c_code})" if builtin.return_type != "void" else c_code  # result discarded on purpose
+            self.emit(f"{self.context.indent}{self._in_order(node, call, True)};\n")
             return
 
-        self.emit(f"{self.context.indent}{self._callee(node)}({self._call_args(node)});\n")
+        code = self._in_order(node, lambda: f"{self._callee(node)}({self._call_args(node)})", True)
+        self.emit(f"{self.context.indent}{code};\n")
 
     @staticmethod
     def _asm_sections_in(body) -> bool:
@@ -36911,8 +41031,8 @@ static {ret_type} {method_name}({params_str}) {{
         "mui_image_button", "mui_help",
         # GadTools and ReAction string gadgets copy the text into their buffer; the
         # listview runtime makes its own copy of each line
-        "textfield_set", "ra_set_string", "listview_add",
-        "ra_listbrowser_add", "ra_add_radio", "ra_add_clicktab",
+        "textfield_set", "ra_set_string", "listview_add", "listview_add_lines",
+        "ra_listbrowser_add", "ra_listbrowser_add_lines", "ra_add_radio", "ra_add_clicktab",
         "ra_menu_title", "ra_menu_item", "ra_add_getfile",   # the ReAction runtime keeps its own copy
         "mouse_curve",                       # copies the factors of its list
         "tr", "catalog_open",                # look at their texts (tr gives back its own or the catalog's)
@@ -37048,6 +41168,19 @@ static {ret_type} {method_name}({params_str}) {{
                 self._pred_memo = None
         if isinstance(node, FunctionCall) and node.name == "__dash_asm_out":
             return f"_dasm{node.arguments[0].value}_o{node.arguments[1].value}"
+        if getattr(node, "worked_out", None):        # (see _in_order)
+            return node.worked_out
+        if getattr(node, "copy_now", False):         # (see _copy_what_changes)
+            node.copy_now = False
+            try:
+                return f"_dash_str_tmpcopy({self._generate_expression(node)})"
+            finally:
+                node.copy_now = True
+        self._copy_what_changes(node)
+        return self._in_order(node, lambda: self._generate_expression_1(node))
+
+    def _generate_expression_1(self, node: ASTNode) -> str:
+        """(_generate_expression, what is particular to each kind of node)"""
         amiga = self._amiga_expr(node)
         if amiga is not None:
             return amiga
@@ -37379,8 +41512,73 @@ static {ret_type} {method_name}({params_str}) {{
         else:
             return f"/* unknown expr: {type(node).__name__} */"
 
+    def _msg_kind(self, type_name: Optional[str]) -> str:
+        """How a value of that type travels in a message (MSG_RUNTIME): as it is, a text, or an object."""
+        from compiler.task_values import is_plain
+        if is_plain(type_name, {e.name for e in self.analysis.program.enums}):
+            return "_DASH_MSG_VAL"
+        return "_DASH_MSG_STR" if type_name == "String" else "_DASH_MSG_OBJ"
+
+    def _task_values_start(self, builtin: BuiltinFunc, arguments: List[ASTNode]) -> Optional[str]:
+        """task_start(f, v) of a task of values (docs/TAREAS_DISEÑO.md, T2): f takes or gives a text, a list, a
+        dictionary or a struct. v travels in a message to a bridge, _dash_tb_f, which runs f in the task's heap and
+        gives the message of its result (task_result: compiler/task_values.py). None for any other task_start."""
+        from compiler.task_values import bridged
+        prog = self.analysis.program
+        if not arguments or not isinstance(arguments[0], VarRef):
+            return None
+        func = prog.get_function(arguments[0].name)
+        if not bridged(func, {e.name for e in prog.enums}):
+            return None
+        if self.target == "dashos" and not self.host:
+            raise ValueError(f"task_start: {func.name} lleva textos, listas o structs, y en DashOS las tareas todavía "
+                             "comparten la memoria: solo números (docs/TAREAS_DISEÑO.md)")
+        if len(func.params) != 1:
+            raise ValueError(f"task_start: {func.name} tiene que recibir un valor (uno solo)")
+        from compiler.task_values import forbidden
+        bad = forbidden(func, prog)
+        if bad:
+            raise ValueError(f"{bad[1] or func.location}: task_start: {func.name} corre en una tarea con su propia "
+                             f"memoria y no puede {bad[0]}")
+        ptype = func.params[0].param_type if isinstance(func.params[0], FunctionParam) else None
+        if "Double" in (ptype, func.return_type):
+            raise ValueError(f"task_start: un Double todavía no viaja solo a una tarea ni vuelve de ella; dentro de un "
+                             f"struct, sí ({func.name})")
+        self.uses_task_values = self.uses_tasks = self.uses_strings = True
+        bridge = f"_dash_tb_{func.name}"
+        done = self.__dict__.setdefault("_task_bridges", set())
+        if func.name not in done:
+            done.add(func.name)
+            pc = self._dash_type_to_c(ptype) if ptype else "LONG"
+            rc = self._function_c_type(func)
+            arg = "_dash_msg_unpack(m)"
+            arg = (f"({{ union {{ float f; LONG l; }} u; u.l = (LONG){arg}; u.f; }})" if pc == "float"
+                   else f"({pc})({arg})")
+            call = f"{func.name}({arg})"
+            if rc == "void" or (not func.return_type and self._infer_function_return_type(func) == "void"):
+                body = f"{call}; return _dash_msg_pack(0, _DASH_MSG_VAL);"
+            elif rc == "float":
+                body = (f"union {{ float f; LONG l; }} u; u.f = {call}; "
+                        f"return _dash_msg_pack((_DashP)u.l, _DASH_MSG_VAL);")
+            else:
+                body = f"return _dash_msg_pack((_DashP)({call}), {self._msg_kind(func.return_type)});"
+            self.lambda_funcs.append(f"\n/* the bridge of a task of values: {func.name} in the task's heap (T2) */\n"
+                                     f"static APTR {bridge}(APTR m) {{ {body} }}\n")
+        value = self._generate_expression(arguments[1]) if len(arguments) > 1 else "0"
+        if ptype == "Float":
+            value = f"({{ union {{ float f; LONG l; }} u; u.f = {value}; u.l; }})"
+        stack, pri = ("0", "0")
+        if builtin.name == "task_start_with":
+            stack = self._generate_expression(arguments[2]) if len(arguments) > 2 else "0"
+            pri = self._generate_expression(arguments[3]) if len(arguments) > 3 else "0"
+        return (f"_dash_task_start_v((APTR){bridge}, (_DashP)({value}), {self._msg_kind(ptype)}, {stack}, {pri})")
+
     def _generate_builtin_call(self, builtin: BuiltinFunc, arguments: List[ASTNode]) -> str:
         """Generate C code for a builtin function call."""
+        if builtin.name in ("task_start", "task_start_with"):
+            code = self._task_values_start(builtin, arguments)
+            if code is not None:
+                return code
         if self.target == "dashos":
             from compiler.amiga_builtins import DASHOS_TEMPLATES, DASHOS_DIALOGS
             if builtin.name in DASHOS_TEMPLATES:   # (its own C on DashOS)
@@ -37592,6 +41790,8 @@ static {ret_type} {method_name}({params_str}) {{
                     # them past a barrier; a volatile store pins the result first
                     hoisted.append(f"volatile __typeof__({code}) {tmp} = ({code});")
                     code = tmp
+                if builtin.name == "str_find_any" and param_name == "bytes" and re.fullmatch(r'"(?:[^"\\]|\\.)*"', code):
+                    code = f"_DASH_KEY({code}, 0)"      # a fixed text: its table is made once (the hash is not used)
                 param_values[param_name] = code
             else:
                 param_values[param_name] = "0"  # Default for missing params
@@ -37688,6 +41888,10 @@ static {ret_type} {method_name}({params_str}) {{
 
     def visit_MemberAssign(self, node: MemberAssign):
         """Generate code for member assignment (player.x = 10)."""
+        owner = [node.target] if node.target is not None else []
+        self._store_in_order(self._store_pieces(node.value, *owner), lambda: self._member_assign(node))
+
+    def _member_assign(self, node: MemberAssign):
         if self._amiga_assign(node):
             return
         indent = self.context.indent
@@ -37712,7 +41916,9 @@ static {ret_type} {method_name}({params_str}) {{
             # the struct owns its String fields like a variable
             self.uses_strings = True
             self.assigned_str_fields.add((struct.name, node.member))
-            self.emit(self._str_set_code(indent, f"&{owner}->{node.member}", node.value, value))
+            a, v, z = self._value_first(owner_node, node.value, value, "STRPTR")
+            code = self._str_set_code(indent, f"&{owner}->{node.member}", node.value, v)
+            self.emit(f"{indent}{a}{code.strip()}{z}\n" if a else code)
             return
         if field and field.weak:
             # weak: the field only points (dashweb D6)
@@ -37726,15 +41932,18 @@ static {ret_type} {method_name}({params_str}) {{
             if new:
                 self.emit(f"{indent}_dash_obj_set_new((void **)&{owner}->{node.member}, {new});\n")
             else:
-                self.emit(f"{indent}_dash_obj_set((void **)&{owner}->{node.member}, {value});\n")
+                a, v, z = self._value_first(owner_node, node.value, value, "void *")
+                self.emit(f"{indent}{a}_dash_obj_set((void **)&{owner}->{node.member}, {v});{z}\n")
             return
         value = self._escape_any(node.value, value)
-        self.emit(f"{indent}{owner}->{node.member} = {value};\n")
+        a, v, z = (self._value_first(owner_node, node.value, value, self._dash_type_to_c(field.field_type)) if field
+                   else ("", value, ""))
+        self.emit(f"{indent}{a}{owner}->{node.member} = {v};{z}\n")
 
     def visit_MethodCall(self, node: MethodCall):
         """Generate code for method call as statement."""
         indent = self.context.indent
-        call_code = self._generate_method_call(node)
+        call_code = self._in_order(node, lambda: self._generate_method_call(node), True)
         self.emit(f"{indent}{call_code};\n")
 
     _LIST_METHODS = {"push": 1, "pop": 0, "insert": 2, "remove": 1, "clear": 0, "sort": 1}
@@ -37784,12 +41993,16 @@ static {ret_type} {method_name}({params_str}) {{
             return f"_dash_l2f(DashArray_pop({arr}))"
         if suffix == "_str" and node.method in ("push", "insert"):
             args[-1] = self._str_kept(node.arguments[-1], args[-1])
+        kept = {"_str": "STRPTR", "_obj": "void *", "_dbl": "double"}.get(suffix, "_DashP")    # (what goes in, in C)
         if node.method == "push":
             value = args[0] if suffix != "_obj" else f"(void *)({args[0]})"
-            return f"DashArray_push{suffix}({arr}, {value})"
+            a, v, z = self._value_first(node.object, node.arguments[0], value, kept)
+            return f"({a}DashArray_push{suffix}({arr}, {v});{z})" if a else f"DashArray_push{suffix}({arr}, {value})"
         if node.method == "insert":
             value = args[1] if suffix != "_obj" else f"(void *)({args[1]})"
-            return f"DashArray_insert{suffix}({arr}, {args[0]}, {value})"
+            a, v, z = self._value_first(node.object, node.arguments[1], value, kept)
+            return (f"({a}DashArray_insert{suffix}({arr}, {args[0]}, {v});{z})" if a
+                    else f"DashArray_insert{suffix}({arr}, {args[0]}, {value})")
         if node.method == "pop":
             if suffix == "_obj":
                 c_type = {"array": "DashArrayLong *", "dict": "DashDict *"}.get(elem) or f"_Dash_{elem[7:]} *"
@@ -37860,8 +42073,8 @@ static {ret_type} {method_name}({params_str}) {{
         """Generate C code for a method call on a struct instance."""
         if self._is_list_method(node):
             return self._generate_list_method(node)
-        if self._dict_value_kind(node.object) is not None and node.method in ("has", "remove", "keys", "clear"):
-            # d.has(k), d.remove(k), d.keys(), d.clear() (dashweb D5)
+        if self._dict_value_kind(node.object) is not None and node.method in ("has", "remove", "keys", "clear", "copy"):
+            # d.has(k), d.remove(k), d.keys(), d.clear() (dashweb D5), d.copy()
             self.uses_dicts = self.uses_arrays = self.uses_strings = True
             d = self._generate_expression(node.object)
             i = "i" if node.method in ("has", "remove") and self._dict_int_keys(node.object) else ""
@@ -37949,9 +42162,17 @@ static {ret_type} {method_name}({params_str}) {{
         caller's temporaries are released (_dash_obj_lend).
         A text field that nothing in the program assigns, of a local variable or
         parameter, goes as it is: it lives as long as that object (dashweb D22)."""
+        if getattr(arg, "worked_out", None) and not isinstance(arg, (FunctionCall, MethodCall)):
+            return code                              # (_piece_value holds it)
         shared = isinstance(arg, (MemberAccess, PropertyAccess, ArrayAccess)) or (
             isinstance(arg, VarRef) and (arg.name in self.global_strings or arg.name in self.global_objects))
         if not shared:
+            # an object just made (f(new())): only the caller's temporaries hold it, and the first variable of the
+            # callee that takes it and changes would free it while the callee still uses it
+            if isinstance(arg, (FunctionCall, MethodCall, ArrayLiteral, DictLiteral)) and not self._is_string_expr(arg):
+                c_type = self._infer_c_type(arg)
+                if self._is_obj_c_type(c_type):
+                    return f"(({c_type})_dash_obj_lend({code}))"
             return code
         if (isinstance(arg, MemberAccess) and arg.object_name not in self.global_objects
                 and arg.object_name not in self.global_strings and self._is_string_expr(arg)):
@@ -38066,6 +42287,8 @@ static {ret_type} {method_name}({params_str}) {{
         """True if the String expression is text that something owns, never a temporary: a literal,
         a String variable of this function or a global, a String field, an element of a list or a
         dictionary of Strings. (A parameter or loop variable may be a temporary of the caller.)"""
+        if getattr(node, "worked_out", None):        # (in a variable of _in_order: already a temporary)
+            return False
         if isinstance(node, StringLiteral):
             return True
         if isinstance(node, VarRef):
@@ -38115,6 +42338,9 @@ static {ret_type} {method_name}({params_str}) {{
         through _dash_str_set, which adopts a temporary (see _lent_str)."""
         if self._str_owned(node):
             return f"{indent}_dash_str_set_copy({target}, {code});\n"
+        first, last = self._split_order(code)
+        if first and self._concat_args(last):
+            return f"{indent}{{ {first}_dash_str_set_join({target}, {self._concat_args(last)}); }}\n"
         join = self._concat_args(code)
         if join:
             return f"{indent}_dash_str_set_join({target}, {join});\n"
@@ -38743,13 +42969,15 @@ static {ret_type} {method_name}({params_str}) {{
 
     def _generate_dict_literal(self, node: DictLiteral) -> str:
         """{"a": 1, ...} -> DashDict_from(kind, n, keys, values) (dashweb D5)."""
+        self._copy_what_changes(node)
         self.uses_dicts = self.uses_arrays = self.uses_strings = True
         value_kind = self._dict_value_kind(node)
         kind = "_DASH_ARR_STRS" if value_kind == "string" else "0" if value_kind == "int" else "_DASH_ARR_OBJS"
         if not node.keys:
             return f"DashDict_new({kind})"
         keys = ", ".join(self._generate_expression(k) for k in node.keys)
-        values = ", ".join(f"(_DashP)({self._generate_expression(v)})" for v in node.values)
+        # (a text of a parameter, copied: it may be a temporary of the caller, as in d["a"] = p)
+        values = ", ".join(f"(_DashP)({self._lent_str(v, self._generate_expression(v))})" for v in node.values)
         n = len(node.keys)
         if self._dict_int_keys(node):            # {1: "a"} (Lorraine D9)
             return f"DashDict_fromi({kind}, {n}, (LONG[]){{{keys}}}, (_DashP[]){{{values}}})"
@@ -38757,6 +42985,7 @@ static {ret_type} {method_name}({params_str}) {{
 
     def _generate_array_literal(self, node: ArrayLiteral) -> str:
         """Generate code for array literal - returns a temp variable name."""
+        self._copy_what_changes(node)
         # This is tricky - we need to generate initialization code
         # For now, we'll generate inline and hope the context handles it
         # Better approach would be to generate a helper call
@@ -38792,7 +43021,7 @@ static {ret_type} {method_name}({params_str}) {{
         for e in node.elements:
             code = self._generate_expression(e)
             if elem:
-                elements.append(f"(_DashP){code}")
+                elements.append(f"(_DashP){self._lent_str(e, code) if elem == 'string' else code}")
             else:
                 elements.append(f"(_DashP){self._escape_any(e, code)}"
                                 if self._is_string_expr(e) or self._is_obj_expr(e) else code)
@@ -38858,6 +43087,8 @@ static {ret_type} {method_name}({params_str}) {{
             return self.var_types[node.name]
         if isinstance(node, ArraySlice) and isinstance(node.array, VarRef):
             return self.var_types.get(node.array.name) or "array"
+        if isinstance(node, MethodCall) and node.method == "keys" and self._dict_value_kind(node.object) is not None:
+            return "array" if self._dict_int_keys(node.object) else "array:string"
         if isinstance(node, (FunctionCall, MethodCall, PropertyAccess, MemberAccess, ArrayAccess)):
             declared = self._list_var_type(self._declared_type_of(node))
             if declared:
@@ -39017,7 +43248,7 @@ static {ret_type} {method_name}({params_str}) {{
         vt = None
         if isinstance(node, VarRef):
             vt = self.var_types.get(node.name)
-        elif isinstance(node, (FunctionCall, PropertyAccess, MemberAccess)):
+        elif isinstance(node, (FunctionCall, MethodCall, PropertyAccess, MemberAccess)):
             vt = self._list_var_type(self._declared_dict_type(node))
         elif isinstance(node, ArrayAccess):
             # d[k] of a dictionary of dictionaries, l[i] of a list of them (D53)
@@ -39033,9 +43264,18 @@ static {ret_type} {method_name}({params_str}) {{
             func = self.analysis.program.get_function(node.name) or self._foreign_func(node.name)
             return func.return_type if func else None
         if isinstance(node, MethodCall):
+            if node.method == "copy" and self._dict_value_kind(node.object) is not None:
+                return self._declared_type_of(node.object) or self._dict_decl_of(node.object)
             method = self._method_of(node)
             return method.return_type if method else None
         return None
+
+    def _dict_decl_of(self, node: ASTNode) -> str:
+        """The {K: T} of a dictionary nobody declared (a literal, or a variable that got one)."""
+        kind = self._dict_value_kind(node)
+        value = {"string": "String", "int": "Int", "array": "Array"}.get(kind) or (
+            kind[7:] if kind.startswith("struct:") else "Int")
+        return f"{{{'Int' if self._dict_int_keys(node) else 'String'}: {value}}}"
 
     def _declared_dict_type(self, node: ASTNode) -> Optional[str]:
         """The {String: T} type a call or a struct field declares, if any."""

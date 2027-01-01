@@ -180,7 +180,6 @@ static const char *p_volumen(const char *vol)
         if (!t || !*t) t = ".";
         if (i < 3) snprintf(sitios[i], DOS_CAMINO, "%s/dash/%s", t, nombres[i]);
         else if (i == 3) snprintf(sitios[i], DOS_CAMINO, "%s/dash/ENVARC", h && *h ? h : t);
-        for (q = sitios[i]; *q; q++) if (*q == '\\') *q = '/';
 #else
         const char *t = getenv("TMPDIR"), *h = getenv("HOME");
         if (!t || !*t) t = "/tmp";
@@ -193,6 +192,11 @@ static const char *p_volumen(const char *vol)
             exe[n > 1 ? n - 1 : n] = 0;
             snprintf(sitios[i], DOS_CAMINO, "%s%s", n ? exe : ".", i == 5 ? "/Locale" : "");
         }
+#ifdef _WIN32
+        /* (las \ de %TEMP% como /; aquí, no entre el if y su else: el else de PROGDIR: y LOCALE: se quedaba con el
+           if del for y en Windows eran el cajón actual, no el del programa: Tachyon sin iconos ni catálogos) */
+        for (q = sitios[i]; *q; q++) if (*q == '\\') *q = '/';
+#endif
         if (i < 4) p_crear(sitios[i]);
     }
     return sitios[i];
@@ -419,9 +423,6 @@ static int ds_nombre(const DSitio *s, char *out, long cap)
     return 1;
 }
 
-long dash_plat_choose(int save) { (void)save; return -1; }   /* (aún sin selector en el escritorio) */
-
-static int dos_sitio(const char *name, DSitio *s);
 long dash_plat_path_free_kb(const char *name)
 {
     DSitio s;
@@ -1032,6 +1033,140 @@ static int dos_sitio(const char *name, DSitio *s)
     return dos_juntar("", name, s->path);
 }
 
+#ifdef DASH_PLAT_POSIX
+/* ======== los diálogos de ficheros de un escritorio: runtime/anfitrion/dialogos.c enseña el del sistema ======== */
+int dash_dialogo_sistema(int modo, const char *titulo, const char *globs, const char *cajon, const char *nombre,
+                         char *out, unsigned long cap);
+void dash_dialogo_aviso(const char *titulo, const char *es, const char *en);
+
+/* Lo largo de la secuencia UTF-8 que empieza en p (1 a 4), o 0 si no lo es */
+static int dos_utf8(const unsigned char *p)
+{
+    int n = p[0] < 0x80 ? 1 : p[0] >= 0xC2 && p[0] < 0xE0 ? 2 : (p[0] & 0xF0) == 0xE0 ? 3 : p[0] >= 0xF0 && p[0] < 0xF5 ? 4 : 0, i;
+    for (i = 1; i < n; i++) if ((p[i] & 0xC0) != 0x80) return 0;
+    return n;
+}
+
+/* Un texto del programa en UTF-8. En el escritorio ya suelen serlo, pero un programa puede guardar los suyos en Latin-1,
+   como en el Amiga (las páginas de Tachyon): un byte que no es UTF-8 se toma por una letra de Latin-1. En una línea:
+   los de control, espacios */
+static void dos_texto(const char *s, char *out, unsigned long cap)
+{
+    const unsigned char *p = (const unsigned char *)(s ? s : "");
+    unsigned long n = 0;
+    while (*p) {
+        int k = dos_utf8(p);
+        if (n + 5 > cap) break;
+        if (!k) {
+            out[n++] = (char)(0xC0 | *p >> 6);
+            out[n++] = (char)(0x80 | (*p++ & 0x3F));
+        } else if (*p < 32 || *p == 127) { out[n++] = ' '; p++; }
+        else while (k--) out[n++] = (char)*p++;
+    }
+    out[n] = 0;
+}
+
+/* Un nombre de fichero para el diálogo: sin nada que lo lleve a otro cajón ni que el sistema no admita (viene a veces
+   de una web: "../../x", "AC/DC.mp3") */
+static void dos_nombre_limpio(char *s)
+{
+    char *p;
+    for (p = s; *p; p++)
+#ifdef _WIN32
+        if (strchr("/\\:*?\"<>|", *p)) *p = '_';
+#else
+        if (*p == '/') *p = '_';
+#endif
+    if (!strcmp(s, ".") || !strcmp(s, "..")) *s = 0;
+}
+
+/* Un patrón del Amiga ("#?.(lha|zip)") como los del escritorio ("*.lha;*.zip"), en out; "" (todo) si es "#?" o usa lo que
+   ahí no hay ("~(x)", "[a-z]", "#a"). Los paréntesis se abren por dentro: "a(b|c)d" son "abd" y "acd" */
+static int dos_globs(const char *p, char *out, unsigned long cap)
+{
+    const char *c = strchr(p, ')'), *a, *q;
+    unsigned long n;
+    if (c) {
+        char otro[256];
+        for (a = c; a > p && *a != '('; a--) ;
+        if (*a != '(') return 0;
+        for (q = a + 1; q <= c; q = q + n + 1) {
+            for (n = 0; q[n] != '|' && q[n] != ')'; n++) ;
+            if ((unsigned long)snprintf(otro, sizeof otro, "%.*s%.*s%s", (int)(a - p), p, (int)n, q, c + 1) >= sizeof otro ||
+                !dos_globs(otro, out, cap)) return 0;
+        }
+        return 1;
+    }
+    n = strlen(out);
+    if (n && n + 2 < cap) out[n++] = ';';
+    for (; *p; p++) {
+        if (n + 2 >= cap || strchr("(~[]'%; ", *p) || (*p == '#' && p[1] != '?')) return 0;
+        if (*p == '#') { out[n++] = '*'; p++; }
+        else out[n++] = *p == '|' ? ';' : *p;
+    }
+    out[n] = 0;
+    return 1;
+}
+
+/* ¿Un cajón que está? Le quita la '/' del final (el stat de Windows no la admite), menos a "/" y "C:/" */
+static int dos_es_cajon(DSitio *s)
+{
+    struct stat st;
+    unsigned long n = strlen(s->path);
+    while (n > 1 && (s->path[n - 1] == '/' || s->path[n - 1] == '\\') && s->path[n - 2] != ':') s->path[--n] = 0;
+    return stat(p_camino(s), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+long dash_plat_dialogo(int modo, const char *titulo, const char *patron, const char *cajon, const char *nombre,
+                       char *out, long cap)
+{
+    static char ultimo[DOS_CAMINO];               /* donde se eligió el último fichero, como el requester de asl */
+    char tit[1024], nom[1024], caj[1024], globs[256], entero[1024];
+    DSitio s;
+    long r;
+    int hay;
+    dos_texto(titulo, tit, sizeof tit);
+    dos_texto(nombre, nom, sizeof nom);
+    dos_nombre_limpio(nom);
+    globs[0] = 0;
+    if (patron && *patron && (!dos_globs(patron, globs, sizeof globs) || !strcmp(globs, "*"))) globs[0] = 0;
+    /* el cajón: el pedido (o, en Latin-1, en UTF-8), el de la última vez, el actual */
+    hay = cajon && *cajon && dos_sitio(cajon, &s) && dos_es_cajon(&s);
+    if (!hay && cajon && *cajon) {
+        dos_texto(cajon, caj, sizeof caj);
+        hay = dos_sitio(caj, &s) && dos_es_cajon(&s);
+    }
+    if (!hay && modo != 2 && ultimo[0]) hay = dos_sitio(ultimo, &s) && dos_es_cajon(&s);
+    if (!hay) hay = dos_sitio("", &s);
+    strcpy(caj, hay ? p_camino(&s) : ".");
+#ifndef _WIN32
+    if (caj[0] != '/') {                          /* (entero: el diálogo es otro programa) */
+        if (!getcwd(entero, sizeof entero)) strcpy(entero, "/");
+        if (strcmp(caj, ".") && strlen(entero) + strlen(caj) + 2 < sizeof entero) {
+            strcat(entero, "/");
+            strcat(entero, caj);
+        }
+        strcpy(caj, entero);
+    }
+#else
+    (void)entero;
+#endif
+    out[0] = 0;
+    r = dash_dialogo_sistema(modo, tit, globs, caj, nom, out, (unsigned long)cap);
+    if (r == 1 && strlen(out) >= DOS_CAMINO) {    /* (los ficheros de Dash no llegan a tanto: dos_sitio) */
+        dash_dialogo_aviso(tit, "La ruta elegida es demasiado larga: el máximo son 255 bytes.",
+                           "The chosen path is too long: 255 bytes at most.");
+        r = -1;
+    }
+    if (r != 1) out[0] = 0;
+    else if (modo != 2) {
+        strcpy(ultimo, out);
+        ultimo[dos_ultimo(ultimo) - ultimo] = 0;
+    }
+    return r;
+}
+#endif
+
 /* Ficheros abiertos: con un búfer de 4 KB, para leer o escribir de poco en poco (FGetC, FPutC) sin un viaje al
    servicio cada vez. Con la memoria de los búferes de Dash (por debajo de 2 GB): file_open da el fichero a un Int, que
    en DashOS es de 32 bits */
@@ -1065,11 +1200,32 @@ LONG Close(BPTR fh)
 {
     DFile *f = (DFile *)fh;
     int ok;
-    if (!f || fh == 1) return 0;
+    if (!f || fh == 1 || fh == 2) return 0;
     ok = dos_vaciar(f);
     ds_close(f->h);
     dash_plat_buffer_free(f);
     return ok;
+}
+
+/* La entrada del programa (Input(), la asa 2): con su búfer, para FGets de carácter en carácter. Lo que hay de una
+   vez (una línea del terminal) o lo que se pide, sin esperar a llenar el búfer */
+static unsigned char dos_in_buf[DOS_BUF];
+static long dos_in_pos, dos_in_len;
+
+static LONG dos_in_read(unsigned char *d, LONG len)
+{
+    long r;
+    if (dos_in_pos >= dos_in_len) {
+        if (len >= DOS_BUF) return (LONG)dash_plat_read(d, len);
+        if ((r = dash_plat_read(dos_in_buf, DOS_BUF)) <= 0) return (LONG)r;
+        dos_in_pos = 0;
+        dos_in_len = r;
+    }
+    r = dos_in_len - dos_in_pos;
+    if (r > len) r = len;
+    memcpy(d, dos_in_buf + dos_in_pos, (unsigned long)r);
+    dos_in_pos += r;
+    return (LONG)r;
 }
 
 LONG Read(BPTR fh, APTR buf, LONG len)
@@ -1077,6 +1233,7 @@ LONG Read(BPTR fh, APTR buf, LONG len)
     DFile *f = (DFile *)fh;
     unsigned char *d = buf;
     long hecho = 0, k, r;
+    if (fh == 2 && len >= 0) return dos_in_read(d, len);
     if (!f || fh == 1 || len < 0) return -1;
     if (f->sucio && !dos_vaciar(f)) return -1;
     while (hecho < len) {
@@ -1133,7 +1290,7 @@ LONG Seek(BPTR fh, LONG pos, LONG mode)
 {
     DFile *f = (DFile *)fh;
     long antes, n;
-    if (!f || fh == 1) return -1;
+    if (!f || fh == 1 || fh == 2) return -1;
     antes = f->pos;
     if (mode == OFFSET_END) {
         if (f->sucio && !dos_vaciar(f)) return -1;
@@ -1153,6 +1310,11 @@ LONG FGetC(BPTR fh)
 LONG UnGetC(BPTR fh, LONG c)
 {
     DFile *f = (DFile *)fh;
+    if (fh == 2) {
+        if (c == -1 || !dos_in_pos) return 0;
+        dos_in_buf[--dos_in_pos] = (unsigned char)c;
+        return c;
+    }
     if (!f || fh == 1 || c == -1 || !f->pos) return 0;
     f->pos--;
     return c;

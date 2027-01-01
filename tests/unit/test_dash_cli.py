@@ -97,9 +97,9 @@ class CpuFlags(unittest.TestCase):
         b = emu68_flags(["-m68020"])
         self.assertEqual(len(b), 1)
         self.assertTrue(b[0].startswith("-B") and os.path.exists(os.path.join(b[0][2:], "as")))
-        self.assertEqual(cpu_flags(None, True), ["-m68020", "-m68881"] + b)
-        self.assertEqual(cpu_flags("68020"), ["-m68020"] + b)
-        self.assertEqual(cpu_flags("68060", True), ["-m68020", "-mtune=68060", "-m68881"] + b)
+        self.assertEqual(cpu_flags(None, True), ["-m68020", "-m68881", "-mnobitfield"] + b)
+        self.assertEqual(cpu_flags("68020"), ["-m68020", "-mnobitfield"] + b)
+        self.assertEqual(cpu_flags("68060", True), ["-m68020", "-mtune=68060", "-m68881", "-mnobitfield"] + b)
 
     @unittest.skipUnless(os.path.exists("/opt/amiga/bin/m68k-amigaos-gcc"), "needs the Amiga toolchain")
     def test_68060_without_64_bit_multiply(self):
@@ -138,3 +138,19 @@ class Version(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(), f"Dash {__version__}")
         self.assertRegex(__version__, r"^\d+\.\d+\.\d+$")
+
+
+class MissingOutput(unittest.TestCase):
+    """./dash --dashos / --linux with -o and no file after it (or another option after it) said how to use it? It
+    ended in an IndexError; "-o --memcheck" wrote a file called --memcheck."""
+    def run_dash(self, *args):
+        return subprocess.run([sys.executable, os.path.join(ROOT, "dash"), *args], cwd=ROOT,
+                              capture_output=True, text=True, timeout=60)
+
+    def test_o_at_the_end(self):
+        for target in ("--linux", "--dashos"):
+            for tail in (["-o"], ["-o", "--memcheck"]):
+                r = self.run_dash(target, "examples/hola.dash", *tail)
+                self.assertEqual(r.returncode, 1, (target, tail, r.stderr))
+                self.assertIn("uso:", r.stderr)
+                self.assertNotIn("Traceback", r.stderr)

@@ -442,6 +442,11 @@ Creates an empty list with its scroll bar. Lines are added with `listview_add`. 
         "en": "- `gad`: the list's number.\n- `text`: the line.\n\nAdds a line at the end. The list keeps its own copy of the text.\n",
         "see": ["listview_clear"],
     },
+    "listview_add_lines": {
+        "es": "- `gad`: el número de la lista.\n- `text`: las líneas, separadas por saltos de línea.\n\nLas añade al final todas de una vez: mucho más rápido que `listview_add` una a una.\n",
+        "en": "- `gad`: the list's number.\n- `text`: the lines, separated by line breaks.\n\nAdds them at the end all at once: much faster than `listview_add` one by one.\n",
+        "see": ["listview_add"],
+    },
     "listview_clear": {
         "es": "- `gad`: el número de la lista.\n\nQuita todas las líneas y deja la lista sin ninguna elegida.\n",
         "en": "- `gad`: the list's number.\n\nRemoves every line and leaves no line chosen.\n",
@@ -594,6 +599,9 @@ Creates a bordered box that shows a number and cannot be edited. For a counter o
 
 Abre la petición de ficheros del sistema (ASL) y espera. Devuelve la ruta entera del fichero elegido, o `""` si se
 canceló. La siguiente vez se abre en el cajón de la última.
+
+En Windows sale el diálogo de Windows, y en Linux el de `zenity` o `kdialog`: hace falta uno de los dos instalado. Si no
+se puede enseñar, sale un aviso y devuelve `""`.
 """,
         "en": """\
 - `title`: the requester's title.
@@ -602,6 +610,9 @@ canceló. La siguiente vez se abre en el cajón de la última.
 
 Opens the system's file requester (ASL) and waits. Returns the full path of the chosen file, or `""` if it was
 cancelled. Next time it opens in the last drawer.
+
+On Windows it is the Windows dialog, and on Linux that of `zenity` or `kdialog`: one of them has to be installed. If it
+cannot be shown, there is a warning and it returns `""`.
 """,
         "see": ["dialog_file_at", "file_open_dialog"],
     },

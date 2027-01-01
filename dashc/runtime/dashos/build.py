@@ -49,8 +49,17 @@ def portables(host=None, gui=False, tls=False):
     fuentes = [REPO / "compiler" / "codegen.py", REPO / "compiler" / "amiga_builtins.py", HERE / "portables.py",
                *(REPO / "runtime" / "dashos").glob("*.h"),
                *(REPO / "runtime" / "anfitrion" / "amiga").glob("*.h")]
-    if not f.exists() or f.stat().st_mtime < max(x.stat().st_mtime for x in fuentes):   # (unos 30 s)
-        subprocess.run([sys.executable, str(HERE / "portables.py"), *(["--anfitrion", host] if host else [])], check=True)
+    viejo = lambda: not f.exists() or f.stat().st_mtime < max(x.stat().st_mtime for x in fuentes)
+    if viejo():   # (unos 30 s)
+        # Con cerrojo: si muchos tests compilan a la vez, uno solo la rehace y los demás esperan y la leen. Sin él,
+        # cada uno lanzaba su portables.py, que ya usa todos los núcleos (32 x 32 procesos, 33 GB de memoria).
+        import fcntl
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with open(f.with_name("portables.lock"), "w") as cerrojo:
+            fcntl.flock(cerrojo, fcntl.LOCK_EX)
+            if viejo():
+                subprocess.run([sys.executable, str(HERE / "portables.py"), *(["--anfitrion", host] if host else [])],
+                               check=True)
     names = [n for n in f.read_text().split() if n]
     if gui:
         names += [n for n in f.with_name("portables_gui.txt").read_text().split() if n]
@@ -66,7 +75,7 @@ def runtime_c(memcheck, host=None, gui=False, tls=False):
     bs = gen_lib.builtins(dashos=True)
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "cocina.dash"
-        src.write_text(cocina(gui) + "\nfunc _cocina_builtins()\n" +
+        src.write_text(cocina(gui) + (TAREA if host else "") + "\nfunc _cocina_builtins()\n" +
                        "".join(f"    {n}({', '.join('0' for _ in bs[n].params)})\n" for n in portables(host, gui, tls)) +
                        "end\n",
                        encoding="utf-8")
@@ -142,6 +151,28 @@ def api_wrappers(gui=False):
         text = text.replace("return (LONG)d->title;", "return (_DashP)d->title;")   # (un texto: puntero entero)
         text = text.replace("return (LONG)w->Title;", "return (_DashP)w->Title;")
     return text
+
+
+# una tarea de valores (T2) y un canal (T3): el MSG_RUNTIME y el CHAN_RUNTIME de ./dash, solo en el escritorio (en DashOS las tareas aún comparten la
+# memoria)
+TAREA = """
+func _cocina_tarea(s: String) -> String
+    return s
+end
+
+func _cocina_tareas()
+    ta = task_start(_cocina_tarea, "x")
+    Print task_result(ta)
+    task_free(ta)
+    ch = channel(String)
+    ch.send("x")
+    Print "#{ch.receive()} #{ch.try_receive()} #{ch.pending()} #{ch.closed()} #{ch.signal()}"
+    ch.close()
+    for x in ch
+        Print x
+    end
+end
+"""
 
 
 def cocina(gui=False):
@@ -257,6 +288,8 @@ def build(memcheck=False, be=False, host=None, gui=False, tls=False):
 
 
 if __name__ == "__main__":
+    import temporales
+    temporales.preparar()
     print(build("--memcheck" in sys.argv, "--be" in sys.argv,
                 sys.argv[sys.argv.index("--anfitrion") + 1] if "--anfitrion" in sys.argv else None, "--gui" in sys.argv,
                 "--tls" in sys.argv))

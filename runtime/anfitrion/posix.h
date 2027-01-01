@@ -34,6 +34,13 @@ long dash_plat_write(const void *buf, long len)
     return len;
 }
 
+long dash_plat_read(void *buf, long len)
+{
+    ssize_t r;
+    while ((r = read(0, buf, (size_t)len)) < 0 && errno == EINTR) ;
+    return (long)r;
+}
+
 void dash_plat_exit(int code) { exit(code); }
 
 void dash_plat_sleep(unsigned long us)
@@ -94,6 +101,53 @@ void *dash_plat_thread_start(void *(*f)(void *), void *arg, unsigned long stack)
 
 void dash_plat_thread_join(void *t) { pthread_join((pthread_t)t, NULL); }
 void dash_plat_yield(void) { sched_yield(); }
+
+/* un cerrojo y una espera entre hilos (los canales de Dash, docs/TAREAS_DISEÑO.md, T3); NULL si no hay memoria */
+void *dash_plat_lock_new(void)
+{
+    pthread_mutex_t *m = malloc(sizeof(pthread_mutex_t));
+    if (m && pthread_mutex_init(m, NULL)) { free(m); m = NULL; }
+    return m;
+}
+void dash_plat_lock(void *l) { pthread_mutex_lock((pthread_mutex_t *)l); }
+void dash_plat_unlock(void *l) { pthread_mutex_unlock((pthread_mutex_t *)l); }
+void dash_plat_lock_free(void *l) { pthread_mutex_destroy((pthread_mutex_t *)l); free(l); }
+void *dash_plat_cond_new(void)
+{
+    pthread_cond_t *c = malloc(sizeof(pthread_cond_t));
+#ifdef __APPLE__
+    if (c && pthread_cond_init(c, NULL)) { free(c); c = NULL; }
+#else
+    pthread_condattr_t a;                  /* (el reloj de dash_plat_cond_wait_ms: uno que nadie pone en hora) */
+    if (pthread_condattr_init(&a)) { free(c); return NULL; }
+    pthread_condattr_setclock(&a, CLOCK_MONOTONIC);
+    if (c && pthread_cond_init(c, &a)) { free(c); c = NULL; }
+    pthread_condattr_destroy(&a);
+#endif
+    return c;
+}
+/* suelta l, espera a un dash_plat_cond_wake de c y vuelve con l cogido */
+void dash_plat_cond_wait(void *c, void *l) { pthread_cond_wait((pthread_cond_t *)c, (pthread_mutex_t *)l); }
+/* lo mismo, como mucho ms milisegundos */
+void dash_plat_cond_wait_ms(void *c, void *l, long ms)
+{
+    struct timespec t;
+    if (ms < 0) ms = 0;
+#ifdef __APPLE__
+    t.tv_sec = ms / 1000;
+    t.tv_nsec = ms % 1000 * 1000000L;
+    pthread_cond_timedwait_relative_np((pthread_cond_t *)c, (pthread_mutex_t *)l, &t);
+#else
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    t.tv_sec += ms / 1000;
+    t.tv_nsec += ms % 1000 * 1000000L;
+    if (t.tv_nsec >= 1000000000L) { t.tv_nsec -= 1000000000L; t.tv_sec++; }
+    pthread_cond_timedwait((pthread_cond_t *)c, (pthread_mutex_t *)l, &t);
+#endif
+}
+void dash_plat_cond_wake(void *c) { pthread_cond_broadcast((pthread_cond_t *)c); }   /* (a todos los que esperan) */
+void dash_plat_cond_free(void *c) { pthread_cond_destroy((pthread_cond_t *)c); free(c); }
+long dash_plat_cpu_cores(void) { long n = sysconf(_SC_NPROCESSORS_ONLN); return n > 0 ? n : 1; }
 
 long dash_plat_program_path(char *out, long cap)
 {

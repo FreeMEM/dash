@@ -84,7 +84,7 @@ PALABRAS_LENGUAJE = {
     "if": ("6", "if / else"), "else": ("6", "if / else"), "elif": ("6", "if / elif"), "while": ("6", "while"),
     "for": ("6", "for con rango"), "step": ("6", "for con rango"), "break": ("6", "break y continue"),
     "continue": ("6", "break y continue"), "stop": ("6", "comandos de control"), "wait": ("6", "comandos de control"),
-    "print": ("6", "comandos de control"), "func": ("7", "definicion basica"), "return": ("7", "definicion basica"),
+    "print": ("2", "print"), "func": ("7", "definicion basica"), "return": ("7", "definicion basica"),
     "fn": ("7", "funciones como valores"), "lambda": ("7", "funciones como valores"), "struct": ("8", "definicion"),
     "self": ("8", "metodos"), "interface": ("8", "interfaces"), "enum": ("9", "definicion"), "const": ("4", ""),
     "var": ("3", "variables globales"), "fixed": ("3", "fixed"), "double": ("3", "double"), "float": ("3", "float"),
@@ -470,7 +470,8 @@ def alias_lenguaje(caps_es):
             if clave != "m" + num:
                 continue
             if not comienzo:
-                destino = clave
+                destino = clave              # (el capítulo: no su primer apartado, que todo empieza por "")
+                break
             for k, (st, _) in enumerate(subs, 1):
                 if plegar(st).startswith(comienzo):
                     destino = f"{clave}_{k}"
@@ -517,15 +518,35 @@ def generar(lang: str):
     # el índice alfabético: cada nombre (las claves y las palabras del lenguaje) con su título
     ind.lineas = [Linea("T", x) for x in cortar(tx["indice_intro"])] + [Linea("B")]
     nombres = {}
+    # (un título que se repite, "Definicion" de structs y de enums, "Texto" del manual y del grupo de funciones, dice
+    # de dónde es: si no, dos entradas iguales llevaban a sitios distintos)
+    veces = {}
+    for f in fichas:
+        if f.tipo in "GM":
+            veces[plegar(f.titulo)] = veces.get(plegar(f.titulo), 0) + 1
     for f in fichas:
         if f.tipo == "F":
             nombres[f.clave] = (f.clave, f.clave)
         elif f.tipo in "GM":
-            nombres[plegar(f.titulo) + "\x00" + f.clave] = (f.titulo, f.clave)
+            texto = f.titulo
+            if veces[plegar(f.titulo)] > 1:
+                if f.tipo == "G":
+                    texto += f" ({tx['grupo']})"
+                elif "_" in f.clave:
+                    cap = por_clave[f.clave.rsplit("_", 1)[0]].titulo
+                    texto += " (" + re.sub(r"^\d+[a-z]?\.\s*|\s*\(.*\)$", "", cap) + ")"
+            nombres[plegar(f.titulo) + "\x00" + f.clave] = (texto, f.clave)
+    def clave_orden(t):
+        # (por la primera letra: sin el número del capítulo, también "20b. ", ni los guiones de "--debug")
+        t = plegar(t)
+        return re.sub(r"^[^a-z0-9]*(\d+[a-z]?\.\s)?[^a-z]*", "", t) or t
     for palabra, destino in alias.items():
+        # una palabra con la que ya empieza el título de su ficha ("nil: nil", "while: While") sobra: el título ya
+        # sale en el índice, en la misma letra y al mismo sitio
+        if clave_orden(por_clave[destino].titulo).startswith(palabra):
+            continue
         nombres[palabra + "\x00"] = (f"{palabra}: {por_clave[destino].titulo}", destino)
-    # (por la primera letra: sin el número del capítulo ni los guiones de "--debug")
-    for k in sorted(nombres, key=lambda k: re.sub(r"^[^a-z]*(\d+[a-z]?\.\s)?[^a-z]*", "", plegar(k)) or plegar(k)):
+    for k in sorted(nombres, key=clave_orden):
         texto, destino = nombres[k]
         ind.lineas.append(Linea("L", texto, destino))
     ind.lineas += [Linea("B"), Linea("L", tx["volver"], "inicio")]

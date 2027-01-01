@@ -1,7 +1,8 @@
 # Cookies HTTP (RFC 6265, lo que usan las webs): lib/http.dash guarda las de cada Set-Cookie y manda las que tocan
 # en la cabecera Cookie de cada petición. Por dominio (con Domain= también los subdominios; sin él, solo ese host),
 # ruta, Secure (solo por https), caducidad (Expires y Max-Age; sin ellas, de sesión: se olvidan al salir) y
-# HttpOnly (el JavaScript no las ve).
+# HttpOnly (el JavaScript no las ve). Domain= no vale para un sufijo público ("co.uk", "github.io": la lista corta
+# de cookies_sufijo_publico) ni en una IP.
 #
 #   cookies_recibir(url_parse("https://a.org/x/"), "id=7; Path=/; Max-Age=3600; HttpOnly")
 #   Print cookies_para(url_parse("https://a.org/y"))      # "id=7"
@@ -132,6 +133,44 @@ func cookies_recibir(u: Url, cabecera: String)
     cookies_poner(u, cabecera, true)
 end
 
+# Un host que es una IP: IPv4 (solo cifras y puntos) o IPv6 (entre corchetes, o con ":")
+func _cookies_es_ip(h: String) -> Bool
+    if h == ""
+        return false
+    end
+    if str_starts(h, "[") or str_find(h, ":") >= 0
+        return true
+    end
+    i = 0
+    while i < h.length
+        if str_find("0123456789.", h[i:i + 1]) < 0
+            return false
+        end
+        i = i + 1
+    end
+    return true
+end
+
+# Sufijos públicos que no pueden llevar una cookie de dominio. No es la Public Suffix List entera (pesa unos
+# 230 KB, mucho para un Amiga): los de país con segundo nivel ("co.uk", "com.es", "gob.es") y los de
+# alojamiento compartido más vistos. Uno raro que no esté aquí sigue aceptándose.
+func cookies_sufijo_publico(d: String) -> Bool
+    partes = str_split(d, ".")
+    if partes.length == 2 and partes[1].length == 2
+        s = partes[0]
+        if s == "co" or s == "com" or s == "org" or s == "net" or s == "gov" or s == "gob" or s == "edu" or s == "ac" or s == "nom" or s == "or" or s == "ne" or s == "go"
+            return true
+        end
+    end
+    compartidos = ["github.io", "gitlab.io", "netlify.app", "pages.dev", "vercel.app", "herokuapp.com", "blogspot.com", "appspot.com", "web.app", "firebaseapp.com", "azurewebsites.net", "cloudfront.net", "neocities.org", "glitch.me", "onrender.com", "fly.dev", "workers.dev", "000webhostapp.com", "duckdns.org", "dyndns.org"]
+    for c in compartidos
+        if d == c
+            return true
+        end
+    end
+    return false
+end
+
 # desde_http false: document.cookie (no puede poner ni pisar una HttpOnly)
 func cookies_poner(u: Url, cabecera: String, desde_http: Bool)
     partes = _cookies_trozos(cabecera, ";")
@@ -171,8 +210,16 @@ func cookies_poner(u: Url, cabecera: String, desde_http: Bool)
             if str_find(d, ".") < 0 and d != host
                 return
             end
-            c.dominio = d
-            c.solo_host = false
+            # ni un sufijo público ("co.uk", "github.io"): si es el host mismo, la cookie se queda solo para él.
+            # Con una IP, Domain solo vale si es esa IP, y la cookie también es solo para ella
+            if cookies_sufijo_publico(d) or _cookies_es_ip(host)
+                if d != host
+                    return
+                end
+            else
+                c.dominio = d
+                c.solo_host = false
+            end
         elif clave == "path" and str_starts(v, "/")
             c.ruta = v
         elif clave == "max-age"

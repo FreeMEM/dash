@@ -1,0 +1,108 @@
+# Test: for x in lista de textos, y el cuerpo cambia los textos de la lista: x sigue siendo el que era. La lista soltaba el
+# texto y x se quedaba con memoria ya libre. Con objetos ya se miraba; con textos, no.
+# memcheck
+# expect-out: l1 a b
+# expect-out: c1 a b
+# expect-out: uno ruido 2
+# expect-out: dos ruido 2
+# expect-out: f1 ruido 3
+# expect-out: z3 ruido 3
+# expect-out: h2 ruido 4
+# expect-out: h1 ruido 4
+# expect-out: p1! ruido 5
+# expect-out: p2! ruido 5
+# expect-out: r1 ruido 6
+# expect-out: abc 3
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+
+struct Caja
+    ts: [String]
+end
+
+var gl: [String] = []
+
+func ruido(n: Int) -> String
+    return "ruido " + n
+end
+
+func pone(l: [String], t: String)
+    l[1] = t
+end
+
+func vacia(c: Caja)
+    c.ts.clear()
+end
+
+func primero(l: [String]) -> String
+    for s in l
+        gl[0] = "otro " + 9
+        t = ruido(6)
+        return s + " " + t
+    end
+    return ""
+end
+
+Main
+    # el cuerpo la cambia
+    gl.push("l" + 1)
+    gl.push("l" + 2)
+    for s in gl
+        gl[0] = "x" + 1
+        gl[1] = "c" + 1
+        Print s + " a" + " b"
+    end
+    # por otra variable con la misma lista
+    c = Caja(["un" + "o", "dos"])
+    c.ts[0] = "uno" + ""
+    m = c.ts
+    for s in m
+        if s == "uno"
+            c.ts[0] = "y" + 2
+        end
+        Print s + " " + ruido(2)
+    end
+    # una función que la cambia
+    l = ["f" + 1, "f" + 2]
+    for s in l
+        pone(l, "z" + 3)
+        Print s + " " + ruido(3)
+    end
+    # quitando el que se mira
+    h = ["h" + 1, "h" + 2]
+    for i in (1..2)
+        for s in h
+            t = h.pop()
+            t = ""
+            if i == 1 or s != ""
+                Print "h" + (h.length + 1) + " " + ruido(4)
+            end
+            break
+        end
+    end
+    # x también cambia en el cuerpo
+    p = ["p" + 1, "p" + 2]
+    for s in p
+        p[0] = "q" + 1
+        s = s + "!"
+        Print s + " " + ruido(5)
+    end
+    # con un return dentro
+    gl[0] = "r" + 1
+    Print primero(gl)
+    # y si no la cambia nadie, sin copias
+    n = 0
+    s2 = ""
+    for s in ["a", "b", "c"]
+        s2 = s2 + s
+        n = n + 1
+    end
+    Print s2 + " " + n
+    k = Caja(["v" + 1])
+    for s in k.ts
+        vacia(k)
+        t = ruido(7)
+        if s != "v1"
+            Print "mal: " + s
+        end
+    end
+end

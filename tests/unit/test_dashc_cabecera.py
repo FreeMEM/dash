@@ -24,7 +24,8 @@ class TestCabecera(unittest.TestCase):
             self.assertIn("typedef struct _Dash_Nodo {\n    LONG n;\n    STRPTR nombre;\n    DashArray *hijos;\n"
                           "    struct _Dash_Nodo *padre;   /* weak */\n    LONG /* Bool: 0 o 1 */ visto;\n"
                           "    ULONG /* Float: sus bits */ x;\n} _Dash_Nodo;", t)
-            self.assertIn("LONG dl_arr_get(DashArray *a, LONG i);", t)
+            self.assertIn("DL_P dl_arr_get(DashArray *a, LONG i);", t)
+            self.assertIn("#define DL_P LONG\n", t)
 
 
 if __name__ == "__main__":

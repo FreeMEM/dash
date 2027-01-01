@@ -541,16 +541,51 @@ Those still open when the program ends are deleted.
 - `maxlen`: cuántos bytes como mucho.
 
 Lee de la entrada del programa: el Shell, o lo que llegue con `<`. En el Shell espera a que se pulse Return y
-devuelve cuántos bytes leyó, con el salto de línea; 0 al final de la entrada.
+devuelve cuántos bytes leyó, con el salto de línea; 0 al final de la entrada. Para tener la línea ya como texto,
+`console_read_line`.
 """,
         "en": """\
 - `buffer`: where to read into.
 - `maxlen`: how many bytes at most.
 
 Reads from the program's input: the Shell, or what comes in with `<`. In the Shell it waits for Return and returns
-how many bytes it read, line break included; 0 at the end of the input.
+how many bytes it read, line break included; 0 at the end of the input. To get the line as a string,
+`console_read_line`.
 """,
-        "see": ["console_write"],
+        "see": ["console_read_line", "console_write"],
+    },
+    "console_read_line": {
+        "es": """\
+Lee una línea de la entrada del programa: el Shell, o lo que llegue con `<`. En el Shell espera a que se pulse
+Return. Devuelve la línea como texto, sin el salto de línea: `""` si la línea está vacía y `nil` al final de la
+entrada (Ctrl-\\\\ en la consola, o el final del fichero), para poder distinguirlos. No tiene límite de largo.
+Lo escrito con `Print` sale antes de esperar. Lo pidió Ferrán García.
+
+```dash
+console_write("¿Cómo te llamas? ")
+nombre = console_read_line()
+while nombre != nil
+    Print "Hola, #{nombre}"
+    nombre = console_read_line()
+end
+```
+""",
+        "en": """\
+Reads a line from the program's input: the Shell, or what comes in with `<`. In the Shell it waits for Return.
+Returns the line as a string, without the line break: `""` if the line is empty and `nil` at the end of the input
+(Ctrl-\\\\ in the console, or the end of the file), so the two can be told apart. There is no length limit. What
+`Print` wrote goes out before it waits. Asked for by Ferrán García.
+
+```dash
+console_write("What's your name? ")
+name = console_read_line()
+while name != nil
+    Print "Hello, #{name}"
+    name = console_read_line()
+end
+```
+""",
+        "see": ["console_read", "console_write"],
     },
     "console_write": {
         "es": """\
@@ -564,7 +599,7 @@ Lo escribe en la salida del programa, sin salto de línea y sin búfer: sale al 
 Writes it to the program's output, without a line break and without a buffer: it shows at once. For a line,
 `Print`.
 """,
-        "see": ["console_read"],
+        "see": ["console_read", "console_read_line"],
     },
     "file_load": {
         "es": """\

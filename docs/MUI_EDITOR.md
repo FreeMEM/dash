@@ -32,7 +32,7 @@ programa Dash la usa. Encaja con el perfil de desarrollo de AmiCachy (`dev_stati
 3. **Lo que genera:** por cada ventana, un `struct` con un campo por objeto con nombre (más `window`) y una función
    `<Ventana>_create()` que la construye (el nombre del struct a secas sería su constructor):
 
-   ```ruby
+   ```dash
    # ventana.dashui con una ventana "Principal" y objetos "url", "ir", "pagina"
    import "ventana.dashui"
 

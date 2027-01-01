@@ -1,0 +1,15 @@
+# A task of values can only use the builtins checked for tasks (docs/TAREAS_DISEÑO.md, T4): regex_match keeps the last
+# match in one place for the whole program
+# expect: no puede usar regex_match
+# expect-dash: no puede usar regex_match
+func busca(s: String) -> String
+    if regex_match("^a", s, false)
+        return "sí"
+    end
+    return "no"
+end
+
+Main
+    t = task_start(busca, "abc")
+    task_free(t)
+end

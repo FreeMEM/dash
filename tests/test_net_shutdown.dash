@@ -3,8 +3,9 @@
 # own, not Ctrl-C, so the program does not end. FS-UAE's stack does not shut down: the program posts that
 # signal itself. A wait of the stack ends on it, cx_wait lets the network go and goes on, a net_ call that
 # opens something lets it go and fails, and the next one opens the library again. Ctrl-C still ends a wait
-# for data and cx_wait.
-# emu-net: 40831
+# for data and cx_wait. A wait the stack cuts for another reason (EINTR with none of those signals, as Amiberry's does
+# by itself) is no NetShutdown: it goes on, and the network stays (Tachyon lost all its connections at once).
+# emu-net: 21831
 # memcheck
 # expect-out: propia: true
 # expect-out: eco: uno
@@ -13,6 +14,9 @@
 # expect-out: eco: dos
 # expect-out: conecta: -1 true la red se ha apagado
 # expect-out: eco: tres
+# expect-out: corte falso: eco: cuatro false
+# expect-out: corte falso, plazo: true true false
+# expect-out: corte falso, sin plazo: eco: cinco false
 # expect-out: ctrl-c: true true
 # expect-out: cx_wait con ctrl-c: -1
 # expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
@@ -47,6 +51,19 @@ end
 """
 end
 
+# Another signal in the break mask, and here: the stack ends the wait with EINTR and it is not NetShutdown's
+@native func corte()
+"""
+    struct TagItem tags[2];
+    if (!SocketBase) return;
+    tags[0].ti_Tag = SBTM_SETVAL(SBTC_BREAKMASK);
+    tags[0].ti_Data = (1UL << _dash_net_downbit) | SIGBREAKF_CTRL_F;
+    tags[1].ti_Tag = TAG_DONE;
+    SocketBaseTagList(tags);
+    Signal(FindTask(NULL), SIGBREAKF_CTRL_F);
+"""
+end
+
 @native func ctrl_c()
 """
     Signal(FindTask(NULL), SIGBREAKF_CTRL_C);
@@ -71,29 +88,55 @@ func eco(s: Int, texto: String) -> String
 end
 
 Main
-    s = net_connect("127.0.0.1", 40831, 5000)
+    s = net_connect("127.0.0.1", 21831, 5000)
     m = mascara()
     Print "propia: #{m != 0 and m != 4096}"
     Print eco(s, "uno")
 
     # in a wait of the stack: it ends at once, the network stays until a safe point
-    s = net_connect("127.0.0.1", 40831, 5000)
+    s = net_connect("127.0.0.1", 21831, 5000)
     apagar()
     t = net_recv(s, 64, 5000)
     Print "recv: #{t == nil} #{net_error()} #{cerrada()}"
     r = cx_wait(200)
     Print "cx_wait: #{r} suelta: #{cerrada()} #{net_error()}"
 
-    s = net_connect("127.0.0.1", 40831, 5000)
+    s = net_connect("127.0.0.1", 21831, 5000)
     Print eco(s, "dos")
-    s = net_connect("127.0.0.1", 40831, 5000)
+    s = net_connect("127.0.0.1", 21831, 5000)
     apagar()
-    s2 = net_connect("127.0.0.1", 40831, 5000)
+    s2 = net_connect("127.0.0.1", 21831, 5000)
     Print "conecta: #{s2} #{cerrada()} #{net_error()}"
-    s = net_connect("127.0.0.1", 40831, 5000)
+    s = net_connect("127.0.0.1", 21831, 5000)
     Print eco(s, "tres")
 
-    s = net_connect("127.0.0.1", 40831, 5000)
+    s = net_connect("127.0.0.1", 21831, 5000)
+    net_send(s, "cuatro\r\n")
+    corte()
+    t = net_recv(s, 64, 5000)
+    if t == nil
+        t = net_error()
+    end
+    Print "corte falso: #{str_trim(t)} #{cerrada()}"
+    net_close(s)
+    s = net_connect("127.0.0.1", 21831, 5000)
+    corte()
+    antes = time_ms()
+    t = net_recv(s, 64, 600)
+    ms = time_ms() - antes
+    Print "corte falso, plazo: #{t == ""} #{ms > 400 and ms < 2000} #{cerrada()}"
+    net_close(s)
+    s = net_connect("127.0.0.1", 21831, 5000)
+    net_send(s, "cinco\r\n")
+    corte()
+    t = net_recv(s, 64, -1)
+    if t == nil
+        t = net_error()
+    end
+    Print "corte falso, sin plazo: #{str_trim(t)} #{cerrada()}"
+    net_close(s)
+
+    s = net_connect("127.0.0.1", 21831, 5000)
     ctrl_c()
     t = net_recv(s, 64, 5000)
     b = break_check()

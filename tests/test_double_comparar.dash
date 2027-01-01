@@ -1,0 +1,63 @@
+# Las seis comparaciones de Double con todo: ceros con signo, infinitos, nan, los más pequeños. Por el directo sin FPU se
+# hacen por sus bits.
+# memcheck
+# expect-out: =ge <=n >gn <=n >gn <=n >gn <=n >gn <=n >gn <=n <=n >gn n =ge 
+# expect-out: >gn =ge >gn <=n >gn <=n >gn <=n >gn >gn >gn <=n <=n >gn n >gn 
+# expect-out: <=n <=n =ge <=n >gn <=n >gn <=n >gn <=n <=n <=n <=n >gn n <=n 
+# expect-out: >gn >gn >gn =ge >gn >gn >gn <=n >gn >gn >gn <=n <=n >gn n >gn 
+# expect-out: <=n <=n <=n <=n =ge <=n <=n <=n >gn <=n <=n <=n <=n >gn n <=n 
+# expect-out: >gn >gn >gn <=n >gn =ge >gn <=n >gn >gn >gn <=n <=n >gn n >gn 
+# expect-out: <=n <=n <=n <=n >gn <=n =ge <=n >gn <=n <=n <=n <=n >gn n <=n 
+# expect-out: >gn >gn >gn >gn >gn >gn >gn =ge >gn >gn >gn >gn <=n >gn n >gn 
+# expect-out: <=n <=n <=n <=n <=n <=n <=n <=n =ge <=n <=n <=n <=n >gn n <=n 
+# expect-out: >gn <=n >gn <=n >gn <=n >gn <=n >gn =ge >gn <=n <=n >gn n >gn 
+# expect-out: <=n <=n >gn <=n >gn <=n >gn <=n >gn <=n =ge <=n <=n >gn n <=n 
+# expect-out: >gn >gn >gn >gn >gn >gn >gn <=n >gn >gn >gn =ge <=n >gn n >gn 
+# expect-out: >gn >gn >gn >gn >gn >gn >gn >gn >gn >gn >gn >gn =ge >gn n >gn 
+# expect-out: <=n <=n <=n <=n <=n <=n <=n <=n <=n <=n <=n <=n <=n =ge n <=n 
+# expect-out: n n n n n n n n n n n n n n n n 
+# expect-out: =ge <=n >gn <=n >gn <=n >gn <=n >gn <=n >gn <=n <=n >gn n =ge 
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+func nombre(a: Double, b: Double) -> String
+    var r: String = ""
+    if a < b
+        r = r + "<"
+    end
+    if a <= b
+        r = r + "="
+    end
+    if a > b
+        r = r + ">"
+    end
+    if a >= b
+        r = r + "g"
+    end
+    if a == b
+        r = r + "e"
+    end
+    if a != b
+        r = r + "n"
+    end
+    return r + " "
+end
+Main
+    var cero: Double = 0.0
+    var uno: Double = 1.0
+    inf = uno / cero
+    nan = inf - inf
+    var l: [Double] = [0.0, 1.0, -1.0, 2.5, -2.5]
+    for s in ["1.0000000000000002", "-1.0000000000000002", "1e300", "-1e300", "5e-324", "-5e-324", "4294967296.5"]
+        l.push(Double(s))
+    end
+    l.push(inf)
+    l.push(-inf)
+    l.push(nan)
+    l.push(-cero)
+    for a in l
+        linea = ""
+        for b in l
+            linea = linea + nombre(a, b)
+        end
+        Print linea
+    end
+end

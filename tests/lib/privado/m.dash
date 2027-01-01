@@ -1,0 +1,15 @@
+# Un módulo con un enum y un struct privados que ningún otro módulo repite (sin choque de nombres,
+# así no se renombran): el programa que lo importa no puede usarlos
+enum _Modo UNO, DOS end
+struct _Caja
+    v: Int
+end
+
+func _doble(m: _Modo) -> Int
+    return m * 2
+end
+
+func valor() -> Int
+    var c: _Caja = _Caja(_Modo.DOS)
+    return _doble(_Modo.UNO) + c.v
+end

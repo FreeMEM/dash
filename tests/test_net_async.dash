@@ -1,7 +1,7 @@
 # Test: connections that open without waiting (dashweb D36). The name is looked up in a helper
 # process, so the program goes on (net_connect_stage 0); a name found before is not looked up
-# again (stage 1 at once). The runner's echo server on 127.0.0.1:40831 answers "eco: <line>".
-# emu-net: 40831
+# again (stage 1 at once). The runner's echo server on 127.0.0.1:21831 answers "eco: <line>".
+# emu-net: 21831
 # memcheck
 # expect-out: buscando
 # expect-out: conectado
@@ -23,7 +23,7 @@ func abrir(s: Int) -> Int
 end
 
 Main
-    s = net_connect_start("localhost", 40831, 5000)
+    s = net_connect_start("localhost", 21831, 5000)
     if net_connect_stage(s) == 0
         Print "buscando"
     end
@@ -40,7 +40,7 @@ Main
     Print str_trim(respuesta)
     net_close(s)
 
-    s2 = net_connect_start("localhost", 40831, 5000)
+    s2 = net_connect_start("localhost", 21831, 5000)
     if net_connect_stage(s2) == 1
         Print "conectando"
     end

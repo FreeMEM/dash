@@ -137,7 +137,9 @@ lost frames are known, which a time does not tell.
 - `width`, `height`: lo que se ve: 320 x 256 es PAL de baja resolución.
 - `total_width`, `total_height`: el bitmap entero, más ancho (y más alto si se quiere scroll vertical); el ancho
   se redondea a múltiplos de 16.
-- `depth`: la profundidad, de 1 a 8 (5 en un A500 de baja resolución; 4 deja más tiempo al blitter).
+- `depth`: la profundidad, de 1 a 8 (5 en un A500 de baja resolución; 4 deja más tiempo al blitter). De 6 a 8
+  (64 a 256 colores) hace falta AGA (A1200, A4000, CD32): si el sistema no lo ha encendido (un A1200 arrancado sin
+  SetPatch), Dash lo enciende; con OCS o ECS avisa y devuelve `false`.
 
 Abre una pantalla propia con un modo del chipset (nunca el de una tarjeta gráfica), sin barra de título, que enseña
 una ventana de `width` x `height` de un bitmap más grande. `scroll_set` mueve esa ventana por hardware, píxel a
@@ -150,7 +152,9 @@ se puede abrir (falta memoria de chip: cada búfer ocupa ancho x alto x planos /
 - `width`, `height`: what shows: 320 x 256 is PAL low resolution.
 - `total_width`, `total_height`: the whole bitmap, wider (and taller for vertical scrolling); the width is rounded
   up to a multiple of 16.
-- `depth`: the depth, 1 to 8 (5 on a low resolution A500; 4 leaves the blitter more time).
+- `depth`: the depth, 1 to 8 (5 on a low resolution A500; 4 leaves the blitter more time). 6 to 8 (64 to 256
+  colours) need AGA (A1200, A4000, CD32): if the system has not turned it on (an A1200 started without SetPatch),
+  Dash does; on OCS or ECS it says so and returns `false`.
 
 Opens a screen of its own with a chipset mode (never a graphics card's), with no title bar, that shows a window of
 `width` x `height` on a bigger bitmap. `scroll_set` moves that window by hardware, pixel by pixel, copying nothing:
@@ -293,19 +297,39 @@ Where the back playfield looks, at the top of the screen (and in the strips with
 - `line`: la línea de la pantalla donde empieza la franja (0 arriba).
 - `x`: la columna del bitmap de detrás que se ve desde ahí; menor que 0 quita la franja.
 
-Desde esa línea hasta la siguiente franja, el campo de detrás enseña su bitmap desde la columna `x`: cada franja va
-a su velocidad (parallax). Lo hace el copper, cambiando los punteros de los planos y el desplazamiento fino en esa
-línea, así que no se copia nada. Se llama en cada imagen con la `x` nueva: estrellas a 1/4 de la cámara, montañas a
-1/2... Para que dé la vuelta, dibuja el bitmap dos veces seguido y usa `x % ancho`. Hasta 16 franjas.
+Desde esa línea hasta la siguiente franja, el campo de detrás (sin `scroll_back`, el de la propia pantalla) enseña
+su bitmap desde la columna `x`: cada franja va a su velocidad (parallax). Lo hace el copper, cambiando los punteros
+de los planos y el desplazamiento fino en esa línea, así que no se copia nada. Se llama en cada imagen con la `x`
+nueva: estrellas a 1/4 de la cámara, montañas a 1/2... Para que dé la vuelta, dibuja el bitmap dos veces seguido y
+usa `x % ancho`. Hasta 16 franjas.
 """, """\
 - `line`: the screen line where the strip starts (0 at the top).
 - `x`: the column of the back bitmap shown from there; less than 0 takes the strip away.
 
-From that line down to the next strip, the back playfield shows its bitmap from column `x`: each strip at its own
-speed (parallax). The copper does it, changing the plane pointers and the fine scroll on that line, so nothing is
-copied. Call it every frame with the new `x`: stars at 1/4 of the camera, mountains at 1/2... To wrap around, draw the
-bitmap twice side by side and use `x % width`. Up to 16 strips.
-""", ["scroll_back", "scroll_back_set", "scroll_raster"]),
+From that line down to the next strip, the back playfield (with no `scroll_back`, the screen's own) shows its bitmap
+from column `x`: each strip at its own speed (parallax). The copper does it, changing the plane pointers and the
+fine scroll on that line, so nothing is copied. Call it every frame with the new `x`: stars at 1/4 of the camera,
+mountains at 1/2... To wrap around, draw the bitmap twice side by side and use `x % width`. Up to 16 strips.
+""", ["scroll_back", "scroll_back_set", "scroll_strip_at", "scroll_raster"]),
+    "scroll_strip_at": _f("""\
+- `line`: la línea de la pantalla donde empieza la franja (0 arriba).
+- `x`: la columna del bitmap que se ve desde ahí; menor que 0 quita la franja.
+- `y`: la fila del bitmap que se ve en esa línea; menor que 0, las filas de la ventana, como `scroll_strip`.
+
+Como `scroll_strip`, y además la franja puede enseñar otra parte del bitmap en vertical. Así se hace un fondo lejano
+en una pantalla de un solo campo (por ejemplo de 8 planos, que no admite `scroll_back`): se dibuja una vez en unas
+filas del bitmap que no se ven (debajo del nivel) y una franja las enseña a su velocidad. Otra franja más abajo, con
+`scroll_strip`, vuelve al nivel a la velocidad de la cámara. Lo hace el copper, sin copiar nada.
+""", """\
+- `line`: the screen line where the strip starts (0 at the top).
+- `x`: the bitmap column shown from there; less than 0 takes the strip away.
+- `y`: the bitmap row shown at that line; less than 0, the window's rows, as `scroll_strip`.
+
+As `scroll_strip`, and the strip can also show another part of the bitmap vertically. That makes a far background on
+a screen with one playfield (one of 8 planes, say, which cannot have `scroll_back`): draw it once on rows of the
+bitmap that do not show (under the level) and a strip shows them at its own speed. Another strip further down, with
+`scroll_strip`, goes back to the level at the camera's speed. The copper does it, copying nothing.
+""", ["scroll_strip", "scroll_camera", "scroll_screen_open"]),
     "scroll_raster": _f("""\
 - `line`: la línea de la pantalla de scroll desde la que cambia.
 - `index`: el color, de 0 a 31 (hasta 255 en AGA).

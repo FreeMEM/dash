@@ -2,6 +2,7 @@
 # expect-out: sonando: true
 # expect-out: acabado: false
 # expect-out: fin
+# ppc-skip: Paula (el chipset)
 
 Main
     if not sound_create(0, 800, 8000)          # una décima de segundo a 8000 muestras por segundo

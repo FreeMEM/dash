@@ -6,6 +6,9 @@
     ./dash --dashos programa.dash -o programa [--x64] [--memcheck] [--gcc] [--pie] [--be]
     ./dash --linux programa.dash -o programa [--x64 | --arm64] [--memcheck] [--gcc]
     ./dash --windows programa.dash -o programa.exe [--memcheck] [--gcc]
+    ./dash --aos4 programa.dash -o programa [--memcheck] [--debug] [--stack N]
+    ./dash --linux programa.dash --cabecera tipos.h [--x64 | --arm64] [--gcc]   los structs del programa en C para el
+                                               C de @link, como los coloca ese camino (sin -o, solo eso)
     ./dash --check programa.dash [--gcc]       solo comprueba: los errores (todos los que puede, hasta 20), sin
                                                hacer el ejecutable; vale un módulo sin Main
     ./dash --check programa.dash --texto lib/modulo.dash=T:copia   el texto sin guardar de un módulo
@@ -35,19 +38,42 @@ Con --linux, el programa es para Linux (Dash 3.0, docs/DASH3_LOOP.md), de moment
             bibliotecas de ese Linux: python3 tools/sysroot_linux.py (si no, un ELF estático solo de consola); se
             ejecuta con QEMU_LD_PREFIX=~/.cache/dash-anfitrion/linux-arm64/sysroot qemu-aarch64.
 Con --windows, un .exe de Windows de 64 bits (10 o más nuevo), directo o, con --gcc, por C; los dos enlazan con
-llvm-mingw (x86_64-w64-mingw32-clang en el PATH, o DASH_MINGW). --macos llegará después."""
+llvm-mingw (x86_64-w64-mingw32-clang en el PATH, o DASH_MINGW; o dash --preparar windows, que lo baja).
+--macos llegará después.
+
+Con --aos4, un ejecutable de PowerPC para AmigaOS 4.1, y con --mos, para MorphOS (docs/PPC_LOOP.md). Se enlazan con el gcc
+de cada sistema: el del PATH (ppc-amigaos-gcc, ppc-morphos-gcc), el de DASH_AOS4_GCC o DASH_MOS_GCC o, con podman o docker,
+el del contenedor walkero/amigagccondocker.
+
+    ./dash --preparar windows       baja llvm-mingw para compilar para Windows
+    ./dash --preparar linux-arm64   baja las bibliotecas de Linux ARM64 para compilar para él desde un PC"""
 import os
 import re
 import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.realpath(__file__))
-NATIVO = os.path.join(ROOT, "dashc", "dashc")
+
+
+def compilador(nombre):
+    """Uno de los compiladores directos (dashc, dashc-x64, dashc-a64); en Windows, el .exe"""
+    return os.path.join(ROOT, "dashc", nombre + (".exe" if os.name == "nt" else ""))
+
+
+NATIVO = compilador("dashc")
 CON_GCC = os.path.join(ROOT, "dash1")       # el camino por C (pieza interna: se usa con --gcc)
 # opciones que solo tiene el camino por C
 SOLO_GCC = {"--multifile", "--small", "-O", "--optimize", "-O0",
             "--no-optimize", "--no-hunk"}
 NOTA = "se compila por C con gcc"            # (la extensión de VS Code la busca para saber cómo depurar)
+
+
+def valor_de(opts, opcion):
+    """Lo que sigue a la opción (-o programa); None si no hay nada detrás o si lo que sigue es otra opción"""
+    if opcion not in opts[:-1]:
+        return None
+    valor = opts[opts.index(opcion) + 1]
+    return None if valor.startswith("-") else valor
 
 
 def por_c(args, motivo=None):
@@ -61,20 +87,22 @@ def por_c(args, motivo=None):
 def dashos(args):
     """--dashos: directo (dashc-a64) o, con --gcc, por C con clang (tools/dashos_run.py, plataforma de DashOS)"""
     sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import temporales
+    temporales.preparar()
     import dashos_run
     from pathlib import Path
     por_gcc = "--gcc" in args
     if "--x64" in args:      # (DashOS en x86-64, Dash 3.0 E12b; --arm64, lo de siempre)
         os.environ["DASH_DASHOS_CPU"] = "x64"
     opts = [a for a in args if a not in ("--dashos", "--gcc", "--x64", "--arm64")]
-    out = opts[opts.index("-o") + 1] if "-o" in opts else None
+    out = valor_de(opts, "-o")
     srcs = [a for a in opts if a.endswith(".dash")]
     otras = [a for a in opts if a.startswith("-") and a not in ("-o", "--memcheck", "--pie", "--be")]
     if not out or len(srcs) != 1 or otras:
         print("uso: dash --dashos programa.dash -o programa [--memcheck] [--pie] [--be]" +
               (f" (DashOS aún no admite {' '.join(otras)})" if otras else ""), file=sys.stderr)
         return 1
-    if not por_gcc and not os.path.exists(os.path.join(ROOT, "dashc", "dashc-a64")):
+    if not por_gcc and not os.path.exists(compilador("dashc-a64")):
         print("dash: falta el compilador para DashOS; constrúyelo con: make -C dashc dashc-a64", file=sys.stderr)
         return 1
     ok, msg = (dashos_run.build if por_gcc else dashos_run.build_direct)(
@@ -100,17 +128,41 @@ def anfitrion(args):
               file=sys.stderr)
         return 1
     sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import temporales
+    temporales.preparar()
     import dashos_run
     from pathlib import Path
     por_gcc = "--gcc" in args
     opts = [a for a in args if a not in ("--gcc", sistema, *PROCESADORES)]
-    out = opts[opts.index("-o") + 1] if "-o" in opts else None
+    out = valor_de(opts, "-o")
+    cabecera = valor_de(opts, "--cabecera")
     srcs = [a for a in opts if a.endswith(".dash")]
-    otras = [a for a in opts if a.startswith("-") and a not in ("-o", "--memcheck")]
-    if not out or len(srcs) != 1 or otras:
-        print("uso: dash --linux programa.dash -o programa [--x64 | --arm64] [--memcheck] [--gcc]" +
+    otras = [a for a in opts if a.startswith("-") and a not in ("-o", "--memcheck", "--cabecera")]
+    if not (out or cabecera) or len(srcs) != 1 or otras:
+        print("uso: dash --linux programa.dash -o programa [--x64 | --arm64] [--memcheck] [--gcc] [--cabecera tipos.h]" +
               (f" (Linux aún no admite {' '.join(otras)})" if otras else ""), file=sys.stderr)
         return 1
+    if cabecera:
+        # (la del camino que se pide: dashc-x64 y dashc-a64 ponen cada campo en 8 bytes; por C, como lo coloca clang)
+        if por_gcc:
+            import tempfile
+            with tempfile.TemporaryDirectory() as tmp:
+                env = dict(os.environ, DASH_TARGET="dashos", DASH_HOST=sistema[2:])
+                r = subprocess.run([sys.executable, "-m", "compiler.main", os.path.abspath(srcs[0]), "-o",
+                                    os.path.join(tmp, "p.c"), "--cabecera", os.path.abspath(cabecera)],
+                                   cwd=ROOT, env=env, capture_output=True, text=True)
+        else:
+            nombre = "dashc-a64" if cpu == "arm64" and sistema == "--linux" else "dashc-x64"
+            if not os.path.exists(compilador(nombre)):
+                print(f"dash: falta el compilador para {cpu}; constrúyelo con: make -C dashc {nombre}", file=sys.stderr)
+                return 1
+            r = subprocess.run([compilador(nombre), "--cabecera", cabecera, srcs[0]],
+                               capture_output=True, text=True)
+        if r.returncode:
+            sys.stderr.write(r.stdout + r.stderr)
+            return 1
+        if not out:
+            return 0
     if sistema == "--windows":
         import anfitrion
         if "--arm64" in args:
@@ -118,7 +170,7 @@ def anfitrion(args):
             return 1
         if not os.path.splitext(out)[1]:
             out += ".exe"
-        if not por_gcc and not os.path.exists(os.path.join(ROOT, "dashc", "dashc-x64")):
+        if not por_gcc and not os.path.exists(compilador("dashc-x64")):
             print("dash: falta el compilador para x86-64; constrúyelo con: make -C dashc dashc-x64", file=sys.stderr)
             return 1
         ok, msg = (anfitrion.build if por_gcc else anfitrion.build_direct)(
@@ -133,7 +185,7 @@ def anfitrion(args):
         con_libc = False     # (ARM64 desde un PC sin sus bibliotecas: el ELF estático, solo de consola)
     if con_libc:
         nombre = "dashc-x64" if cpu == "x64" else "dashc-a64"
-        if not por_gcc and not os.path.exists(os.path.join(ROOT, "dashc", nombre)):
+        if not por_gcc and not os.path.exists(compilador(nombre)):
             print(f"dash: falta el compilador para {cpu}; constrúyelo con: make -C dashc {nombre}", file=sys.stderr)
             return 1
         ok, msg = (anfitrion.build if por_gcc else anfitrion.build_direct)(
@@ -141,7 +193,7 @@ def anfitrion(args):
         if not ok:
             sys.stderr.write(msg)
         return 0 if ok else 1
-    if not por_gcc and not os.path.exists(os.path.join(ROOT, "dashc", "dashc-a64")):
+    if not por_gcc and not os.path.exists(compilador("dashc-a64")):
         print("dash: falta el compilador para ARM64; constrúyelo con: make -C dashc dashc-a64", file=sys.stderr)
         return 1
     ok, msg = (dashos_run.build if por_gcc else dashos_run.build_direct)(
@@ -151,12 +203,47 @@ def anfitrion(args):
     return 0 if ok else 1
 
 
+POWERPC = {"--aos4": "aos4", "--mos": "mos"}
+
+
+def powerpc(args):
+    """--aos4 y --mos: directo (dashc-ppc), enlazado con el gcc de ese sistema (tools/ppc_kit.py)"""
+    opcion = next(a for a in args if a in POWERPC)
+    opts = [a for a in args if a not in POWERPC]
+    out = valor_de(opts, "-o")
+    pila = valor_de(opts, "--stack") or "0"
+    srcs = [a for a in opts if a.endswith(".dash")]
+    otras = [a for a in opts if a.startswith("-") and a not in ("-o", "--memcheck", "--debug", "--stack")]
+    if not out or len(srcs) != 1 or otras or not pila.isdigit():
+        print(f"uso: dash {opcion} programa.dash -o programa [--memcheck] [--debug] [--stack N]" +
+              (f" ({'AmigaOS 4' if opcion == '--aos4' else 'MorphOS'} aún no admite {' '.join(otras)})" if otras else ""), file=sys.stderr)
+        return 1
+    if opcion == "--mos" and "--debug" in opts:
+        print("dash: MorphOS aún no admite --debug (docs/PPC_LOOP.md)", file=sys.stderr)
+        return 1
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import temporales
+    temporales.preparar()
+    import ppc_kit
+    from pathlib import Path
+    src = Path(srcs[0]).resolve()
+    mal = ppc_kit.build_many([(src, Path(out).resolve())], POWERPC[opcion], "--memcheck" in opts, "--debug" in opts, int(pila))
+    sys.stderr.write("".join(mal.values()))
+    return 1 if mal else 0
+
+
 def main():
     args = sys.argv[1:]
+    if args[:1] == ["--preparar"]:          # (lo que un destino necesita y no viene con Dash: tools/preparar.py)
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import preparar
+        return preparar.main(args[1:])
     if any(a in SISTEMAS for a in args):
         return anfitrion(args)
     if "--dashos" in args:
         return dashos(args)
+    if any(a in POWERPC for a in args):
+        return powerpc(args)
     if "--gcc" in args:
         return por_c([a for a in args if a != "--gcc"])
     if "--version" in args:

@@ -1,0 +1,6 @@
+# Un módulo usa sus propios enum y struct privados (tests/lib/privado/m.dash): compila
+import "lib/privado/m.dash"
+
+Main
+    Print "#{valor()}"
+end

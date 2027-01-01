@@ -22,6 +22,8 @@
 # expect-out: buscar: 1 2 -1 0
 # expect-out: guardados: true 2 jugador 16 160 enemigo 200 100 malo
 # expect-out: fin
+# ppc-line 13: celdas de 32: 3 -1 1  (la barra de título de OS4 es más alta: ese punto queda fuera de la ventana)
+# mos-line 13: celdas de 32: 3 3 1  (su barra de título es como la del Amiga)
 
 Window W
     title "Mapa"

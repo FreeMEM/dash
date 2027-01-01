@@ -1,0 +1,54 @@
+# Test: net_bg_wait (lo pidió la sesión de Tachyon): el programa espera a que la tarea de net_bg_* mueva algo, sin
+# contar vueltas ni perder lo que llegó antes de esperar. El servidor del runner contesta una línea con "eco: " y
+# cierra. En el Amiga mira cada tic; en el escritorio vuelve en el momento (tests/dashos/test_anfitrion_net_bg_wait).
+# emu-net: 21833
+# expect-out: abierta: 4
+# expect-out: eco: hola
+# expect-out: cerrada: 5
+# expect-out: sin nada: false true
+# expect-out: rechazada: 6
+# expect-out: fin
+
+Main
+    c = net_bg_open("127.0.0.1", 21833, 5000)
+    t0 = time_ms()
+    while net_bg_state(c) < 4 and time_ms() - t0 < 10000
+        net_bg_wait(1000)
+    end
+    Print "abierta: #{net_bg_state(c)}"
+    net_bg_send(c, "hola\r\n")
+    buf = buffer_alloc(256)
+    t = ""
+    n = 0
+    t0 = time_ms()
+    while n >= 0 and time_ms() - t0 < 10000
+        n = net_bg_recv(c, buf, 256)
+        if n > 0
+            t = t + str_from_buffer(buf, 0, n)
+        elif n == 0
+            net_bg_wait(1000)
+        end
+    end
+    Print str_trim(t)
+    Print "cerrada: #{net_bg_state(c)}"
+    net_bg_close(c)
+
+    # lo que quedara por contar, y luego nada: se acaba el tiempo
+    while net_bg_wait(200)
+    end
+    t0 = time_ms()
+    algo = net_bg_wait(200)
+    tarda = time_ms() - t0
+    Print "sin nada: #{algo} #{tarda >= 180 and tarda < 3000}"
+
+    c = net_bg_open("127.0.0.1", 9, 3000)
+    t0 = time_ms()
+    while net_bg_state(c) < 5 and time_ms() - t0 < 10000
+        net_bg_wait(1000)
+    end
+    Print "rechazada: #{net_bg_state(c)}"
+    net_bg_close(c)
+    net_bg_stop()
+    buffer_free(buf)
+    Print "fin"
+end

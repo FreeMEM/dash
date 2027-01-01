@@ -3,7 +3,7 @@
 # -O2 by default: tested in FS-UAE (Kickstart 3.1) with the 30 examples and the
 # emu tests, same output as -O0 and about half the size.
 # -fomit-frame-pointer: no link/unlk in every function, one more address register.
-# -fbbb without "e" and "r": bebbo's optimizer (run after GCC's own passes) gave
+# -fbbb without some passes: bebbo's optimizer (run after GCC's own passes) gave
 # wrong code twice, found by tools/fuzz_refcount.py in --memcheck builds on the A1200:
 #   - "r" (register renaming) with "e": a value kept in a1 across calls that change
 #     a1; the list literal [Punto(1, 1), L[2], L[0]] got L[0] as 0.
@@ -16,9 +16,15 @@
 #     box with right: 0 came out 1 pixel wide (test_maqueta_cajas of dashweb, 2026-10-16;
 #     a Print after the call hid it). No small Dash case found: 240 random programs, none
 #     changed by "s".
+#   - "p" (moves a pointer copy out of a loop), for 68020 or more: it corrects the jump out of the loop by the
+#     size of the wrong operand, so after "while (*p) n += *p++" p was still at the start, or one too far.
+#     Found by DeltaSoft-Amiga, with its cause in gcc/bbb-opts.c (Tachyon's issue 54): tests/test_gcc_bbb.dash.
+#   - "b" (base register for several reads of a global), with -m68881: fabs or a change of sign of two or more
+#     global doubles read from address 8 (found in Tachyon, 2026-12-28): 25 of 400 random C programs, none without
+#     it, none for the other CPUs. Same test.
 # The default is "abcefhilmnprsz0"; without "e", "r" and "s" the benchmarks keep their
-# speed and size.
-BBB = "-fbbb=abcfhilmnpz0"
+# speed and size, and "p" and "b" change almost nothing in the runtime.
+BBB = "-fbbb=acfhilmnz0"
 # Address 0 is readable memory on an Amiga, and nil is C NULL. Without these, GCC
 # turns a read through a pointer it knows is NULL ("var n: Nodo = nil" then n.valor)
 # into a trap instruction (the program crashes instead of reading garbage), and drops
@@ -29,8 +35,11 @@ NULL_OK = ["-fno-isolate-erroneous-paths-dereference", "-fno-delete-null-pointer
 # (2026-11-02, https://github.com/BlitterStudio/amiberry/issues/2591). It also drops gcc's dbra loops: up to 10 %
 # slower in tight loops on the A500, no clear change on the A1200 (tools/bench.py), 0.13 % smaller.
 NO_DBCC = ["-fno-branch-count-reg"]
-OPTIMIZE = ["-O2", "-fomit-frame-pointer", BBB] + NULL_OK + NO_DBCC
-SMALL = ["-Os", "-fomit-frame-pointer", BBB] + NULL_OK + NO_DBCC
+# -fwrapv: an Int goes round when it overflows, as in dashc and on the PC (tools/anfitrion.py); without it gcc takes
+# out checks like "n < 0" after n * 16 + digit (test_http_malo of dashweb: a chunk size of ffffffff)
+WRAP = ["-fwrapv"]
+OPTIMIZE = ["-O2", "-fomit-frame-pointer", BBB] + NULL_OK + NO_DBCC + WRAP
+SMALL = ["-Os", "-fomit-frame-pointer", BBB] + NULL_OK + NO_DBCC + WRAP
 DEBUG = ["-O0"]
 
 
@@ -39,6 +48,12 @@ DEBUG = ["-O0"]
 # avoids the 64-bit muls.l/divs.l that the 68060 lacks (68060.library emulates them, one trap each), and
 # defines __mc68060__ instead of __mc68020__: the runtime checks every CPU macro (_DASH_68020).
 CPUS = ("68000", "68020", "68030", "68040", "68060")
+
+
+# -mnobitfield, for 68020 or more: no bfextu, bfins, bftst... The JIT of UAE (FS-UAE, Amiberry) does not translate
+# them: it leaves its code and interprets each one (measured in Tachyon, 2026-12-27: they were among the hottest
+# addresses of a page load). Shifts and masks do the same work.
+NO_BITFIELD = "-mnobitfield"
 
 
 def cpu_flags(cpu: str = None, fpu: bool = False) -> list:
@@ -50,6 +65,8 @@ def cpu_flags(cpu: str = None, fpu: bool = False) -> list:
         flags = ["-m68020"]
     if fpu:
         flags.append("-m68881")
+    if "-m68020" in flags:
+        flags.append(NO_BITFIELD)
     return flags + emu68_flags(flags)
 
 

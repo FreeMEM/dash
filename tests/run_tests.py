@@ -38,7 +38,8 @@ Tests with "# emu-needs: muimaster.library" run in a second boot with MUI 5 inst
 Tests with "# emu-needs: minigl.library" (gl_*) run on --emu-coffin with $DASH_EMU_MINIGL, a minigl.library 29 or
 newer that goes to LIBS: of the disk's copy (MiniGL Classic over its Wazp3D); the other machines skip them.
 "# emu-catalog: lib/x.ct" (repeatable) compiles that .ct with tools/catalogo.py into DH0:Catalogs/<language>/ (the
-test's PROGDIR:) before the boot (dashweb D71).
+test's PROGDIR:) before the boot (dashweb D71). "# emu-file: data/x.txt" (repeatable) copies that file to DH0:;
+with "# emu-args: <DH0:x.txt" it is the program's input.
 "# emu-shot: SECONDS X Y RRGGBB" (repeatable) runs a test in its own boot with a screenshot that many
 seconds after boot (tools/emu_run.py --screenshot, all of them in the same run): pixel X,Y of the front
 screen must have that colour. Not on the A500 (reading the screen takes seconds there).
@@ -55,6 +56,7 @@ tools/emu_sys_rtg.sh); skipped without it.
 import os
 import sys
 import re
+import shutil
 import subprocess
 import argparse
 from pathlib import Path
@@ -150,21 +152,22 @@ def skips_memcheck(test_file: Path) -> bool:
     return any(l.strip().startswith("# no-memcheck") for l in test_file.read_text().splitlines())
 
 
-def check_memcheck(lines: List[str]) -> Optional[str]:
-    """--memcheck run of a test: no warnings, and nothing alive at exit but what escaped."""
+def check_memcheck(lines: List[str], cut_short: bool = False) -> Optional[str]:
+    """--memcheck run of a test: no warnings, and nothing alive at exit but what escaped. cut_short: the program ends
+    half way (Ctrl-C, program_exit, an error: "# expect-rc: 5"), with what it was using still alive."""
     import re
     errors = [l for l in lines if l.startswith("memcheck: ERROR")]
     if errors:
         return errors[0]
     summary = [l for l in lines if l.startswith("memcheck: vivos")]
     if not summary:
-        return "memcheck: no exit summary"
+        return None if cut_short else "memcheck: no exit summary"
     m = re.match(r"memcheck: vivos (\d+) objetos y (\d+) strings \(escapados (\d+) y (\d+)\), errores (\d+)",
                  summary[-1])
     if not m:
         return f"memcheck: unreadable summary {summary[-1]!r}"
     objs, strs, obj_esc, str_esc, errs = map(int, m.groups())
-    if errs or objs > obj_esc or strs > str_esc:
+    if errs or not cut_short and (objs > obj_esc or strs > str_esc):
         return summary[-1]
     return None
 
@@ -291,8 +294,9 @@ def run_test(test_file: Path, verbose: bool = False, memcheck: bool = False) -> 
     # '# memcheck' (or run_tests.py --memcheck): built as ./dash --memcheck
     if memcheck or wants_memcheck(test_file):
         compile_cmd.insert(1, "-DDASH_MEMCHECK")
+    from compiler.cflags import cpu_flags
     if wants_fpu(test_file):   # as ./dash --fpu
-        compile_cmd[1:1] = ["-m68020", "-m68881"]
+        compile_cmd[1:1] = cpu_flags("68020", True)
     from compiler.cflags import mui_flags
     try:   # MUI SDK headers (tools/get_mui_sdk.sh), same as ./dash
         compile_cmd[1:1] = mui_flags([c_file.read_text()])
@@ -314,7 +318,7 @@ def run_test(test_file: Path, verbose: bool = False, memcheck: bool = False) -> 
         compile_cmd[-3:-3] = [o for o in softfloat_double_objects(gcc_path) if o not in compile_cmd]
     from compiler.clibs import libraries_for    # zlib, Ryu (Lorraine D6, D1), as ./dash
     compile_cmd[-3:-3] = libraries_for([c_file.read_text()], gcc_path,
-                                       ["-m68020", "-m68881"] if wants_fpu(test_file) else [])
+                                       cpu_flags("68020", True) if wants_fpu(test_file) else [])
 
     try:
         result = subprocess.run(
@@ -362,7 +366,9 @@ def run_test(test_file: Path, verbose: bool = False, memcheck: bool = False) -> 
 
     direct = direct_options(test_file)
     if direct is not None and (PROJECT_ROOT / "dashc" / "dashc").exists():
-        result = subprocess.run([str(PROJECT_ROOT / "dash"), str(test_file), "-o", str(exe_file), *direct],
+        # (--memcheck as the C build, -DDASH_MEMCHECK: the program only, not its handler)
+        mc = ["--memcheck"] if (memcheck or wants_memcheck(test_file)) and "--memcheck" not in direct else []
+        result = subprocess.run([str(PROJECT_ROOT / "dash"), str(test_file), "-o", str(exe_file), *direct, *mc],
                                 capture_output=True, text=True, cwd=str(PROJECT_ROOT), timeout=60)
         if result.returncode != 0:
             return TestResult(name=name, passed=False, transpile_ok=True, compile_ok=False,
@@ -568,21 +574,23 @@ def expected_output(test_file: Path) -> Optional[List[str]]:
 # Emulated machines: option, result prefix, label, Kickstart and Workbench files
 # variables (None: FS-UAE's defaults), FS-UAE options, timeout for the whole boot (all
 # the tests of a machine run in one boot; --memcheck builds are slower, and other
-# sessions may be running emulators at the same time)
+# sessions may be running emulators at the same time; it is for 250 tests, and grows with
+# more of them: with 557 it was not enough on a busy PC, and the one of the moment failed) and stall, the most seconds one test
+# may take: past it, it counts as hung and the machine boots again with the ones after it
 EMU_MACHINES = [
     dict(option="emu", prefix="emu", label="FS-UAE A1200", rom_env=None, sys_env="DASH_EMU_SYS",
-         mui_sys_env="DASH_EMU_SYS_MUI", config="", timeout=720, workbench=False),
+         mui_sys_env="DASH_EMU_SYS_MUI", config="", timeout=720, stall=300, workbench=False),
     # 68000: catches what a 68020 forgives (libgcc calls for 32-bit mul/div/mod, odd addresses)
     dict(option="emu_a500", prefix="emu500", label="FS-UAE A500", rom_env="DASH_KICKSTART_A500",
-         sys_env="DASH_EMU_SYS", mui_sys_env=None, config="amiga_model = A500\n", timeout=1400, workbench=False),
+         sys_env="DASH_EMU_SYS", mui_sys_env=None, config="amiga_model = A500\n", timeout=1400, stall=600, workbench=False),
     # AmigaOS 3.2: the current system, and the only one with ReAction. Its window.class
     # waits for the Workbench, so LoadWB runs first, as on a real Amiga
     dict(option="emu_32", prefix="emu32", label="FS-UAE A1200 OS 3.2", rom_env="DASH_KICKSTART_32",
-         sys_env="DASH_EMU_SYS_32", mui_sys_env="DASH_EMU_SYS_32_MUI", config="", timeout=780, workbench=True),
+         sys_env="DASH_EMU_SYS_32", mui_sys_env="DASH_EMU_SYS_32_MUI", config="", timeout=780, stall=300, workbench=True),
     # an Amiga like CoffinOS (docs/COFFIN_EMU_LOOP.md): 68040 with JIT, RTG in 32 bits, its own disk with MUI,
     # AmiSSL, Trasfondo, DOpus5...; every test in one boot from a copy of $DASH_EMU_DISK_COFFIN
     dict(option="emu_coffin", prefix="emucoffin", label="FS-UAE CoffinOS (68040, RTG)", rom_env="DASH_KICKSTART_32",
-         sys_env=None, disk_env="DASH_EMU_DISK_COFFIN", mui_sys_env=None, config="", timeout=900, workbench=True),
+         sys_env=None, disk_env="DASH_EMU_DISK_COFFIN", mui_sys_env=None, config="", timeout=900, stall=120, workbench=True),
 ]
 
 
@@ -597,6 +605,13 @@ def emu_args(test_file: Path) -> str:
         if l.startswith("# emu-args:"):
             return l.split(":", 1)[1].strip()
     return ""
+
+
+def emu_files(test_file: Path) -> List[Path]:
+    """'# emu-file: data/x.txt' (repeatable): that file, relative to the test, copied to DH0: (the test's PROGDIR:)
+    before the boot; with '# emu-args: <DH0:x.txt', the program's input (console_read_line)"""
+    return [test_file.parent / l.split(":", 1)[1].strip()
+            for l in test_file.read_text().splitlines() if l.startswith("# emu-file:")]
 
 
 def emu_catalogs(test_file: Path) -> List[Path]:
@@ -639,7 +654,8 @@ def emu_net_port(test_file: Path) -> Optional[int]:
     reads one line and answers "eco: <line>" before closing."""
     for l in test_file.read_text().splitlines():
         if l.startswith("# emu-net:") or l.startswith("# emu-net-tls:") or l.startswith("# emu-http:") or \
-                l.startswith("# emu-net-tls-cert:") or l.startswith("# emu-net-tls-hurry:"):
+                l.startswith("# emu-net-tls-cert:") or l.startswith("# emu-net-tls-hurry:") or \
+                l.startswith("# emu-partidas:"):
             return int(l.split(":", 1)[1].split()[0])
     return None
 
@@ -672,7 +688,9 @@ def emu_cert_ports(tests) -> dict:
 
 def emu_http(test_file: Path) -> bool:
     """'# emu-http: PORT' (lib/red/http.dash): the server on PORT speaks HTTP/1.1 and answers each request with
-    JSON of what it got ({"method", "path", "type", "x", "body"}), Content-Length and Connection: close."""
+    JSON of what it got ({"method", "path", "type", "x", "auth", "body"}), Content-Length and Connection: close;
+    /redir-mismo and /redir-fuera redirect to /eco on 127.0.0.1 and on localhost; /trozo-falso and /grande, answers
+    that a client must not swallow (a chunk size that wraps round, 300 KB); /gzip-bomba, 600 KB in 1 KB of gzip."""
     return any(l.startswith("# emu-http:") for l in test_file.read_text().splitlines())
 
 
@@ -680,6 +698,59 @@ def emu_net_tls(test_file: Path) -> bool:
     """'# emu-net-tls: PORT' (dashweb D11): the echo server speaks TLS, with a certificate for
     127.0.0.1 and localhost signed by the test CA of tools/emu_sys_amissl.sh."""
     return any(l.startswith("# emu-net-tls:") for l in test_file.read_text().splitlines())
+
+
+def emu_partidas(test_file: Path) -> bool:
+    """'# emu-partidas: PORT' (lib/red/partidas.dash): the game server of ~/Projects/partidas, open to everyone, on
+    PORT of the PC (TCP and UDP, all addresses: the test also looks for it by broadcast). The binary is
+    $DASH_PARTIDAS, or partidas in the PATH, or ~/Projects/partidas/target/release/partidas; without it, a SKIP."""
+    return any(l.startswith("# emu-partidas:") for l in test_file.read_text().splitlines())
+
+
+def partidas_binary() -> Optional[str]:
+    for b in (os.environ.get("DASH_PARTIDAS"), shutil.which("partidas"),
+              str(Path.home() / "Projects/partidas/target/release/partidas")):
+        if b and Path(b).is_file() and os.access(b, os.X_OK):
+            return b
+    return None
+
+
+class _PartidasServer:
+    """The servers of '# emu-partidas:' tests, while the emulator runs."""
+    def __init__(self, ports):
+        import tempfile
+        self.dir = tempfile.TemporaryDirectory(prefix="dash-partidas-")
+        self.procs = []
+        for port in ports:
+            conf = Path(self.dir.name) / f"{port}.toml"
+            conf.write_text(f'modo = "abierto"\nescucha = "0.0.0.0:{port}"\nnombre = "Pruebas de Dash"\n'
+                            f'[[juego]]\nnombre = "titan-kaizark"\n')
+            self.procs.append(subprocess.Popen([partidas_binary(), "servir", str(conf)],
+                                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        time.sleep(0.3)
+
+    def close(self):
+        for p in self.procs:
+            p.terminate()
+            try:
+                p.wait(5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+        self.dir.cleanup()
+
+
+def net_servers(tests) -> list:
+    """The PC servers these network tests need: echo, TLS and HTTP (_EchoServer) and partidas"""
+    echo = [t for t in tests if not emu_partidas(t)]
+    games = sorted({emu_net_port(t) for t in tests if emu_partidas(t)})
+    out = []
+    if echo:
+        out.append(_EchoServer(sorted({emu_net_port(t) for t in echo}), {emu_net_port(t) for t in echo if emu_net_tls(t)},
+                               {emu_net_port(t) for t in echo if emu_http(t)}, emu_cert_ports(echo),
+                               emu_hurry_ports(echo)))
+    if games:
+        out.append(_PartidasServer(games))
+    return out
 
 
 class _EchoServer:
@@ -731,6 +802,48 @@ class _EchoServer:
                         time.sleep(8)
                     self.wfile.write(b"%x\r\n%s\r\n0\r\n\r\n" % (len(out), out))
                     return
+                if self.path.startswith("/trozo-falso"):
+                    # (lib/red/http.dash) a chunk of 7fffffff or 7ffffff0 bytes that is not there
+                    self.send_response(200)
+                    self.send_header("Transfer-Encoding", "chunked")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    size = b"7ffffff0" if self.path.endswith("0") else b"7fffffff"
+                    self.wfile.write(b"5\r\nhola \r\n" + size + b"\r\nadios")
+                    return
+                if self.path.startswith("/grande"):
+                    # 300 KB without Content-Length, for a client with a small red_max_bytes (it hangs up half way)
+                    self.send_response(200)
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    try:
+                        for _ in range(300):
+                            self.wfile.write(b"x" * 1024)
+                    except OSError:
+                        pass
+                    self.close_connection = True
+                    return
+                if self.path.startswith("/gzip-bomba"):
+                    # 600 KB of zeros in less than 1 KB of gzip, for a client with a small http_max_inflado
+                    import gzip
+                    out = gzip.compress(b"0" * 614400)
+                    self.send_response(200)
+                    self.send_header("Content-Encoding", "gzip")
+                    self.send_header("Content-Length", str(len(out)))
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(out)
+                    return
+                if self.path.startswith("/redir-"):
+                    # a redirect to this server (/redir-mismo) or to the same port by another name (/redir-fuera,
+                    # localhost: another origin, where Authorization must not go)
+                    host = "localhost" if self.path.startswith("/redir-fuera") else "127.0.0.1"
+                    self.send_response(302)
+                    self.send_header("Location", "http://%s:%d/eco" % (host, self.server.server_address[1]))
+                    self.send_header("Content-Length", "0")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    return
                 if self.path.startswith("/error"):
                     out = b'{"error": {"message": "sin cuota"}}'
                     self.send_response(400)
@@ -742,7 +855,8 @@ class _EchoServer:
                     return
                 out = json.dumps({"method": self.command, "path": self.path,
                                   "type": self.headers.get("Content-Type") or "",
-                                  "x": self.headers.get("X-Prueba") or "", "body": body}).encode()
+                                  "x": self.headers.get("X-Prueba") or "",
+                                  "auth": self.headers.get("Authorization") or "", "body": body}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(out)))
@@ -759,6 +873,13 @@ class _EchoServer:
             def handle(self):
                 line = self.rfile.readline()
                 self.wfile.write(b"eco: " + line)
+                if line.startswith(b"adios") and hasattr(self.connection, "unwrap"):
+                    # (TLS that says it closes, close_notify; without this, the connection is just cut)
+                    self.connection.settimeout(10)
+                    try:
+                        self.connection.unwrap()
+                    except OSError:
+                        pass
 
         class TLSServer(socketserver.ThreadingTCPServer):
             context = None
@@ -795,20 +916,29 @@ class _EchoServer:
 
     @staticmethod
     def _tls_context():
-        """A certificate for 127.0.0.1/localhost signed by the test CA (openssl on the PC)."""
+        """A certificate for 127.0.0.1/localhost signed by an intermediate CA of the test CA, as real servers have
+        (Dash remembers the intermediate CAs it verified), made each run (openssl on the PC). The server sends
+        both."""
         import ssl
         import subprocess
         import tempfile
         ca = Path(os.path.expanduser("~/.cache/dash-amissl/testca"))
         tmp = Path(tempfile.mkdtemp(prefix="dash_tls_"))
+        subprocess.run(["openssl", "req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=Dash pruebas intermedia",
+                        "-keyout", tmp / "int.key", "-out", tmp / "int.csr"], check=True, capture_output=True)
+        (tmp / "int.cnf").write_text("basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n")
+        subprocess.run(["openssl", "x509", "-req", "-in", tmp / "int.csr", "-CA", ca / "ca.pem", "-CAkey",
+                        ca / "ca.key", "-CAcreateserial", "-CAserial", tmp / "ca.srl", "-days", "2",
+                        "-extfile", tmp / "int.cnf", "-out", tmp / "int.pem"], check=True, capture_output=True)
         subprocess.run(["openssl", "req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost",
                         "-keyout", tmp / "srv.key", "-out", tmp / "srv.csr"], check=True, capture_output=True)
         (tmp / "ext.cnf").write_text("subjectAltName=DNS:localhost,IP:127.0.0.1\n")
-        subprocess.run(["openssl", "x509", "-req", "-in", tmp / "srv.csr", "-CA", ca / "ca.pem", "-CAkey",
-                        ca / "ca.key", "-CAcreateserial", "-CAserial", tmp / "ca.srl", "-days", "2",
+        subprocess.run(["openssl", "x509", "-req", "-in", tmp / "srv.csr", "-CA", tmp / "int.pem", "-CAkey",
+                        tmp / "int.key", "-CAcreateserial", "-CAserial", tmp / "int.srl", "-days", "2",
                         "-extfile", tmp / "ext.cnf", "-out", tmp / "srv.pem"], check=True, capture_output=True)
+        (tmp / "cadena.pem").write_text((tmp / "srv.pem").read_text() + (tmp / "int.pem").read_text())
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.load_cert_chain(tmp / "srv.pem", tmp / "srv.key")
+        context.load_cert_chain(tmp / "cadena.pem", tmp / "srv.key")
         return context
 
     def close(self):
@@ -823,6 +953,8 @@ def emu_needs_met(test_file: Path, system: Optional[str], prefix: str = "emu") -
     needs = emu_needs(test_file)
 
     def found(name):
+        if name == "AGA":                   # (the chipset, not a file: run_emu_tests gives them their boot)
+            return True
         if not system:
             return False
         if name.endswith(".library"):
@@ -851,6 +983,10 @@ def run_emu_tests(tests: List[Path], compiled: set, machine: dict = EMU_MACHINES
         return [TestResult(name=prefix, passed=False, transpile_ok=True, compile_ok=True,
                            error_message=f"--{machine['option'].replace('_', '-')} needs ${machine['rom_env']}")]
     runnable = [t for t in tests if t.stem in compiled and expected_output(t)]
+    # "# anfitrion-only: motivo" (tests/dashos_tests.py): solo para el escritorio, no para el Amiga
+    for t in [t for t in runnable if "# anfitrion-only:" in t.read_text(encoding="utf-8", errors="replace")]:
+        print(f"  {prefix}/{t.stem}: SKIP (desktop only: # anfitrion-only)")
+    runnable = [t for t in runnable if "# anfitrion-only:" not in t.read_text(encoding="utf-8", errors="replace")]
     if machine.get("disk_env"):
         return run_disk_tests(runnable, machine, rom, memcheck)
     if memcheck:
@@ -867,6 +1003,14 @@ def run_emu_tests(tests: List[Path], compiled: set, machine: dict = EMU_MACHINES
     shot_tests = [t for t in shot_tests if t not in rtg_tests]
     fpu_tests = [t for t in runnable if wants_fpu(t) and t not in shot_tests]
     runnable = [t for t in runnable if t not in shot_tests and t not in fpu_tests]
+    # '# emu-needs: AGA' (8 planes...): a boot of its own, where the program turns AGA on (SetChipRev) and it stays
+    # on for the next ones (the emulated A1200 starts without SetPatch: graphics as on ECS); not on the A500
+    aga = [t for t in runnable if "AGA" in emu_needs(t)]
+    runnable = [t for t in runnable if t not in aga]
+    if aga and "A500" in machine["config"]:
+        for t in aga:
+            print(f"  {prefix}/{t.stem}: SKIP (needs AGA)")
+        aga = []
     mui = [t for t in runnable if "muimaster.library" in emu_needs(t)]
     net = [t for t in runnable if emu_net_port(t) is not None and t not in mui]
     # the DOS handlers (# emu-handler) in a boot of their own: their devices and volumes stay mounted, and the tests
@@ -876,6 +1020,8 @@ def run_emu_tests(tests: List[Path], compiled: set, machine: dict = EMU_MACHINES
                            rom, os.environ.get(machine["sys_env"]), memcheck)
     if handlers:
         results += run_emu_boot(handlers, machine, rom, os.environ.get(machine["sys_env"]), memcheck)
+    if aga:
+        results += run_emu_boot(aga, machine, rom, os.environ.get(machine["sys_env"]), memcheck)
     if net:
         # AmiSSL (tls_*): a system with it installed, $<sys_env>_SSL (tools/emu_sys_amissl.sh); 68020+
         ssl_tests = [t for t in net if "amisslmaster.library" in emu_needs(t)]
@@ -889,12 +1035,13 @@ def run_emu_tests(tests: List[Path], compiled: set, machine: dict = EMU_MACHINES
             for t in ssl_tests:
                 print(f"  {prefix}/{t.stem}: SKIP (needs ${machine['sys_env']}_SSL, see tools/emu_sys_amissl.sh)")
             ssl_tests = []
+        if not partidas_binary():
+            for t in [t for t in plain if emu_partidas(t)]:
+                print(f"  {prefix}/{t.stem}: SKIP (needs the partidas server: $DASH_PARTIDAS)")
+            plain = [t for t in plain if not emu_partidas(t)]
         servers = plain + ssl_tests
         if servers:
-            server = _EchoServer(sorted({emu_net_port(t) for t in servers}),
-                                 {emu_net_port(t) for t in servers if emu_net_tls(t)},
-                                 {emu_net_port(t) for t in servers if emu_http(t)}, emu_cert_ports(servers),
-                                 emu_hurry_ports(servers))
+            started = net_servers(servers)
             try:
                 if plain:
                     results += run_emu_boot(plain, machine, rom, os.environ.get(machine["sys_env"]), memcheck,
@@ -903,7 +1050,8 @@ def run_emu_tests(tests: List[Path], compiled: set, machine: dict = EMU_MACHINES
                     results += run_emu_boot(ssl_tests, machine, rom, ssl_system, memcheck,
                                             extra_config="bsdsocket_library = 1\n")
             finally:
-                server.close()
+                for server in started:
+                    server.close()
     if mui and not machine["mui_sys_env"]:
         for t in mui:   # MUI 5 for AmigaOS 3 is built for the 68020
             print(f"  {prefix}/{t.stem}: SKIP (MUI needs a 68020)")
@@ -1021,33 +1169,26 @@ def run_disk_tests(runnable: List[Path], machine: dict, rom: Optional[str], memc
     sys.path.insert(0, str(PROJECT_ROOT / "tools"))
     from emu_run import COFFIN_CONFIG
     machine = dict(machine, config=COFFIN_CONFIG)
+    if not partidas_binary():
+        for t in [t for t in runnable if emu_partidas(t)]:
+            print(f"  {prefix}/{t.stem}: SKIP (needs the partidas server: $DASH_PARTIDAS)")
+        runnable = [t for t in runnable if not emu_partidas(t)]
     net = [t for t in runnable if emu_net_port(t) is not None]
-    server = _EchoServer(sorted({emu_net_port(t) for t in net}), {emu_net_port(t) for t in net if emu_net_tls(t)},
-                         {emu_net_port(t) for t in net if emu_http(t)}, emu_cert_ports(net),
-                         emu_hurry_ports(net)) if net else None
+    started = net_servers(net)
     try:
-        # a program that hangs would leave every later one without its turn: boot again from the next one
-        results, todo = [], list(runnable)
-        while todo:
-            batch = run_emu_boot(todo, machine, rom, None, memcheck, disk=disk, stall=120)
-            hung = next((i for i, r in enumerate(batch) if r.error_message and r.error_message.startswith("timeout")),
-                        None)
-            if hung is None or len(batch) != len(todo):
-                results += batch
-                break
-            results += batch[:hung + 1]
-            todo = todo[hung + 1:]
-        return results
+        return run_emu_boot(runnable, machine, rom, None, memcheck, disk=disk)
     finally:
-        if server:
+        for server in started:
             server.close()
 
 
 def run_emu_boot(tests: List[Path], machine: dict, rom: Optional[str], system: Optional[str],
                  memcheck: bool, extra_config: str = "", shots: List[tuple] = (), disk: str = None,
-                 stall: float = 0) -> List[TestResult]:
+                 stall: float = None) -> List[TestResult]:
     """Run these tests in one boot of the machine with these Workbench files (shots: emu_shots of
-    the only test, checked after it)."""
+    the only test, checked after it). One that takes more than stall seconds (default: the machine's) or is
+    still running when the boot's time is up counts as hung, and the machine boots again with the ones after it,
+    so that it does not leave them without their turn."""
     sys.path.insert(0, str(PROJECT_ROOT / "tools"))
     from emu_run import run_programs
     prefix = machine["prefix"]
@@ -1061,34 +1202,50 @@ def run_emu_boot(tests: List[Path], machine: dict, rom: Optional[str], system: O
         shot_dir.mkdir(parents=True, exist_ok=True)
         for f in shot_files:
             f.unlink(missing_ok=True)
-    def catalogs(hd):
+    def catalogs(hd, batch):
         sys.path.insert(0, str(PROJECT_ROOT / "tools"))
         from catalogo import build_catalog
         import shutil
-        for t, _ in selected:
+        for t, _ in batch:
             if emu_handler(t) is not None:   # its handler, as DH0:h_<test>
                 shutil.copy(PROJECT_ROOT / "bin" / f"h_{t.stem}", Path(hd) / f"h_{t.stem}")
+            for f in emu_files(t):
+                shutil.copy(f, Path(hd) / f.name)
             for ct in emu_catalogs(t):
                 name, language, data = build_catalog(ct.read_text(encoding="utf-8"))
                 out = Path(hd) / "Catalogs" / language / name
                 out.parent.mkdir(parents=True, exist_ok=True)
                 out.write_bytes(data)
-        if disk and minigl_library() and any("minigl.library" in emu_needs(t) for t, _ in selected):
+        if disk and minigl_library() and any("minigl.library" in emu_needs(t) for t, _ in batch):
             (Path(hd) / "Libs").mkdir(exist_ok=True)   # (emu_run: DASHRUN:Libs goes to LIBS:)
             import shutil
             shutil.copy(minigl_library(), Path(hd) / "Libs" / "minigl.library")
     if not disk and any(emu_hardfile(t) for t, _ in selected):
         extra_config += hardfile_config()
-    try:
-        runs = run_programs([PROJECT_ROOT / "bin" / f"test_{t.stem}" for t, _ in selected],
-                            args=[emu_args(t) for t, _ in selected],
-                            timeout=machine["timeout"], kickstart=rom, extra_config=machine["config"] + extra_config,
-                            system=system, workbench=machine["workbench"],
-                            screenshot=[(s[0], f) for s, f in zip(shots, shot_files)] or None,
-                            on_disk=catalogs, disk=disk, stall=stall)
-    except RuntimeError as e:
-        return [TestResult(name=prefix, passed=False, transpile_ok=True, compile_ok=True,
-                           error_message=str(e))]
+    if stall is None:   # ($DASH_EMU_STALL: another one, to try it)
+        stall = float(os.environ.get("DASH_EMU_STALL") or machine.get("stall", 0))
+    runs, todo = [], selected
+    while todo:
+        try:
+            batch = run_programs([PROJECT_ROOT / "bin" / f"test_{t.stem}" for t, _ in todo],
+                                 args=[emu_args(t) for t, _ in todo],
+                                 timeout=machine["timeout"] * max(1, len(todo) / 250), kickstart=rom,
+                                 extra_config=machine["config"] + extra_config,
+                                 system=system, workbench=machine["workbench"],
+                                 screenshot=[(s[0], f) for s, f in zip(shots, shot_files)] or None,
+                                 on_disk=lambda hd, todo=todo: catalogs(hd, todo), disk=disk, stall=stall)
+        except RuntimeError as e:
+            return [TestResult(name=prefix, passed=False, transpile_ok=True, compile_ok=True,
+                               error_message=str(e))]
+        hung = next((i for i, r in enumerate(batch) if r.timed_out), None)
+        # (one that never started: the machine did not boot, and would not boot the next time either)
+        if hung is None or hung == len(batch) - 1 or batch[hung].output is None:
+            runs += batch
+            break
+        print(f"  {prefix}/{todo[hung][0].stem} hung: booting again with the {len(todo) - hung - 1} after it",
+              file=sys.stderr)
+        runs += batch[:hung + 1]
+        todo = todo[hung + 1:]
     duration = (time.time() - start_time) / len(selected)
     results = []
     for (test_file, wanted), run in zip(selected, runs):
@@ -1098,7 +1255,8 @@ def run_emu_boot(tests: List[Path], machine: dict, rom: Optional[str], system: O
         mc_error = None
         if memcheck and not wants_memcheck(test_file):
             uses_memory = "#define _DASH_MEMORY_RUNTIME" in (PROJECT_ROOT / "build" / f"{test_file.stem}.c").read_text()
-            mc_error = check_memcheck(got) if uses_memory and not run.timed_out else None
+            mc_error = (check_memcheck(got, expected_rc(test_file) != 0) if uses_memory and not run.timed_out
+                        else None)
             got = [l for l in got if not l.startswith("memcheck:")]
         for prefix_ignored in ignored_output(test_file):
             got = [l for l in got if not l.startswith(prefix_ignored)]
@@ -1312,4 +1470,7 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(PROJECT_ROOT / "tools"))
+    import temporales
+    temporales.preparar()
     main()

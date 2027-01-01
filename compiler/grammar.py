@@ -37,7 +37,9 @@ dash_grammar_minimal = r"""
     struct_method: "func" ID "(" param_list? ")" return_type? instruction* "end"
     // [T]: a list whose elements are T ("[String]", "[Nodo]", "[[Int]]")
     // {String: T}: a dictionary from String to T; {Int: T} from Int (Lorraine D9)
-    TYPE_NAME: /Ptr[ \t]+[A-Za-z_][A-Za-z0-9_]*/ | "Int" | "Float" | "String" | "Bool" | "Pointer" | "Func" | ID | /\[[ \t]*[\[{A-Za-z_][\[\]{}:A-Za-z0-9_ \t]*\]/ | /\{[ \t]*(?:String|Int)[ \t]*:[ \t]*[\[{A-Za-z_][\[\]{}:A-Za-z0-9_ \t]*\}/
+    // Task[R]: a task whose function gives an R (docs/TAREAS_DISEÑO.md, T2; compiler/task_values.py)
+    // Channel[T]: a channel of T between tasks (T3; compiler/channels.py)
+    TYPE_NAME: /(?:Task|Channel)[ \t]*\[[ \t]*[\[{A-Za-z_][\[\]{}:A-Za-z0-9_ \t]*\]/ | /Ptr[ \t]+[A-Za-z_][A-Za-z0-9_]*/ | "Int" | "Float" | "String" | "Bool" | "Pointer" | "Func" | ID | /\[[ \t]*[\[{A-Za-z_][\[\]{}:A-Za-z0-9_ \t]*\]/ | /\{[ \t]*(?:String|Int)[ \t]*:[ \t]*[\[{A-Za-z_][\[\]{}:A-Za-z0-9_ \t]*\}/
 
     // Enum definition
     enum_def: "enum" ID (enum_value ","? | comment_line)* "end"
@@ -61,9 +63,11 @@ dash_grammar_minimal = r"""
                 | "fn" "(" param_list? ")" instruction* "end"
 
     // FFI - External function declaration
-    extern_func: "@extern" "(" ESCAPED_STRING extern_byval? ")" "func" ID "(" param_list? ")" return_type?
+    extern_func: "@extern" "(" ESCAPED_STRING (extern_byval | extern_leaf)* ")" "func" ID "(" param_list? ")" return_type?
     // @extern("lib", byval): its structs go and come back by value, as C's (Dash 3.0, E3)
     extern_byval: "," "byval"
+    // leaf: its C never calls back into Dash (dashc uses it to skip copies; dash1 only accepts it)
+    extern_leaf: "," "leaf"
     // Dash 2.0: a Dash function the C of @link calls by its name
     export_func: "@export" function_def
 
@@ -114,6 +118,7 @@ dash_grammar_minimal = r"""
                 | for_each_stmt
                 | method_call_stmt
                 | indexed_method_call_stmt
+                | call_method_call_stmt
                 | func_call_stmt
                 | comment_line
 
@@ -124,6 +129,8 @@ dash_grammar_minimal = r"""
 
     // a method of a list or dict element: d["k"].push(x), l[0].mover(1) (dashweb D37)
     indexed_method_call_stmt: ID ("." ID)* index_chain ("." ID)+ "(" arg_list? ")"
+    // a method of what a function returns, or of a field of it: f(x).hijos.push(y), f(x).mover(1) (lo vio Tachyon)
+    call_method_call_stmt: function_call ("." ID)+ "(" arg_list? ")"
 
     // Member assignment (player.x = 10 or self.x = 10)
     member_assign: ID ("." ID)+ "=" expression
@@ -148,7 +155,9 @@ dash_grammar_minimal = r"""
 
     // I/O commands
     wait_cmd: "Wait" expression
-    print_cmd: "Print" expression
+    // Print x, newline = false: without the newline (lo pidió Ferrán García; forma elegida por el usuario).
+    // Its only named option; the transformer checks the name and that the value is true or false as such
+    print_cmd: "Print" expression ("," ID "=" expression)?
 
     // Control flow
     stop_cmd: "Stop"
@@ -184,7 +193,7 @@ dash_grammar_minimal = r"""
 
     // Event loop
     event_loop: "EventLoop" (event_handler | comment_line)* "end"
-    ?event_handler: on_close | on_key | on_gadget | on_menu | on_click | on_rightclick | on_inactive | on_timer
+    ?event_handler: on_close | on_key | on_gadget | on_menu | on_click | on_rightclick | on_inactive | on_timer | on_message
 
     on_close: "On" "Close" instruction* "end"
     on_gadget: "On" "Gadget" instruction* "end"
@@ -197,6 +206,8 @@ dash_grammar_minimal = r"""
     on_rightclick: "On" "RightClick" instruction* "end"
     on_inactive: "On" "Inactive" instruction* "end"
     on_timer: "On" "Timer" (INT | ID) instruction* "end"
+    // T3: c (a Channel[T]) has messages (compiler/channels.py)
+    on_message: "On" "Message" expression instruction* "end"
 
     // Expressions with precedence
     ?expression: or_expr

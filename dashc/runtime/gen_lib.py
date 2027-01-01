@@ -251,4 +251,7 @@ def natives():
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(REPO / "tools"))
+    import temporales
+    temporales.preparar()
     main()

@@ -1,0 +1,31 @@
+Dash @VERSION@ para Windows (x86-64)
+===================================
+
+Dash es un lenguaje para programar el Amiga que también compila para Windows, Linux y DashOS.
+https://dash.freemem.space  ·  https://github.com/FreeMEM/dash
+
+Instalar: descomprime el zip y ejecuta instalar.cmd. Deja Dash en %LOCALAPPDATA%\Dash\@VERSION@ y añade la orden
+dash al PATH del usuario (sin permisos de administrador). Trae dentro todo lo que necesita: Python, el compilador
+de C para Windows (llvm-mingw), SDL3 y OpenSSL.
+
+Usar, desde una consola nueva:
+
+    dash programa.dash -o programa                para el Amiga (68000)
+    dash --windows programa.dash -o programa.exe  para Windows 10 y 11 de 64 bits
+    dash --windows --gcc ...                      lo mismo, pasando por C
+
+Un .exe con ventanas necesita SDL3.dll a su lado (Dash la deja junto a él): llévala con el programa.
+
+Desde Windows aún no se compila para Linux ni DashOS (llegará en 3.1): para eso, el paquete de Linux.
+
+Documentación: docs\SINTAXIS.md (el lenguaje en una página), docs\MANUAL_REFERENCIA.md y docs\BUILTINS.md.
+
+Licencias: Dash, LICENSE. Python (python\LICENSE.txt, PSF), llvm-mingw (terceros\llvm-mingw\LICENSE.TXT, Apache 2.0
+con excepción LLVM), Lark (lark\LICENSE, MIT), SDL3 (terceros\sdl3-mingw\LICENSE.txt, zlib) y OpenSSL
+(terceros\openssl-mingw\LICENSE.txt, Apache 2.0).
+
+------------------------------------------------------------------------------------------------------------------
+
+Dash @VERSION@ for Windows (x86-64). Unzip and run instalar.cmd (installs into %LOCALAPPDATA%\Dash\@VERSION@ and adds
+dash to the user's PATH; no administrator rights; Python, llvm-mingw, SDL3 and OpenSSL come inside). Then, in a new
+console: "dash programa.dash -o programa" (Amiga) or "dash --windows programa.dash -o programa.exe" (Windows).

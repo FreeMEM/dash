@@ -1,0 +1,60 @@
+# With none of the user's languages in the program's catalogs, nor the program's own, the English catalog is used: a
+# French user reads English rather than the program's Spanish (asked for by another program of ours). The test puts
+# "français" and "italiano" as the languages of the system's locale (OpenLocale(NULL) gives the same one while it is
+# open) and leaves them as they were. With "español" in the list, the program's own texts.
+# emu-needs: locale.library
+# emu-catalog: lib/catalogo_repuesto_en.ct
+# expect-out: Hola
+# expect-out: francés: true Hello english
+# expect-out: de otra versión: false Hola
+# expect-out: español: false Hola
+# expect-out: como estaba: true Hello english
+
+@catalog "PruebaRepuesto.catalog" 1 "español"
+
+@header "#include <libraries/locale.h>"
+@header "#include <proto/locale.h>"
+@header "static struct Locale *mi_locale; static STRPTR mis_idiomas[10];"
+
+# 0: abre el locale del sistema y guarda sus idiomas; 1: français e italiano; 2: français y español; 3: como estaban
+@native func idiomas(cual: Int)
+"""
+    static struct LocaleBase *base;
+    int i;
+    if (cual == 0) {
+        if (!(base = (struct LocaleBase *)OpenLibrary("locale.library", 38))) return;
+        LocaleBase = base;
+        if ((mi_locale = OpenLocale(NULL)))
+            for (i = 0; i < 10; i++) mis_idiomas[i] = mi_locale->loc_PrefLanguages[i];
+        return;
+    }
+    if (!mi_locale) return;
+    if (cual == 3) {
+        for (i = 0; i < 10; i++) mi_locale->loc_PrefLanguages[i] = mis_idiomas[i];
+        CloseLocale(mi_locale);
+        mi_locale = NULL;
+        return;
+    }
+    mi_locale->loc_PrefLanguages[0] = (STRPTR)"fran\347ais";
+    mi_locale->loc_PrefLanguages[1] = (STRPTR)(cual == 1 ? "italiano" : "espa\361ol");
+    mi_locale->loc_PrefLanguages[2] = NULL;
+"""
+end
+
+func prueba(que: String, version: Int)
+    a = catalog_open("PruebaRepuesto.catalog", version)
+    Print que + ": #{a} " + str_trim(tr(1, "Hola") + " " + catalog_language())
+end
+
+Main
+    idiomas(0)
+    idiomas(2)
+    Print tr(1, "Hola")
+    idiomas(1)
+    prueba("francés", 1)
+    prueba("de otra versión", 2)
+    idiomas(2)
+    prueba("español", 1)
+    idiomas(3)
+    prueba("como estaba", 1)
+end

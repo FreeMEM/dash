@@ -10,6 +10,7 @@
 # expect-out: campo de diez letras: true
 # expect-out: fijo 50 x 12
 # expect-out: fin
+# ppc-line 5: *  (la letra de OS4 es proporcional)
 
 Window W
     title "Medidas"

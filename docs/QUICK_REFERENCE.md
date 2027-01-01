@@ -33,7 +33,7 @@ Una línea por cosa. Cada builtin explicado, con sus parámetros y ejemplos que 
 - [Funciones de ficheros](#funciones-de-ficheros)
 - [Buffers y memoria en bruto](#buffers-y-memoria-en-bruto)
 - [Funciones del sistema](#funciones-del-sistema)
-- [Tareas (C en otro proceso)](#tareas-c-en-otro-proceso)
+- [Tareas y canales](#tareas-y-canales)
 - [Lienzo del escritorio (fondo del Workbench)](#lienzo-del-escritorio-fondo-del-workbench)
 - [Red (TCP y UDP, bsdsocket.library)](#red-tcp-y-udp-bsdsocketlibrary)
 - [Argumentos del programa](#argumentos-del-programa)
@@ -132,7 +132,7 @@ const NAMES = ["a", "b"]    # const: otra expresión (lista...) va tal cual en c
 s.length  s[i]  s[2:5]      # longitud, carácter, trozo
 Int(s[i])  str_code(s, i)   # código del carácter (0-255)
 str_char(65)                # "A"
-str_find(s, "x")            # posición o -1; str_find_from(s, "x", inicio)
+str_find(s, "x")            # posición o -1; str_find_from(s, "x", inicio); str_find_any(s, ",;", inicio): el primero de esos
 regex_match("D.", s, false)  # todo el texto, sintaxis ICU; regex_find(p, s, desde, icase) -1 / regex_length(); regex_group(1) regex_groups() (grupos); regex_error(); wildcard_match("*.ods", s, true)
 str_starts(s, "a")  str_ends(s, "z")
 str_lower(s)  str_upper(s)  str_trim(s)
@@ -248,6 +248,7 @@ l.has(x)                                                     # true si está (co
 l.sort(f)                   # estable; f(a, b) -> Bool (a antes que b) o Int (<0 antes, 0 igual, >0 después)
 d = {"a": 1, "b": 2}        # diccionario {String: T}: d["c"] = 3, d["a"], d.has("a"),
 d.remove("a")  d.keys()  d.clear()  d.length    # clave que no está: 0 / nil
+f = d.copy()                 # otro con lo mismo: de golpe, sin volver a buscar cada clave (los objetos, los mismos)
 d.get("c", 0)                # el valor, o el de por defecto si no está (una búsqueda; objetos: solo nil)
 e = {1: "uno", 7: "siete"}   # claves Int: {Int: T} (var e: {Int: String} = {}), mismos métodos; keys() es [Int]
 "Hola Dash"[5:]             # también en textos: "Dash"
@@ -329,6 +330,7 @@ bar = mui_gauge(100)                    # mui_slider(min, max, v)
 mui_set_value(bar, 40)                  # mui_get_value; mui_get_text/mui_set_text; mui_set_enabled
 mui_on_change(url, 2)                   # mui_on_ack(url, id): Return en un campo de texto
 l = mui_list()                          # valor = línea elegida (-1); mui_on_double(l, id)
+l = mui_list_no_hbar()                  # la misma, sin la barra horizontal que MUI 5 pone abajo
 mui_list_add(l, "x")                    # _insert(l, pos, s) _remove(l, pos) _clear _count _get(l, pos) _quiet
 c = mui_canvas(320, 200)                # zona de dibujo; sb = mui_scrollbar(true), mui_set_range(sb, total, vis)
 mui_canvas_on_draw(c, paint)            # func paint(x, y, w, h) dibuja con gfx_; mui_canvas_redraw(c)
@@ -379,6 +381,7 @@ gfx_poly_end()              # Cierra y rellena
 gfx_move(x, y)  gfx_draw(x, y)          # línea desde el cursor; gfx_text("t") en el cursor
 gfx_pixel_read(x, y)        # pen de un píxel; gfx_flood(x, y, mode)
 gfx_scroll(dx, dy, x1, y1, x2, y2)  gfx_copy(sx, sy, w, h, dx, dy)   # mueve o copia una zona
+gfx_bits_draw(buf, fila, w, h, x, y)    # un dibujo de un bit por píxel, de una vez: los unos con gfx_pen
 gfx_pen_bg(c)  gfx_pen_outline(c)  gfx_mode(m)  gfx_pattern(0xF0F0)  gfx_rgb8(idx, r, g, b)   # 0-255 (AGA)
 
 gfx_text_at(x, y, "text")   # Dibuja texto
@@ -612,14 +615,20 @@ cpu_total()                 # por mil, todas las tareas (el resto es reposo); cp
 
 [Volver al índice](#indice)
 
-<a id="tareas-c-en-otro-proceso"></a>
+<a id="tareas-y-canales"></a>
 
-## Tareas (C en otro proceso)
+## Tareas y canales
 ```
-t = task_start(f, arg)      # @native func f(arg: Int) -> Int en otro proceso (solo C); 0 = falló
+t = task_start(f, valor)    # f de Dash, en otra tarea con su propia memoria (valor y resultado, copiados), o de C
+                            # (@native func f(arg: Int) -> Int); da un Task[R], 0 = falló. Sin globales, ventanas
+                            # ni builtins sin revisar para tareas (docs/TAREAS_DISEÑO.md)
+c = channel(T)              # Channel[T]; channel(T, n) con tope; c.send(v), c.receive(), c.try_receive(),
+                            # c.pending(), c.close(), c.closed(), c.signal(); for m in c; On Message c (EventLoop)
+cpu_cores()                 # los núcleos (1 en el Amiga)
 task_start_with(f, arg, stack, pri)   # pila en bytes (0: 128 KB), prioridad relativa a la del programa
+task_set_priority(t, pri)   # la cambia con la tarea en marcha (a -1 no corre mientras otro programa calcula a 0)
 task_done(t)                # true cuando ya ha vuelto (no espera)
-task_result(t)              # lo que devolvió (espera)
+task_result(t)              # una copia de lo que devolvió (espera)
 task_free(t)                # la olvida (espera); task_signal(): máscara para mui_wait_event_signals
 # en el C de una tarea: _dash_task_wake() despierta al programa (task_signal); la red es de un proceso a la vez
 # (el primero que la usa, hasta que acaba su tarea): _dash_net_connect_start/poll, _send_buffer/_recv_buffer, _dash_tls_*_buffer...

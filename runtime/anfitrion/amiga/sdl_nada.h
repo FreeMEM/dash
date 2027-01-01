@@ -67,6 +67,8 @@ enum {
     SDL_EVENT_WINDOW_MOVED,
     SDL_EVENT_WINDOW_RESIZED,
     SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED,
+    SDL_EVENT_WINDOW_ENTER_FULLSCREEN,
+    SDL_EVENT_WINDOW_LEAVE_FULLSCREEN,
 };
 #define SDL_KMOD_LSHIFT 0x0001u
 #define SDL_KMOD_RSHIFT 0x0002u
@@ -97,6 +99,9 @@ typedef void (SDLCALL *SDL_AudioStreamCallback)(void *userdata, SDL_AudioStream 
 #define SDL_WINDOW_HIDDEN 0x8u
 #define SDL_WINDOW_BORDERLESS 0x10u
 #define SDL_WINDOW_RESIZABLE 0x20u
+#define SDL_INIT_EVENTS 0x4000u
+#define SDL_WINDOW_INPUT_FOCUS 0x200u
+#define SDL_HINT_VIDEO_DRIVER "SDL_VIDEO_DRIVER"
 #define SDL_TEXTUREACCESS_STREAMING 1
 #define SDL_PIXELFORMAT_XRGB8888 0x16161804u
 #define SDL_SCALEMODE_NEAREST 0
@@ -170,6 +175,11 @@ bool SDL_UpdateTexture(SDL_Texture *t, const void *r, const void *p, int n);
 bool SDL_LockTexture(SDL_Texture *t, const void *r, void **px, int *paso);
 void SDL_UnlockTexture(SDL_Texture *t);
 bool SDL_SetTextureScaleMode(SDL_Texture *t, int m);
+/* (lo que kit-c no tiene: el ratón atrapado y los avisos a SDL) */
+static inline SDL_InitFlags SDL_WasInit(SDL_InitFlags f) { (void)f; return 0; }
+static inline bool SDL_SetHint(const char *n, const char *v) { (void)n; (void)v; return false; }
+static inline bool SDL_SetWindowRelativeMouseMode(SDL_Window *w, bool f) { (void)w; (void)f; return false; }
+static inline bool SDL_SyncWindow(SDL_Window *w) { (void)w; return false; }
 
 /* Lo de la biblioteca de C que usa amiga_gui.c y la de DashOS no tiene (runtime/dashos: lo justo del runtime de Dash):
    sin entorno ni ficheros (DASH_EVENTS y DASH_SHOT no van), el reloj desde el arranque. */

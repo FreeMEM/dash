@@ -46,6 +46,9 @@ struct Conexion
     reintentos: Int = 0
 end
 
+# Lo más que se guarda en memoria de una conexión sin leer (bytes): un servidor que no para de mandar no la llena
+var red_max_bytes: Int = 536870912
+
 # Sin ninguna conexión, la tarea de la red acaba tras esto (ms); dashweb lo sube y llama a red_terminar al salir
 var red_ociosa_ms: Int = 2000
 
@@ -92,6 +95,11 @@ func red_abrir_empezar(host: String, puerto: Int, con_tls: Bool, espera_ms: Int)
     c = Conexion(-1, -1, espera_ms, buffer_alloc(RED_TROZO * 4), RED_TROZO * 4, 0, 0, false, "")
     c.host = host
     c.con_tls = con_tls
+    if c.buf == 0
+        c.error = "out of memory"
+        red_cerrar(c)
+        return c
+    end
     c.puerto = puerto
     c.empezada = time_ms()
     _rt_asegurar()
@@ -165,20 +173,26 @@ func red_enviar(c: Conexion, texto: String) -> Bool
 end
 
 # Sitio para un trozo más al final del buffer: lo no leído pasa al principio (sin solaparse)
-# o a un buffer más grande
-func _red_sitio(c: Conexion)
+# o a un buffer más grande; false si no hay memoria (o pasa de red_max_bytes)
+func _red_sitio(c: Conexion) -> Bool
     sin_leer = c.fin - c.ini
     if c.cap - c.fin >= RED_TROZO
-        return
+        return true
     end
     if c.ini >= sin_leer and c.cap - sin_leer >= RED_TROZO
         buffer_copy(c.buf, 0, c.buf, c.ini, sin_leer)
     else
         cap = c.cap
         while cap - sin_leer < RED_TROZO
+            if cap > red_max_bytes / 2
+                return false
+            end
             cap = cap * 2
         end
         nuevo = buffer_alloc(cap)
+        if nuevo == 0
+            return false
+        end
         buffer_copy(nuevo, 0, c.buf, c.ini, sin_leer)
         buffer_free(c.buf)
         c.buf = nuevo
@@ -186,6 +200,7 @@ func _red_sitio(c: Conexion)
     end
     c.ini = 0
     c.fin = sin_leer
+    return true
 end
 
 # Trae otro trozo (espera hasta c.espera); false si la conexión se cerró o no llegó nada a tiempo
@@ -220,7 +235,11 @@ func red_recibir_ya(c: Conexion) -> Int
     if c.fase != 0 and red_abrir_avanzar(c) != 1
         return 0
     end
-    _red_sitio(c)
+    if not _red_sitio(c)
+        c.error = "out of memory"
+        c.cerrada = true
+        return -1
+    end
     n = net_bg_recv(c.sock, c.buf + c.fin, c.cap - c.fin)
     if n < 0
         c.cerrada = true
@@ -244,9 +263,12 @@ func _red_sacar(c: Conexion, n: Int) -> String
     c.ini = c.ini + n
     # (vacío tras algo grande: otra vez pequeño, que la conexión puede seguir abierta mucho rato)
     if c.ini == c.fin and c.cap > 1048576
-        buffer_free(c.buf)
-        c.buf = buffer_alloc(RED_TROZO * 4)
-        c.cap = RED_TROZO * 4
+        nuevo = buffer_alloc(RED_TROZO * 4)
+        if nuevo != 0
+            buffer_free(c.buf)
+            c.buf = nuevo
+            c.cap = RED_TROZO * 4
+        end
         c.ini = 0
         c.fin = 0
     end

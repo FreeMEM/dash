@@ -16,6 +16,7 @@ An up-to-date summary of the language for writing Dash code. Full reference: `do
 - [Structs with methods, and enums](#structs-with-methods-and-enums)
 - [FFI](#ffi)
 - [Inline assembler (68000, Motorola syntax; docs/ASM_DISEÑO.md)](#inline-assembler-68000-motorola-syntax-docsasm_diseñomd)
+- [Tasks and channels](#tasks-and-channels)
 - [Windows and events](#windows-and-events)
 - [Lexical scope](#lexical-scope)
 - [What C it makes](#what-c-it-makes)
@@ -24,7 +25,7 @@ An up-to-date summary of the language for writing Dash code. Full reference: `do
 <a id="structure-of-a-program"></a>
 
 ## Structure of a program
-```ruby
+```dash
 import "lib/math_utils.dash"   # imports (relative paths)
 
 const MAX = 100                # constants
@@ -43,7 +44,7 @@ end
 <a id="variables-and-types-the-first-assignment-declares"></a>
 
 ## Variables and types (the first assignment declares)
-```ruby
+```dash
 x = 10
 name = "Dash"
 active = true
@@ -60,7 +61,7 @@ c = 0xDFF000                   # hex and binary literals (0b1010)
 <a id="control-flow"></a>
 
 ## Control flow
-```ruby
+```dash
 if cond
 else
 end
@@ -86,7 +87,7 @@ end
 <a id="functions-optional-types"></a>
 
 ## Functions (optional types)
-```ruby
+```dash
 func add(a, b)
     return a + b
 end
@@ -103,7 +104,7 @@ double_l = fn(x) -> x * 2      # lambda (partial support, see examples/test_lamb
 <a id="arrays-and-strings"></a>
 
 ## Arrays and strings
-```ruby
+```dash
 arr = [1, 2, 3, 4, 5]
 arr[2] = 99
 n = arr.length
@@ -114,6 +115,8 @@ yes = arr.has(99)              # true if it is there: as 99 in arr
 s = "Hello, " + name           # concatenation
 c = name[0]                    # character
 m = "Hello #{name}!"           # interpolation
+Print m                        # writes and starts a new line
+Print m, newline = false       # without it: the only named option of Print (false or true, as such)
 ```
 
 [Back to the index](#index)
@@ -121,7 +124,7 @@ m = "Hello #{name}!"           # interpolation
 <a id="structs-with-methods-and-enums"></a>
 
 ## Structs with methods, and enums
-```ruby
+```dash
 struct Enemy
     x: Int = 0
     health: Int = 100
@@ -147,12 +150,13 @@ st = State.RUNNING
 <a id="ffi"></a>
 
 ## FFI
-```ruby
+```dash
 @extern("mylib.library")
 func MyFunc(x: Int) -> Int
 @extern("m") func pow(x: Double, y: Double) -> Double   # Linux/Windows: the system's library (libm)
-@link "c/geo.c"                                          # Linux/Windows: a .c is compiled with clang
+@link "c/geo.c"                                          # a .c is compiled (Linux/Windows: clang; AmigaOS 4: gcc)
 @extern("", byval) func area(r: Rect) -> Int             # byval: structs of 1 to 4 Int by value, as in C
+@extern("", leaf) func suma(a: Int, b: Int) -> Int       # leaf: its C never calls a Dash function (fewer copies)
 
 @native func peek(addr: Pointer) -> Int
 """
@@ -161,12 +165,19 @@ func MyFunc(x: Int) -> Int
 end
 ```
 
+`@link` on AmigaOS 4 (`--aos4`): an `.o` or an `.a` is the 68000 one, so the PowerPC one is taken instead: the same name
+in an `aos4` drawer next to it (`@link "lib/libx.a"` uses `lib/aos4/libx.a`). If it is not there but a `.c` of that name
+is, that is compiled. A program with `@link` needs the AmigaOS 4 cross gcc (Dash links the others on its own) and carries
+parts of its C library, newlib: when you distribute it, include that licence.
+
+On MorphOS (`--mos`), the same with the `mos` drawer (`lib/mos/libx.a`) and its cross gcc, which links every program there.
+
 [Back to the index](#index)
 
 <a id="inline-assembler-68000-motorola-syntax-docsasm_diseñomd"></a>
 
 ## Inline assembler (68000, Motorola syntax; docs/ASM_DISEÑO.md)
-```ruby
+```dash
 func add(a: Int, b: Int) -> Int
     asm in d0 = a, d1 = b out r = d0 uses d2     # in: register = value; out: variable = register
         move.l  d1,d2                           ; ; starts a comment; labels .x: or x:
@@ -181,7 +192,7 @@ A string goes in as the address of its characters and a list as the address of i
 stack, result in d0); `GfxBase`, `DOSBase`... are the bases. 68020 instructions (`muls.l`, `bfextu`, `([a0],4)`...),
 with `--cpu 68020`; the FPU (`fmove`, `fadd`, `fbeq`... and `uses fp2`), with `--fpu`. `asm` is not reserved:
 outside that line it is just a name (`func asm(x)`), like `int` or `default`.
-```ruby
+```dash
 asm func add(a: Int, b: Int) -> Int     # a function in asm: parameters in d0, d1...; returns d0 (or out d1)
     add.l   d1,d0
 end
@@ -190,10 +201,44 @@ s = vblank_server(my_vblank, data)       # my_vblank(data) on each VBlank; int_s
 
 [Back to the index](#index)
 
+<a id="tasks-and-channels"></a>
+
+## Tasks and channels
+```dash
+func cuenta(texto: String) -> Int             # runs in another task, with its own memory
+    return str_split(texto, " ").length
+end
+
+t = task_start(cuenta, "uno dos tres")        # the value travels as a copy; t is a Task[Int]
+n = task_result(t)                            # waits and gives a copy of the result
+task_free(t)
+
+c = channel(String)                           # Channel[String]; channel(String, 8): bounded
+c.send("hola")                                # copies; false if it is closed
+s = c.receive()                               # waits; closed and empty: ""
+s = c.try_receive()                           # without waiting
+Print "#{c.pending()} #{c.closed()}"
+c.close()
+for m in c                                    # until it is closed and empty
+    Print m
+end
+
+EventLoop
+    On Message c                              # a window receives without stopping
+        Print c.receive()
+    end
+end
+```
+A task does not use globals (`const` ones, yes), windows or builtins not checked for tasks: the compiler says so.
+`Task[R]` and `Channel[T]` work as types (`var t: Task[Punto]`). `cpu_cores()`: the cores (1 on the Amiga). More in
+`docs/MANUAL_REFERENCIA.en.md` and `docs/TAREAS_DISEÑO.md`.
+
+[Back to the index](#index)
+
 <a id="windows-and-events"></a>
 
 ## Windows and events
-```ruby
+```dash
 MyWindow.open
 
 EventLoop

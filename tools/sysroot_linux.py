@@ -19,8 +19,26 @@ from pathlib import Path
 
 ESPEJO = "http://mirror.archlinuxarm.org/aarch64"      # (sin https: su certificado no casa; vale la firma)
 # (gcc solo por crtbegin.o y libgcc.a: sus ficheros de usr/lib/gcc/, sin los programas, cc1...)
-PAQUETES = {"core": ["glibc", "linux-api-headers", "gcc", "libgcc", "openssl", "zlib", "brotli", "zstd"], "extra": ["sdl3"]}
+PAQUETES = {"core": ["glibc", "linux-api-headers", "gcc", "libgcc", "openssl", "zlib", "brotli", "zstd", "dbus",
+                     "systemd-libs", "libffi", "expat"],
+            "extra": ["sdl3",
+                      # (solo por sus cabeceras y su .pc: SDL3 estático, tools/estaticas_linux.py, compila sus partes
+                      # de X11, Wayland, ALSA, PulseAudio, PipeWire, OpenGL y KMSDRM, que cargan esas librerías con
+                      # dlopen en la máquina donde se ejecuta)
+                      "libx11", "xorgproto", "libxext", "libxcursor", "libxi", "libxfixes", "libxrandr", "libxrender",
+                      "libxss", "libxtst", "libxcb", "libxau", "libxdmcp", "libxkbcommon", "wayland",
+                      "wayland-protocols", "libdecor", "alsa-lib", "libpulse", "pipewire", "libpipewire", "libglvnd", "mesa",
+                      "libdrm"]}
 SOLO = {"gcc": ("usr/lib/gcc/",)}
+
+
+def extraer(t, destino, members=None, filtro="tar"):
+    """t.extractall con el filtro de tarfile; Python 3.10 y 3.11.2 (Ubuntu 22.04, Debian 12) no lo tienen, y ahí va
+    sin él (lo bajado ya se comprobó por su SHA-256 o su firma)"""
+    try:
+        t.extractall(destino, members=members, filter=filtro)
+    except TypeError:
+        t.extractall(destino, members=members)
 ANILLO = [os.environ.get("DASH_ARCHARM_KEYRING", ""),
           str(Path.home() / ".cache/dashos-caja-linux/arch/claves/usr/share/pacman/keyrings/archlinuxarm.gpg")]
 
@@ -88,7 +106,7 @@ def main():
                         miembros = [m for m in t.getmembers() if not m.name.startswith(".") and
                                     (not solo or m.name.startswith(solo) and
                                                   (m.name.endswith((".o", ".a")) or m.isdir()))]
-                        t.extractall(raiz, members=miembros, filter="tar")
+                        extraer(t, raiz, members=miembros)
     for enlace in ("lib", "lib64"):          # (como el paquete filesystem: /lib es usr/lib; ahí va ld-linux)
         if not (raiz / enlace).exists():
             (raiz / enlace).symlink_to("usr/lib")

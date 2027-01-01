@@ -226,7 +226,7 @@ botón de cerrar o `mui_window_dispose`), se despiertan. Vale para cada vez que 
 abierta sobre otra duerme también la primera, y al cerrarse no despierta a nadie antes de tiempo. Una ventana que
 se abre con la modal ya abierta no se duerme. (Lo pidió David Martínez.)
 
-```ruby
+```dash
 dlg = mui_window_begin("Opciones", 0)
     ok = mui_button("_Aceptar")
     mui_on_press(ok, 10)
@@ -243,7 +243,7 @@ busy pointer and ignore the mouse and the keyboard. When `win` closes (with `mui
 puts the first one to sleep too, and when it closes it wakes nobody too early. A window opened while the modal is
 already open does not sleep. (Requested by David Martínez.)
 
-```ruby
+```dash
 dlg = mui_window_begin("Options", 0)
     ok = mui_button("_OK")
     mui_on_press(ok, 10)
@@ -725,7 +725,16 @@ si no hay ninguna; `mui_on_change` avisa al elegir y `mui_on_double` con un dobl
 """, """\
 A list of texts with its scroll bar. Its value (`mui_get_value`) is the chosen line, from 0, or -1 if there is none;
 `mui_on_change` fires on a choice and `mui_on_double` on a double click.
-""", ["mui_list_add", "mui_on_double"]),
+""", ["mui_list_add", "mui_on_double", "mui_list_no_hbar"]),
+    "mui_list_no_hbar": _f("""\
+Como `mui_list`, pero sin la barra horizontal que MUI 5 pone abajo cuando una línea no cabe a lo ancho. Se elige al
+crear la lista: después MUI no deja cambiarlo. Los MUI anteriores no tienen esa barra. En Linux y Windows es igual que
+`mui_list`.
+""", """\
+As `mui_list`, but without the horizontal scroll bar MUI 5 puts at the bottom when a line does not fit across. It is
+chosen when the list is made: MUI does not let it change afterwards. Older MUI versions have no such bar. On Linux and
+Windows it is the same as `mui_list`.
+""", ["mui_list"]),
     "mui_list_add": _f("""\
 - `list`: la lista (o un `mui_combo`).
 - `text`: la línea; la lista guarda su copia.
@@ -1107,11 +1116,17 @@ Starts a context menu, anywhere in the program; its items as in a menu, up to `m
 
 El botón derecho sobre el objeto abre ese menú, y sus opciones dan sus eventos. En una zona de dibujo,
 `mui_canvas_mouse_x` y `_y` dicen dónde se pulsó.
+
+En Linux y Windows el menú sale dentro de la ventana. Si no cabe entero, la rueda y las flechas lo desplazan. En DashOS
+todavía no se abre.
 """, """\
 - `object`: the object.
 - `menu`: the menu from `mui_context_menu_begin`; 0 = none.
 
 The right button over the object opens that menu, and its items give their events. On a drawing area,
 `mui_canvas_mouse_x` and `_y` say where it was pressed.
+
+On Linux and Windows the menu opens inside the window. If it does not fit, the wheel and the arrow keys scroll it. On
+DashOS it does not open yet.
 """, ["mui_context_menu_begin"]),
 }

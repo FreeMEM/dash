@@ -1,0 +1,45 @@
+# str_find_any con textos de C (sin largo en la cabecera): no se sale del final, tampoco si C escribe otro encima, y no
+# mide el texto entero en cada llamada. Y con bytes de 128 a 255
+# expect-out: C 5 11 -1 -1 -1
+# expect-out: encima 2 -1 -1
+# expect-out: altos 1 4 -1
+# expect-out: largo 40000 deprisa true
+
+@native func texto_c(caso: Int) -> String
+"""
+    static char b[400002];
+    if (caso == 0) strcpy(b, "color: var(--fg);");
+    if (caso == 1) strcpy(b, "a;b");
+    if (caso == 2) strcpy(b, "a\351o.\277Q");
+    if (caso == 3) { memset(b, 'a', 400000); for (caso = 9; caso < 400000; caso += 10) b[caso] = ';'; b[400000] = 0; }
+    return (STRPTR)b;
+"""
+end
+
+@native func signos(caso: Int) -> String
+"""
+    return (STRPTR)(caso ? "\277" : "\351\277");
+"""
+end
+
+Main
+    c = texto_c(0)
+    n1 = str_find_any(c, ":;", 0)
+    n2 = str_find_any(c, "-;", 6)
+    Print "C #{n1} #{n2} #{str_find_any(c, "{}", 0)} #{str_find_any(c, ":;", 17)} #{str_find_any(c, ":;", 40)}"
+    c = texto_c(1)
+    juego = "b" + str_char(33)
+    Print "encima #{str_find_any(c, juego, 0)} #{str_find_any(c, ":(", 0)} #{str_find_any(c, ":(", 5)}"
+    c = texto_c(2)
+    Print "altos #{str_find_any(c, signos(0), 0)} #{str_find_any(c, signos(1), 0)} #{str_find_any(c, ";", 0)}"
+    c = texto_c(3)
+    t = time_ms()
+    k = 0
+    i = str_find_any(c, ";{", 0)
+    while i >= 0
+        k = k + 1
+        i = str_find_any(c, ";{", i + 1)
+    end
+    t = time_ms() - t
+    Print "largo #{k} deprisa #{t < 20000}"
+end

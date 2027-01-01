@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Pruebas de dashc: cada tests/*.dash se compila con dashc y con el Dash de Python
 (./dash, gcc por debajo) y los dos ejecutables corren en FS-UAE. Su salida y su código
-de retorno tienen que ser iguales.
+de retorno tienen que ser iguales. Un test con "# solo-dashc" (algo que por C no hay) se compara con sus
+"# expect-out:" y código 0.
 
     python3 tests/run.py                 # A1200 y A500 (el A500 es el 68000 de verdad)
     python3 tests/run.py --machine a500  # solo una máquina
@@ -22,6 +23,14 @@ sys.path.insert(0, str(REPO / "tools"))
 import emu_run  # noqa: E402
 
 
+def esperado(t):
+    """La salida de un test "# solo-dashc"; None en los demás, que se comparan con la vía de C"""
+    lineas = t.read_text().splitlines()
+    if not any(l.strip() == "# solo-dashc" for l in lineas):
+        return None
+    return "".join(l.split("# expect-out:", 1)[1].strip() + "\n" for l in lineas if l.startswith("# expect-out:"))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("filtro", nargs="?", default="")
@@ -38,6 +47,10 @@ def main():
         if r.returncode:
             print(f"FALLO {t.name}: dashc no lo compila\n{r.stderr}")
             return 1
+        if esperado(t) is not None:
+            progs.append(a)
+            print(f"{t.stem}: dashc {a.stat().st_size} bytes, sin gcc")
+            continue
         r = subprocess.run([str(REPO / "dash1"), str(t), "-o", str(b)], capture_output=True, text=True, cwd=REPO)
         if r.returncode:
             print(f"FALLO {t.name}: ./dash no lo compila\n{r.stdout}{r.stderr}")
@@ -53,11 +66,14 @@ def main():
             print(f"falta ${mach['rom']}: no se prueba en {m}")
             fallos += 1
             continue
-        res = emu_run.run_programs([str(p) for p in progs], timeout=450, kickstart=rom,
+        # (todos en un arranque: en el A500 la tanda pasa de 450 s, y los últimos se quedaban sin acabar)
+        res = emu_run.run_programs([str(p) for p in progs], timeout=900 if m == "a500" else 450, kickstart=rom,
                                    system=os.environ.get(mach["system"]),
                                    extra_config=mach.get("config", ""), model=mach["model"])
-        for i, t in enumerate(tests):
-            a, b = res[2 * i], res[2 * i + 1]
+        res = iter(res)
+        for t in tests:
+            a = next(res)
+            b = next(res) if esperado(t) is None else emu_run.EmuResult(t.stem, esperado(t), 0)
             if b.output is None or b.rc is None:
                 print(f"FALLO {m} {t.name}: el ejecutable de gcc no terminó")
                 fallos += 1
@@ -77,4 +93,6 @@ def main():
 
 
 if __name__ == "__main__":
+    import temporales
+    temporales.preparar()
     sys.exit(main())

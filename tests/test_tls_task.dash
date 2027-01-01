@@ -3,7 +3,7 @@
 # up by a helper process, and tls_connect_start/poll) to the runner's TLS echo server: the first one new,
 # the next ones resume its session and reuse the name found. When the task ends it closes AmiSSL and the
 # network in its own process, and the program can take them.
-# emu-net-tls: 40871
+# emu-net-tls: 21871
 # emu-needs: amisslmaster.library
 # memcheck
 # expect-out: tarea: nueva eco: uno|reanudada eco: dos|reanudada eco: tres|
@@ -19,7 +19,7 @@
     LONG k, s, t, r, n;
     t_out[0] = 0;
     for (k = 0; k < 3; k++) {
-        s = _dash_net_connect_start((STRPTR)"localhost", 40871, 5000);
+        s = _dash_net_connect_start((STRPTR)"localhost", 21871, 5000);
         if (s < 0) return -1;
         while ((r = _dash_net_connect_poll(s)) == 0) Delay(1);
         if (r < 0) return -2;
@@ -48,6 +48,7 @@ end
 end
 
 Main
+    file_delete("ENV:Dash/tls_sesiones")   # (sin las sesiones que dejaron otros programas)
     h = task_start(tls_tarea, 0)
     while not task_done(h)
         time_delay(1)
@@ -59,7 +60,7 @@ Main
     else
         Print "tarea: " + salida()
     end
-    s = net_connect("127.0.0.1", 40871, 5000)
+    s = net_connect("127.0.0.1", 21871, 5000)
     t = tls_connect(s, "127.0.0.1")
     tls_send(t, "cuatro\n")
     Print "el programa después: " + str_trim(tls_recv(t, 100, 5000))

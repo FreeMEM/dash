@@ -137,8 +137,8 @@ Fuera de la ronda (decide el usuario): puntos de lectura/escritura por volumen; 
 
 - 2026-11-07: publicado con permiso del usuario: Dash 2.5.0 (PR #123, release con el lha), Forja 0.4 (main y
   release v0.4), dashgit 0.2 alfa (main), Trasfondo 2.8 (release); webs dash, forja, inferencia y trasfondo
-  desplegadas. Sin aviso en los grupos. El 95 % que paró el bucle era de otra cuenta (uso-7d.txt): esta mira
-  ~/.claude-ftapias/state/uso-7d-ftapias.txt.
+  desplegadas. Sin aviso en los grupos. El 95 % que paró el bucle era de otra cuenta, no de la de
+  esta sesión.
 
 - 2026-11-07 04:00: bucle parado al 95 % del uso semanal (tope del encargo: 90 %).
 

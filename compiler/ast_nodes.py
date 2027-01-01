@@ -168,6 +168,7 @@ class PrintStmt(ASTNode):
     """Print command."""
     message: ASTNode  # Can be StringLiteral, VarRef, or any expression
     location: Optional[SourceLocation] = None
+    newline: bool = True   # Print x, newline = false: False, no newline after it
 
 
 @dataclass
@@ -268,6 +269,17 @@ class OnTimerHandler(ASTNode):
     interval: Union[int, str] = 0
     body: List[ASTNode] = field(default_factory=list)
     location: Optional[SourceLocation] = None
+
+
+@dataclass
+class OnMessageHandler(ASTNode):
+    """On Message c: c (a Channel[T]) has messages (docs/TAREAS_DISEÑO.md, T3). The EventLoop waits for its windows and
+    for c's signal; compiler/channels.py puts in signal and pending the calls that give them."""
+    channel: Optional[ASTNode] = None
+    body: List[ASTNode] = field(default_factory=list)
+    location: Optional[SourceLocation] = None
+    signal: Optional[ASTNode] = None
+    pending: Optional[ASTNode] = None
 
 
 @dataclass

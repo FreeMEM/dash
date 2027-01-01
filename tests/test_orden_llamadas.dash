@@ -1,0 +1,91 @@
+# Test: dos llamadas en la misma expresión van de izquierda a derecha, tal como están escritas. Por C acababan de
+# argumentos de una misma función, y en el 68000 gcc empieza por el último: nombre(n) + renombra(n) daba el nombre
+# nuevo. Lo encontró la sesión de Tachyon.
+# memcheck
+# expect-out: Eva1+Pez
+# expect-out: Pez+Ana Ana
+# expect-out: abc
+# expect-out: 123 4 5
+# expect-out: 6-7 8
+# expect-out: 9 10 11 12
+# expect-out: 13 14
+# expect-out: 15 true 16
+# expect-out: 17 18 19
+# expect-out: 20 21
+# expect-out: 24
+# expect-out: 25 26 27
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+
+struct Nodo
+    nombre: String
+    a: Int
+    b: Int
+    l: [Int]
+    func dos(x: Int, y: Int) -> String
+        return x + " " + y
+    end
+end
+
+var cuenta: Int = 0
+var orden: String = ""
+
+func nombre(n: Nodo) -> String
+    return n.nombre
+end
+
+func renombra(n: Nodo, t: String) -> String
+    n.nombre = t + ""
+    return "+" + t
+end
+
+func letra(t: String) -> String
+    orden = orden + t
+    return t
+end
+
+func otro() -> Int
+    cuenta = cuenta + 1
+    return cuenta
+end
+
+func otro_d() -> Double
+    cuenta = cuenta + 1
+    return cuenta * 1.0
+end
+
+func si() -> Bool
+    cuenta = cuenta + 1
+    return true
+end
+
+func junta(a: Int, b: Int, c: Int) -> String
+    return a + " " + b + " " + c
+end
+
+Main
+    n = Nodo("Eva" + 1, 0, 0, [])
+    Print nombre(n) + renombra(n, "Pez")
+    s = nombre(n) + renombra(n, "Ana")
+    Print s + " " + n.nombre
+    s = letra("a") + letra("b") + letra("c")
+    Print orden
+    Print "" + otro() + otro() + otro() + " " + otro() + " " + otro()
+    s = otro() + "-" + otro()
+    Print s + " " + otro()
+    l = [otro(), otro(), otro()]
+    m = Nodo("" + otro(), 0, 0, [])
+    Print l[0] + " " + l[1] + " " + l[2] + " " + m.nombre
+    m = Nodo("x", otro(), otro(), [])
+    Print m.a + " " + m.b
+    d = {"a": otro()}
+    x = d["a"] == 15 and si()
+    Print d["a"] + " " + x + " " + cuenta
+    Print junta(otro(), otro(), otro())
+    Print m.dos(otro(), otro())
+    r = otro() - otro() + 25
+    Print r
+    f = otro_d() * 1.0 - otro_d() * 0.0
+    e = f - 24.0
+    cuenta = 24
+    Print junta(otro(), otro(), otro())
+end

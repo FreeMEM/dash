@@ -9,7 +9,7 @@ mismo fuente da el mismo resultado por los dos caminos: `./dash` (directo a hunk
 Un bloque `asm ... end` dentro de una función o de `Main`. La línea de `asm` dice qué entra y qué sale; el cuerpo es
 ensamblador con la sintaxis de Motorola (Devpac, ASM-One, vasm):
 
-```ruby
+```dash
 func suma_lista(datos: Pointer, n: Int) -> Int
     asm in a0 = datos, d0 = n - 1 out total = d1
         moveq   #0,d1
@@ -83,7 +83,7 @@ distinguen. Los operandos pueden llevar espacios (`move.l d0, d1`).
 
 ### Funciones enteras: asm func
 
-```ruby
+```dash
 asm func suma_lista(datos: [Int], n: Int) -> Int in a0 = datos, d0 = n - 1 out d1 uses d2
     moveq   #0,d1
 .bucle:
@@ -97,7 +97,7 @@ Una función de Dash cuyo cuerpo es un bloque asm. Se llama como cualquier otra 
 con `in`, cada registro con su expresión, como en un bloque. Sin `out`, lo que devuelve sale de d0; `out d1` lo
 saca de d1 (solo el registro). Devuelve Int, Bool o Pointer, o nada. `uses` como en un bloque. Por dentro es
 
-```ruby
+```dash
 func suma_lista(datos: [Int], n: Int) -> Int
     asm in a0 = datos, d0 = n - 1 out __dash_asm_r = d1 uses d2
         ...
@@ -115,7 +115,8 @@ así que vale todo lo de los bloques (y el compilador puede copiarla en línea s
 `int_server_remove(servidor)` lo quita, y al salir del programa (también tras un error) se quitan todos. El
 servidor del runtime recibe a1 = sus datos, llama a `f` como a una función de C (`datos` en la pila) y vuelve con
 d0 = 0 y Z puesto: la cadena sigue (el VBlank del sistema también). `f` corre en la interrupción: lo normal es una
-`asm func`; si es de Dash, solo cuentas y peek/poke (ni Print, ni textos, ni listas). Ejemplo:
+`asm func`; si es de Dash, solo cuentas y peek/poke (ni Print, ni textos, ni listas, ni pasar structs a otra
+función: `_dash_obj_lend` pide memoria). Ejemplo:
 `examples/asm_copper.dash` (una lista del copper en `data_c` que un servidor de VBlank en asm mueve en cada imagen).
 Las del audio son manejadores (SetIntVector), no servidores: no están.
 

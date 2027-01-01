@@ -19,7 +19,7 @@ class TestDash2Cli(unittest.TestCase):
     def test_version(self):
         r = self.run_dash("--version")
         self.assertEqual(r.returncode, 0)
-        self.assertRegex(r.stdout, r"^Dash 2\.\d+\.\d+\n$")
+        self.assertRegex(r.stdout, r"^Dash \d+\.\d+\.\d+\n$")
 
     def test_compiles_a_hunk_executable(self):
         with tempfile.TemporaryDirectory() as tmp:

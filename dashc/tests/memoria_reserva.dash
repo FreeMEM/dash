@@ -1,0 +1,29 @@
+# mem_trim y la reserva de los charcos casi vacíos (tests/test_mem_trim_reserva.dash)
+import "lib/amiga/memory.dash"
+
+struct Nodo
+    n: Int = 0
+    texto: String = ""
+end
+
+Main
+    var v: [Nodo] = []
+    for i in (0..5999)
+        v.push(Nodo(i, "nodo numero #{i}"))
+    end
+    for i in (0..5999)
+        if (i < 3000 and i % 2 == 1) or (i >= 3000 and i % 20 != 0)
+            v[i] = nil
+        end
+    end
+    Print "primero: #{mem_trim() > 0}"
+    var w: [Nodo] = []
+    for i in (0..1299)
+        w.push(Nodo(i, "nuevo numero #{i}"))
+    end
+    for i in (3000..5999)
+        v[i] = nil
+    end
+    Print "luego: #{mem_trim() > 150000}"
+    Print "#{v[2].texto} #{w[1299].texto}"
+end

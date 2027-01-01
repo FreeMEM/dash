@@ -61,11 +61,23 @@ static void sec_sym(Buf *syms, Buf *strs, const char *name, int sec, uint32_t le
     buf_byte(syms, 0); buf_byte(syms, 0); buf_byte(syms, 0);
 }
 
+/* las reubicaciones de cada sección, por su sitio: lld (llvm-mingw 20261202) da por hecho que van en orden; con una
+   fuera de él (la de 0x171760 tras la de 0x172638 en el .data de Tachyon) el .reloc del .exe llevaba una de tipo 15,
+   y Wine (o Windows con ASLR) dejaba sin aplicar las demás: caía al arrancar (lo vio tachyon-wpt) */
+static const Reloc *orden_relocs;
+static int por_sitio(const void *a, const void *b)
+{
+    const Reloc *x = &orden_relocs[*(const int *)a], *y = &orden_relocs[*(const int *)b];
+    if (x->in_data != y->in_data) return x->in_data - y->in_data;
+    if (x->off != y->off) return x->off < y->off ? -1 : 1;
+    return *(const int *)a - *(const int *)b;
+}
+
 void write_coff_obj(Obj *obj, const char *out)
 {
     Buf text, data, drectve, relt, reld, syms, strs, file;
     struct { const char *name; int idx; } *ext;
-    int next = 0, i, nsyms, nsec, first_ext;
+    int next = 0, i, nsyms, nsec, first_ext, *orden;
     uint32_t nrt = 0, nrd = 0;
     FILE *f;
 
@@ -95,8 +107,12 @@ void write_coff_obj(Obj *obj, const char *out)
     }
 
     /* las reubicaciones (VirtualAddress, símbolo, tipo), con el sumando escrito en su sitio */
+    orden = xmalloc(sizeof(int) * (size_t)(obj->relocs.n + 1));
+    for (i = 0; i < obj->relocs.n; i++) orden[i] = i;
+    orden_relocs = obj->relocs.v;
+    qsort(orden, (size_t)obj->relocs.n, sizeof(int), por_sitio);
     for (i = 0; i < obj->relocs.n; i++) {
-        Reloc *r = &obj->relocs.v[i];
+        Reloc *r = &obj->relocs.v[orden[i]];
         Buf *b = r->in_data ? &reld : &relt;
         uint8_t *at = (r->in_data ? data.p : text.p) + r->off;
         uint32_t s;
@@ -191,4 +207,5 @@ void write_coff_obj(Obj *obj, const char *out)
     fwrite(file.p, 1, file.n, f);
     fclose(f);
     xfree(ext);
+    xfree(orden);
 }

@@ -49,6 +49,27 @@ conexión, como debe. Para aceptarlo después de avisar al usuario, como hacen l
 da sus datos para enseñarlos, y si el usuario lo acepta, `tls_trust(tls_last_fingerprint(host))`. Desde ahí se acepta
 ese certificado, y solo ese, también por `net_bg_open_tls`. Dura lo que dure el programa: para recordarlo, el programa
 guarda la huella en sus ajustes y llama a `tls_trust` al arrancar.
+
+**En un Amiga lento.** En un 68020 comprobar la cadena de certificados de un servidor puede llevar 15 s (las firmas
+ECDSA), y servidores como api.github.com cuelgan si la negociación tarda más de 10 s. Por eso la cadena se comprueba
+al acabar la negociación, y lo que se comprobó se apunta en `ENV:Dash/tls_verificados` (y en `ENVARC:`) durante 30
+días: el certificado de cada servidor para su nombre y las CA intermedias. La siguiente conexión, de este programa o de
+otro, no repite esa cuenta. Un 68000-68030 pide además certificados RSA, que se comprueban hasta 5 veces más deprisa;
+con un servidor que solo tiene ECDSA, negocia otra vez y lo apunta. Borrar el fichero obliga a comprobarlo todo de
+nuevo; quien puede escribir en él puede hacer pasar un certificado por bueno, como quien puede escribir en
+`AmiSSL:Certs`.
+
+Las sesiones TLS también se comparten: cada una que se guarda va a `ENV:Dash/tls_sesiones`, y un programa la retoma
+en su primera conexión al mismo servidor, sin repetir la comprobación de su certificado (en un 68020, de 4 a 5 s menos
+por conexión). Solo en `ENV:`, en memoria, hasta que se apaga el Amiga: una sesión es un secreto. No todos los
+servidores reanudan (GitHub no).
+
+En un 68020 o 68030 Dash hace sus propias cuentas de curvas elípticas, más rápidas que las de AmiSSL en esos
+procesadores: el intercambio de claves X25519 (1 s en vez de 2,3 s) y la comprobación de firmas ECDSA de P-256 (1,8 s
+en vez de 6,7 s) y P-384 (4,2 s en vez de 9,6 s). Ofrece además ChaCha20 y AES-128 en vez de AES-256, que en un 68k
+cuesta más: los datos llegan un 26 % antes. Con hangar.freemem.space, una conexión pasa de 17,5 s a 13,4 s con su
+certificado ECDSA y de 12,7 s a 11,2 s con el RSA. Si un servidor no acepta ChaCha20 ni AES-128, se negocia otra vez
+con todo. Para volver a las cuentas de AmiSSL: `ENV:Dash/tls_rapido` con "0".
 """,
         "en": """\
 Encrypted connections (TLS, what HTTPS uses) with AmiSSL, which must be installed. Connect the socket with
@@ -60,6 +81,26 @@ as it should. To accept it after warning the user, as browsers do: `tls_last_cer
 and if the user accepts it, `tls_trust(tls_last_fingerprint(host))`. From then on that certificate, and only that one,
 is accepted, also through `net_bg_open_tls`. It lasts while the program runs: to remember it, the program keeps the
 fingerprint in its settings and calls `tls_trust` at start.
+
+**On a slow Amiga.** On a 68020 checking a server's certificate chain can take 15 s (ECDSA signatures), and servers
+such as api.github.com hang up if the handshake takes more than 10 s. So the chain is checked once the handshake is
+done, and what verified is written down in `ENV:Dash/tls_verificados` (and in `ENVARC:`) for 30 days: each server's
+certificate for its name and the intermediate CAs. The next connection, from this program or another one, does not
+repeat that work. A 68000-68030 also asks for RSA certificates, which verify up to 5 times faster; with a server that
+only has ECDSA, it negotiates again and writes that down. Deleting the file makes everything be checked again; whoever
+can write to it can make a certificate pass as good, like whoever can write to `AmiSSL:Certs`.
+
+TLS sessions are shared too: each one kept goes to `ENV:Dash/tls_sesiones`, and a program resumes it on its first
+connection to the same server, without checking its certificate again (on a 68020, 4 to 5 s less per connection).
+Only in `ENV:`, in memory, until the Amiga is switched off: a session is a secret. Not every server resumes (GitHub
+does not).
+
+On a 68020 or 68030 Dash does its own elliptic curve arithmetic, faster than AmiSSL's on those CPUs: the X25519 key
+exchange (1 s instead of 2.3 s) and checking ECDSA signatures of P-256 (1.8 s instead of 6.7 s) and P-384 (4.2 s
+instead of 9.6 s). It also offers ChaCha20 and AES-128 instead of AES-256, which costs more on a 68k: data arrive 26 %
+sooner. With hangar.freemem.space, a connection goes from 17.5 s to 13.4 s with its ECDSA certificate and from 12.7 s
+to 11.2 s with the RSA one. If a server takes neither ChaCha20 nor AES-128, the handshake starts again with
+everything. To go back to AmiSSL's arithmetic: `ENV:Dash/tls_rapido` set to "0".
 """,
     },
     "NETBG_FUNCTIONS": {
@@ -360,6 +401,9 @@ if tls_connect(s, host) < 0 and tls_last_cert(host) != ""
     tls_trust(tls_last_fingerprint(host))
 end
 ```
+
+Con `tls_trust` la excepción vale para cualquier servidor que presente ese certificado; para la de un usuario que
+acepta un aviso, mejor `tls_trust_host`, que la deja solo para el servidor del aviso.
 """, """\
 - `fingerprint`: the SHA-256 fingerprint of the server's certificate: 64 hexadecimal digits, upper or lower case,
   with colons or without.
@@ -374,14 +418,47 @@ if tls_connect(s, host) < 0 and tls_last_cert(host) != ""
     tls_trust(tls_last_fingerprint(host))
 end
 ```
-""", ["tls_last_cert", "tls_untrust"]),
-    "tls_untrust": _f("- `fingerprint`: como en `tls_trust`.\n\nDeja de aceptar ese certificado. Una sesión ya guardada con "
+
+With `tls_trust` the exception holds for any server that shows that certificate; for a user who accepts a warning,
+better `tls_trust_host`, which keeps it for the server of the warning.
+""", ["tls_trust_host", "tls_last_cert", "tls_untrust"]),
+    "tls_trust_host": _f("""\
+- `fingerprint`: como en `tls_trust`.
+- `host`: el servidor, como se le dio a `tls_connect` (`net_bg_open_tls`...): un nombre o una IP.
+
+Como `tls_trust`, pero la excepción vale solo en las conexiones a ese servidor. El mismo certificado con otro nombre
+se comprueba como siempre, también su nombre: el certificado de fábrica de un router o de un NAS (la misma clave en
+todos) no vale para cualquier web. Devuelve `false` si no es una huella, si `host` está vacío o si ya hay 64
+aceptadas.
+
+```dash
+if tls_connect(s, host) < 0 and tls_last_cert(host) != ""
+    # enseñar tls_last_cert(host) al usuario y, si lo acepta:
+    tls_trust_host(tls_last_fingerprint(host), host)
+end
+```
+""", """\
+- `fingerprint`: as in `tls_trust`.
+- `host`: the server, as given to `tls_connect` (`net_bg_open_tls`...): a name or an IP.
+
+As `tls_trust`, but the exception holds only on the connections to that server. The same certificate on another name
+is checked as always, also its name: a router's or a NAS's factory certificate (the same key in all of them) does not
+stand for any web. Returns `false` if it is not a fingerprint, `host` is empty or 64 are accepted already.
+
+```dash
+if tls_connect(s, host) < 0 and tls_last_cert(host) != ""
+    # show tls_last_cert(host) to the user and, if they accept it:
+    tls_trust_host(tls_last_fingerprint(host), host)
+end
+```
+""", ["tls_trust", "tls_untrust"]),
+    "tls_untrust": _f("- `fingerprint`: como en `tls_trust`.\n\nDeja de aceptar ese certificado, para todos los servidores. Una sesión ya guardada con "
                       "él no se retoma sin volver a comprobarlo. Devuelve `false` si no estaba aceptado.\n",
-                      "- `fingerprint`: as in `tls_trust`.\n\nStop accepting that certificate. A session already kept with "
+                      "- `fingerprint`: as in `tls_trust`.\n\nStop accepting that certificate, for every server. A session already kept with "
                       "it is not resumed without checking it again. Returns `false` if it was not accepted.\n",
                       ["tls_trust", "tls_trust_clear"]),
-    "tls_trust_clear": _f("Deja de aceptar todos los certificados de `tls_trust`.\n",
-                          "Stop accepting every certificate of `tls_trust`.\n", ["tls_untrust"]),
+    "tls_trust_clear": _f("Deja de aceptar todos los certificados de `tls_trust` y `tls_trust_host`.\n",
+                          "Stop accepting every certificate of `tls_trust` and `tls_trust_host`.\n", ["tls_untrust"]),
     # ------------------------------------------------------------ red en una tarea
     "net_bg_open": _f("""\
 - `host`, `port`, `timeout_ms`: como en `net_connect`.
@@ -426,6 +503,23 @@ nothing is left.
 """, ["net_bg_pending", "task_signal"]),
     "net_bg_pending": _f(_C_ES + "\nDevuelve cuántos bytes han llegado y aún no se han leído.\n",
                          _C_EN + "\nReturns how many bytes have arrived and not been read yet.\n", ["net_bg_recv"]),
+    "net_bg_wait": _f("""\
+- `ms`: cuántos milisegundos como mucho.
+
+Espera a que la tarea de la red mueva algo en cualquiera de sus conexiones: una que se abre, falla o se cierra, algo que
+se envía o que llega. Devuelve `true` en cuanto pasa, o `false` si se acaba el tiempo. Cuenta también lo que se movió
+desde la `net_bg_wait` anterior, así que nada se pierde entre mirar y esperar; por eso la primera puede volver enseguida.
+En un bucle: mira las conexiones y, si no había nada, `net_bg_wait(20)`. En Linux y Windows vuelve en el momento; en el
+Amiga mira cada 20 ms.
+""", """\
+- `ms`: how many milliseconds at most.
+
+Waits until the network task moves something in any of its connections: one that opens, fails or closes, something sent
+or received. Returns `true` as soon as it happens, or `false` if the time runs out. What moved since the last
+`net_bg_wait` counts too, so nothing is lost between looking and waiting; that is why the first one may return at once.
+In a loop: look at the connections and, if there was nothing, `net_bg_wait(20)`. On Linux and Windows it returns
+right away; on the Amiga it looks every 20 ms.
+""", ["net_bg_recv", "net_bg_state", "task_signal"]),
     "net_bg_close": _f(_C_ES + "\nCierra la conexión y deja libre su número.\n", _C_EN + "\nCloses the connection and frees its number.\n",
                        ["net_bg_open"]),
     "net_bg_idle": _f("""\

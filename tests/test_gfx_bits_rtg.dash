@@ -1,0 +1,64 @@
+# Test: gfx_bits_draw on a graphics card screen (RTG, 16 bits): the ones and the zeros have the colours a gfx_rect gives
+# with the same pens; with gfx_mode 0 the zeros are left as they were
+# rtg
+# expect-out: colores distintos: true
+# expect-out: con fondo: 0 distintos
+# expect-out: sin tocar: 0 distintos
+# expect-out: fin
+
+Window W
+    title "Bits RTG"
+    width 320
+    height 200
+end
+
+func color_de(lapiz: Int) -> Int
+    gfx_pen(lapiz)
+    gfx_rect(0, 0, 3, 3)
+    return gfx_pixel_rgb(1, 1)
+end
+
+func distintos(b: Int, uno: Int, cero: Int) -> Int
+    mal = 0
+    for y in (0..11)
+        for x in (0..44)
+            c = cero
+            if (buffer_get_byte(b, y * 6 + x / 8) >> (7 - x % 8)) & 1 == 1
+                c = uno
+            end
+            if gfx_pixel_rgb(31 + x, 40 + y) != c
+                mal = mal + 1
+            end
+        end
+    end
+    return mal
+end
+
+Main
+    W.open
+    b = buffer_alloc(72)
+    v = 77
+    for i in (0..71)
+        v = (v * 73 + 41) & 255
+        buffer_set_byte(b, i, v)
+    end
+    c1 = color_de(1)
+    c2 = color_de(2)
+    c3 = color_de(3)
+    Print "colores distintos: #{c1 != c2 and c2 != c3 and c1 != c3}"
+    gfx_rect(20, 30, 100, 60)
+    gfx_pen(1)
+    gfx_pen_bg(2)
+    gfx_mode(1)
+    gfx_bits_draw(b, 6, 45, 12, 31, 40)
+    Print "con fondo: #{distintos(b, c1, c2)} distintos"
+    gfx_mode(0)
+    gfx_pen(3)
+    gfx_rect(20, 30, 100, 60)
+    gfx_pen(1)
+    gfx_bits_draw(b, 6, 45, 12, 31, 40)
+    Print "sin tocar: #{distintos(b, c1, c3)} distintos"
+    buffer_free(b)
+    W.close
+    Print "fin"
+end

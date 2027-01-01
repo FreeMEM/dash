@@ -120,6 +120,19 @@ static int parse_type(void)
         VEC_PUSH(type_names, name);
         return TY_NAMED + type_names.n - 1;
     }
+    if ((!strcmp(t->text, "Task") || !strcmp(t->text, "Channel")) && peek()->kind == P_LB) {
+        /* Task[R]: una tarea que da un R (docs/TAREAS_DISEÑO.md, T2); Channel[T], un canal de T (T3). Un número para
+           todo lo demás; gen68k.c (task_types) mira el R de "Task#R" y el T de "Chan#T" */
+        char *name = xmalloc(24);
+        int task = t->text[0] == 'T';
+        next();
+        sprintf(name, task ? "Task#%d" : "Chan#%d", parse_type());
+        expect(P_RB);
+        for (i = 0; i < type_names.n; i++)
+            if (!strcmp(type_names.v[i], name)) return TY_NAMED + i;
+        VEC_PUSH(type_names, name);
+        return TY_NAMED + type_names.n - 1;
+    }
     if (!strcmp(t->text, "Int")) return TY_INT;
     if (!strcmp(t->text, "Bool")) return TY_BOOL;
     if (!strcmp(t->text, "String")) return TY_STR;
@@ -618,6 +631,19 @@ static Node *stmt(void)
     case K_PRINT:
         n = node(S_PRINT, t);
         n->a = expr();
+        /* Print x, newline = false: sin salto de línea (lo pidió Ferrán García; forma elegida por el usuario).
+           Es su única opción con nombre; newline no es palabra reservada */
+        if (accept(P_COMMA)) {
+            Token *o = expect(T_ID);
+            if (strcmp(o->text, "newline"))
+                fatal_at(o->line, o->col, "Print: la única opción es newline = false (o true); \"%s\" no existe", o->text);
+            expect(P_ASSIGN);
+            o = peek();
+            if ((o->kind != K_TRUE && o->kind != K_FALSE) || (o[1].kind != T_EOF && o[1].line == o->line))
+                fatal_at(o->line, o->col, "Print: newline = false o newline = true, con true o false tal cual");
+            n->val = (o->kind == K_FALSE);
+            next();
+        }
         return n;
     case K_VAR:
         n = node(S_VAR, t);
@@ -631,13 +657,13 @@ static Node *stmt(void)
         if (!strcmp(t->text, "Stop") && peek()->line != t->line)
             return node(S_STOP, t);
         if (!strcmp(t->text, "EventLoop")) {
-            /* EventLoop / On Close|Key ["x"|n]|Click|Timer n|Gadget|Menu|RightClick|Inactive ... end / end */
+            /* EventLoop / On Close|Key ["x"|n]|Click|Timer n|Gadget|Menu|RightClick|Inactive|Message c ... end / end */
             n = node(S_EVLOOP, t);
             while (!accept(K_END)) {
                 Token *on = expect(T_ID), *kind;
                 Node *h;
                 static const char *const names[] = {"Close", "Key", "Click", "Timer", "Gadget", "Menu", "RightClick",
-                                                     "Inactive", NULL};
+                                                     "Inactive", "Message", NULL};
                 int i;
                 if (strcmp(on->text, "On")) fatal_at(on->line, on->col, "en un EventLoop va On ...");
                 kind = expect(T_ID);
@@ -649,6 +675,7 @@ static Node *stmt(void)
                 if (i == ON_KEY && peek()->line == kind->line && (peek()->kind == T_STR || peek()->kind == T_INT))
                     h->a = atom();
                 if (i == ON_TIMER) h->a = atom();
+                if (i == ON_MESSAGE) h->a = expr();             /* On Message c: un canal (T3) */
                 block(&node_ext(h)->body, K_END, K_END, K_END);
                 expect(K_END);
                 NL_PUSH(node_ext(n)->body, h);
@@ -794,6 +821,41 @@ static char *normalize(const char *path)
     return out;
 }
 
+/* El nombre de un fichero para lo que se queda dentro del programa (los avisos de error y --memcheck). Con una ruta del
+   PC entera ("/home/...", la que dan los empaquetadores), se vería en el ordenador de quien usa el programa: va desde
+   la carpeta de Dash ("lib/json.dash") o desde la del programa ("tema.dash", "../lib/x.dash"). En ./dash --gcc,
+   compiler/rutas.py. En el Amiga, "/x" es otra cosa y la ruta se queda como se dio. */
+const char *visible_name(const char *f)
+{
+#ifndef __amigaos__
+    char *home, *base, *out;
+    const char *p, *q;
+    size_t k;
+    int up = 0;
+    if (f[0] != '/') return f;
+    home = normalize(dash_home);
+    k = strlen(home);
+    if (k > 1 && home[0] == '/' && !strncmp(f, home, k) && f[k] == '/') return f + k + 1;
+    base = normalize(src_files.v[0]);
+    if (base[0] != '/') return strrchr(f, '/') + 1;
+    p = base + 1;                                      /* lo que tienen en común, por carpetas enteras */
+    q = f + 1;
+    for (;;) {
+        const char *a = strchr(p, '/'), *b = strchr(q, '/');
+        if (!a || !b || a - p != b - q || strncmp(p, q, a - p)) break;
+        p = a + 1;
+        q = b + 1;
+    }
+    for (; (p = strchr(p, '/')) != NULL; p++) up++;
+    out = xmalloc(up * 3 + strlen(q) + 1);
+    out[0] = 0;
+    while (up--) strcat(out, "../");
+    return strcat(out, q);
+#else
+    return f;
+#endif
+}
+
 /* import "x.dash": como ./dash, relativo al fichero que importa y si no, a sus carpetas de más arriba
    (la raíz de Dash, con lib/amiga), a la carpeta actual y a la de Dash (dash_home) */
 static void parse_into(Program *p);
@@ -927,7 +989,7 @@ static void parse_into(Program *p)
         if (t->kind == T_ID && !strcmp(t->text, "enum") && peek()->kind == T_ID) {
             /* enum Nombre A, B = 5, C ... end: cada uno vale el anterior + 1 (el primero, 0) */
             Enum e = {0};
-            long v = 0;
+            nlong v = 0;
             e.name = next()->text;
             while (!accept(K_END)) {
                 Token *m = expect(T_ID);
@@ -953,7 +1015,7 @@ static void parse_into(Program *p)
             continue;
         }
         if (t->kind == T_ID && !strcmp(t->text, "@stack")) {
-            long n = expect(T_INT)->val;
+            nlong n = expect(T_INT)->val;
             if (n > p->stack_min) p->stack_min = n;
             continue;
         }
@@ -995,11 +1057,13 @@ static void parse_into(Program *p)
             Token *name;
             if (accept(P_LP)) {
                 f.lib = expect(T_STR)->text;
-                if (accept(P_COMMA)) {
-                    /* @extern("lib", byval): los structs, por valor (el escritorio, E3) */
+                while (accept(P_COMMA)) {
+                    /* @extern("lib", byval): los structs, por valor (el escritorio, E3). leaf: su C nunca llama a una
+                       función de Dash (efectos.c) */
                     Token *o = expect(T_ID);
-                    if (strcmp(o->text, "byval")) fatal_at(o->line, o->col, "@extern(\"lib\", byval): no se esperaba %s", o->text);
-                    f.byval = 1;
+                    if (!strcmp(o->text, "leaf")) f.leaf = 1;
+                    else if (strcmp(o->text, "byval")) fatal_at(o->line, o->col, "@extern(\"lib\", byval, leaf): no se esperaba %s", o->text);
+                    else f.byval = 1;
                 }
                 expect(P_RP);
             }
@@ -1074,7 +1138,7 @@ static void parse_into(Program *p)
                     Token *n = expect(T_INT);
                     expect(P_RB);
                     f.ftype = xmalloc(strlen(ty->text) + 24);
-                    sprintf(f.ftype, "%s[%ld]", ty->text, n->val);
+                    sprintf(f.ftype, "%s[%ld]", ty->text, (long)n->val);
                 } else {
                     f.ftype = ty->text;
                 }

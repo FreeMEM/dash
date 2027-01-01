@@ -3,6 +3,7 @@
 # expect-out: chip: true
 # expect-out: fast: true
 # expect-out: suma: true
+# ppc-skip: AmigaOS 4 no distingue la chip RAM
 # anfitrion-line 1: chip: false
 
 Main

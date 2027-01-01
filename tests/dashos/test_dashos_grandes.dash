@@ -1,0 +1,71 @@
+# Bloques de más de 4 KB en DashOS y el escritorio (runtime/dashos/plat.c): un hueco de 2 MB que se suelta y luego
+# muchos de 5-6 KB, que salen de él partido; y listas de 5-160 KB que se reemplazan y deben guardar lo suyo (un
+# trozo partido no puede pisar al de al lado).
+# expect-out: grande 250000
+# expect-out: medianas 400 ok
+# expect-out: baile ok
+# expect-out: fin
+
+func comprobar(l: [Int]) -> Bool
+    i = 0
+    for v in l
+        i = i + 1
+        if v != i * 3
+            return false
+        end
+    end
+    return true
+end
+
+Main
+    var grande: [Int] = []
+    for i in (1..250000)
+        grande.push(i)
+    end
+    Print "grande " + grande.length
+    grande = []
+    var vivas: [[Int]] = []
+    for j in (1..400)
+        var l: [Int] = []
+        for i in (1..700)
+            l.push(i * 3)
+        end
+        vivas.push(l)
+    end
+    bien = true
+    for l in vivas
+        if not comprobar(l)
+            bien = false
+        end
+    end
+    if bien
+        Print "medianas " + vivas.length + " ok"
+    end
+    vivas = []
+    semilla = 12345
+    var tanda: [[Int]] = []
+    for k in (1..20)
+        var v: [Int] = []
+        tanda.push(v)
+    end
+    for vuelta in (1..600)
+        semilla = (semilla * 1103515245 + 12345) % 2147483648
+        n = 700 + semilla % 20000
+        var l: [Int] = []
+        for i in (1..n)
+            l.push(i * 3)
+        end
+        tanda[semilla % 20] = l
+        if vuelta % 50 == 0
+            for t in tanda
+                if not comprobar(t)
+                    bien = false
+                end
+            end
+        end
+    end
+    if bien
+        Print "baile ok"
+    end
+    Print "fin"
+end

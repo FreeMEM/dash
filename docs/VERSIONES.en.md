@@ -32,6 +32,143 @@ compiler it uses (setting `dash.updates.check`; the request goes to `api.github.
 
 ## Notes of each version
 
+### 3.2.2 (2026-12-27)
+
+A fix for programs that use numbers with decimals, on every system. It is worth compiling them again. Programs compiled
+with `--gcc` did not have the bug.
+
+- **Fixed:** giving an integer to a `Float` parameter of a function could produce a nonsense number: with
+  `func medio(f: Float) -> Float` and `return f / 2`, `medio(5)` gave 542113792 instead of 2.5. It happened in
+  short functions with a fixed integer in the call; `medio(5.0)` was right.
+- **Fixed:** `dialog_file_at` with an empty name leaves the field empty, as the help said. It used to show the last file
+  you had picked.
+- The Amiga package comes with Forja 0.9.2. "Save as" suggests the name of the file you have open, so it is no longer
+  easy to save over another one. "New project → MUI application" creates the project again, and a damaged project no
+  longer makes it ignore your clicks.
+
+### 3.2.1 (2026-12-23)
+
+Security fixes for programs that open fonts, images or answers that come from the internet. It is worth compiling them
+again with this version. Every program that compiled still compiles and does the same.
+
+- **Fixed (security):** `font_from_ttf` and `font_ttf_icon` no longer read or write outside their memory with a TTF,
+  OTF, WOFF or WOFF2 font that is cut or made with bad intent. A font that is no good gives 0.
+- **Fixed (security):** `image_decode` gives 0 for an image that claims a size that does not fit in memory. Before, on
+  the Amiga and on Windows, it could write outside.
+- **Fixed (security):** `lib/red/http.dash` gives the error "cut body" if a server sends a chunk with a false size.
+  Before, the program could crash.
+- **Fixed:** if memory runs out while a large answer arrives, `lib/red` gives the error "out of memory" and the program
+  goes on. Before, it crashed.
+- **New:** `red_max_bytes`, in `lib/red/red.dash`: the most a connection keeps unread, in bytes. 512 MB by default; a
+  program can lower it.
+
+### 3.2.0 (2026-12-21)
+
+Two new builtins, the memory of programs comes from fast RAM and security fixes in `lib/red`. Every program that
+compiled still compiles and does the same.
+
+- **New:** `tls_trust_host(fingerprint, host)` accepts a certificate only for that server. The same certificate with
+  another name is checked as always. `tls_trust` still accepts it for any server.
+- **New:** `mem_fast_largest()` gives the largest free block of fast RAM, in bytes (0 without fast).
+- **Changed:** with fast RAM, what a program asks for comes from fast. From chip only if a reserve is left free
+  afterwards (a quarter of the chip, 2 MB at most). If it does not fit, nil. Before, once fast ran out it went on
+  using chip and the whole Amiga could freeze without memory for the screen and sound. Without fast, everything
+  comes from chip as before.
+- **Fixed (security):** `lib/red/http.dash` no longer sends `Authorization`, `Proxy-Authorization` or `Cookie` from
+  the extra headers to the site a server redirects to if it is another one, another port or goes from https to
+  http.
+- **Fixed (security):** `lib/red/cookies.dash` does not accept a cookie for a public suffix (`co.uk`,
+  `github.io`...) nor with `Domain` on an IP.
+- **Fixed:** using a private struct or enum of another module as a type is an error, also without a name clash
+  (reported by Aurora Rogers, of Perch Scan).
+- **Fixed:** with `./dash --gcc`, `mem_chip_free() - x` and the like give a signed number, as with `./dash`.
+- **Fixed:** `./dash --linux` and `--dashos` with `-o` and no file after it say how to use them, instead of a Python
+  error.
+- **Fixed on Linux and Windows:** programs with MUI windows compile again with `--gcc` with the current DashOS kit.
+
+### 3.1.0 (2026-12-10)
+
+A new form of `Print` and two fixes. Every program that compiled still compiles and does the same.
+
+- **New:** `Print x, newline = false` writes without a line break. What comes next goes on the same line. It is the
+  only option of `Print` and it has a name, as in Python. `newline = true` is the same as leaving it out (requested
+  by Ferrán García).
+- **New:** `Print` has its own section in the manual: the line break, interpolation, the output buffer and
+  `console_write` (requested by Ferrán García).
+- **New in the Amiga package:** the documents of `docs/` go in `DASH:Docs`, each with an icon to open it with
+  MultiView (requested by Ferrán García).
+- **Fixed:** the index of the Amiga help (`Dash.guide`) no longer has odd entries. "print" leads to its section,
+  words without a section lead to their chapter, and repeated titles say where they belong (reported by Ferrán
+  García).
+- **Fixed:** `On Gadget` in an `EventLoop` receives the `gt_*` gadgets. Before, a `gt_button` in an `EventLoop` did
+  nothing, on the Amiga and on the PC. `gadget_id()` gives its number.
+- **Fixed on Linux:** a program with windows ends with `kill` or Ctrl-C as if its window were closed, with its
+  cleanup. Before it kept running and only ended with `kill -9`.
+
+### 3.0.1 (2026-12-10)
+
+Fixes, mostly for Windows. No program needs changing.
+
+- **Fixed:** `console_write` and `Print` mixed together come out in order. Before, on the Amiga, the text of
+  `console_write` could come out before that of an earlier `Print` (reported by Ferrán García).
+- **Fixed on Windows:** the program has 8 MB of stack, as on Linux. With 1 MB, a deep recursion ran out of stack on
+  Windows and not on Linux.
+- **Fixed on Windows:** some large `.exe` files did not start (in Wine, or on Windows with random addresses). One
+  relocation of the `.exe` came out wrong because the direct compiler did not give them in order.
+- **Fixed on Windows:** `PROGDIR:` and `LOCALE:` are the program's folder. Before they were the current folder,
+  and a program started from a shortcut did not find its icons, catalogs or fonts.
+- **Fixed on Windows:** a program with windows (MUI, GadTools, graphics or OpenGL) no longer opens a black console
+  window as well. The others are still console programs.
+- **Fixed:** `--linux` and `--windows` compile programs with MUI again from the repository with the latest DashOS.
+  The 3.0.0 packages did not have this bug.
+- **New for whoever studies an `.exe` or a Linux executable:** `DASH_LDFLAGS` adds options when linking and
+  `DASH_GUARDAR_O` keeps a copy of the program's `.o`.
+- **Still pending on DashOS:** a console program started from the DashOS Shell still writes to the serial output
+  and not to the Shell window. The 3.0.0 notes said it was fixed here; it moves to a later version.
+
+### 3.0.0 (2026-12-08)
+
+The same Dash program now also compiles for **Linux** (x86-64 and ARM64), **Windows** (x86-64) and **DashOS**,
+both ways (direct and `--gcc`). The idea came from SantiDarkG, who wanted to take his Amiga 3D to the PC. What
+already compiled for the Amiga stays the same: the number goes up to 3 because what Dash is changes, not because
+programs need touching.
+
+- **New:** `dash --linux`, `dash --linux --arm64`, `dash --windows` and `dash --dashos` (`--x64`). Windows,
+  graphics, own screens, GadTools, MUI (with the DashOS kit), Paula sound, MiniGL (`gl_*`) on OpenGL, network and
+  HTTPS (OpenSSL) work there without changing the program. What there is and what not: section 29 of the manual.
+- **New:** packages for each system the compiler runs on: `dash-3.0.0-linux-x64.tar.gz`,
+  `dash-3.0.0-linux-arm64.tar.gz`, `dash-3.0.0-windows-x64.zip` (with Python and llvm-mingw inside) and the usual
+  Amiga one. They install without building anything and without administrator rights (README, "Installation").
+- **New:** `dash --preparar windows` and `dash --preparar linux-arm64` download what those targets need the first
+  time, with their SHA-256 checked.
+- **New:** `@extern("lib")` and `@link "c/x.c"` on the desktop: C functions from the system's libraries or your own,
+  with callbacks and structs by value.
+- **New:** Linux executables carry SDL3 and OpenSSL inside and start with glibc 2.34 or newer (Ubuntu 22.04, Debian
+  12, Raspberry Pi OS).
+- **New:** Dash tasks with their own memory and channels, on the Amiga and on the desktop, both ways.
+  `task_start(f, value)` gives a `Task[R]` and `task_result` a copy of the result; texts, lists, dictionaries and
+  structs travel. Channels between tasks: `Channel[T]`, `channel(T, n)`, `send`, `receive`, `try_receive`,
+  `for m in c` and `On Message` in the `EventLoop`, and `cpu_cores()`. The compiler checks what a task cannot do
+  (globals, windows, builtins not reviewed for tasks). Manual, "Dash tasks with their own memory, and channels", and
+  `docs/TAREAS_DISEÑO.md`.
+- **New on the Amiga:** screens with hardware scrolling (`scroll_screen_open`, `scroll_map`, `scroll_camera`..., also
+  256 colours on AGA), BOBs and lines with the blitter programmed by Dash, `console_read_line()` (asked by Ferrán
+  García), `mouse_dx`, `mouse_dy` and `mouse_hide`, and in the 3D engine in
+  `lib/` smooth light, shadows, water and transparency with MiniGL.
+- **Faster on the Amiga:** allocator with medium classes up to 2 KB and a faster `mem_trim`; `regex_find`,
+  `color_pen` and lists, faster. TLS on a 68020/030 with own curves (X25519, P-256, P-384) and sessions shared
+  between programs.
+- **Fixed:** the direct x86-64 compiler on Windows lost the high part of addresses and constants (a Windows `long`
+  is 32 bits); a builtin with too few arguments gives an error by the direct path too; a method on a text or a number
+  gives an error when analysing; in the 68k direct path, `a = b` in the same register took another variable's codes
+  as good; a Float by a decimal literal inside a Double calculation gives the same both ways; `gfx_rgb` no longer
+  touches a colour the screen does not have.
+- **Known limitation on DashOS:** a console program started from the DashOS Shell writes to the serial output and
+  not into the Shell window, which shows code 20 at the end even though the program ends well: Dash does not yet
+  speak the Shell's start protocol. Fixed in 3.0.1. Programs with windows, from the launcher, work well.
+- **Left for 3.1:** PowerPC (MorphOS and AmigaOS 4), macOS, ReAction and native controls (GTK, Qt, Win32) on the
+  desktop, the compiler running inside DashOS.
+
 ### 2.21.0 (2026-11-25)
 
 - **New:** accept a TLS certificate that cannot be verified (self-signed, from an unknown issuer, expired...) after

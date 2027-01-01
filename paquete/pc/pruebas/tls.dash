@@ -1,0 +1,10 @@
+# Prueba de los paquetes de Dash 3.0 (tools/paquete_pc.py): una conexión TLS, para que el paquete lleve hecho el
+# runtime con TLS (OpenSSL). Sin red, dice que no pudo.
+Main
+    c = net_bg_open_tls("dash.freemem.space", 443, 8000)
+    if c < 0
+        Print("sin conexión")
+    else
+        Print("conectado")
+    end
+end

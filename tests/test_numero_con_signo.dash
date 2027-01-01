@@ -1,0 +1,33 @@
+# buffer_get_long y peek_long dan un Int con signo también al compararlo en el sitio (eran ULONG en C: "< 0" no se
+# cumplía nunca, ni en una variable en Linux y Windows)
+# expect-out: -7 -7
+# expect-out: true true
+# expect-out: true true
+# expect-out: true true
+# expect-out: -3 -3
+# expect-out: 2147483647 -2147483648
+# expect-out: true true
+
+func lee(b: Pointer) -> Int
+    return buffer_get_long(b, 0)
+end
+
+Main
+    b = buffer_alloc(16)
+    buffer_set_long(b, 0, -7)
+    poke_long(b + 4, -7)
+    p = buffer_get_long(b, 0)
+    q = peek_long(b + 4)
+    Print "#{p} #{q}"
+    Print "#{p < 0} #{q < 0}"
+    Print "#{buffer_get_long(b, 0) < 0} #{peek_long(b + 4) < 0}"
+    Print "#{lee(b) == -7} #{peek_long(b + 4) == -7}"
+    Print "#{buffer_get_long(b, 0) / 2} #{peek_long(b + 4) / 2}"
+    buffer_set_long(b, 8, 2147483647)
+    buffer_set_long(b, 12, -2147483647 - 1)
+    Print "#{buffer_get_long(b, 8)} #{buffer_get_long(b, 12)}"
+    buffer_set_long(b, 0, 0xE3100001)            # (una marca de fichero con el bit de arriba)
+    p = buffer_get_long(b, 0)
+    Print "#{p == 0xE3100001} #{buffer_get_long(b, 0) == 0xE3100001}"
+    buffer_free(b)
+end

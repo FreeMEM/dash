@@ -1,0 +1,21 @@
+# x = f(), con una f que solo devuelve nil: el tipo de x lo dice ella ("-> P"). El directo decía que faltaba declararlo.
+# memcheck
+# expect-out: nil
+# expect-out: 3
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+struct P
+    x: Int
+end
+
+func ninguno() -> P
+    return nil
+end
+
+Main
+    ant = ninguno()
+    if ant == nil
+        Print "nil"
+    end
+    ant = P(3)
+    Print ant.x
+end

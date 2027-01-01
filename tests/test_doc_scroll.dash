@@ -3,6 +3,7 @@
 # expect-out: ventana: 141 0
 # expect-out: suelo: 3
 # expect-out: fin
+# ppc-skip: scroll por hardware (el chipset)
 
 Main
     # se ven 320 x 200 de un bitmap de 672 x 200, en 4 planos

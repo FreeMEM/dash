@@ -3,7 +3,7 @@
    a ellas mismas. */
 #include <stddef.h>
 
-/* memcpy, en ensamblador: rt_asm.s */
+/* memcpy y memset, en ensamblador: rt_asm.s */
 void *memcpy(void *d, const void *s, size_t n);
 
 void *memmove(void *d, const void *s, size_t n)
@@ -14,13 +14,6 @@ void *memmove(void *d, const void *s, size_t n)
     p += n;
     q += n;
     while (n--) *--p = *--q;
-    return d;
-}
-
-void *memset(void *d, int c, size_t n)
-{
-    unsigned char *p = d;
-    while (n--) *p++ = (unsigned char)c;
     return d;
 }
 

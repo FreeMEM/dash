@@ -9,6 +9,7 @@ Vienen de Tachyon (sus `lib/*.dash` de la rama `dash2`, ya sin C). Se importan d
 | `http.dash` | Cliente HTTP/1.1 y HTTPS: GET, POST, cualquier método con cabeceras propias, con espera o sin ella |
 | `url.dash` | Analizar, resolver y escribir URL |
 | `cookies.dash` | Las cookies que manda y recibe `http.dash` |
+| `partidas.dash` | Juegos en red con un servidor de partidas: entrar (con pase de Hangar o sin él), crear y unirse con código, equipos, el estado de cada robot por UDP, resultados, clasificaciones y buscar servidores en la red local. Todo sin esperar, para llamarlo en cada fotograma |
 | `traza.dash`, `idioma.dash` | La traza de tiempos (`traza_activa`) y `hueco`/`hueco2` para los textos de `tr()` |
 
 Una API que espera JSON, con `lib/json.dash`:

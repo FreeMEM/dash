@@ -15,6 +15,7 @@
 # expect-out: matriz que lo devuelve: rojo
 # expect-out: error: 0
 # expect-out: fin
+# mos-skip: MorphOS no tiene MiniGL
 import "lib/amiga/gl.dash"
 
 # the color of a pixel by its strongest part

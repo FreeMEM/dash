@@ -1,0 +1,20 @@
+# Como test_anfitrion_catalogo_repuesto, con un usuario español: sus textos son los del programa, no los del
+# catálogo inglés.
+# anfitrion-only: el idioma sale de LC_ALL
+# dashos-catalog: ../lib/catalogo_repuesto_en.ct
+# anfitrion-env: LC_ALL=es_ES.UTF-8
+# windows-skip: el idioma sale del que tenga puesto Windows, no de LC_ALL
+# expect-out: Hola
+# expect-out: Sin traducir
+# expect-out: idioma: 
+# expect-out: otro: false Hola
+
+@catalog "PruebaRepuesto.catalog" 1 "español"
+
+Main
+    Print tr(1, "Hola")
+    Print tr(2, "Sin traducir")
+    Print "idioma: " + catalog_language()
+    a = catalog_open("NoEsta.catalog", 0)
+    Print "otro: #{a} " + tr(1, "Hola")
+end

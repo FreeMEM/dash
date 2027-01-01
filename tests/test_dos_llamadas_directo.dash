@@ -1,0 +1,27 @@
+# dash-direct: --memcheck
+# memcheck
+# nombre(n) + renombra(n, "Pez"): las dos llamadas, de izquierda a derecha, y el texto de la primera, tal como estaba.
+# Solo el directo: por C, en el 68000, gcc calcula antes la segunda (son dos argumentos de la misma función de C).
+struct Nodo
+    nombre: String
+end
+
+func nombre(n: Nodo) -> String
+    return n.nombre
+end
+
+func renombra(n: Nodo, t: String) -> String
+    n.nombre = t + ""
+    return "+" + "cambiada"
+end
+
+Main
+    n = Nodo("Eva" + 1)
+    Print nombre(n) + renombra(n, "Pez")
+    s = nombre(n) + renombra(n, "Ana")
+    Print s + " " + n.nombre
+end
+
+# expect-out: Eva1+cambiada
+# expect-out: Pez+cambiada Ana
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0

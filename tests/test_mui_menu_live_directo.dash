@@ -15,6 +15,7 @@
 # expect-out: sin Git: false
 # expect-out: menús: true true true true true false
 # expect-out: fin
+# mos-skip: input_menu no sabe elegir en los menús de MUI de MorphOS; a mano, cambian bien
 
 const ID_HECHO = 99
 
@@ -61,7 +62,8 @@ func elegir(n: Int) -> Int
         end
     end
     mui_timer(0, ID_HECHO)
-    salida = str_trim(run_finish(h))
+    # (la primera línea: con --memcheck, el ayudante escribe además su resumen)
+    salida = str_split(str_trim(run_finish(h)), "\n")[0]
     if salida == "true"
         ok = ok + " true"
     else

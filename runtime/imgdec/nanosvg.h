@@ -412,6 +412,7 @@ typedef struct NSVGgradientData
 		NSVGlinearData linear;
 		NSVGradialData radial;
 	};
+	char focus;	/* dashweb: 1, fx given; 2, fy */
 	char spread;
 	char units;
 	float xform[6];
@@ -734,9 +735,13 @@ static void nsvg__resetPath(NSVGparser* p)
 static void nsvg__addPoint(NSVGparser* p, float x, float y)
 {
 	if (p->npts+1 > p->cpts) {
-		p->cpts = p->cpts ? p->cpts*2 : 8;
-		p->pts = (float*)realloc(p->pts, p->cpts*2*sizeof(float));
-		if (!p->pts) return;
+		/* Dash: without memory, what there was stays, and the point is left out. It lost the block and went on writing at 0 (on an
+		   Amiga, over the system's vectors). The same wherever something grows, here and in nanosvgrast.h */
+		int more = p->cpts ? p->cpts*2 : 8;
+		float* pts = (float*)realloc(p->pts, more*2*sizeof(float));
+		if (!pts) return;
+		p->pts = pts;
+		p->cpts = more;
 	}
 	p->pts[p->npts*2+0] = x;
 	p->pts[p->npts*2+1] = y;
@@ -861,6 +866,7 @@ static NSVGgradient* nsvg__createGradient(NSVGparser* p, const char* id, const f
 	NSVGgradientStop* stops = NULL;
 	NSVGgradient* grad;
 	float ox, oy, sw, sh, sl;
+	float bx = 0, by = 0, bw = 1, bh = 1;	/* dashweb: the box, with objectBoundingBox */
 	int nstops = 0;
 	int refIter;
 
@@ -894,6 +900,12 @@ static NSVGgradient* nsvg__createGradient(NSVGparser* p, const char* id, const f
 		oy = localBounds[1];
 		sw = localBounds[2] - localBounds[0];
 		sh = localBounds[3] - localBounds[1];
+		/* dashweb: the gradient is made in the unit box, with its gradientTransform, and then taken to the shape's (an
+		   ellipse on a shape that is not square). Lengths in user units, as fractions of the box */
+		if (sw > 0.0001f && sh > 0.0001f) {
+			bx = ox; by = oy; bw = sw; bh = sh;
+			ox = 0; oy = 0; sw = 1; sh = 1;
+		}
 	} else {
 		ox = nsvg__actualOrigX(p);
 		oy = nsvg__actualOrigY(p);
@@ -925,11 +937,23 @@ static NSVGgradient* nsvg__createGradient(NSVGparser* p, const char* id, const f
 		grad->xform[0] = r; grad->xform[1] = 0;
 		grad->xform[2] = 0; grad->xform[3] = r;
 		grad->xform[4] = cx; grad->xform[5] = cy;
-		grad->fx = fx / r;
-		grad->fy = fy / r;
+		/* dashweb: the focus, from the centre, in radii (a bit inside the circle) */
+		grad->fx = grad->fy = 0;
+		if (r > 0 && data->focus) {
+			float d;
+			if (data->focus & 1) grad->fx = (fx - cx) / r;
+			if (data->focus & 2) grad->fy = (fy - cy) / r;
+			d = sqrtf(grad->fx*grad->fx + grad->fy*grad->fy);
+			if (d > 0.99f) { grad->fx *= 0.99f / d; grad->fy *= 0.99f / d; }
+		}
 	}
 
 	nsvg__xformMultiply(grad->xform, data->xform);
+	if (bw != 1 || bh != 1 || bx != 0 || by != 0) {
+		float caja[6];
+		caja[0] = bw; caja[1] = 0; caja[2] = 0; caja[3] = bh; caja[4] = bx; caja[5] = by;
+		nsvg__xformMultiply(grad->xform, caja);
+	}
 	nsvg__xformMultiply(grad->xform, xform);
 
 	grad->spread = data->spread;
@@ -1615,11 +1639,10 @@ static int nsvg__parseMatrix(float* xform, const char* str)
 
 static int nsvg__parseTranslate(float* xform, const char* str)
 {
-	float args[2];
+	float args[2] = { 0, 0 };	/* Dash: with no numbers, translate() read what was there */
 	float t[6];
 	int na = 0;
 	int len = nsvg__parseTransformArgs(str, args, 2, &na);
-	if (na == 1) args[1] = 0.0;
 
 	nsvg__xformSetTranslation(t, args[0], args[1]);
 	memcpy(xform, t, sizeof(float)*6);
@@ -1628,7 +1651,7 @@ static int nsvg__parseTranslate(float* xform, const char* str)
 
 static int nsvg__parseScale(float* xform, const char* str)
 {
-	float args[2];
+	float args[2] = { 1, 1 };
 	int na = 0;
 	float t[6];
 	int len = nsvg__parseTransformArgs(str, args, 2, &na);
@@ -1640,7 +1663,7 @@ static int nsvg__parseScale(float* xform, const char* str)
 
 static int nsvg__parseSkewX(float* xform, const char* str)
 {
-	float args[1];
+	float args[1] = { 0 };
 	int na = 0;
 	float t[6];
 	int len = nsvg__parseTransformArgs(str, args, 1, &na);
@@ -1651,7 +1674,7 @@ static int nsvg__parseSkewX(float* xform, const char* str)
 
 static int nsvg__parseSkewY(float* xform, const char* str)
 {
-	float args[1];
+	float args[1] = { 0 };
 	int na = 0;
 	float t[6];
 	int len = nsvg__parseTransformArgs(str, args, 1, &na);
@@ -1662,13 +1685,11 @@ static int nsvg__parseSkewY(float* xform, const char* str)
 
 static int nsvg__parseRotate(float* xform, const char* str)
 {
-	float args[3];
+	float args[3] = { 0, 0, 0 };
 	int na = 0;
 	float m[6];
 	float t[6];
 	int len = nsvg__parseTransformArgs(str, args, 3, &na);
-	if (na == 1)
-		args[1] = args[2] = 0.0f;
 	nsvg__xformIdentity(m);
 
 	if (na > 1) {
@@ -1694,6 +1715,7 @@ static void nsvg__parseTransform(float* xform, const char* str)
 	float t[6];
 	int len;
 	nsvg__xformIdentity(xform);
+	nsvg__xformIdentity(t);	/* Dash: a matrix() without its six numbers does not set it */
 	while (*str)
 	{
 		if (strncmp(str, "matrix", 6) == 0)
@@ -1772,6 +1794,9 @@ static char nsvg__parseFillRule(const char* str)
 
 static unsigned char nsvg__parsePaintOrder(const char* str)
 {
+	/* dashweb: one word is enough, the rest follow in the normal order */
+	if (strcmp(str, "stroke") == 0 || strcmp(str, "stroke fill") == 0 || strcmp(str, "stroke markers") == 0)
+		return nsvg__encodePaintOrder(NSVG_PAINT_STROKE, NSVG_PAINT_FILL, NSVG_PAINT_MARKERS);
 	if (strcmp(str, "normal") == 0 || strcmp(str, "fill stroke markers") == 0)
 		return nsvg__encodePaintOrder(NSVG_PAINT_FILL, NSVG_PAINT_STROKE, NSVG_PAINT_MARKERS);
 	else if (strcmp(str, "fill markers stroke") == 0)
@@ -1985,10 +2010,11 @@ static void nsvg__parseStyle(NSVGparser* p, const char* str)
 		end = str;
 
 		// Right Trim
-		while (end > start &&  (*end == ';' || nsvg__isspace(*end))) --end;
-		++end;
+		/* Dash: end is the first one left out. With nothing after the last ';' but spaces, it was one past the end of the text, and
+		   it was read */
+		while (end > start && nsvg__isspace(end[-1])) --end;
 
-		nsvg__parseNameValue(p, start, end);
+		if (end > start) nsvg__parseNameValue(p, start, end);
 		if (*str) ++str;
 	}
 }
@@ -2768,8 +2794,10 @@ static void nsvg__parseGradient(NSVGparser* p, const char** attr, signed char ty
 				grad->radial.r = nsvg__parseCoordinateRaw(attr[i + 1]);
 			} else if (strcmp(attr[i], "fx") == 0) {
 				grad->radial.fx = nsvg__parseCoordinateRaw(attr[i + 1]);
+				grad->focus |= 1;
 			} else if (strcmp(attr[i], "fy") == 0) {
 				grad->radial.fy = nsvg__parseCoordinateRaw(attr[i + 1]);
+				grad->focus |= 2;
 			} else if (strcmp(attr[i], "x1") == 0) {
 				grad->linear.x1 = nsvg__parseCoordinateRaw(attr[i + 1]);
 			} else if (strcmp(attr[i], "y1") == 0) {
@@ -2785,7 +2813,7 @@ static void nsvg__parseGradient(NSVGparser* p, const char** attr, signed char ty
 					grad->spread = NSVG_SPREAD_REFLECT;
 				else if (strcmp(attr[i+1], "repeat") == 0)
 					grad->spread = NSVG_SPREAD_REPEAT;
-			} else if (strcmp(attr[i], "xlink:href") == 0) {
+			} else if (strcmp(attr[i], "xlink:href") == 0 || strcmp(attr[i], "href") == 0) {
 				const char *href = attr[i+1];
 				strncpy(grad->ref, href+1, 62);
 				grad->ref[62] = '\0';
@@ -2816,9 +2844,10 @@ static void nsvg__parseGradientStop(NSVGparser* p, const char** attr)
 	grad = p->gradients;
 	if (grad == NULL) return;
 
+	stop = (NSVGgradientStop*)realloc(grad->stops, sizeof(NSVGgradientStop)*(grad->nstops+1));
+	if (stop == NULL) return;
+	grad->stops = stop;
 	grad->nstops++;
-	grad->stops = (NSVGgradientStop*)realloc(grad->stops, sizeof(NSVGgradientStop)*grad->nstops);
-	if (grad->stops == NULL) return;
 
 	// Insert
 	idx = grad->nstops-1;

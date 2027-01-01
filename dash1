@@ -49,6 +49,7 @@ def run_command(command, env=None):
         env = os.environ.copy()
         here = os.path.dirname(os.path.abspath(__file__))
         env["PYTHONPATH"] = here + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        env["PYTHONSAFEPATH"] = "1"      # not the compiler/ of the current folder, such as another copy of Dash's
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
 
     while True:
@@ -282,6 +283,9 @@ def main():
     compile_command.extend(libraries_for((open(f).read() for f in c_files),
                                          os.path.join(amiga_toolchain_bin, "m68k-amigaos-gcc"),
                                          cpu_flags(args.cpu, args.fpu), build_dir))
+    if "-m68020" in cpu_flags(args.cpu, args.fpu):   # la división de 64 bits: la de libgcc falla en AmigaOS 4
+        from compiler.softfloat import cpu020_objects
+        compile_command.extend(cpu020_objects(os.path.join(amiga_toolchain_bin, "m68k-amigaos-gcc"), build_dir))
     compile_command.extend([
         "-o",
         output_filename if args.no_hunk else elf_output_file,

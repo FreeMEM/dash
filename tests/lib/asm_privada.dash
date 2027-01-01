@@ -1,0 +1,17 @@
+# La función y la constante privadas de este módulo, desde su ensamblador (lo usan test_asm_privada*.dash, que
+# tienen otras con el mismo nombre)
+const _CUANTO = 5
+
+func _siete() -> Int
+    return 7
+end
+
+asm func modulo_siete() -> Int
+    jsr     _siete
+end
+
+asm func modulo_puntero() -> Int
+    lea     _siete,a0
+    jsr     (a0)
+    addq.l  #_CUANTO,d0
+end

@@ -19,6 +19,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 RT = REPO / "runtime" / "dashos"
+# Dash instalado de un paquete (tools/paquete_pc.py, docs/RELEASE3_LOOP.md): trae hechos el runtime, el kit de DashOS y lo
+# de Windows (terceros/), y no se rehace nada con cargo ni se clona DashOS
+PAQUETE = (REPO / "PAQUETE").exists()
+TERCEROS = REPO / "terceros"
 sys.path.insert(0, str(REPO))
 
 # (-ffp-contract=off: sin FMA, como el 68k y el directo; si no, clang junta z * 50.0 + 40.0 y el Float da otro valor)
@@ -41,6 +45,7 @@ def cflags(sistema="linux", cpu="x64"):
     viejo = glibc_viejo(cpu) if sistema == "linux" else None
     return CFLAGS + cross(sistema, cpu) + ([f"-I{sdl / 'include'}"] if sdl else []) + \
         ([f"-I{ssl / 'include'}"] if ssl else []) + (["-include", str(viejo)] if viejo else []) + \
+        estaticas_include(sistema, cpu) + \
         os.environ.get("DASH_CFLAGS", "").split()
 
 
@@ -114,6 +119,8 @@ def sdl3_mingw():
     ~/.local/opt/sdl3-mingw; su cajón x86_64-w64-mingw32 (include, lib, bin/SDL3.dll), o None"""
     if os.environ.get("DASH_SDL3_MINGW"):
         return Path(os.environ["DASH_SDL3_MINGW"])
+    if (TERCEROS / "sdl3-mingw" / "lib").exists():
+        return TERCEROS / "sdl3-mingw"
     found = sorted(Path.home().glob(".local/opt/sdl3-mingw/*/SDL3-*/x86_64-w64-mingw32"))
     return found[-1] if found else None
 
@@ -135,6 +142,11 @@ def mingw():
     cc = shutil.which("x86_64-w64-mingw32-clang")
     if cc:
         return cc
+    # (el del paquete: dash --preparar windows lo baja a terceros/llvm-mingw)
+    # (en Windows, el que trae el paquete de Windows, también en terceros/llvm-mingw)
+    for n in ("x86_64-w64-mingw32-clang", "x86_64-w64-mingw32-clang.exe"):
+        if (TERCEROS / "llvm-mingw" / "bin" / n).exists():
+            return str(TERCEROS / "llvm-mingw" / "bin" / n)
     found = sorted(Path.home().glob(".local/opt/toolchains/llvm-mingw-*/bin/x86_64-w64-mingw32-clang"))
     return str(found[-1]) if found else None
 
@@ -150,9 +162,75 @@ def cc(sistema="linux", cpu="x64"):
     return "clang"
 
 
+def subsystem_flags(sistema, ventanas):
+    """En Windows, un programa con ventanas (MUI, GadTools, ReAction, gráficos, OpenGL) se enlaza como programa de
+    ventanas: con doble clic no abre también una consola negra (lo vio rapido-tachyon con Tachyon.exe). La salida sigue
+    llegando si se redirige (ssh, "> fichero"). Los demás, de consola, como siempre"""
+    return ["-Wl,--subsystem,windows"] if sistema == "windows" and ventanas else []
+
+
 def link_flags(sistema="linux", cpu="x64"):
-    """Las opciones del enlace (en Windows, el lld de llvm-mingw lee las librerías de #pragma comment)"""
-    return [] if sistema == "windows" else LINK + cross(sistema, cpu)
+    """Las opciones del enlace (en Windows, el lld de llvm-mingw lee las librerías de #pragma comment). En Windows,
+    8 MB de pila para el hilo principal, como en Linux: con el 1 MB de siempre, lo que en Linux va (una recursión
+    honda, el QuickJS de Tachyon) se quedaba sin pila en Windows (lo vio tachyon-wpt)"""
+    return ["-Wl,--stack,8388608"] if sistema == "windows" else LINK + cross(sistema, cpu)
+
+
+def estaticas(sistema="linux", cpu="x64", ssl=False, sdl=False):
+    """Linux: OpenSSL y SDL3 dentro del programa (tools/estaticas_linux.py, compiladas la primera vez), para que
+    arranque sin los del sistema (Ubuntu 22.04 y Debian 12 no traen SDL3 y su OpenSSL es el 3; lo pidió jefe-dash,
+    2026-12-08). Sus cajones van antes en -L: -lssl, -lcrypto y el SDL3 de #pragma comment (.deplibs) cogen las .a
+    de ahí. DASH_LINUX_SISTEMA=1: las del sistema, como antes. Devuelve las opciones del enlace"""
+    if sistema != "linux" or not (ssl or sdl) or os.environ.get("DASH_LINUX_SISTEMA"):
+        return []
+    quiere = [n for n, si in (("openssl", ssl), ("sdl3", sdl)) if si]
+    t = _terceros(cpu)
+    if t:
+        hechas = {n: t / n for n in quiere}
+        falta = [str(d) for d in hechas.values() if not (d / "lib").is_dir()]
+        if falta:
+            raise FileNotFoundError(f"al paquete de Dash le falta {', '.join(falta)}")
+    else:
+        sys.path.insert(0, str(REPO / "tools"))
+        import estaticas_linux
+        hechas = estaticas_linux.asegurar(cpu, quiere)
+    # (libSDL3.a también con su ruta, al principio: lo de .deplibs entra al final, tras la libc, y sus __isoc23_*
+    # se quedarían con las de la glibc 2.38 en vez de las de libglibc_viejo.a)
+    return [f"-L{d / 'lib'}" for d in hechas.values()] + \
+        ([str(hechas["sdl3"] / "lib" / "libSDL3.a"), "-pthread"] if sdl else [])
+
+
+def estaticas_include(sistema="linux", cpu="x64"):
+    """Linux, en un Dash de paquete: las cabeceras de OpenSSL y SDL3 de terceros/linux-<cpu>, las de sus .a
+    (estaticas), antes que las del sistema. Debian 12 y Ubuntu 22.04 no traen SDL3, y el paquete no pide libssl-dev.
+    Fuera del paquete, las del sistema, como antes"""
+    if sistema != "linux" or os.environ.get("DASH_LINUX_SISTEMA"):
+        return []
+    t = _terceros(cpu)
+    if not t:
+        return []
+    return [f"-I{t / n / 'include'}" for n in ("openssl", "sdl3") if (t / n / "include").is_dir()]
+
+
+def _terceros(cpu):
+    """En un Dash de paquete (fichero PAQUETE en la raíz), terceros/linux-<cpu> si lo trae; si no, None"""
+    t = REPO / "terceros" / f"linux-{cpu}"
+    return t if (REPO / "PAQUETE").exists() and t.is_dir() else None
+
+
+def estaticas_dir(cpu="x64", hacer=False):
+    """La carpeta fija de OpenSSL y SDL3 estáticos para Linux cpu: dentro, openssl/ y sdl3/, cada una con include/,
+    lib/ y LICENSE.txt. En un Dash de paquete, terceros/linux-<cpu>/ si lo trae; si no, la de
+    tools/estaticas_linux.py (~/.cache/dash-anfitrion/linux-<cpu>/estaticas o $DASH_ESTATICAS/linux-<cpu>).
+    hacer: compilarlas antes si faltan (tools/paquete_pc.py, para copiarlas al paquete en terceros/linux-<cpu>/)"""
+    t = _terceros(cpu)
+    if t:
+        return t
+    sys.path.insert(0, str(REPO / "tools"))
+    import estaticas_linux
+    if hacer:
+        estaticas_linux.asegurar(cpu)
+    return estaticas_linux.destino(cpu)
 
 
 def win_resource(cpu="x64"):
@@ -193,8 +271,9 @@ def win_libz(cpu="x64"):
 
 
 def plat_sources(sistema="linux"):
-    """El C de la plataforma: plat.c, red.c (los sockets, E12c) y en Windows win32.c, aparte por windows.h"""
-    return [RT / "plat.c", REPO / "runtime" / "anfitrion" / "red.c"] + \
+    """El C de la plataforma: plat.c, red.c (los sockets, E12c), dialogos.c (los diálogos de ficheros del sistema) y en
+    Windows win32.c, aparte por windows.h"""
+    return [RT / "plat.c", REPO / "runtime" / "anfitrion" / "red.c", REPO / "runtime" / "anfitrion" / "dialogos.c"] + \
         ([REPO / "runtime" / "anfitrion" / "win32.c"] if sistema == "windows" else [])
 
 
@@ -216,7 +295,7 @@ HOST_DEFINES = {"imgdec": ["-DHAVE_CONFIG_H", "-I" + str(REPO / "runtime" / "anf
                                                          "f2s_buffered_n", "s2f", "s2f_n")],
                 # font_from_ttf: un TextFont de la graphics imitada (E4), con exec/nodes.h y graphics/text.h de ahí
                 "fontweb": ["-I" + str(REPO / "runtime" / "anfitrion" / "fontweb"),
-                            "-I" + str(REPO / "runtime" / "anfitrion")]}
+                            "-I" + str(REPO / "runtime" / "anfitrion"), "-DDASH_SIN_LIB_SDL"]}
 
 
 def library(name, sistema="linux", cpu="x64"):
@@ -229,7 +308,7 @@ def library(name, sistema="linux", cpu="x64"):
         out.mkdir(parents=True, exist_ok=True)
         lib = out / f"{name}.a"
         sources = [src_dir / s for s in spec["sources"]]
-        newest = max(p.stat().st_mtime for p in sources + list(src_dir.rglob("*.h")) + list(RT.rglob("*.h")) +
+        newest = max(p.stat().st_mtime for p in list(src_dir.rglob("*.[ch]")) + list(RT.rglob("*.h")) +
                      [Path(__file__)])
         if lib.exists() and lib.stat().st_mtime >= newest:
             return lib
@@ -322,19 +401,69 @@ RUST_TARGETS = {("linux", "x64"): "x86_64-unknown-linux-gnu", ("linux", "arm64")
                 ("windows", "x64"): "x86_64-pc-windows-gnullvm", ("windows", "arm64"): "aarch64-pc-windows-gnullvm"}
 
 
+# El kit sale de main de DashOS, de un clon propio (superficial, unos 25 MB) en ~/.cache, y no de la copia de trabajo de
+# quien desarrolla DashOS, que puede estar en otra rama: así la batería no depende de eso. $DASH_DASHOS_GIT es el
+# repositorio; $DASH_DASHOS, otra copia de DashOS que manda sobre el clon (la de una rama que se prueba)
+DASHOS_GIT = "git@github.com:FreeMEM/dashos.git"
+DASHOS_CLON = Path.home() / ".cache" / "dash-anfitrion" / "dashos"
+DASHOS_AL_DIA = 600          # (segundos entre dos fetch: una batería pide el kit en cada test)
+_dashos_lock = threading.Lock()
+_dashos_visto = False
+
+
 def dashos_dir():
-    """El repositorio de DashOS (su kit): $DASH_DASHOS o ~/Projects/dashos"""
-    return Path(os.environ.get("DASH_DASHOS") or Path.home() / "Projects" / "dashos")
+    """El repositorio de DashOS (su kit): $DASH_DASHOS o, sin ella, el clon de main de ~/.cache, puesto al día"""
+    if os.environ.get("DASH_DASHOS"):
+        return Path(os.environ["DASH_DASHOS"])
+    global _dashos_visto
+    with _dashos_lock:
+        if not _dashos_visto:
+            _dashos_al_dia()
+            _dashos_visto = True
+    return DASHOS_CLON
+
+
+def _dashos_al_dia():
+    """Clona main de DashOS en DASHOS_CLON si no está; si está, lo pone al día con fetch (como mucho cada DASHOS_AL_DIA
+    segundos, entre procesos con un cerrojo de fichero). Sin red sigue con el que hay, con un aviso"""
+    import fcntl
+    import time
+    git = os.environ.get("DASH_DASHOS_GIT", DASHOS_GIT)
+    DASHOS_CLON.parent.mkdir(parents=True, exist_ok=True)
+    with open(DASHOS_CLON.parent / "dashos.lock", "w") as cerrojo:
+        fcntl.flock(cerrojo, fcntl.LOCK_EX)
+        marca = DASHOS_CLON.parent / "dashos.fetch"
+        if not (DASHOS_CLON / ".git").exists():
+            r = subprocess.run(["git", "clone", "-q", "--depth", "1", "--single-branch", "--branch", "main", git,
+                                str(DASHOS_CLON)], capture_output=True, text=True)
+            if r.returncode:
+                raise FileNotFoundError(f"no se pudo clonar DashOS ({git}) en {DASHOS_CLON}; o DASH_DASHOS:\n{r.stderr}")
+            marca.touch()
+            return
+        if marca.exists() and time.time() - marca.stat().st_mtime < DASHOS_AL_DIA:
+            return
+        r = subprocess.run(["git", "-C", str(DASHOS_CLON), "fetch", "-q", "--depth", "1", "origin", "main"],
+                           capture_output=True, text=True)
+        if r.returncode:
+            print(f"aviso: no se pudo poner al día DashOS ({git}); sigue el kit de {DASHOS_CLON}", file=sys.stderr)
+            return
+        subprocess.run(["git", "-C", str(DASHOS_CLON), "reset", "-q", "--hard", "FETCH_HEAD"], check=True)
+        marca.touch()
 
 
 def kit_c(sistema="linux", cpu="x64"):
     """libkit_c.a de DashOS para el escritorio: kit-c/src/lib.rs de DashOS como biblioteca, con el crate `dashos` de
     runtime/anfitrion/kit/dashos (canales, memoria y un compositor pequeño que enseña las ventanas con
     kit_ventanas.c). Se rehace con cargo si cambia algo (cargo lo sabe). Devuelve su ruta"""
+    target = RUST_TARGETS[(sistema, cpu)]
+    if PAQUETE:         # (el que trae el paquete, hecho al empaquetar)
+        lib = out_dir(sistema, cpu) / "kit" / "target" / target / "release" / "libkit_c.a"
+        if not lib.exists():
+            raise FileNotFoundError(f"este paquete de Dash no trae el kit de las ventanas MUI para {sistema}-{cpu}")
+        return _kit_viejo(lib, sistema, cpu)
     dashos = dashos_dir()
     if not (dashos / "kit-c" / "src" / "lib.rs").exists():
-        raise FileNotFoundError(f"falta el kit de DashOS ({dashos}/kit-c; o DASH_DASHOS): los mui_* en el escritorio lo usan")
-    target = RUST_TARGETS[(sistema, cpu)]
+        raise FileNotFoundError(f"falta el kit de DashOS ({dashos}/kit-c): los mui_* en el escritorio lo usan")
     mio = REPO / "runtime" / "anfitrion" / "kit" / "dashos"
     with _lib_lock:
         d = out_dir(sistema, cpu) / "kit"
@@ -345,12 +474,15 @@ def kit_c(sistema="linux", cpu="x64"):
                           'opt-level = "s"\n[profile.release.package."*"]\nopt-level = 3\n[profile.dev]\npanic = "abort"\n',
             "dashos/Cargo.toml": f'[package]\nname = "dash-dashos-anfitrion"\nversion = "0.0.1"\nedition = "2024"\n\n'
                                  f'[lib]\nname = "dashos"\npath = "{mio}/lib.rs"\n\n[dependencies]\n'
+                                 f'kit = {{ package = "dashos-kit", path = "{dashos}/kit" }}\n'
                                  f'wayland = {{ package = "dashos-wayland", path = "{dashos}/wayland" }}\n',
             "kitc/Cargo.toml": f'[package]\nname = "dash-kit-c-anfitrion"\nversion = "0.0.1"\nedition = "2024"\n\n'
                                f'[lib]\nname = "kit_c"\npath = "{dashos}/kit-c/src/lib.rs"\ncrate-type = ["staticlib"]\n\n'
                                f'[dependencies]\nkit = {{ package = "dashos-kit", path = "{dashos}/kit" }}\n'
                                f'wayland = {{ package = "dashos-wayland", path = "{dashos}/wayland" }}\n'
-                               f'dashos = {{ package = "dash-dashos-anfitrion", path = "../dashos" }}\n',
+                               f'dashos = {{ package = "dash-dashos-anfitrion", path = "../dashos" }}\n'
+                               + (f'shell = {{ package = "dashos-shell", path = "{dashos}/shell" }}\n'
+                                  if (dashos / "shell" / "Cargo.toml").exists() else ''),
         }
         for n, t in archivos.items():
             f = d / n
@@ -401,7 +533,11 @@ def _kit_viejo(lib, sistema, cpu):
     if not names:
         return lib
     out = lib.with_name("libkit_c_viejo.a")
-    if out.exists() and out.stat().st_mtime >= max(lib.stat().st_mtime, h.stat().st_mtime):
+    # (la copia vale si sale de esta misma biblioteca y de esta cabecera: con otro kit, DASH_DASHOS, la de cargo puede
+    # tener una fecha de antes que la copia, y la copia se quedaba con el kit viejo)
+    sello = out.with_suffix(".sello")
+    huella = f"{lib.stat().st_size} {lib.stat().st_mtime_ns} {h.stat().st_mtime_ns}"
+    if out.exists() and sello.exists() and sello.read_text() == huella:
         return out
     shim = lib.with_name("kit_viejo.c")
     shim.write_text("#include <math.h>\n" + "".join(
@@ -412,6 +548,7 @@ def _kit_viejo(lib, sistema, cpu):
     subprocess.run([cc(sistema, cpu), *cflags(sistema, cpu), "-c", str(shim), "-o", str(shim.with_suffix(".o"))], check=True)
     subprocess.run(["llvm-ar", "rs", str(tmp), str(shim.with_suffix(".o"))], check=True, capture_output=True)
     tmp.replace(out)
+    sello.write_text(huella)
     return out
 
 
@@ -454,6 +591,9 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             return False, f"{e}\n"
         extra += link_inc
         kit = "dash_ui_app_begin" in text                # (mui_*: las ventanas del kit de DashOS, E12a)
+        # (abre ventanas: el kit, OpenGL o el runtime de ventanas de codegen, que también llevan GadTools y ReAction; no
+        # vale amiga_gui.h, que también lo incluye un programa que solo suena)
+        ventanas = kit or gl or "/* Dash Window Runtime */" in text
         sources = [*((p, []) for p in plat_sources(sistema)),
                    *([(REPO / "runtime" / "anfitrion" / "kit_ventanas.c", [])] if kit else []),
                    *((f, []) for f in (gui_sources(sistema) if gui else [])),
@@ -468,7 +608,8 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             objs.append(str(o))
         from compiler.clibs import LIBRARIES, uses_library
         try:
-            objs += [str(library(n, sistema, cpu)) for n in LIBRARIES if uses_library(n, text)]
+            # (tlsec es la aritmética de curvas del 68020 para TLS: en el escritorio, _host_tls la quita)
+            objs += [str(library(n, sistema, cpu)) for n in LIBRARIES if uses_library(n, text) and n != "tlsec"]
         except subprocess.CalledProcessError as e:      # (una librería de C que aún pide cabeceras del Amiga)
             return False, e.stderr or f"{e}\n"
         ok, linked = link_inputs(link_files, tmp, sistema, cpu)
@@ -511,7 +652,12 @@ def build(src, exe, memcheck=False, sistema="linux", cpu="x64"):
             libs = [x for x in libs if not (x[2:] in pedidas and linked and not system_lib(x[2:], sistema, cpu))]
         else:
             libs += own_libs(pedidas, linked, tmp, sistema, cpu)
-        r = subprocess.run([compiler, *link_flags(sistema, cpu), *os.environ.get("DASH_CFLAGS", "").split(), *objs, *libs, *viejo_libs(sistema, cpu), "-lm", "-o", str(exe)], capture_output=True,
+        try:
+            est = estaticas(sistema, cpu, ssl="SSL_CTX_new(" in text, sdl=gui or gl or kit or audio)
+        except FileNotFoundError as e:
+            return False, f"{e}\n"
+        r = subprocess.run([compiler, *link_flags(sistema, cpu), *subsystem_flags(sistema, ventanas), *est,
+                            *os.environ.get("DASH_CFLAGS", "").split(), *objs, *libs, *viejo_libs(sistema, cpu), "-lm", "-o", str(exe)], capture_output=True,
                            text=True)
         if r.returncode:
             return False, r.stderr
@@ -524,7 +670,7 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
     mensajes)"""
     sys.path.insert(0, str(REPO / "dashc" / "runtime" / "dashos"))
     import build as rt_build
-    dashc = REPO / "dashc" / ("dashc-a64" if cpu == "arm64" else f"dashc-{cpu}")
+    dashc = REPO / "dashc" / (("dashc-a64" if cpu == "arm64" else f"dashc-{cpu}") + (".exe" if os.name == "nt" else ""))
     if not dashc.exists():
         return False, f"falta {dashc.name}: make -C dashc {dashc.name}\n"
     try:
@@ -605,9 +751,16 @@ def build_direct(src, exe, memcheck=False, sistema="linux", cpu="x64"):
         # (en Windows también: @extern("js") de Tachyon pide libjs.a, que no existe; su C va en lo de @link)
         extra += own_libs(deplibs(o, sistema), linked, tmp, sistema, cpu)
         # (--gc-sections: sin lo del runtime que el programa no usa: dashc/runtime/dashos/build.py)
-        r = subprocess.run([compiler, *link_flags(sistema, cpu), "-Wl,--gc-sections", str(o), *primero, *linked, str(rt), *plats, *libs, str(rt),
-                            *extra, *viejo_libs(sistema, cpu), "-lm",
+        try:
+            est = estaticas(sistema, cpu, ssl=_direct_tls(o), sdl=gui or kit)
+        except FileNotFoundError as e:
+            return False, f"{e}\n"
+        r = subprocess.run([compiler, *link_flags(sistema, cpu), *subsystem_flags(sistema, kit or _direct_ventanas(o, sistema, cpu)),
+                            *est, "-Wl,--gc-sections", str(o), *primero, *linked, str(rt), *plats, *libs, str(rt),
+                            *extra, *viejo_libs(sistema, cpu), "-lm", *os.environ.get("DASH_LDFLAGS", "").split(),
                             "-o", str(exe)], capture_output=True, text=True)
+        if os.environ.get("DASH_GUARDAR_O"):
+            import shutil; shutil.copy(o, os.environ["DASH_GUARDAR_O"])
         if r.returncode:
             return False, r.stderr
     return True, ""
@@ -621,6 +774,18 @@ def _direct_gui(obj, sistema, cpu):
         import build as rt_build
         rt_build.portables(f"{sistema}-{cpu}")
     names = {"db_" + n for n in gui_file.read_text().split()} | {"dl_window_open", "dl_event_next", "dl_win_member"}
+    r = subprocess.run(["llvm-nm", "-u", str(obj)], capture_output=True, text=True)
+    return any(ln.split()[-1] in names for ln in r.stdout.splitlines() if ln.strip())
+
+
+def _direct_ventanas(obj, sistema, cpu):
+    """¿Abre ventanas o dibuja? Como _direct_gui, sin el sonido (sound_*, tone_play): un programa que solo suena sigue
+    siendo de consola en Windows"""
+    if not _direct_gui(obj, sistema, cpu):
+        return False
+    gui_file = out_dir(sistema, cpu) / "portables_gui.txt"
+    names = {"db_" + n for n in gui_file.read_text().split() if not n.startswith(("sound_", "tone_"))} | \
+        {"dl_window_open", "dl_event_next", "dl_win_member"}
     r = subprocess.run(["llvm-nm", "-u", str(obj)], capture_output=True, text=True)
     return any(ln.split()[-1] in names for ln in r.stdout.splitlines() if ln.strip())
 
@@ -643,6 +808,8 @@ def openssl_mingw():
     extraído en ~/.local/opt/openssl-mingw, o $DASH_OPENSSL_MINGW; su cajón clang64 (include, lib), o None"""
     if os.environ.get("DASH_OPENSSL_MINGW"):
         return Path(os.environ["DASH_OPENSSL_MINGW"])
+    if (TERCEROS / "openssl-mingw" / "lib" / "libssl.a").exists():
+        return TERCEROS / "openssl-mingw"
     d = Path.home() / ".local" / "opt" / "openssl-mingw" / "clang64"
     return d if (d / "lib" / "libssl.a").exists() else None
 
@@ -676,16 +843,18 @@ def _dlls(exe):
     return sorted(Path(exe).parent.glob("*.dll"))
 
 
-def run_windows(exe, timeout=30, cwd=None, env=None, args=()):
+def run_windows(exe, timeout=30, cwd=None, env=None, args=(), stdin=None):
     """Un .exe con wine: el de este PC o, si no hay, el de $DASH_WINE_HOST por ssh (pegaso); (código, salida,
     errores). Por ssh, el cajón cwd se copia allí (y vuelve) y sus rutas en env se cambian por las de allí: wine ve
     las rutas de Unix por la unidad Z:"""
     env = dict(env or {})
+    # (stdin: lo que va a la entrada del programa; por ssh, por la de ssh)
+    data = Path(stdin).read_bytes() if stdin else b""
     if os.environ.get("DASH_WINDOWS_SSH"):
-        return run_windows_ssh(exe, timeout, cwd, env, args)
+        return run_windows_ssh(exe, timeout, cwd, env, args, data)
     if shutil.which("wine"):
         r = subprocess.run(["wine", str(Path(exe).resolve()), *args], capture_output=True, timeout=timeout,
-                           cwd=cwd, env=dict(os.environ, WINEDEBUG="-all", **env))
+                           cwd=cwd, env=dict(os.environ, WINEDEBUG="-all", **env), input=data)
     else:
         host = os.environ.get("DASH_WINE_HOST")
         if not host:
@@ -707,12 +876,12 @@ def run_windows(exe, timeout=30, cwd=None, env=None, args=()):
         sets = " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items())
         cmd = f"cd {where} && env WINEDEBUG=-all {sets} timeout {int(timeout)} wine {d}/{name} " + \
               " ".join(shlex.quote(a) for a in args) + f"; rc=$?; rm -rf {d}; exit $rc"
-        r = subprocess.run(["ssh", host, cmd], capture_output=True, timeout=timeout + 30)
+        r = subprocess.run(["ssh", host, cmd], capture_output=True, timeout=timeout + 30, input=data)
     fix = lambda b: b.decode("utf-8", "replace").replace("\r\n", "\n")
     return r.returncode, fix(r.stdout), fix(r.stderr)
 
 
-def run_windows_ssh(exe, timeout, cwd, env, args):
+def run_windows_ssh(exe, timeout, cwd, env, args, data=b""):
     """Un .exe en un Windows de verdad por ssh: $DASH_WINDOWS_SSH son las opciones de ssh y el equipo ("-F
     ~/.cache/dash-emu/win11/ssh_config win11", docs/DASH3_LOOP.md). El shell de allí es cmd; todo va en un cajón
     dash-XXXX del usuario, que se borra al acabar"""
@@ -740,7 +909,7 @@ def run_windows_ssh(exe, timeout, cwd, env, args):
             return _run_windows_desktop(ssh, d, where, name, sets, quoted, timeout, raton)
     cmd = (f'cmd /v:on /c "cd /d %USERPROFILE%\\{where} & {sets}%USERPROFILE%\\{d}\\{name} {quoted} & '
            f'set RC=!errorlevel! & cd /d %USERPROFILE% & rmdir /s /q {d} & exit !RC!"')
-    r = subprocess.run(["ssh", *opts, host, cmd], capture_output=True, timeout=timeout + 30)
+    r = subprocess.run(["ssh", *opts, host, cmd], capture_output=True, timeout=timeout + 30, input=data)
     fix = lambda b: b.decode("utf-8", "replace").replace("\r\n", "\n")
     return r.returncode, fix(r.stdout), fix(r.stderr)
 
@@ -766,7 +935,8 @@ def _run_windows_desktop(ssh, d, where, name, sets, quoted, timeout, raton=None)
     import time
     opts, host = ssh[:-1], ssh[-1]
     task = f"dash-{d}"
-    bat = (f'@echo off\r\nchcp 65001 >nul\r\ncd /d %USERPROFILE%\\{where}\r\n{sets.replace(" & ", "\r\n")}'
+    lineas = sets.replace(" & ", "\r\n")       # (sin \ dentro de la f-string: Python 3.10)
+    bat = (f'@echo off\r\nchcp 65001 >nul\r\ncd /d %USERPROFILE%\\{where}\r\n{lineas}'
            + (f'start "" %USERPROFILE%\\{d}\\raton.exe {raton}\r\n' if raton else '') +
            f'%USERPROFILE%\\{d}\\{name} {quoted} > %USERPROFILE%\\{d}\\out.txt 2> %USERPROFILE%\\{d}\\err.txt\r\n'
            f'echo !errorlevel! > %USERPROFILE%\\{d}\\rc.tmp\r\nmove /y %USERPROFILE%\\{d}\\rc.tmp %USERPROFILE%\\{d}\\rc.txt >nul\r\n')
@@ -800,10 +970,11 @@ def _run_windows_desktop(ssh, d, where, name, sets, quoted, timeout, raton=None)
     return rc, fix(out), fix(err)
 
 
-def run(exe, timeout=30, cwd=None, env=None, args=()):
-    """Lo ejecuta (con esos argumentos): (código, salida, errores)"""
+def run(exe, timeout=30, cwd=None, env=None, args=(), stdin=None):
+    """Lo ejecuta (con esos argumentos): (código, salida, errores). stdin: un fichero que va a su entrada (sin él, la
+    entrada está vacía)"""
     if str(exe).endswith(".exe"):
-        return run_windows(exe, timeout, cwd, env, args)
+        return run_windows(exe, timeout, cwd, env, args, stdin)
     env = dict(os.environ, **(env or {}))
     cmd = [str(Path(exe).resolve()), *args]
     with open(exe, "rb") as f:
@@ -817,7 +988,13 @@ def run(exe, timeout=30, cwd=None, env=None, args=()):
     # Al acabar el programa, o al pasarse de tiempo, se cierra todo el grupo)
     import signal
     with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:
-        p = subprocess.Popen(cmd, stdout=fo, stderr=fe, preexec_fn=_no_core, start_new_session=True, cwd=cwd, env=env)
+        fi = open(stdin, "rb") if stdin else subprocess.DEVNULL
+        try:
+            p = subprocess.Popen(cmd, stdin=fi, stdout=fo, stderr=fe, preexec_fn=_no_core, start_new_session=True,
+                                 cwd=cwd, env=env)
+        finally:
+            if stdin:
+                fi.close()
         try:
             p.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -862,4 +1039,6 @@ def main():
 
 
 if __name__ == "__main__":
+    import temporales
+    temporales.preparar()
     main()

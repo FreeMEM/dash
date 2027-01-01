@@ -35,6 +35,17 @@ long dash_plat_write(const void *buf, long len)
     return len;
 }
 
+/* (el final de una tubería es ERROR_BROKEN_PIPE: el final de la entrada, como 0 bytes) */
+long dash_plat_read(void *buf, long len)
+{
+    static HANDLE in;
+    DWORD r = 0;
+    if (!in) in = GetStdHandle(STD_INPUT_HANDLE);
+    if (!in || in == INVALID_HANDLE_VALUE) return 0;
+    if (!ReadFile(in, buf, (DWORD)len, &r, NULL)) return GetLastError() == ERROR_BROKEN_PIPE ? 0 : -1;
+    return (long)r;
+}
+
 void dash_plat_exit(int code) { exit(code); }
 
 void dash_plat_sleep(unsigned long us)
@@ -132,22 +143,39 @@ long long dash_win_free_bytes(const char *path)
     }
 }
 
-/* el idioma del usuario como en $LANG ("es_ES"), de Windows; "" si no se sabe */
-const char *dash_win_language(void)
+/* "es-ES" de Windows, como en $LANG: "es_ES" */
+static void como_lang(char *l, const WCHAR *w)
+{
+    int i;
+    for (i = 0; w[i] && i < LOCALE_NAME_MAX_LENGTH - 1; i++) l[i] = w[i] == '-' ? '_' : (char)w[i];
+    l[i] = 0;
+}
+
+/* el formato regional del usuario (fechas, orden de las letras); "" si no se sabe */
+static const char *formato_regional(void)
 {
     static char l[LOCALE_NAME_MAX_LENGTH];
     WCHAR w[LOCALE_NAME_MAX_LENGTH];
-    int i;
-    if (!l[0] && GetUserDefaultLocaleName(w, LOCALE_NAME_MAX_LENGTH))
-        for (i = 0; w[i] && i < LOCALE_NAME_MAX_LENGTH - 1; i++) l[i] = w[i] == '-' ? '_' : (char)w[i];
+    if (!l[0] && GetUserDefaultLocaleName(w, LOCALE_NAME_MAX_LENGTH)) como_lang(l, w);
     return l;
+}
+
+/* el idioma en que el usuario tiene puesto Windows ("es_ES"), que puede no ser el de su formato regional: un Windows en
+   español con las fechas de Estados Unidos. Si no se sabe, el del formato */
+const char *dash_win_language(void)
+{
+    static char l[LOCALE_NAME_MAX_LENGTH];
+    WCHAR w[512];
+    ULONG n = 0, largo = 512;
+    if (!l[0] && GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &n, w, &largo) && n) como_lang(l, w);
+    return l[0] ? l : formato_regional();
 }
 
 /* el locale del usuario con los textos en UTF-8 (como en Linux, "es-ES.UTF-8"); los números, en "C" */
 void dash_win_locale(void)
 {
     char n[LOCALE_NAME_MAX_LENGTH + 8];
-    const char *l = dash_win_language();
+    const char *l = formato_regional();
     snprintf(n, sizeof n, "%s.UTF-8", l);
     if (n[2] == '_') n[2] = '-';
     if (!*l || !setlocale(LC_ALL, n)) setlocale(LC_ALL, ".UTF-8");
@@ -189,6 +217,37 @@ void dash_plat_thread_join(void *t)
 }
 
 void dash_plat_yield(void) { SwitchToThread(); }
+
+/* un cerrojo y una espera entre hilos (los canales de Dash, T3), como los de posix.h */
+void *dash_plat_lock_new(void)
+{
+    SRWLOCK *l = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(SRWLOCK));
+    if (l) InitializeSRWLock(l);
+    return l;
+}
+void dash_plat_lock(void *l) { AcquireSRWLockExclusive((SRWLOCK *)l); }
+void dash_plat_unlock(void *l) { ReleaseSRWLockExclusive((SRWLOCK *)l); }
+void dash_plat_lock_free(void *l) { HeapFree(GetProcessHeap(), 0, l); }
+void *dash_plat_cond_new(void)
+{
+    CONDITION_VARIABLE *c = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(CONDITION_VARIABLE));
+    if (c) InitializeConditionVariable(c);
+    return c;
+}
+void dash_plat_cond_wait(void *c, void *l) { SleepConditionVariableSRW((CONDITION_VARIABLE *)c, (SRWLOCK *)l, INFINITE, 0); }
+/* lo mismo, como mucho ms milisegundos */
+void dash_plat_cond_wait_ms(void *c, void *l, long ms)
+{
+    SleepConditionVariableSRW((CONDITION_VARIABLE *)c, (SRWLOCK *)l, ms > 0 ? (DWORD)ms : 0, 0);
+}
+void dash_plat_cond_wake(void *c) { WakeAllConditionVariable((CONDITION_VARIABLE *)c); }
+void dash_plat_cond_free(void *c) { HeapFree(GetProcessHeap(), 0, c); }
+long dash_plat_cpu_cores(void)
+{
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    return si.dwNumberOfProcessors > 0 ? (long)si.dwNumberOfProcessors : 1;
+}
 
 /* abre un fichero o cajón (UTF-8) con el programa que Windows tiene para él */
 int dash_win_open(const char *path)
@@ -337,7 +396,12 @@ int dash_win_verify(const unsigned char *const *ders, const long *lens, int n, c
         pp.pvExtraPolicyPara = &ex;
         memset(&st, 0, sizeof st);
         st.cbSize = sizeof st;
-        ok = CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, chain, &pp, &st) && st.dwError == 0;
+        /* (el estado de la cadena, además de la política: la de wine da por buena una que no llega a una raíz) */
+        ok = CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, chain, &pp, &st) && st.dwError == 0 &&
+             !(chain->TrustStatus.dwErrorStatus &
+               (CERT_TRUST_IS_PARTIAL_CHAIN | CERT_TRUST_IS_UNTRUSTED_ROOT | CERT_TRUST_IS_NOT_SIGNATURE_VALID |
+                CERT_TRUST_IS_NOT_TIME_VALID | CERT_TRUST_IS_NOT_VALID_FOR_USAGE | CERT_TRUST_IS_REVOKED |
+                CERT_TRUST_IS_CYCLIC));
         CertFreeCertificateChain(chain);
     }
     if (leaf) CertFreeCertificateContext(leaf);

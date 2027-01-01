@@ -32,6 +32,7 @@ DESC_ES = {
     "gfx_poly_begin": "Empieza un polígono en un punto",
     "gfx_poly_add": "Añade un vértice al polígono",
     "gfx_poly_end": "Cierra y rellena el polígono",
+    "gfx_bits_draw": "Dibuja una imagen de un bit por píxel en x, y en una llamada: los unos con gfx_pen, los ceros según gfx_mode (BltTemplate)",
     "gfx_pens_draw": "Dibuja una imagen de lápices (un byte por píxel, fila tras fila) en x, y, cada píxel de zoom x zoom: una imagen entera en una llamada (3.1: WriteChunkyPixels)",
     "gfx_copy": "Copia una zona dentro de la ventana",
     # Gráficos avanzados
@@ -137,8 +138,11 @@ DESC_ES = {
                    "ventana (scroll_back_set) y franjas (scroll_strip); -1 lo quita. El bitmap en memoria de chip, al "
                    "menos como la pantalla, con sus planos o uno menos (3 como mucho); false si no se puede",
     "scroll_back_set": "Dónde está la ventana del campo de detrás en su bitmap (se ve con el siguiente screen_flip)",
-    "scroll_strip": "Desde esa línea de la pantalla hasta la siguiente franja, el campo de detrás enseña desde su columna "
-                    "x (parallax: cada franja a su velocidad); x < 0 quita la franja. Hasta 16",
+    "scroll_strip": "Desde esa línea de la pantalla hasta la siguiente franja, el campo de detrás (sin campo de detrás, "
+                    "el de la pantalla) enseña desde su columna x (parallax: cada franja a su velocidad); x < 0 quita "
+                    "la franja. Hasta 16",
+    "scroll_strip_at": "Como scroll_strip, y la franja enseña el bitmap desde su fila y en esa línea (una banda dibujada "
+                       "aparte, debajo del nivel: un fondo lejano con un solo campo); y < 0: las filas de la ventana",
     "scroll_raster": "Desde esa línea de la pantalla de scroll, el color index es rgb (0xRRGGBB, exacto en AGA), con el "
                      "copper; rgb < 0 quita el cambio. Hasta 64",
     "scroll_raster_clear": "Quita todos los cambios de color de scroll_raster",
@@ -178,7 +182,10 @@ DESC_ES = {
     "key_text": "Pasa un código de tecla a texto",
     "mouse_x": "La X del ratón dentro del interior de la ventana (0 sin ventana)",
     "mouse_y": "La Y del ratón dentro del interior de la ventana (0 sin ventana)",
-    "mouse_button": "Mira un botón del ratón (0 izquierdo, 1 derecho)",
+    "mouse_button": "Mira un botón del ratón (0 izquierdo, 1 derecho, 2 el del medio)",
+    "mouse_dx": "Lo que se movió el ratón a la derecha desde la última vez (a la izquierda, negativo), con los contadores del puerto",
+    "mouse_dy": "Lo que se movió el ratón hacia abajo desde la última vez (hacia arriba, negativo), con los contadores del puerto",
+    "mouse_hide": "Esconde el puntero en la ventana actual (true) o lo vuelve a poner (false); en un escritorio, la ventana de una pantalla propia se queda además con el ratón",
     "event_window": "En un EventLoop: la ventana de la que vino el evento (window_create), 0 para la del propio bucle",
     "window_check_close": "Mira si se pulsó el botón de cerrar (sin esperar)",
     "close_window": "Cierra la ventana actual",
@@ -276,7 +283,7 @@ DESC_ES = {
     "arena_used": "Los bytes usados de una arena",
     "arena_available": "Los bytes libres de una arena",
     "refcount": "El contador de referencias de un objeto",
-    "mem_trim": "Devuelve al sistema los charcos de bloques pequeños (hasta 128 bytes) que están del todo libres; los bytes devueltos",
+    "mem_trim": "Devuelve al sistema los charcos de bloques pequeños y medianos (hasta 2 KB) que están del todo libres y ordena los demás; los bytes devueltos",
     "mem_puddle": "El tamaño de los charcos del pool de memoria (de 1 KB a 1 MB; 4 KB si no); solo antes de pedir memoria",
     "retain": "Suma una referencia a mano",
     "release": "Quita una referencia a mano (libera el objeto si llega a 0)",
@@ -326,6 +333,7 @@ DESC_ES = {
     "file_copy_end": "Acaba la copia n: con keep true y la copia entera, la copia se queda con los bits, el comentario y "
                      "la fecha del original (true); si no, se borra lo copiado (false)",
     "console_read": "Lee de la consola",
+    "console_read_line": "Una línea de la entrada del Shell como texto, sin el salto de línea: \"\" si está vacía, nil al final de la entrada (sin límite de largo)",
     "console_write": "Escribe en la consola (sin búfer)",
     "file_load": "Carga un fichero entero en un búfer: los bytes leídos, o -1",
     "file_save": "Guarda un búfer en un fichero: los bytes escritos",
@@ -347,6 +355,7 @@ DESC_ES = {
     "str_code": "El código (0-255) del carácter en la posición i; 0 fuera del texto",
     "str_char": "Un texto de un carácter con ese código",
     "str_find": "La posición del primer sub en s; -1 si no está",
+    "str_find_any": "La posición en s, desde start, del primer carácter que es uno de los de bytes; -1 si no hay",
     "str_find_from": "La posición del primer sub en s desde start; -1 si no está",
     "str_starts": "¿Empieza s por prefix?",
     "str_ends": "¿Acaba s en suffix?",
@@ -417,8 +426,11 @@ DESC_ES = {
     "tls_last_fingerprint": "La huella SHA-256 (\"AB:CD:...\") de tls_last_cert(host); \"\" si no hay",
     "tls_trust": "Desde ahora, mientras dure el programa, acepta el certificado con esa huella SHA-256 aunque no se pueda "
                  "comprobar (los demás se comprueban como siempre); false si no es una huella o ya hay 64",
-    "tls_untrust": "Deja de aceptar un certificado de tls_trust (también una sesión ya guardada con él); false si no "
-                   "estaba aceptado",
+    "tls_trust_host": "Como tls_trust, pero solo en las conexiones a ese servidor (el nombre que se dio a tls_connect): "
+                      "el mismo certificado con otro nombre se comprueba como siempre; false si no es una huella, host "
+                      "está vacío o ya hay 64",
+    "tls_untrust": "Deja de aceptar un certificado de tls_trust o tls_trust_host, para todos los servidores (también "
+                   "una sesión ya guardada con él); false si no estaba aceptado",
     "tls_trust_clear": "Deja de aceptar todos los certificados de tls_trust",
     # Fuentes y colores
     "font_open": "Abre una fuente (\"helvetica.font\", tamaño en píxeles, 2 como poco): la fuente, o 0 si no hay",
@@ -623,6 +635,7 @@ DESC_ES = {
     "time_unix": "El reloj del sistema en segundos desde el 1 de enero de 1970 (para fechas de HTTP y cookies)",
     "clock_days": "Los días desde el 1 de enero de 1978 según el reloj del sistema (el ds_Days de DateStamp)",
     "mem_largest": "El bloque de memoria libre más grande, chip o fast, en bytes",
+    "mem_fast_largest": "El bloque de memoria fast libre más grande, en bytes (0 sin fast); en el escritorio, como mem_largest",
     "json_scan": "Lee un texto JSON a una tabla de nodos en orden, cada uno seguido de lo que contiene (lib/json.dash hace "
                  "su árbol con ella): cuántos, -1 si no es JSON (json_scan_error dice por qué y dónde)",
     "json_scan_error": "Por qué el último json_scan dio -1, y en qué byte (\"unexpected end at byte 1\")",
@@ -772,6 +785,8 @@ DESC_ES = {
     "net_bg_recv": "Hasta max bytes de lo que ha llegado, a un búfer, sin esperar: cuántos (0: nada aún), -1 si está "
                    "cerrada y no queda nada. task_signal despierta al programa cuando llega algo",
     "net_bg_pending": "Cuántos bytes han llegado y no se han leído",
+    "net_bg_wait": "Espera a que la tarea de la red mueva algo (una conexión que se abre, falla o se cierra, algo enviado o "
+                   "recibido), ms como mucho: true si lo movió, también si fue desde la net_bg_wait anterior",
     "net_bg_close": "Cierra una conexión y deja libre su número",
     "net_bg_idle": "La tarea acaba sola tras tantos ms sin tráfico (2000; una conexión que el programa sigue leyendo, "
                    "esperando la respuesta, cuenta como tráfico); cuando hace falta empieza otra",
@@ -829,11 +844,17 @@ DESC_ES = {
     "music_free": "Libera los datos de la música",
     "tone_play": "Toca un tono senoidal: frecuencia en Hz, volumen 0-64, duración en milisegundos (vuelve en seguida)",
     # Tareas, reloj, traducciones y escritorio
-    "task_start": "Ejecuta una función f(arg: Int) -> Int en otro proceso: una de Dash que solo use Int, Bool, Float y "
-                  "builtins que no den textos ni listas (el compilador lo comprueba), o una de C (@extern, @native: "
-                  "malloc/free sí, textos y listas de Dash no); 128 KB de pila, la prioridad del programa: la tarea, o 0",
+    "task_start": "Ejecuta f(valor) en otra tarea con su propia memoria: una función de Dash (el valor y el resultado "
+                  "viajan copiados: números, textos, listas, diccionarios, structs; sin globales, ventanas ni builtins "
+                  "sin revisar para tareas, el compilador lo comprueba) o una de C (@extern, @native: "
+                  "f(arg: Int) -> Int; malloc/free sí, textos y listas de Dash no); 128 KB de pila, la prioridad del "
+                  "programa: la tarea (un Task[R], R lo que devuelve f), o 0",
     "task_start_with": "task_start con su pila en bytes (0: 128 KB) y su prioridad respecto a la del programa (-1: solo "
                        "corre cuando el programa espera)",
+    "cpu_cores": "Cuántas tareas pueden correr a la vez: los núcleos del ordenador (1 en el Amiga, una CPU)",
+    "task_set_priority": "Cambia la prioridad de una tarea en marcha, respecto a la del programa como en "
+                         "task_start_with (a -1 no corre nunca mientras otro programa calcula a 0); en un escritorio no "
+                         "cambia nada",
     "task_done": "True cuando la función ha acabado (no espera)",
     "int_server_add": "Pone f(datos) en una cadena de interrupciones de exec (AddIntServer): 5 VBlank, 4 copper, "
                       "3 CIA-A, 13 CIA-B. f corre en la interrupción: una asm func, o código de Dash que solo hace "
@@ -1039,6 +1060,11 @@ DESC_ES = {
     "program_relaunch": "Al acabar el programa, lo vuelve a empezar (después de todo lo de su final, también el puerto "
                         "de single_instance) como empezó: desde el Workbench (3.5+: con su icono) o desde un Shell con "
                         "sus argumentos. Para actualizarse",
+    "wb_let_close": "Cuando otro programa cierra la pantalla del Workbench (VisualPrefs, Plumage: para aplicar sus "
+                    "cambios), este recibe un Ctrl-C y, cuando ha acabado, sin ventanas ni bloqueos allí, la pantalla "
+                    "se cierra; cuando vuelve a estar abierta, el programa empieza otra vez como con program_relaunch. "
+                    "false sin screennotify.library: entonces la pantalla no se cierra mientras el programa tenga una "
+                    "ventana",
     "dos_requesters": "false: sin requesters de \"Inserta el volumen\" ni de errores de disco para este programa (la "
                       "llamada falla en su lugar); true: como antes. Al acabar el programa vuelven",
     "base64_to_file": "Escribe en un fichero los bytes de un texto en base64 (sin mirar espacios ni saltos de línea, "
@@ -1054,7 +1080,8 @@ DESC_ES = {
     "cpu_stop": "Quita los ganchos de las tareas (al acabar el programa también)",
     "task_signal": "La máscara de señal que cada tarea envía al programa cuando acaba su función (para "
                    "mui_wait_event_signals); 0 si no queda ninguna libre",
-    "task_result": "Lo que devolvió la función (la espera si no ha acabado)",
+    "task_result": "Una copia de lo que devolvió la función, en la memoria de quien la pide (la espera si no ha "
+                   "acabado); de un Task[R], un R",
     "task_free": "Olvida la tarea (la espera si sigue en marcha); al acabar, el programa espera a las que queden",
     # Intuition
     "window_create": "Abre una ventana; da su número 1..16 (0: no se pudo); flags: 1 se puede cambiar de tamaño, 2 sin "
@@ -1097,6 +1124,8 @@ DESC_ES = {
     "slider_set": "Cambia el valor de un deslizador",
     "listview_create": "Crea una lista",
     "listview_add": "Añade una línea a una lista",
+    "listview_add_lines": "Añade al final cada línea de text (separadas por saltos de línea), todas de una vez: mucho "
+                          "más rápido que listview_add una a una",
     "listview_clear": "Vacía una lista",
     "listview_selected": "La línea elegida (-1 si ninguna)",
     "cycle_create": "Crea un gadget de opciones que cambian al pulsarlo; opciones separadas por | (el valor es la "
@@ -1117,7 +1146,7 @@ DESC_ES = {
     "dialog_file": "Diálogo de ficheros: la ruta entera del fichero elegido, \"\" si se canceló (save_mode true: "
                    "diálogo de guardar)",
     "dialog_drawer": "Diálogo de cajones: la ruta entera del cajón elegido (\"Work:Juegos\"), \"\" si se canceló; initial: dónde se abre (\"\": el cajón actual)",
-    "dialog_file_at": "dialog_file abriéndose en ese cajón con ese nombre de fichero (\"\": como dialog_file)",
+    "dialog_file_at": "dialog_file abriéndose en ese cajón con ese nombre de fichero (\"\": el campo vacío)",
     "dialog_color": "Ventana con la paleta: da el color elegido (con un clic, o con las flechas + Return); Esc deja el "
                     "inicial",
     "dialog_screen_mode": "Petición de modo de pantalla (modo, ancho, alto y profundidad), empezando en el del Workbench: cierto si se eligió uno; screen_mode_id, _width, _height y _depth lo dan",
@@ -1222,6 +1251,8 @@ DESC_ES = {
     "ra_window_is_open": "Mira si la ventana está abierta",
     "ra_add_listbrowser": "Añade una lista de líneas de texto (valor: la línea elegida, -1 ninguna)",
     "ra_listbrowser_add": "Añade una línea al final de una lista",
+    "ra_listbrowser_add_lines": "Añade al final cada línea de text (separadas por saltos de línea), todas de una vez: "
+                                "mucho más rápido que ra_listbrowser_add una a una. Devuelve cuántas añadió",
     "ra_listbrowser_clear": "Quita todas las líneas de una lista",
     "ra_listbrowser_count": "Cuántas líneas tiene una lista",
     "ra_add_radio": "Añade botones de radio, opciones separadas por | (valor: la opción)",
@@ -1318,6 +1349,7 @@ DESC_ES = {
     "mui_on_change": "mui_wait_event da id cuando cambia el valor o el texto",
     "mui_on_ack": "mui_wait_event da id cuando se pulsa Return en un campo de texto (en un mui_combo, también al elegir "
                   "una línea)",
+    "mui_list_no_hbar": "Una mui_list que nunca enseña la barra horizontal de abajo (MUI 5; los MUI anteriores no la tienen)",
     "mui_list": "Una lista de textos con barra de desplazamiento; su valor es la línea elegida (-1 ninguna)",
     "mui_list_add": "Añade una línea al final",
     "mui_list_add_lines": "Añade al final cada línea de text (separadas por saltos de línea), todas de una vez: mucho "
@@ -1472,6 +1504,12 @@ DESC_ES = {
     "gl_swap": "Enseña lo dibujado (lo siguiente se dibuja en el otro búfer)",
     "gl_vsync": "Con true (lo normal), gl_swap espera al refresco de la pantalla: sin cortes, como mucho a su ritmo (50 a 60 por segundo); con false dibuja tan rápido como puede",
     "gl_closed": "True desde que se pulsó el botón de cerrar de la ventana de MiniGL",
+    "gl_side_open": "En un escritorio, después de gl_open_screen: una ventana a pantalla completa en cada monitor de "
+                    "al lado (1 el de la izquierda, 2 el de la derecha, 3 los dos; 0 ninguno). En el Amiga, 0",
+    "gl_side": "Adónde va lo que se dibuja: -1 el monitor de la izquierda, 1 el de la derecha (gl_side_open), 0 la "
+               "pantalla principal; gl_swap los enseña todos",
+    "gl_texture_rgba": "Una textura de un búfer de ancho x alto texels, de 4 bytes cada uno (rojo, verde, azul, alfa; alfa "
+                       "0 es un hueco, con gl_enable(GL_ALPHA_TEST) o GL_BLEND): su número, o 0",
     "gl_key": "La siguiente tecla pulsada en la ventana de MiniGL (su código de carácter), 0 si no hay",
     "gl_enable": "Activa un estado de GL (glEnable): GL_DEPTH_TEST, GL_CULL_FACE, GL_BLEND, GL_FOG, GL_LIGHTING... (sus nombres con import \"lib/amiga/gl.dash\")",
     "gl_disable": "Desactiva un estado de GL (glDisable)",
@@ -1494,6 +1532,7 @@ DESC_ES = {
     "gl_begin": "Empieza una figura: GL_TRIANGLES, GL_QUADS, GL_TRIANGLE_STRIP, GL_TRIANGLE_FAN, GL_LINES, GL_POLYGON...; sus esquinas con gl_vertex hasta gl_end",
     "gl_end": "Acaba la figura de gl_begin",
     "gl_vertex": "Una esquina, con el color, la normal y el punto de textura puestos los últimos",
+    "gl_vertex_w": "Como gl_vertex, pero va como (x*w, y*w, z*w, w): con gl_ortho y w la distancia a la cámara, las esquinas ya proyectadas llevan la textura y los colores en perspectiva (sin estirarse por la pantalla)",
     "gl_draw_arrays": "Dibuja count esquinas de una vez desde búferes (vértices: 3 float; colores: 4 bytes, o 0)",
     "gl_draw_elements": "Dibuja count esquinas de una vez por sus números (2 bytes cada uno), con las esquinas bloqueadas (glLockArrays)",
     "gl_mult_matrix": "Multiplica la matriz activa por una de 3x4 dada por filas (giro y desplazamiento)",

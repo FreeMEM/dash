@@ -9,6 +9,7 @@
 # expect-out: clic 1 dibujos 1
 # expect-out: soltado en 0 70
 # expect-out: fin
+# ppc-skip: pulsa en y = 30, que en OS4 es la barra de título (mide 31)
 
 const ID_RATON = 30
 const ID_ARRASTRE = 31

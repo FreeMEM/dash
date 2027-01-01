@@ -1,0 +1,7 @@
+# Test: newline va con true o false escrito tal cual, no con una expresión
+# expect: Print: newline = false o newline = true, con true o false tal cual
+# expect-dash: Print: newline = false o newline = true, con true o false tal cual
+Main
+    b = false
+    Print "a", newline = b
+end

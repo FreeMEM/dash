@@ -9,6 +9,7 @@
 # expect-out: blit pantalla: ............
 # expect-out: blit bitmap: ............
 # expect-out: fin
+# ppc-skip: scroll por hardware (el chipset)
 
 import "lib/scroll2_comun.dash"
 

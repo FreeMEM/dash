@@ -9,6 +9,7 @@
 # expect-out: blit bitmap: 5005005 330 66601122 2200 444007
 # expect-out: sonido: 0123 -1 0 1 3013 -1
 # expect-out: fin
+# ppc-skip: planos de la pantalla y blitter (el chipset)
 
 import "lib/recreativa_comun.dash"
 

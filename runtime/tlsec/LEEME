@@ -1,0 +1,27 @@
+Curvas elípticas rápidas para el TLS de Dash en un 68020 o 68030. Código de Dash, sin copiar de otros: las
+fórmulas son las publicadas (reducción de Solinas de FIPS 186 para P-256 y P-384, la escalera de Montgomery del
+RFC 7748, y para los puntos "dbl-2001-b" y "add-1998-cmo-2" de la Explicit-Formulas Database).
+
+- dash_tlsec_x25519: el intercambio X25519, sin saltos ni accesos a memoria que dependan de la clave.
+- dash_tlsec_ecdsa: comprueba una firma ECDSA (DER) de P-256 o P-384. Solo usa datos públicos, así que va en tiempo
+  variable: u1·G + u2·Q a la vez con wNAF, tablas de G hechas de antemano y Euclides binario para los inversos.
+- Palabras de 32 bits con el producto de 64 de mulu.l. Sumas, restas y reducciones con cadenas de addx/subx en
+  ensamblador. En el PC (sin 68020) se compila el mismo C sin ensamblador: así se prueba.
+- tlsec_gen.h lo hace tools/gen_tlsec.py (reducciones y tablas): no se toca a mano.
+
+compiler/clibs.py lo compila siempre para 68020 (-m68020), sea cual sea el procesador del programa, y ./dash lo
+enlaza cuando el programa usa TLS. El runtime de TLS (compiler/codegen.py, _dash_ec_load) solo lo usa en un 68020
+o 68030: allí da a AmiSSL un proveedor de OpenSSL propio ("zdash") con X25519 y la verificación de ECDSA. La clave
+X25519 propia la sigue haciendo AmiSSL, que con tablas fijas tarda 0,3 s menos que la escalera. Las demás curvas,
+hacer claves EC y ECDH también siguen con AmiSSL. ENV:Dash/tls_rapido con "0" lo apaga.
+
+En FS-UAE (A1200, 68020 a la velocidad de uno de verdad):
+
+                    AmiSSL 5 (OpenSSL 3.6)   Dash
+    X25519 (derivar)          2,3 s           1,0 s
+    ECDSA P-256               6,7 s           1,8 s
+    ECDSA P-384               9,6 s           4,2 s
+
+Pruebas: python3 tools/prueba_tlsec.py (en el PC, con la biblioteca cryptography de Python; con --amiga, en el
+emulador) y tests/test_tls_rapido.dash y test_tls_rapido_sin.dash (negociaciones con certificados P-256, P-384 y P-521,
+con y sin él).

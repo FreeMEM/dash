@@ -1,0 +1,72 @@
+# Al guardar algo, primero se calcula el valor, y luego dónde va, de izquierda a derecha. Los dos caminos y todas las
+# máquinas dan lo mismo.
+# memcheck
+# expect-out: 1 2 2 g 2
+# expect-out: 1 3 2 g 4
+# expect-out: -1 7
+# expect-out: 50 la nueva, 1 la primera
+# expect-out: 8 7
+# expect-out: 4 8
+# expect-out: 8 7 g 7
+# expect-out: t8 b g 8
+# expect-out: 2 2 2
+# expect-out: memcheck: vivos 0 objetos y 0 strings (escapados 0 y 0), errores 0
+struct Caja
+    x: Int
+    t: String
+end
+
+var g: Int = 1
+var gl: [Int] = [1, 2, 3]
+var gt: [String] = ["a", "b"]
+var gc: Caja = nil
+
+func suma() -> Int
+    g = g + 1
+    return g
+end
+
+func clave() -> String
+    g = g + 1
+    return "k" + g
+end
+
+func otra_lista(v: Int) -> Int
+    gl = [v, v, v]
+    return v
+end
+
+func otra_caja(v: Int) -> Int
+    gc = Caja(v, "caja " + v)
+    return v
+end
+
+func texto(i: Int) -> String
+    gt[i % 2] = "t" + i
+    return gt[i % 2]
+end
+
+Main
+    gl[g % 3] = suma()                      # g ya es 2
+    Print "" + gl[0] + " " + gl[1] + " " + gl[2] + " g " + g
+    gl[suma() % 3] = suma()                 # el valor, 3; el sitio, 4 % 3
+    Print "" + gl[0] + " " + gl[1] + " " + gl[2] + " g " + g
+    d = {"nada": 0}
+    d[clave()] = clave().length + g         # el valor, con g = 5; la clave, "k6"
+    Print "" + d.get("k5", -1) + " " + d.get("k6", -1)
+    gc = Caja(1, "la primera")
+    vieja = gc
+    gc.x = otra_caja(50)                    # en la caja nueva
+    gc.t = "la nueva"
+    Print "" + gc.x + " " + gc.t + ", " + vieja.x + " " + vieja.t
+    gl[0] = otra_lista(7) + 1               # en la lista nueva
+    Print "" + gl[0] + " " + gl[1]
+    gl.push(otra_lista(8))
+    Print "" + gl.length + " " + gl[3]
+    gl.insert(g % 2, suma())                # g ya es 7
+    Print "" + gl[0] + " " + gl[1] + " g " + g
+    gt[g % 2] = texto(suma())
+    Print gt[0] + " " + gt[1] + " g " + g
+    gl[otra_lista(2)] = gl[0]               # el valor, 8; la lista, la de antes de la llamada
+    Print "" + gl[0] + " " + gl[1] + " " + gl[2]
+end

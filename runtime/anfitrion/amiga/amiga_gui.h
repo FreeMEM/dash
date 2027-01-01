@@ -22,7 +22,9 @@
 #include "dash_dashos.h"
 
 /* (en DashOS mismo, sin biblioteca de C completa ni SDL: amiga_gui.c va sin pantalla, con DASH_SIN_SDL; E12a C3) */
-#if __STDC_HOSTED__
+/* (fontweb solo toma de aquí TextFont y Node: sin pedir SDL3, que un programa de consola por el directo no enlazaba
+   donde no hay SDL3: tools/anfitrion.py HOST_DEFINES; lo vio dash3-release en un Debian 12 limpio) */
+#if __STDC_HOSTED__ && !defined(DASH_SIN_LIB_SDL)
 #pragma comment(lib, "SDL3")
 #endif
 
@@ -354,6 +356,12 @@ struct BitScaleArgs {
 #define GFXF_HR_DENISE 2
 #define GFXF_AA_ALICE 4
 #define GFXF_AA_LISA 8
+/* SetChipRev: fuera del Amiga no hay chips que elegir (la pantalla de scroll de 8 planos la pide en AGA) */
+#define SETCHIPREV_BEST 0xFFFFFFFFUL
+static inline ULONG SetChipRev(ULONG want) { (void)want; return 0; }
+/* las bases de color de los sprites pares e impares (VideoControl), para el multiplexor de sprites */
+#define VTAG_SPEVEN_BASE_SET 0x8000002CUL
+#define VTAG_SPODD_BASE_SET 0x8000002DUL
 #define SPRITE_ATTACHED 0x80
 #define SPRITEA_Width 0x81000000UL
 #define SPRITEA_XReplication 0x81000002UL
@@ -526,6 +534,7 @@ void BltBitMapRastPort(const struct BitMap *src, LONG sx, LONG sy, struct RastPo
                        LONG h, ULONG minterm);
 void BltMaskBitMapRastPort(const struct BitMap *src, LONG sx, LONG sy, struct RastPort *dst, LONG dx, LONG dy,
                            LONG w, LONG h, ULONG minterm, PLANEPTR mask);
+void BltTemplate(const UBYTE *src, LONG sx, LONG mod, struct RastPort *rp, LONG dx, LONG dy, LONG w, LONG h);
 void ClipBlit(struct RastPort *src, LONG sx, LONG sy, struct RastPort *dst, LONG dx, LONG dy, LONG w, LONG h,
               ULONG minterm);
 void BltClear(PLANEPTR p, ULONG bytes, ULONG flags);

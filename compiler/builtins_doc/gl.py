@@ -69,6 +69,24 @@ Devuelve `true` desde que se pulsó el botón de cerrar de la ventana. Para el b
 Returns `true` once the close gadget of the window was clicked. For the drawing loop: `while not gl_closed()`. On
 `gl_open_screen` there is no gadget: leave with `gl_key` or `key_down`.
 """, ["gl_key", "key_down"]),
+    "gl_side_open": _f("""\
+Solo en un escritorio (Linux, Windows, macOS), después de `gl_open_screen`: abre una ventana a pantalla completa en el
+monitor pegado a la izquierda y otra en el de la derecha, si los hay, con el mismo contexto de GL. Da 1 si abrió la de
+la izquierda, 2 la de la derecha, 3 las dos y 0 ninguna (en el Amiga, siempre 0). Cada fotograma se dibuja tres veces,
+una por monitor, eligiendo con `gl_side`, con la cámara girada a cada lado para ganar visión.
+""", """\
+Only on a desktop (Linux, Windows, macOS), after `gl_open_screen`: opens a full screen window on the monitor next to
+the left and another on the one to the right, if there are, with the same GL context. Returns 1 if it opened the left
+one, 2 the right one, 3 both and 0 none (on the Amiga, always 0). Each frame is drawn three times, one per monitor,
+choosing with `gl_side`, with the camera turned to each side for a wider view.
+""", ["gl_side", "gl_open_screen"]),
+    "gl_side": _f("""\
+Elige adónde va lo que se dibuja a continuación: -1 el monitor de la izquierda, 1 el de la derecha, 0 la pantalla
+principal. `gl_clear` borra solo esa. `gl_swap` enseña todas a la vez; después se dibuja otra vez en la principal.
+""", """\
+Chooses where the next drawing goes: -1 the left monitor, 1 the right one, 0 the main screen. `gl_clear` clears only
+that one. `gl_swap` shows them all at once; after it, drawing goes to the main screen again.
+""", ["gl_side_open", "gl_swap"]),
     "gl_draw_arrays": _f("""\
 - `mode`: la figura, como en `gl_begin` (`GL_TRIANGLES`...).
 - `vertices`: un búfer con 3 `float` por esquina (x, y, z), puestos con `buffer_set_float` o leídos de un fichero.

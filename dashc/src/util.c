@@ -15,7 +15,7 @@
 #include "dashc.h"
 
 int tiempos;   /* --tiempos */
-static long mem_in_use, mem_peak;   /* (--tiempos: la memoria pedida al sistema, en uso, y lo más que llegó) */
+static nlong mem_in_use, mem_peak;   /* (--tiempos: la memoria pedida al sistema, en uso, y lo más que llegó) */
 
 void tiempo(const char *fase)
 {
@@ -24,8 +24,8 @@ void tiempo(const char *fase)
     if (!tiempos) return;
     if (!last) last = clock();
     now = clock();
-    printf("%-12s %6ld ms %7ld KB (pico %ld KB)\n", fase, (long)((now - last) * 1000 / CLOCKS_PER_SEC), mem_in_use / 1024,
-           mem_peak / 1024);
+    printf("%-12s %6ld ms %7ld KB (pico %ld KB)\n", fase, (long)((now - last) * 1000 / CLOCKS_PER_SEC), (long)(mem_in_use / 1024),
+           (long)(mem_peak / 1024));
     last = now;
 }
 
@@ -38,7 +38,7 @@ int lex_file;
    de compilar (y la memoria, troceada). Aquí: los trozos pequeños salen de bloques de 64 KB, de corrido, y al
    soltarlos van a una lista por tamaño (de 8 en 8 bytes) de donde sale el siguiente de ese tamaño; los grandes van
    aparte (AllocMem), en una lista para soltarlos al acabar. */
-#ifdef __amigaos__
+#if defined(__amigaos__) && !defined(__amigaos4__)
 #define HDR 4                     /* el tamaño del trozo, delante (con el bit 0 si es grande) */
 /* (los bloques de los nodos, desde arriba de la memoria: juntos, para que al soltarlos quede un hueco grande donde
    juntar el código; si no, con 8 MB no había 700 KB seguidos) */
@@ -88,11 +88,11 @@ static void *alloc_raw(size_t n, size_t *got);
 static void no_memory(size_t want)
 {
 #if defined(__amigaos__) && defined(DIAG_MEM)
-    printf("diag: pide %lu, en uso %ld, libre %lu, mayor %lu, chip mayor %lu\n", (unsigned long)want, mem_in_use,
-           (unsigned long)AvailMem(MEMF_ANY), (unsigned long)AvailMem(MEMF_ANY | MEMF_LARGEST),
-           (unsigned long)AvailMem(MEMF_CHIP | MEMF_LARGEST));
+    printf("diag: pide %lu, en uso %ld, libre %lu, mayor %lu, chip mayor %lu\n", (unsigned nlong)want, mem_in_use,
+           (unsigned nlong)AvailMem(MEMF_ANY), (unsigned nlong)AvailMem(MEMF_ANY | MEMF_LARGEST),
+           (unsigned nlong)AvailMem(MEMF_CHIP | MEMF_LARGEST));
 #endif
-    fatal("sin memoria (%lu KB más, con %ld KB pedidos)", (unsigned long)(want + 1023) / 1024, mem_in_use / 1024);
+    fatal("sin memoria (%lu KB más, con %ld KB pedidos)", (unsigned nlong)(want + 1023) / 1024, mem_in_use / 1024);
 }
 
 void *xmalloc(size_t n)
@@ -145,7 +145,7 @@ static void *alloc_raw(size_t n, size_t *got)
         if (total < need) no_memory(need);
         b = sys_alloc(total);
         if (!b) no_memory(total);
-        mem_in_use += (long)total;
+        mem_in_use += (nlong)total;
         if (mem_in_use > mem_peak) mem_peak = mem_in_use;
         b->size = total;
         b->next = bigs.next;
@@ -168,7 +168,7 @@ void xfree(void *p)
         Big *b = (Big *)((uint8_t *)p - HDR) - 1;
         b->prev->next = b->next;
         b->next->prev = b->prev;
-        mem_in_use -= (long)b->size;
+        mem_in_use -= (nlong)b->size;
         sys_free(b, b->size);
     } else {
         void **fl = &small_free[s / 8];
@@ -206,22 +206,22 @@ void *node_arena(size_t size)
        va más lento en un 68020) */
     size_t sz = (size + 3) & ~(size_t)3;
     void *n;
-#if !defined(__amigaos__)
+#if !defined(__amigaos__) || defined(__amigaos4__)
     sz = (size + 7) & ~(size_t)7;                  /* (los double y punteros del PC, alineados) */
 #endif
     if ((size_t)(end - at) < sz) {
         struct NodeBlock *b;
-#ifdef __amigaos__
+#if defined(__amigaos__) && !defined(__amigaos4__)
         alloc_top = 1;
 #endif
         b = xmalloc(32 * 1024);
-#ifdef __amigaos__
+#if defined(__amigaos__) && !defined(__amigaos4__)
         alloc_top = 0;
 #endif
         b->next = node_blocks;
         node_blocks = b;
         at = (uint8_t *)(b + 1);
-#if !defined(__amigaos__)
+#if !defined(__amigaos__) || defined(__amigaos4__)
         at = (uint8_t *)b + 8;
 #endif
         end = (uint8_t *)b + 32 * 1024;

@@ -1,0 +1,7 @@
+# expect: '_Modo' is private to module 'm.dash'
+# Un enum privado de otro módulo, sin otro del mismo nombre (lo contó Aurora Rogers, de Perch Scan)
+import "../lib/privado/m.dash"
+
+Main
+    Print "#{_Modo.UNO}"
+end

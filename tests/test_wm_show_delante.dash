@@ -1,0 +1,64 @@
+# After wm_show the window is in front of the others, and another one can still go in front of it. With PowerWindows
+# (CoffinOS, --emu-coffin: it keeps four layers without a window in front of every window) ShowWindow alone left it
+# in front of everything until its depth gadget was used. On 3.1 there is no wm_show: wm_front does its part.
+# expect-out: abiertas: true
+# expect-out: vuelve delante de la otra: true
+# expect-out: la otra pasa delante: true
+# expect-out: una nueva se abre delante: true
+# expect-out: fin
+
+@header "static struct Window *w[3];"
+
+@native func abrir(i: Int) -> Bool
+"""
+    w[i] = OpenWindowTags(NULL, WA_Left, 40 + i * 40, WA_Top, 40 + i * 20, WA_Width, 200, WA_Height, 80,
+        WA_Title, (ULONG)"Prueba", WA_DragBar, TRUE, WA_DepthGadget, TRUE, WA_Activate, FALSE, TAG_DONE);
+    Delay(10);
+    return w[i] != NULL;
+"""
+end
+
+@native func cerrar()
+"""
+    LONG i;
+    for (i = 0; i < 3; i++) if (w[i]) CloseWindow(w[i]);
+"""
+end
+
+@native func id(i: Int) -> Int
+"""
+    return (LONG)w[i];
+"""
+end
+
+@native func delante(a: Int, b: Int) -> Bool
+"""
+    struct Layer_Info *li = &w[a]->WScreen->LayerInfo;
+    struct Layer *l;
+    BOOL r = FALSE;
+    LockLayerInfo(li);
+    for (l = li->top_layer; l && l != w[b]->WLayer; l = l->back) if (l == w[a]->WLayer) r = TRUE;
+    UnlockLayerInfo(li);
+    return r;
+"""
+end
+
+Main
+    Print "abiertas: #{abrir(0) and abrir(1)}"
+    if wm_can_hide()
+        ok = wm_hide(id(0))
+        time_delay(20)
+        ok = wm_show(id(0))
+    else
+        wm_front(id(0))
+    end
+    time_delay(20)
+    Print "vuelve delante de la otra: #{delante(0, 1)}"
+    wm_front(id(1))
+    time_delay(20)
+    Print "la otra pasa delante: #{delante(1, 0)}"
+    ok = abrir(2)
+    Print "una nueva se abre delante: #{delante(2, 0) and delante(2, 1)}"
+    cerrar()
+    Print "fin"
+end

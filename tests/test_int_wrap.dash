@@ -1,0 +1,40 @@
+# Test: an Int that overflows goes round, and a check for a number that became negative stays (gcc's -fwrapv: by C it
+# was taken out, and a chunk size of ffffffff in an HTTP answer passed as good)
+# expect-out: ffff 65535
+# expect-out: 7fffffff 2147483647
+# expect-out: ffffffff too big
+# expect-out: next too big
+
+func hexa(t: String) -> Int
+    n = 0
+    for i in (0..t.length - 1)
+        d = str_find("0123456789abcdef", t[i:i + 1])
+        if d < 0 or n < 0
+            return -1
+        end
+        n = n * 16 + d
+    end
+    return n
+end
+
+func size(t: String) -> String
+    n = hexa(t)
+    if n < 0
+        return t + " too big"
+    end
+    return t + " " + n
+end
+
+func next(n: Int) -> String
+    if n > 0 and n + 1 < 0
+        return "next too big"
+    end
+    return "next " + (n + 1)
+end
+
+Main
+    Print size("ffff")
+    Print size("7fffffff")
+    Print size("ffffffff")
+    Print next(hexa("7fffffff"))
+end

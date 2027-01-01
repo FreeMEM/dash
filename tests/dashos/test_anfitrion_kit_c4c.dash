@@ -1,6 +1,6 @@
 # MUI en el escritorio con el kit de DashOS (Dash 3.0, E12a, lo que pedía la barra de Tachyon): botón con imagen
 # (sale con el nombre del fichero), hueco, imagen, barra de progreso, peso, tamaño de ventana, Intro en un campo y
-# menú contextual (sus opciones no van a los menús de la ventana; el kit aún no tiene menú contextual).
+# menú contextual (sus opciones no van a los menús de la ventana; abrirlo, en test_anfitrion_menu_contextual).
 # anfitrion-only: ventanas de SDL3, solo en el escritorio
 # expect-out: atras
 # expect-out: pulsado

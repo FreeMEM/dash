@@ -83,6 +83,7 @@ static unsigned long heap_next = DASH_HEAP_BASE;   /* (los PIE de DashOS van de 
 /* (las funciones de plataforma: posix.h) */
 #elif defined(DASH_PLAT_LINUX)
 long dash_plat_write(const void *buf, long len) { return _svc(LX_WRITE, 1, (long)buf, len, 0, 0, 0); }
+long dash_plat_read(void *buf, long len) { return _svc(LX_READ, 0, (long)buf, len, 0, 0, 0); }
 void dash_plat_exit(int code) { for (;;) _svc(LX_EXIT_GROUP, code, 0, 0, 0, 0, 0); }
 void dash_plat_sleep(unsigned long us)
 {
@@ -369,6 +370,8 @@ long dash_plat_write(const void *buf, long len)
     return done;
 }
 void dash_plat_exit(int code) { for (;;) _svc(2, code, 0, 0, 0, 0, 0); }
+/* (DashOS aún no da una entrada a los programas: console_read y console_read_line son DASHOS_NOT_YET) */
+long dash_plat_read(void *buf, long len) { (void)buf; (void)len; return 0; }
 
 /* Esperar sin gastar CPU (DashOS C49): un canal nuevo, un temporizador de una vez que avisa por él, y leer. La
    resolución es la del tic de DashOS, 10 ms. Si el kernel no tiene temporizadores, se espera girando sobre el
@@ -585,6 +588,11 @@ void dash_plat_buffer_free(void *p)
     mem_unlock();
 }
 
+#ifndef DASH_PLAT_POSIX
+/* los núcleos para las tareas de Dash: en DashOS, uno mientras sus tareas compartan la memoria (TAREAS_DISEÑO.md) */
+long dash_plat_cpu_cores(void) { return 1; }
+#endif
+
 #ifndef DASH_PLAT_POSIX     /* (en un escritorio arranca la libc: posix.h) */
 /* ---- arranque ----
    Un programa PIE (./dash --dashos --pie: ET_DYN estático, sin enlazador dinámico) se reubica a sí mismo antes de nada:
@@ -689,6 +697,7 @@ static LONG dos_flush(BPTR fh);
 
 LONG Flush(BPTR fh)
 {
+    if (fh == 2) return 1;
     if (fh != 1) return dos_flush(fh);
     if (out_n) dash_plat_write(out_buf, out_n);
     out_n = 0;
@@ -706,16 +715,30 @@ void exit(int code)
 
 /* ---- memoria ----
    Bloques con una cabecera de 16 bytes (su tamaño útil y, en los de un pool, el pool). Los de hasta 4 KB van por
-   clases de 16 bytes con una lista de libres cada una; los grandes, a una lista de libres por tamaño (el primero
-   que cabe). Se sacan de trozos de 1 MB (o del tamaño del bloque) que da dash_plat_pages; no se devuelven. */
+   clases de 16 bytes con una lista de libres cada una. Los grandes, a una lista por potencia de dos (la k, de 2^k a
+   2^(k+1) - 1 bytes): se busca uno que quepa en la suya y, si no, se toma uno de la siguiente lista con algo
+   (una máscara dice cuáles); lo que sobra de él, 64 bytes o más, se parte y queda libre. Antes iban todos a una
+   sola lista recorrida entera y sin partir: un bloque de 5 KB podía llevarse un hueco de 2 MB. Se sacan de trozos de
+   1 MB (o del tamaño del bloque) que da dash_plat_pages; no se devuelven. Libres sin juntar. */
 typedef struct Blk { unsigned long size; struct Pool *pool; } Blk;   /* 16 bytes */
 typedef struct Free { struct Free *next; } Free;
 typedef struct Big { Blk h; struct Big *next; } Big;
 #define CLASSES 256
 #define CHUNK (1UL << 20)
+#define BIG_SPLIT 64                    /* lo que sobra de un grande, si llega, queda libre aparte */
 static Free *small_free[CLASSES + 1];
-static Big *big_free;
+/* cada potencia de dos, en ocho listas: la s de k, de 2^k + s * 2^(k-3) bytes hasta la siguiente */
+static Big *big_bins[64][8];
+static unsigned long big_mask;          /* el bit k: alguna lista de big_bins[k] tiene algo */
+static unsigned char big_sub[64];       /* el bit s: big_bins[k][s] tiene algo */
+#define BIG_LOOK 16                     /* cuántos se miran en la lista de su tamaño antes de ir a una mayor */
+#define BIG_LOOK_ALL 256                /* y cuántos si no hay ninguna mayor con algo */
 static unsigned char *chunk_p, *chunk_end;
+
+static void blk_free_(void *p);
+
+static inline int big_bin(unsigned long n) { return 63 - __builtin_clzl(n); }   /* (n, más de 4096) */
+static inline int big_part(unsigned long n, int k) { return (int)(n >> (k - 3) & 7); }
 
 static void *raw(unsigned long n)   /* n múltiplo de 16 */
 {
@@ -724,12 +747,59 @@ static void *raw(unsigned long n)   /* n múltiplo de 16 */
         unsigned long want = n > CHUNK ? (n + 4095) & ~4095UL : CHUNK;
         unsigned char *c = dash_plat_pages(want);
         if (!c) return NULL;
-        if (c != chunk_end) chunk_p = c;   /* (si sigue al anterior, se aprovecha lo que quedaba) */
+        if (c != chunk_end) {
+            /* (lo que quedaba del trozo anterior, libre: antes se perdía) */
+            unsigned long rest = (unsigned long)(chunk_end - chunk_p);
+            if (chunk_p && rest >= sizeof(Blk) + 16) {
+                Blk *r = (Blk *)chunk_p;
+                r->size = rest - sizeof(Blk);
+                r->pool = NULL;
+                blk_free_(r + 1);
+            }
+            chunk_p = c;
+        }
         chunk_end = c + want;
     }
     p = chunk_p;
     chunk_p += n;
     return p;
+}
+
+/* Un grande de al menos n bytes de las listas, partido si sobra; NULL si no hay. De la lista de su tamaño solo se miran
+   los primeros: con un bloque que crece poco a poco se llena de otros que no llegan por unos bytes, y mirarlos todos
+   cada vez costaba 5 de los 6 segundos de una página (lo encontró Tachyon). En las mayores caben todos. */
+static Blk *big_take(unsigned long n)
+{
+    int k = big_bin(n), s = big_part(n, k), look = 0;
+    Big **pp = &big_bins[k][s], *g;
+    unsigned long rest, above;
+    for (; (g = *pp) && g->h.size < n && look < BIG_LOOK; pp = &g->next) look++;
+    if (!g || g->h.size < n) {
+        above = big_sub[k] & (0xFEu << s & 0xFF);
+        if (above) {
+            s = __builtin_ctzl(above);
+            pp = &big_bins[k][s];
+        } else if ((above = k < 63 ? big_mask >> (k + 1) << (k + 1) : 0)) {
+            k = __builtin_ctzl(above);
+            s = __builtin_ctz(big_sub[k]);
+            pp = &big_bins[k][s];
+        } else {
+            for (; (g = *pp) && g->h.size < n && look < BIG_LOOK_ALL; pp = &g->next) look++;
+        }
+        g = *pp;
+        if (!g || g->h.size < n) return NULL;
+    }
+    *pp = g->next;
+    if (!big_bins[k][s] && !(big_sub[k] &= ~(1u << s))) big_mask &= ~(1UL << k);
+    rest = g->h.size - n;
+    if (rest >= sizeof(Blk) + BIG_SPLIT) {
+        Blk *r = (Blk *)((unsigned char *)(&g->h + 1) + n);
+        r->size = rest - sizeof(Blk);
+        r->pool = NULL;
+        g->h.size = n;
+        blk_free_(r + 1);
+    }
+    return &g->h;
 }
 
 static void *blk_alloc_(unsigned long size, int clear)
@@ -745,13 +815,9 @@ static void *blk_alloc_(unsigned long size, int clear)
         } else if (!(b = raw(n + sizeof(Blk))))
             return NULL;
     } else {
-        Big **pp, *g;
-        for (pp = &big_free; (g = *pp) && g->h.size < n; pp = &g->next) ;
-        if (g) {
-            *pp = g->next;
-            b = &g->h;
+        if ((b = big_take(n)))
             n = b->size;
-        } else if (!(b = raw(n + sizeof(Blk))))
+        else if (!(b = raw(n + sizeof(Blk))))
             return NULL;
     }
     b->size = n;
@@ -771,8 +837,11 @@ static void blk_free_(void *p)
         small_free[b->size >> 4] = f;
     } else {
         Big *g = (Big *)b;
-        g->next = big_free;
-        big_free = g;
+        int k = big_bin(b->size), s = big_part(b->size, k);
+        g->next = big_bins[k][s];
+        big_bins[k][s] = g;
+        big_sub[k] |= 1u << s;
+        big_mask |= 1UL << k;
     }
 }
 
@@ -875,11 +944,14 @@ void *realloc(void *p, size_t n)
 /* ---- salida ---- */
 APTR DOSBase = (APTR)1, IntuitionBase = (APTR)1;   /* (no son NULL: el runtime pregunta si hay dos.library) */
 BPTR Output(void) { return 1; }
+BPTR Input(void) { return 2; }      /* (Read en dos.c) */
+STRPTR GetArgStr(void) { return NULL; }
 
 LONG Write(BPTR fh, const void *buf, LONG len)
 {
     const char *s = buf;
     LONG i;
+    if (fh == 2) return -1;
     if (fh != 1) return dos_write(fh, buf, len);
     for (i = 0; i < len; i++) {
         if (out_n == (int)sizeof out_buf) Flush(1);

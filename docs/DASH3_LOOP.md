@@ -176,9 +176,8 @@ desarrollar y probar en el PC sin emulador.
   PPC", para generar programas de MorphOS y AmigaOS 4). Es parte de Dash 3.0, no algo de después. Según
   `docs/PPC_PLAN.md`: por C con los gcc cruzados (`ppc-morphos-gcc`, `ppc-amigaos-gcc`) y directo, con un
   generador PPC en el compilador directo. La API de Amiga se queda (las mismas librerías en los dos, con sus
-  diferencias: interfaces de OS4, MUI 4/5 de MorphOS), y los mui_* van a la MUI de verdad. Pruebas: AmigaOS 4 en
-  QEMU pegasos2 (`~/.cache/dashos-ppc`) y MorphOS en QEMU cuando esté instalado (falta su disco). WarpOS/PowerUP,
-  detrás.
+  diferencias: interfaces de OS4, MUI 4/5 de MorphOS), y los mui_* van a la MUI de verdad. El diseño, en
+  `docs/PPC_LOOP.md`. WarpOS/PowerUP, detrás.
 
 ## Lo que no se puede imitar
 
@@ -204,9 +203,7 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
 - **macOS:** un colega del usuario tiene un Mac con M2 (2026-12-04). Prueba el ARM64 nativo y el x86-64 por
   Rosetta, así que no hace falta emular macOS. Las pruebas de E7 se juntan en tandas: un guion que compila nada,
   solo ejecuta los binarios ya hechos y devuelve la salida. Falta saber si da acceso por SSH o lo ejecuta él.
-- **AmigaOS 4:** `~/.cache/dashos-ppc` (QEMU pegasos2, `arrancar_os4.py`, de Jaime Cagigal) y
-  `~/Amiberry/HardDrives/AmigaOS4P2_HD.img`.
-- **MorphOS:** `~/Documentos/Documentos_freemem/morphos-3.14.iso`. Falta instalarlo en un disco de QEMU.
+- **MorphOS:** falta la máquina de pruebas.
 
 ## Preguntas abiertas
 
@@ -712,3 +709,71 @@ No hay Mac ni Windows de verdad. Todo se prueba emulado en este PC.
 - 2026-12-05, E12e cerrada: Titán Kaizark da 1361 juntas por los dos caminos con f206f84, y el usuario oyó bien el
   sonido de Paula sobre SDL3 en Linux. La rama `titan-linux` está unida en `acabados` (d893daa, solo en local) y
   borrada. Solo queda fuera de dash3 la parte de `lib/motor3d_c.c` de fc3b188, que va con `acabados`.
+- 2026-12-07, `console_read` y `console_read_line` en el escritorio (lo pidió jefe-dash; `console_read_line` es de
+  Ferrán García): `Input()` es la entrada estándar del sistema (la asa 2 de `runtime/dashos/dos.c`, con un búfer de
+  4 KB; `dash_plat_read` en `posix.h`, `win32.c` y `plat.c`) y `GetArgStr()` da NULL, porque fuera del Amiga los
+  argumentos no van a la entrada. En DashOS, que aún no da una entrada a los programas, los dos son `DASHOS_NOT_YET`,
+  con ese motivo en el error. `tests/dashos_tests.py` toma `<DH0:x.txt` de `# emu-args:` como la entrada del programa
+  (el fichero de `# emu-file:`): `test_console_read_line` y su `_directo` pasan en Linux x86-64 y en el Windows 11
+  emulado, por los dos caminos.
+- 2026-12-07, el kit de DashOS para el escritorio sale de `main` de DashOS (lo pidió jefe-dash): un clon superficial
+  propio en `~/.cache/dash-anfitrion/dashos`, puesto al día con `git fetch` como mucho cada 10 minutos, y no la copia
+  de trabajo `~/Projects/dashos`, que estaba en otra rama y hacía fallar 8 tests `anfitrion_` de kit y lienzo.
+  `DASH_DASHOS` sigue mandando; `DASH_DASHOS_GIT`, otro repositorio. Los 22 `anfitrion_` pasan por los dos caminos.
+- 2026-12-07, ventanas del escritorio que repintan y enseñan solo lo que cambia (lo pidió jefe-dash, con el sí del
+  usuario; lo vio el usuario con Tachyon). El kit de DashOS repinta solo lo cambiado y manda un `damage` por trozo
+  (rama `kit-sucio` de DashOS, su `docs/bitacoras/kit-sucio.md`). Aquí, el compositor del escritorio
+  (`runtime/anfitrion/kit/dashos/ventanas.rs`) junta esos daños y `kit_ventanas.c` sube a la textura de SDL solo esos
+  trozos. Tachyon en Linux a 1920 × 1200, con 200 repintados: la rueda pasa de 289 a 119 ms en enseñar y de 507 a
+  236 Mpx; el ratón, de 261 a 111 ms. Y `mui_wait_event_signals` en el escritorio se despierta en cuanto otro hilo
+  hace `Signal`: `Signal` manda un evento de SDL, el compositor corta la espera y `dash_ui_wait_event_until` vuelve.
+  Antes, la máscara no se miraba hasta el siguiente evento. Con un kit sin `dash_ui_wait_event_until`, la espera es
+  la de antes. `tests/test_mui_task_wake.dash` y su `_directo`. `tools/anfitrion.py` ya no reutiliza
+  `libkit_c_viejo.a` de otro kit (lo mira por tamaño y fecha). Los 22 `anfitrion_` pasan por los dos caminos.
+- 2026-12-07, la cabecera del directo en el escritorio (lo vio tachyon-wpt; encargo de jefe-dash). El C de Tachyon,
+  compilado por el directo en Linux, leía mal los campos de los nodos: todo lo que se mide desde JavaScript daba 0.
+  `dashc-x64` y `dashc-a64` ponen cada campo en 8 bytes, pero `--cabecera` escribía la del 68000 (4 bytes cada uno).
+  Ahora, con `DASH_A64`, la cabecera pone cada campo en 8 bytes. Lo que no es un puntero es `int64_t`: un Float, sus
+  bits en los 32 de abajo. Y `dl_arr_get` y `dl_dict_get` devuelven `DL_P` (`intptr_t`), como en la de `--gcc`: con
+  `LONG`, un puntero sacado de una lista se cortaba. En el Amiga, `DL_P` es `LONG`: la cabecera queda igual.
+  `./dash --linux|--windows programa.dash --cabecera x.h [--gcc]` da la de cada camino.
+  `tests/unit/test_dashc_cabecera_x64.py` compara los dos lados: el C comprueba sus desplazamientos con los de
+  dashc, lee lo que escribió Dash y escribe lo que Dash lee. Con la cabecera de antes, falla.
+- 2026-12-26, los diálogos de ficheros en el escritorio (lo encontró la sesión de Tachyon). `dialog_file`,
+  `dialog_file_at`, `dialog_drawer`, `file_open_dialog` y `file_save_dialog` daban "" al momento: usaban el selector de
+  DashOS y en el escritorio `dash_plat_choose` era un hueco que devolvía -1. Ahora `HOST_ASL_RUNTIME` llama a
+  `dash_plat_dialogo` (dos.c: cajón, nombre y patrón del Amiga a lo del sistema) y `runtime/anfitrion/dialogos.c` enseña
+  el de Windows (IFileDialog) o el de zenity o kdialog, lanzados sin shell. No se usa el portal de escritorio: pide
+  D-Bus, esperar su señal y un "backend" con selector; zenity 4 ya pasa por él si lo hay. Sin ninguno, un aviso. Mientras
+  está abierto se atienden las ventanas de SDL (`dialogo_sdl.h`). Un texto que no es UTF-8 se toma por Latin-1.
+  `tests/unit/test_dialogos_escritorio.py`: zenity y kdialog falsos, y el diálogo de verdad con wine.
+- 2026-12-26, el menú del botón derecho en el escritorio (lo encontró la sesión de Tachyon). `mui_set_context_menu` y
+  los "context_menus" de un `.dashui` no abrían nada: el runtime de MUI del escritorio tiraba las opciones, porque
+  kit-c no tiene menús contextuales. Se arregla en Dash, sin tocar el kit: `kit/dashos/contexto.rs` abre un menú de
+  `kit::menus` donde se pulsó, `kit_ventanas.c` lo enseña encima de su ventana y le da el ratón y el teclado mientras
+  está abierto, y `_dash_ctx_*` (`compiler/codegen.py`, solo con `_DASH_HOST`) guarda los menús del programa y busca el
+  objeto más pequeño bajo el ratón (`dash_ui_get_size`). En una zona, `mui_canvas_button` da 2 y `mui_canvas_mouse_x`/
+  `_y` dónde se pulsó, como en el Amiga. El menú no sale de la ventana: si no cabe, se desplaza. En DashOS sigue sin
+  abrirse. De paso: `mui_poll_event` no veía los eventos de las ventanas si el programa solo sondeaba, y el aviso de
+  otra tarea podía tardar un segundo si llegaba junto a un movimiento del ratón. En `DASH_EVENTS`, `rdown` y `rup`.
+  Tests: `test_anfitrion_menu_contextual` y `test_anfitrion_menu_dashui`.
+- 2026-12-26, los certificados en Windows (lo encontró la sesión de funciones de Tachyon). Un Windows recién instalado
+  rechazaba webs buenas ("unable to get local issuer certificate" en github.com). Desde 0e57d122 (2026-12-05) la cadena se
+  comprueba después de la negociación, en un `X509_STORE_CTX` propio que no llevaba la conexión apuntada:
+  `_dash_tls_win_chain` decía que no sin llegar a preguntar a Windows. No entraba nada malo; se quedaba fuera lo bueno.
+  Al volver a preguntar, cuatro cosas más: la respuesta de Windows va en el `X509_STORE_CTX` de esa comprobación (antes,
+  por su dirección, que OpenSSL repite en la conexión siguiente); el nombre del certificado lo decide OpenSSL (con una
+  dirección IP, Windows no tiene nombre que mirar); las CA de una cadena que solo aceptó Windows no se apuntan como
+  verificadas; y `dash_win_verify` mira también el estado de la cadena (la política SSL de wine da por buena una que no
+  llega a una raíz). Test: `tests/unit/test_tls_windows.py`, con wine y por los dos caminos. Wine no baja raíces: eso se
+  prueba en un Windows de verdad. Para repetirlo desde cero no basta con quitar las raíces: Dash apunta lo verificado en
+  `%APPDATA%\dash\ENVARC\Dash\tls_verificados` y en `%TEMP%\dash\ENV\Dash` (`tls_verificados` y `tls_sesiones`).
+  Confirmado en un Windows 11 limpio: entran github.com, githubassets y python.org; se rechazan los de badssl.com y una
+  web por su dirección IP.
+- 2026-12-26, la red de fondo sin siestas (lo pidió la sesión de Tachyon). En Linux y Windows, la tarea de `net_bg_*`
+  dormía 20 ms en cada paso de una conexión, y el programa, otros 20 para mirar si había algo. Ahora la tarea espera en
+  sus sockets (`dash_red_vigilar` en `red.c`: `poll`; en Windows, `select`) y la despiertan el programa, al dejarle
+  algo, y el hilo que busca un nombre (`dash_red_avisar`: una tubería; en Windows, un socket UDP consigo mismo). Nuevo
+  builtin `net_bg_wait(ms)`: el programa espera a que la tarea mueva algo, con una cuenta para no perder lo que pasó
+  entre mirar y esperar; en el Amiga mira cada tic, como antes. 50 preguntas seguidas por una conexión local: de 1.150 ms
+  a menos de 10, con el mismo gasto de procesador. Tests: `test_anfitrion_net_bg_wait` y `test_net_bg_wait`.

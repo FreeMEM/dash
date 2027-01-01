@@ -1,0 +1,44 @@
+# Los gadgets de gt_button, gt_checkbox... en un EventLoop, en el escritorio: llegan a On Gadget con gadget_id() su
+# número, como con gt_wait_event (lo vio rapido-tachyon al hacer la web de Dash: el botón no hacía nada en Linux ni en
+# Windows). DASH_EVENTS pulsa dos veces el botón y una la casilla, y cierra la ventana.
+# anfitrion-only: ventanas de SDL3, solo en el escritorio
+# (windows-raton: lo mismo en el escritorio de Windows, con los controles nativos; en píxeles de Windows, a la escala
+# de 1,5 de la ventana)
+# windows-raton: v Botones w 400 m 90 22 c w 300 m 90 22 c w 300 m 49 53 c w 400 k 18+115
+# anfitrion-env: DASH_EVENTS=click@300:60,15,click@500:60,15,click@700:33,35,close@1000
+# expect-out: botón 0, casilla 1
+# expect-out: botón 1
+# expect-out: botón 2
+# expect-out: casilla 1
+# expect-out: fin
+
+Window W
+    title "Botones"
+    width 300
+    height 100
+end
+
+Main
+    W.open
+    gt_init()
+    vale = gt_button(20, 8, 80, 14, "Vale")
+    marca = gt_checkbox(20, 30, 26, 11, "Marca", false)
+    gt_attach()
+    Print "botón #{vale}, casilla #{marca}"
+    n = 0
+    EventLoop
+        On Gadget
+            g = gadget_id()
+            if g == vale
+                n = n + 1
+                Print "botón #{n}"
+            elif g == marca
+                Print "casilla #{gt_get_value(marca)}"
+            end
+        end
+        On Close
+            Stop
+        end
+    end
+    Print "fin"
+end

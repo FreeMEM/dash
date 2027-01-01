@@ -1,0 +1,54 @@
+Dash @VERSION@ para Linux (@PLAT@)
+==================================
+
+Dash es un lenguaje para programar el Amiga que también compila para Linux, Windows y DashOS.
+https://dash.freemem.space  ·  https://github.com/FreeMEM/dash
+
+Instalar
+--------
+
+    ./instalar.sh
+
+Lo deja en ~/.local/share/dash-@VERSION@ y la orden en ~/.local/bin/dash, sin sudo. Pide python3, clang, lld y llvm
+y, si faltan, dice cómo instalarlos.
+
+Usar
+----
+
+    dash programa.dash -o programa                   para el Amiga (68000)
+    dash --linux programa.dash -o programa           para este Linux
+    dash --linux --arm64 programa.dash -o programa   para Linux ARM64 (Raspberry Pi)
+    dash --windows programa.dash -o programa.exe     para Windows 10 y 11 de 64 bits
+    dash --dashos programa.dash -o programa          para DashOS
+    dash --gcc ...                                   lo mismo, pasando por C
+
+Cada orden va directa (el compilador de Dash hace el ejecutable) o, con --gcc, por C con clang.
+
+Algunos destinos piden algo más la primera vez:
+
+    dash --preparar windows       baja llvm-mingw (unos 80 MB), el enlazador de Windows
+    dash --preparar linux-arm64   baja las bibliotecas de Linux ARM64 (desde un PC x86-64)
+
+Por C para el Amiga (dash --gcc sin --linux ni --windows) hace falta además el gcc de Amiga de bebbo: README.md,
+"Through C with gcc".
+
+Documentación: docs/SINTAXIS.md (el lenguaje en una página), docs/MANUAL_REFERENCIA.md y docs/BUILTINS.md.
+
+Los programas de Linux llevan SDL3 y OpenSSL dentro: arrancan en cualquier Linux de 64 bits con glibc 2.34 o más
+nueva (Ubuntu 22.04, Debian 12, Raspberry Pi OS...), sin instalar nada.
+
+Licencias: Dash, LICENSE. Lark (lark/LICENSE, MIT), SDL3 (terceros/*/sdl3/LICENSE.txt, zlib) y OpenSSL
+(terceros/*/openssl/LICENSE.txt, Apache 2.0) van con su licencia.
+
+------------------------------------------------------------------------------------------------------------------
+
+Dash @VERSION@ for Linux (@PLAT@)
+
+Dash is a language for programming the Amiga that also compiles for Linux, Windows and DashOS.
+
+Install: ./instalar.sh (into ~/.local/share/dash-@VERSION@, the command in ~/.local/bin/dash, no sudo; it needs
+python3, clang, lld and llvm, and says how to install them if they are missing).
+
+Use: dash programa.dash -o programa (Amiga), dash --linux ..., dash --linux --arm64 ..., dash --windows ...,
+dash --dashos ...; --gcc goes through C. "dash --preparar windows" downloads llvm-mingw for the Windows target and
+"dash --preparar linux-arm64" the Linux ARM64 libraries.

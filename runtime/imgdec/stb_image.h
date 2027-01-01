@@ -1985,6 +1985,7 @@ typedef struct
    int            code_bits;   // number of valid bits
    unsigned char  marker;      // marker seen while filling entropy buffer
    int            nomore;      // flag if we saw a marker so must stop
+   int            dash_sobra;  // (Dash: the bits made up once the file is over)
 
    int            progressive;
    int            spec_start;
@@ -2080,7 +2081,9 @@ static void stbi__build_fast_ac(stbi__int16 *fast_ac, stbi__huffman *h)
 static void stbi__grow_buffer_unsafe(stbi__jpeg *j)
 {
    do {
-      unsigned int b = j->nomore ? 0 : stbi__get8(j->s);
+      unsigned int b;
+      if (!j->nomore && stbi__at_eof(j->s)) j->dash_sobra += 8;
+      b = j->nomore ? 0 : stbi__get8(j->s);
       if (b == 0xff) {
          int c = stbi__get8(j->s);
          while (c == 0xff) c = stbi__get8(j->s); // consume fill bytes
@@ -2277,7 +2280,6 @@ static int stbi__jpeg_decode_block_prog_dc(stbi__jpeg *j, short data[64], stbi__
 
    if (j->succ_high == 0) {
       // first scan for DC coefficient, must be first
-      memset(data,0,64*sizeof(data[0])); // 0 all the ac values now
       t = stbi__jpeg_huff_decode(j, hdc);
       if (t < 0 || t > 15) return stbi__err("can't merge dc and ac", "Corrupt JPEG");
       diff = t ? stbi__extend_receive(j, t) : 0;
@@ -2943,12 +2945,30 @@ static void stbi__jpeg_reset(stbi__jpeg *j)
    j->code_bits = 0;
    j->code_buffer = 0;
    j->nomore = 0;
+   j->dash_sobra = 0;
    j->img_comp[0].dc_pred = j->img_comp[1].dc_pred = j->img_comp[2].dc_pred = j->img_comp[3].dc_pred = 0;
    j->marker = STBI__MARKER_none;
    j->todo = j->restart_interval ? j->restart_interval : 0x7fffffff;
    j->eob_run = 0;
    // no more than 1<<31 MCUs if no restart_interal? that's plenty safe,
    // since we don't even allow 1<<30 pixels
+}
+
+// (Dash: a file cut short. What it does not have was decoded from zeros, and a pattern of dots came out; now the scan ends
+// there: the rows a baseline one lacks are white, and a progressive one is seen with what it has, as in the browsers)
+#define STBI__DASH_CUT(z) ((z)->dash_sobra > (z)->code_bits)
+static int stbi__dash_cut(stbi__jpeg *z, int row)
+{
+   int k;
+   if (!z->dash_sobra) return 0;   // (it is not that: broken. With some made up, a code may be wrong before it is all used)
+   if (z->progressive) return 1;
+   for (k=0; k < z->scan_n; ++k) {
+      int n = z->order[k];
+      int y = row * 8 * (z->scan_n == 1 ? 1 : z->img_comp[n].v);
+      int white = n == 0 || z->rgb == 3 ? 255 : 128;
+      if (y < z->img_comp[n].h2) memset(z->img_comp[n].data + z->img_comp[n].w2 * y, white, z->img_comp[n].w2 * (z->img_comp[n].h2 - y));
+   }
+   return 1;
 }
 
 static int stbi__parse_entropy_coded_data(stbi__jpeg *z)
@@ -2969,9 +2989,10 @@ static int stbi__parse_entropy_coded_data(stbi__jpeg *z)
             if (STBI__DASH_STOP()) return 0;
             for (i=0; i < w; ++i) {
                int ha = z->img_comp[n].ha;
-               if (!stbi__jpeg_decode_block(z, data, z->huff_dc+z->img_comp[n].hd, z->huff_ac+ha, z->fast_ac[ha], n, z->dequant[z->img_comp[n].tq])) return 0;
+               if (!stbi__jpeg_decode_block(z, data, z->huff_dc+z->img_comp[n].hd, z->huff_ac+ha, z->fast_ac[ha], n, z->dequant[z->img_comp[n].tq])) return stbi__dash_cut(z, j);
                z->idct_block_kernel(z->img_comp[n].data+z->img_comp[n].w2*j*8+i*8, z->img_comp[n].w2, data);
                // every data block is an MCU, so countdown the restart interval
+               if (STBI__DASH_CUT(z)) return stbi__dash_cut(z, j);
                if (--z->todo <= 0) {
                   if (z->code_bits < 24) stbi__grow_buffer_unsafe(z);
                   // if it's NOT a restart, then just bail, so we get corrupt data
@@ -2998,13 +3019,14 @@ static int stbi__parse_entropy_coded_data(stbi__jpeg *z)
                         int x2 = (i*z->img_comp[n].h + x)*8;
                         int y2 = (j*z->img_comp[n].v + y)*8;
                         int ha = z->img_comp[n].ha;
-                        if (!stbi__jpeg_decode_block(z, data, z->huff_dc+z->img_comp[n].hd, z->huff_ac+ha, z->fast_ac[ha], n, z->dequant[z->img_comp[n].tq])) return 0;
+                        if (!stbi__jpeg_decode_block(z, data, z->huff_dc+z->img_comp[n].hd, z->huff_ac+ha, z->fast_ac[ha], n, z->dequant[z->img_comp[n].tq])) return stbi__dash_cut(z, j);
                         z->idct_block_kernel(z->img_comp[n].data+z->img_comp[n].w2*y2+x2, z->img_comp[n].w2, data);
                      }
                   }
                }
                // after all interleaved components, that's an interleaved MCU,
                // so now count down the restart interval
+               if (STBI__DASH_CUT(z)) return stbi__dash_cut(z, j);
                if (--z->todo <= 0) {
                   if (z->code_bits < 24) stbi__grow_buffer_unsafe(z);
                   if (!STBI__RESTART(z->marker)) return 1;
@@ -3030,13 +3052,18 @@ static int stbi__parse_entropy_coded_data(stbi__jpeg *z)
                short *data = z->img_comp[n].coeff + 64 * (i + j * z->img_comp[n].coeff_w);
                if (z->spec_start == 0) {
                   if (!stbi__jpeg_decode_block_prog_dc(z, data, &z->huff_dc[z->img_comp[n].hd], n))
-                     return 0;
+                     return stbi__dash_cut(z, j);
                } else {
                   int ha = z->img_comp[n].ha;
-                  if (!stbi__jpeg_decode_block_prog_ac(z, data, &z->huff_ac[ha], z->fast_ac[ha]))
-                     return 0;
+                  short was[64];   // (Dash: the block where the file ends stays as it was)
+                  int last = stbi__at_eof(z->s), good;
+                  if (last) memcpy(was, data, sizeof(was));
+                  good = stbi__jpeg_decode_block_prog_ac(z, data, &z->huff_ac[ha], z->fast_ac[ha]);
+                  if (last && (!good || STBI__DASH_CUT(z))) memcpy(data, was, sizeof(was));
+                  if (!good) return stbi__dash_cut(z, j);
                }
                // every data block is an MCU, so countdown the restart interval
+               if (STBI__DASH_CUT(z)) return stbi__dash_cut(z, j);
                if (--z->todo <= 0) {
                   if (z->code_bits < 24) stbi__grow_buffer_unsafe(z);
                   if (!STBI__RESTART(z->marker)) return 1;
@@ -3061,12 +3088,13 @@ static int stbi__parse_entropy_coded_data(stbi__jpeg *z)
                         int y2 = (j*z->img_comp[n].v + y);
                         short *data = z->img_comp[n].coeff + 64 * (x2 + y2 * z->img_comp[n].coeff_w);
                         if (!stbi__jpeg_decode_block_prog_dc(z, data, &z->huff_dc[z->img_comp[n].hd], n))
-                           return 0;
+                           return stbi__dash_cut(z, j);
                      }
                   }
                }
                // after all interleaved components, that's an interleaved MCU,
                // so now count down the restart interval
+               if (STBI__DASH_CUT(z)) return stbi__dash_cut(z, j);
                if (--z->todo <= 0) {
                   if (z->code_bits < 24) stbi__grow_buffer_unsafe(z);
                   if (!STBI__RESTART(z->marker)) return 1;
@@ -3363,6 +3391,8 @@ static int stbi__process_frame_header(stbi__jpeg *z, int scan)
             return stbi__free_jpeg_components(z, i+1, stbi__err("outofmem", "Out of memory"));
          // align blocks for idct using mmx/sse
          z->img_comp[i].data = (stbi_uc*) (((size_t) z->img_comp[i].raw_data + 15) & ~15);
+         // (Dash: what a broken file never fills is not somebody else's memory)
+         memset(z->img_comp[i].data, 128, z->img_comp[i].w2 * z->img_comp[i].h2);
       } else {
          // w2, h2 are multiples of 8 (see above)
          z->img_comp[i].coeff_w = z->img_comp[i].w2 / 8;
@@ -3371,6 +3401,8 @@ static int stbi__process_frame_header(stbi__jpeg *z, int scan)
          if (z->img_comp[i].raw_coeff == NULL)
             return stbi__free_jpeg_components(z, i+1, stbi__err("outofmem", "Out of memory"));
          z->img_comp[i].coeff = (short*) (((size_t) z->img_comp[i].raw_coeff + 15) & ~15);
+         // (Dash: here, and not block by block in the first scan, which may be cut short or not come)
+         memset(z->img_comp[i].coeff, 0, z->img_comp[i].w2 * z->img_comp[i].h2 * sizeof(short));
       }
    }
 
@@ -3435,7 +3467,7 @@ static stbi_uc stbi__skip_jpeg_junk_at_end(stbi__jpeg *j)
 // decode image to YCbCr format
 static int stbi__decode_jpeg_image(stbi__jpeg *j)
 {
-   int m;
+   int m, scans = 0;
    for (m = 0; m < 4; m++) {
       j->img_comp[m].raw_data = NULL;
       j->img_comp[m].raw_coeff = NULL;
@@ -3445,8 +3477,12 @@ static int stbi__decode_jpeg_image(stbi__jpeg *j)
    m = stbi__get_marker(j);
    while (!stbi__EOI(m)) {
       if (stbi__SOS(m)) {
-         if (!stbi__process_scan_header(j)) return 0;
-         if (!stbi__parse_entropy_coded_data(j)) return 0;
+         // (Dash: a progressive one that breaks after some scans is seen with them, as in the browsers)
+         if (!stbi__process_scan_header(j) || !stbi__parse_entropy_coded_data(j)) {
+            if (j->progressive && scans && !STBI__DASH_STOP()) break;
+            return 0;
+         }
+         scans++;
          if (j->marker == STBI__MARKER_none ) {
          j->marker = stbi__skip_jpeg_junk_at_end(j);
             // if we reach eof without hitting a marker, stbi__get_marker() below will fail and we'll eventually return 0
@@ -3461,10 +3497,12 @@ static int stbi__decode_jpeg_image(stbi__jpeg *j)
          if (NL != j->s->img_y) return stbi__err("bad DNL height", "Corrupt JPEG");
          m = stbi__get_marker(j);
       } else {
-         if (!stbi__process_marker(j, m)) return 1;
+         // (Dash: not return 1: a progressive one cut short still has to make its pixels, stbi__jpeg_finish)
+         if (!stbi__process_marker(j, m)) break;
          m = stbi__get_marker(j);
       }
    }
+   if (!scans) return stbi__err("no scans", "Corrupt JPEG");
    if (j->progressive)
       return stbi__jpeg_finish(j);
    return 1;

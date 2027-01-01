@@ -1,0 +1,45 @@
+# fpu
+# La división de 64 bits de 68020 (runtime/fpu/div64.s) y los recuentos de bits (bits64.c), contra una división hecha bit
+# a bit. Sustituyen a los de libgcc, que llevan una instrucción que el emulador de 68k de AmigaOS 4 calcula mal.
+# expect-out: mal 0
+
+@native func comprobar(n: Int) -> Int
+"""
+    unsigned long x = 2463534242UL, i, mal = 0, y;
+    int k;
+#define AZAR (x ^= x << 13, x ^= x >> 17, x ^= x << 5)
+    for (i = 0; i < (unsigned long)n; i++) {
+        unsigned long long a = (unsigned long long)AZAR << 32, b, q = 0, r = 0;
+        long long c, d;
+        a |= AZAR;
+        b = (unsigned long long)AZAR << 32;
+        b |= AZAR;
+        a >>= AZAR & 63;
+        b >>= AZAR & 63;
+        if (i % 7 == 0) b = a - (i & 3);
+        if (i % 11 == 0) a = ~0ULL - (i & 7);
+        if (i % 13 == 0) b |= 1ULL << 63;
+        if (!b) b = 5;
+        for (k = 63; k >= 0; k--) {
+            int alto = r >> 63;
+            r = r << 1 | (a >> k & 1);
+            if (alto || r >= b) { r -= b; q |= 1ULL << k; }
+        }
+        if (a / b != q || a % b != r) mal++;
+        c = a;
+        d = b;
+        if (d != -1) {
+            unsigned long long ac = c < 0 ? -a : a, ad = d < 0 ? -b : b, sq = ac / ad, sr = ac % ad;
+            if (c / d != (long long)((c < 0) != (d < 0) ? -sq : sq) || c % d != (long long)(c < 0 ? -sr : sr)) mal++;
+        }
+        y = (unsigned long)b | 1;
+        for (k = 0; !(y >> (31 - k) & 1); k++) ;
+        if (__builtin_clz(y) != k || (unsigned long long)y * y != (unsigned long long)y * (y - 1) + y) mal++;
+    }
+    return mal;
+"""
+end
+
+Main
+    Print "mal #{comprobar(1500)}"
+end

@@ -1,0 +1,37 @@
+# Test: the same as test_scroll8.dash, built by ./dash straight to hunk, without looking at the copper lists: a scroll
+# screen of 8 planes (256 colours, AGA) opens, draws with pens past 31 and keeps its window inside the bitmap; the
+# panel, strips of its own playfield, a colour past 31 by line and sprites with their colours from 240
+# (tests/lib/scroll8_comun.dash).
+#
+# dash-direct:
+# emu-needs: AGA
+# expect-out: abre pinta 384 100 37 5
+# expect-out: doble: true 50 0
+# expect-out: barra: true true
+# expect-out: franjas: 50 0
+# expect-out: sprites: 7 true true true
+# expect-out: 4 planos: true 65 16
+# expect-out: fin
+
+import "lib/scroll8_comun.dash"
+
+Main
+    Print s8_abre()
+    d = screen_double_buffer()
+    scroll_set(50, 0)
+    screen_flip()
+    Print "doble: #{d} #{scroll_x()} #{scroll_y()}"
+    Print "barra: #{s8_barra()}"
+    scroll_strip_at(60, 123, 220)
+    scroll_strip(120, scroll_x())
+    scroll_raster(80, 200, 0xFF8000)
+    screen_flip()
+    Print "franjas: #{scroll_x()} #{scroll_y()}"
+    Print "sprites: #{s8_sprites()}"
+    screen_close()
+    a = scroll_screen_open(320, 200, 704, 216, 4)
+    scroll_set(65, 100)
+    Print "4 planos: #{a} #{scroll_x()} #{scroll_y()}"
+    screen_close()
+    Print "fin"
+end

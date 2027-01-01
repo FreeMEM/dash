@@ -1,7 +1,8 @@
 /* Dash's image_decode (Dash 2.0, what Tachyon did with @native in lib/imagen_dec.dash): a file decoded to RGB
    or RGBA pixels, made smaller until it is not much bigger than maxw x maxh (the aspect ratio kept). Baseline
    JPEG with TJpgDec, already reduced (1/2, 1/4, 1/8) while it decodes; WebP with libwebp, also scaled while it
-   decodes; SVG drawn by nanosvg; PNG, GIF, BMP and progressive JPEG with stb_image, reduced after. All memory
+   decodes; progressive JPEG with jprog_dash.c, reduced too; SVG drawn by nanosvg; PNG, GIF, BMP and a progressive
+   JPEG that has to be big with stb_image, reduced after. All memory
    from exec: it may run in another process (task_start). */
 #include <exec/memory.h>
 #include <dos/dos.h>
@@ -118,8 +119,10 @@ static UBYTE *dash_imgdec_file(const char *name, LONG *len)
 
 static DashImgDec *dash_imgdec_new(long w, long h, long alpha)
 {
-    DashImgDec *img = (DashImgDec *)DASH_IMG_ALLOC(sizeof(DashImgDec), MEMF_CLEAR);
-    if (!img) return NULL;
+    DashImgDec *img;
+    /* (w * h * 4 tiene que caber en un long de 32 bits: si no, se reservaba poco y se escribía fuera) */
+    if (w <= 0 || h <= 0 || w > 0x1FFFFFFFL / h) return NULL;
+    if (!(img = (DashImgDec *)DASH_IMG_ALLOC(sizeof(DashImgDec), MEMF_CLEAR))) return NULL;
     img->w = w;
     img->h = h;
     img->alpha = alpha;
@@ -143,6 +146,7 @@ typedef struct {
     UBYTE *data;
     LONG len, pos;
     DashImgDec *img;
+    LONG fila;                   /* where the last row of blocks begins */
 } DashJpeg;
 
 static size_t dash_jpeg_in(JDEC *jd, uint8_t *buf, size_t n)
@@ -161,6 +165,7 @@ static int dash_jpeg_out(JDEC *jd, void *bitmap, JRECT *r)
     UBYTE *src = (UBYTE *)bitmap;
     LONG width = r->right - r->left + 1, y, x0 = r->left, x1 = r->right;
     if (x1 >= img->w) x1 = img->w - 1;
+    j->fila = r->top;
     for (y = r->top; y <= r->bottom; y++, src += width * 3)
         if (y < img->h && x0 <= x1) memcpy(img->px + (y * img->w + x0) * 3, src, (x1 - x0 + 1) * 3);
     return !dash_imgdec_stopped;   /* (0: TJpgDec stops, JDR_INTR) */
@@ -182,9 +187,16 @@ static DashImgDec *dash_imgdec_jpeg(UBYTE *data, LONG len, LONG maxw, LONG maxh)
         while (s < 3 && (jd.width >> (s + 1)) >= maxw && (jd.height >> (s + 1)) >= maxh) s++;
         img = dash_imgdec_new((jd.width + (1 << s) - 1) >> s, (jd.height + (1 << s) - 1) >> s, 0);
         j.img = img;
-        if (img && jd_decomp(&jd, dash_jpeg_out, s) != JDR_OK) {
-            dash_imgdec_free(img);
-            img = NULL;
+        j.fila = 0;
+        if (img) {
+            JRESULT r = jd_decomp(&jd, dash_jpeg_out, s);
+            if (r == JDR_INP && !dash_imgdec_stopped) {
+                /* cut short: what came, and white from the row it was in */
+                if (j.fila < img->h) memset(img->px + j.fila * img->w * 3, 255, (img->h - j.fila) * img->w * 3);
+            } else if (r != JDR_OK) {
+                dash_imgdec_free(img);
+                img = NULL;
+            }
         }
     }
     FreeVec(work);
@@ -213,6 +225,8 @@ static void dash_imgdec_reduce(DashImgDec *img, LONG k)
     img->w = w;
     img->h = h;
 }
+
+#include "jprog_dash.c"
 
 /* PNG, GIF, BMP or a JPEG TJpgDec does not take, with stb_image; NULL if it cannot */
 static DashImgDec *dash_imgdec_stb(UBYTE *data, LONG len, LONG maxw, LONG maxh)
@@ -370,7 +384,10 @@ void *dash_imgdec_decode(const char *file, long maxw, long maxh)
         maxh = -maxh;
     }
     if (maxw <= 0 || maxh <= 0) maxw = maxh = 0x7FFFFFF;
-    if (len > 2 && data[0] == 0xFF && data[1] == 0xD8) img = dash_imgdec_jpeg(data, len, maxw, maxh);
+    if (len > 2 && data[0] == 0xFF && data[1] == 0xD8) {
+        img = dash_imgdec_jpeg(data, len, maxw, maxh);
+        if (!img && !dash_imgdec_stopped) img = dash_imgdec_jprog(data, len, maxw, maxh);
+    }
     else if (len > 12 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "WEBP", 4))
         img = dash_imgdec_webp(data, len, maxw, maxh);
     else if (dash_imgdec_is_svg(data, len))

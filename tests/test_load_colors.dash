@@ -9,6 +9,8 @@
 # expect-out: color 3 desde 8, en el 11: true
 # expect-out: sprite: true
 # expect-out: no IFF: 0 false
+# ppc-line 2: *  (la pantalla de 16 bits redondea los colores)
+# ppc-line 3: *  (la pantalla de 16 bits redondea los colores)
 
 func escribir(ruta: String, bytes: [Int])
     f = file_open(ruta, 1006)

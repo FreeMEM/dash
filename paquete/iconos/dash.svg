@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="tapa" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#6f93dc"/>
+<stop offset="1" stop-color="#3f66b8"/>
+</linearGradient>
+<linearGradient id="frente" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#7fa3ea"/>
+<stop offset="0.12" stop-color="#5a80d0"/>
+<stop offset="1" stop-color="#2f529e"/>
+</linearGradient>
+<linearGradient id="asa" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#ffffff"/>
+<stop offset="0.5" stop-color="#c9d2e2"/>
+<stop offset="1" stop-color="#7d8aa4"/>
+</linearGradient>
+<linearGradient id="nar" gradientUnits="userSpaceOnUse" x1="0" y1="13" x2="0" y2="33">
+<stop offset="0" stop-color="#ffb347"/>
+<stop offset="1" stop-color="#f77f00"/>
+</linearGradient>
+</defs>
+<path d="M13,9 H51 Q53,9 53.5,11 L59,41 H5 L10.5,11 Q11,9 13,9Z" fill="url(#tapa)" stroke="#27468c" stroke-width="1"/>
+<path d="M13.5,10 H50.5" stroke="#a9c1f2" stroke-width="1"/>
+<path d="M4.5,41 H59.5 V56 Q59.5,59 56.5,59 H7.5 Q4.5,59 4.5,56Z" fill="url(#frente)" stroke="#223f80" stroke-width="1"/>
+<path d="M5.5,42.2 H58.5" stroke="#b9cdf7" stroke-width="1.2"/>
+<path d="M20,47.5 H44 Q43,54 38,54 H26 Q21,54 20,47.5Z" fill="#1b3570" opacity=".55"/>
+<path d="M19.5,46.5 H44.5 Q43.5,52.5 38,52.5 H26 Q20.5,52.5 19.5,46.5Z" fill="url(#asa)"/>
+<rect x="19.10" y="14.60" width="13.55" height="2.75" fill="#8a3f00"/>
+<rect x="19.10" y="17.30" width="5.45" height="16.25" fill="#8a3f00"/>
+<rect x="29.90" y="17.30" width="5.45" height="16.25" fill="#8a3f00"/>
+<rect x="19.10" y="33.50" width="13.55" height="2.75" fill="#8a3f00"/>
+<rect x="38.00" y="33.50" width="8.15" height="2.75" fill="#8c93a3"/>
+<rect x="18.60" y="14.10" width="13.55" height="2.75" fill="#8a3f00"/>
+<rect x="18.60" y="16.80" width="5.45" height="16.25" fill="#8a3f00"/>
+<rect x="29.40" y="16.80" width="5.45" height="16.25" fill="#8a3f00"/>
+<rect x="18.60" y="33.00" width="13.55" height="2.75" fill="#8a3f00"/>
+<rect x="37.50" y="33.00" width="8.15" height="2.75" fill="#8c93a3"/>
+<rect x="18.10" y="13.60" width="13.55" height="2.75" fill="#8a3f00"/>
+<rect x="18.10" y="16.30" width="5.45" height="16.25" fill="#8a3f00"/>
+<rect x="28.90" y="16.30" width="5.45" height="16.25" fill="#8a3f00"/>
+<rect x="18.10" y="32.50" width="13.55" height="2.75" fill="#8a3f00"/>
+<rect x="37.00" y="32.50" width="8.15" height="2.75" fill="#8c93a3"/>
+<rect x="17.50" y="13.00" width="13.55" height="2.75" fill="url(#nar)"/>
+<rect x="17.50" y="15.70" width="5.45" height="16.25" fill="url(#nar)"/>
+<rect x="28.30" y="15.70" width="5.45" height="16.25" fill="url(#nar)"/>
+<rect x="17.50" y="31.90" width="13.55" height="2.75" fill="url(#nar)"/>
+<rect x="36.40" y="31.90" width="8.15" height="2.75" fill="#ffffff"/>
+</svg>

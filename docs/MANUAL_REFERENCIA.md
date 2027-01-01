@@ -41,7 +41,7 @@
 26. [Ensamblador en línea](#26-ensamblador-en-línea)
 27. [3D con MiniGL](#27-3d-con-minigl)
 28. [Handlers de DOS (sistemas de archivos)](#28-handlers-de-dos-sistemas-de-archivos)
-29. [Linux y Windows (Dash 3.0, en desarrollo)](#29-linux-y-windows-dash-30-en-desarrollo)
+29. [Linux, Windows y DashOS (Dash 3.0)](#29-linux-windows-y-dashos-dash-30)
 
 [Volver al índice](#tabla-de-contenidos)
 
@@ -58,7 +58,7 @@ Dash es un lenguaje de programacion de alto nivel disenado para crear aplicacion
 - Sintaxis clara y moderna inspirada en Ruby y Python
 - Integracion nativa con AmigaOS (Intuition, Graphics, DOS, Exec, Commodities, Locale...)
 - Sistema de ventanas y graficos simplificado
-- 1139 funciones built-in (cada una explicada en [BUILTINS.md](BUILTINS.md)) para graficos, audio, archivos, red (TCP, UDP,
+- 1159 funciones built-in (cada una explicada en [BUILTINS.md](BUILTINS.md)) para graficos, audio, archivos, red (TCP, UDP,
   TLS), GUI (GadTools, ReAction, MUI), commodities, catalogos, fecha y hora, discos y WiFi, y mas
 - Structs con metodos (programacion orientada a objetos ligera)
 - Gestion automatica de memoria con Reference Counting
@@ -241,6 +241,48 @@ Las partes pueden ir en cualquier orden, salvo que una constante solo puede usar
 # Esto es un comentario de una linea
 x = 10  # Comentario al final de linea
 ```
+
+### Print: escribir en la salida
+
+`Print x` escribe el valor de `x` en la salida del programa y después un salto de línea. La salida es la consola
+de la Shell desde la que se arrancó, o la ventana que se abre al arrancar desde el Workbench (ver
+`@workbench_output`). Vale cualquier valor sencillo: un texto, un número (`Int`, `Float`, `Double`, `Fixed`), un
+`Bool` (escribe `true` o `false`) o un carácter (`s[0]` escribe la letra).
+
+```
+Print "Hola"            # Hola
+Print 6 * 7             # 42
+Print 1.5               # 1.5
+Print n > 3             # true o false
+```
+
+Con `newline = false` detrás, `Print x, newline = false` escribe sin el salto de línea: lo siguiente sale en la
+misma línea. Un `Print ""` acaba la línea. Es la única opción con nombre de `Print`, y va con `true` o `false` tal
+cual; `newline = true` es lo mismo que no ponerla. `newline` no es palabra reservada: una variable puede llamarse
+así.
+
+```
+for y in (1..3)
+    for x in (1..3)
+        Print "#{x * y} ", newline = false
+    end
+    Print ""
+end
+# 1 2 3
+# 2 4 6
+# 3 6 9
+```
+
+Para juntar textos y valores en una línea está la [interpolación](#interpolacion): `Print "Tienes #{puntos}
+puntos"`. Dentro de `#{...}` va cualquier expresión.
+
+`Print` escribe con el búfer de salida de dos.library (`Printf`): lo escrito se junta y sale por tandas, que es
+mucho más rápido que escribir carácter a carácter, y al acabar el programa sale todo. `Print x, newline = false` usa
+el mismo búfer, así que el orden se mantiene. `console_write(texto)` escribe en el momento, sin búfer (antes saca lo que
+`Print` dejó en él, para que lo de los dos no se cruce). Con `DASH_PRINT_FLUSH=1` al compilar, cada `Print` (también
+sin salto) sale en el momento, aunque la salida vaya a un fichero; lo mismo con `--debug`.
+
+En Linux, Windows y DashOS, `Print` escribe en la salida estándar, igual.
 
 [Volver al índice](#tabla-de-contenidos)
 
@@ -645,6 +687,7 @@ Devuelven textos nuevos (el original no cambia) o numeros. Las posiciones empiez
 | `str_code(s, i)`, `Int(s[i])` | Codigo del caracter (0-255, Latin-1) |
 | `str_char(codigo)` | Texto de un caracter con ese codigo |
 | `str_find(s, sub)`, `str_find_from(s, sub, desde)` | Posicion de `sub`, o -1 |
+| `str_find_any(s, signos, desde)` | Posicion del primer caracter que es uno de los de `signos`, o -1 |
 | `str_starts(s, prefijo)`, `str_ends(s, sufijo)` | Empieza / termina por |
 | `str_lower(s)`, `str_upper(s)` | Minusculas / mayusculas (tambien `Ñ`, `É`...) |
 | `str_trim(s)` | Sin espacios, tabuladores ni saltos de linea a los lados |
@@ -840,6 +883,7 @@ dentro de un bucle, son un error: para salir del `EventLoop` se usa `Stop`.
 
 | Comando | Efecto |
 |---------|--------|
+| `Print x` | Escribe `x` y un salto de línea; `Print x, newline = false`, sin el salto (ver [Print](#print-escribir-en-la-salida)) |
 | `Stop` | Sale del EventLoop y termina programa |
 | `Wait n` | Espera `n` segundos (`Wait 2`; `n` puede ser una expresion) |
 | `break` | Sale del `while`/`for` más interno |
@@ -891,6 +935,10 @@ El `return` se comprueba contra el tipo declarado: es un error devolver un texto
 `Bool` (y al reves), un struct de otro tipo, `nil` en una funcion de `Int`, `Float`, `Fixed` o `Bool`, o un
 valor en una funcion `Void`. Un entero vale para `Bool` y para `Fixed` (se convierte).
 
+Lo mismo con lo que se da a un parametro, a un campo o a un constructor: un struct donde se pide un diccionario,
+una lista donde va un texto o un texto donde va un numero son un error (antes se leia una cosa como si fuera la
+otra). Solo se avisa de lo seguro: un elemento de un `Array` puede ser cualquier cosa, y `0` vale por `nil`.
+
 ### Llamada a Funciones
 
 ```
@@ -898,6 +946,11 @@ saludar()
 resultado = duplicar(21)
 suma = sumar(10, 20)
 ```
+
+Todo se calcula de izquierda a derecha, tal como está escrito: en `f(a(), b())` se llama a `a()`, luego a `b()` y por
+último a `f`; en `total + suma()`, `total` se lee antes de llamar a `suma()`, aunque `suma()` lo cambie. La excepción es
+guardar algo: en `lista[i] = f()`, `p.x = f()` y `lista.push(f())`, primero se calcula el valor, y luego dónde va. (Desde la 3.3.0; antes dependía de la
+expresión y de la máquina.)
 
 ### Funciones Recursivas
 
@@ -1292,6 +1345,10 @@ que con 10.000 (tabla hash).
 `d.get(clave, defecto)` busca una vez: `if d.has(k)` seguido de `d[k]` busca dos. El defecto es del tipo
 de los valores (`""` en un `{String: String}`); en un diccionario de structs, listas o diccionarios solo
 puede ser `nil`. El resultado se usa como el de `d[k]`.
+
+`d.copy()` da otro diccionario con lo mismo. Cambiar uno no cambia el otro, pero los structs, listas y
+diccionarios que haya dentro son los mismos en los dos. Es unas cuatro veces mas rapido que recorrer las claves
+y copiarlas una a una.
 
 ### nil
 
@@ -1769,6 +1826,7 @@ gfx_clear()                     # Limpiar con color 0
 gfx_clear_color(color)          # Limpiar con color
 gfx_scroll(dx, dy, x1, y1, x2, y2)  # Scroll de region
 gfx_copy(sx, sy, ancho, alto, dx, dy)   # Copia un trozo de la ventana a otro sitio de ella
+gfx_bits_draw(bufer, fila, ancho, alto, x, y)   # Vuelca de una vez un dibujo de un bit por pixel (fila: bytes de cada linea)
 ```
 
 ### Iconos del Workbench
@@ -2852,7 +2910,14 @@ chip = mem_chip_free()      # RAM Chip libre, en bytes
 fast = mem_fast_free()      # RAM Fast libre
 libre = mem_total()         # libre de las dos (no es el tamaño de la RAM)
 tam = mem_chip_total()      # tamaño de la RAM Chip (libre y en uso); mem_fast_total(), el de la Fast
+bloque = mem_fast_largest() # el trozo de Fast libre más grande: lo más grande que cabe de una vez
 ```
+
+La memoria del programa (textos, listas, structs, `buffer_alloc`, imágenes) sale de la Fast cuando el Amiga la tiene.
+Si se acaba, sale de la Chip solo mientras quede libre una reserva para la pantalla y el sonido: la cuarta parte de
+la Chip, 2 MB como mucho (512 KB en un A1200 con 2 MB). Lo que no cabe da `nil`, como cualquier falta de memoria. Si
+la Chip se agotara, el Amiga entero se quedaría congelado. Sin Fast (un A500 sin ampliar), todo sale de la Chip, como
+siempre. Lo que leen los chips (bitmaps, sprites, sonido, copper) se pide en Chip siempre.
 
 ### Leer y escribir memoria: peek y poke
 
@@ -3063,6 +3128,26 @@ end
 Si se eligen varias opciones a la vez (arrastrando con el botón derecho y pulsando el izquierdo),
 `On Menu` se ejecuta una vez por cada una.
 
+Los gadgets de `gt_*` llegan a `On Gadget`, y `gadget_id()` da su número (el que devolvió `gt_button`, empezando en
+0), como `gt_event()`. Un deslizador avisa también mientras se arrastra. No mezclar en una ventana gadgets de `gt_*`
+con los de `button_create` y compañía: los números de unos y otros coinciden (lo vio rapido-tachyon al hacer la web de
+Dash).
+
+```
+vale = gt_button(20, 8, 80, 14, "Vale")
+gt_attach()
+EventLoop
+    On Gadget
+        if gadget_id() == vale
+            Print "Vale"
+        end
+    end
+    On Close
+        Stop
+    end
+end
+```
+
 ### Dialogos ASL
 
 ```
@@ -3107,6 +3192,7 @@ s = slider_create(0, 10, 50, 100, 10, 0, 10, 3)       # min, max, valor
 t = textfield_create(0, 10, 66, 120, 14, 20)          # hasta 20 caracteres
 l = listview_create(0, 150, 10, 120, 60)
 listview_add(l, "uno")
+listview_add_lines(l, "dos\ntres")                      # varias de una vez: mucho más rápido
 
 EventLoop
     On Gadget
@@ -3572,7 +3658,7 @@ Cada una explicada, con sus parámetros y un ejemplo que se prueba: [BUILTINS.md
 |---------|-------------|
 | `ra_add_palette(id,depth,init)` | Selector de color (depth=bits) |
 | `ra_add_listbrowser(id)` | Lista de líneas (valor: línea elegida, -1 ninguna) |
-| `ra_listbrowser_add(id,texto)`, `ra_listbrowser_clear(id)`, `ra_listbrowser_count(id)` | Añadir, vaciar, contar líneas |
+| `ra_listbrowser_add(id,texto)`, `ra_listbrowser_add_lines(id,texto)`, `ra_listbrowser_clear(id)`, `ra_listbrowser_count(id)` | Añadir una o varias (separadas por saltos de línea), vaciar, contar líneas |
 | `ra_add_radio(id,"A|B|C")` | Botones de radio (valor: opción) |
 | `ra_add_clicktab(id,"A|B")` | Pestañas (valor: pestaña, desde 0) |
 | `ra_add_fuelgauge(id,max)` | Barra de progreso (valor: nivel) |
@@ -3679,7 +3765,7 @@ La ventana se describe de arriba abajo. Cada objeto que se crea entra en el grup
 `mui_window_begin` abre un grupo vertical y `mui_hgroup_begin`/`mui_vgroup_begin` abren otros dentro.
 Los objetos son números (como los buffers o los ficheros): se guardan en variables y se pasan a otras funciones.
 
-```ruby
+```dash
 const ID_SALUDA = 1
 
 Main
@@ -3791,6 +3877,7 @@ Cada una explicada, con sus parámetros y dos ejemplos que se prueban: [BUILTINS
 | `mui_get_text(obj)`, `mui_set_text(obj, texto)` | Texto de un campo, texto, botón o título de ventana. |
 | `mui_set_enabled(obj, si)` | Activa o desactiva (en gris). |
 | `mui_list()` | Lista de textos con barra de desplazamiento. Su valor es la línea elegida (-1 = ninguna). |
+| `mui_list_no_hbar()` | Como `mui_list()`, pero sin la barra horizontal que MUI 5 pone abajo cuando una línea no cabe. |
 | `mui_list_add(l, texto)`, `mui_list_insert(l, pos, texto)` | Añade al final o en `pos` (0 = primera). |
 | `mui_list_add_lines(l, texto)` | Añade al final cada línea del texto (separadas por saltos de línea) de una vez: para cientos de líneas, mucho más rápido que `mui_list_add` una a una (300 líneas en un A1200: 0,6 s en vez de 10,6 s). |
 | `mui_list_remove(l, pos)`, `mui_list_clear(l)` | Borra una línea o todas. |
@@ -3814,7 +3901,7 @@ Los objetos dejan de valer después de `mui_app_end()`.
 
 Ejemplo de zona de dibujo con su barra:
 
-```ruby
+```dash
 func pinta(x: Int, y: Int, ancho: Int, alto: Int)
     gfx_pen(2)
     gfx_rect(x, y, x + ancho - 1, y + alto - 1)
@@ -3839,7 +3926,7 @@ En un A1200 (68020 a 14 MHz) repintar 320 x 200 cuesta unos 20 ms el fondo y uno
 Un fichero `.dashui` (JSON, formato en `docs/MUI_EDITOR.md`) describe ventanas MUI. Se importa como un módulo y
 cada ventana da un struct con sus objetos con nombre y una función `<Ventana>_create()` que la construye:
 
-```ruby
+```dash
 import "ventana.dashui"
 
 Main
@@ -3909,6 +3996,8 @@ tener una `_ayuda` cada uno sin que choquen.
 Lo mismo vale para las constantes, variables globales, structs y enums con `_`: dos modulos
 pueden tener cada uno su `_TOPE` o su `_Caja`. Las que coinciden con las de otro modulo o con
 las del programa cambian de nombre en el C (`_TOPE_m1_a`); las demas lo conservan.
+Fuera de su modulo no se pueden usar de ninguna forma: ni leer un valor de un enum privado
+(`_Modo.UNO`) ni poner un struct o enum privado como tipo (`x: _Caja`, `func f(m: _Modo)`).
 
 Las funciones de un modulo no ven las variables globales (`var`) del programa que lo importa: si el
 modulo hace `actual = 0` y el programa tiene `var actual`, la del modulo es una variable local suya y la
@@ -4011,12 +4100,118 @@ programa las incluye. El C de fuera puede usar el stdio de libnix (`printf`). `.
 
 ---
 
+### Tareas de Dash con su propia memoria y canales
+
+Una función de Dash puede correr en otra tarea con textos, listas, diccionarios y structs. Cada tarea tiene su propia
+memoria y no comparte nada con las demás: lo que recibe y lo que devuelve viaja copiado. En Linux y Windows las
+tareas corren a la vez en varios núcleos; en el Amiga, en el único que hay, pero se escriben igual. En DashOS todavía
+solo pueden llevar números y C (como en la sección siguiente). El diseño completo está en `docs/TAREAS_DISEÑO.md`.
+
+```dash
+func contar(texto: String) -> {String: Int}
+    var cuenta: {String: Int} = {}
+    for p in str_split(texto, " ")
+        cuenta[p] = cuenta.get(p, 0) + 1
+    end
+    return cuenta
+end
+
+Main
+    t = task_start(contar, "la casa la")      # el texto viaja copiado a la tarea
+    # aquí el programa sigue con lo suyo
+    cuenta = task_result(t)                     # espera, y da una copia del resultado
+    Print "la: #{cuenta.get("la", 0)}"
+    task_free(t)
+end
+```
+
+`task_start(f, valor)` da un `Task[R]`, donde `R` es lo que devuelve `f`, y `task_result` tiene ese tipo. El
+compilador lo sabe si la tarea está en una variable que recibe `task_start` en la misma función, o en una variable,
+parámetro o global declarados `Task[R]` (`var t: Task[Punto] = ...`). Un `Task[R]` también se puede guardar en un
+`Int`, como antes.
+
+Viajan los números, `Bool`, `Float`, `Fixed`, los enums, los textos, las listas, los diccionarios y los structs
+(con lo que llevan dentro, ciclos incluidos). Un `Double` suelto todavía no: dentro de un struct, sí. Un búfer de
+`buffer_alloc` viaja como número: la memoria es la misma, y quien lo manda no debe tocarlo mientras lo usa otra
+tarea.
+
+**Lo que no puede hacer una tarea.** El compilador lo comprueba en su función y en lo que llama:
+
+- usar variables globales (las `const`, sí): lo que necesite, que le llegue por su argumento o por un canal;
+- abrir ventanas o tener su `EventLoop`: la interfaz es de la tarea principal;
+- usar builtins sin revisar para tareas. Se pueden los de textos, matemáticas, `Double`, UTF-8, búferes, zlib,
+  ficheros, `image_decode`, `wildcard_match`, las esperas (`time_delay_ms`), las arenas y `cpu_cores()`. La lista
+  completa está en `docs/TAREAS_DISEÑO.md`, "T4 por dentro". Los demás dan un error que los nombra.
+
+**Canales.** Para tareas que viven mucho y hablan muchas veces. Cada mensaje lo recibe una sola tarea, así que
+varias pueden repartirse el trabajo de un canal:
+
+```dash
+func obrero(c: Channel[String]) -> Int
+    n = 0
+    for texto in c                     # espera cada mensaje; acaba cuando c se cierra y se vacía
+        n = n + texto.length
+    end
+    return n
+end
+
+Main
+    c = channel(String)
+    var obreros: [Int] = []
+    for i in (1..cpu_cores())          # una tarea por núcleo (en el Amiga, 1)
+        obreros.push(task_start(obrero, c))
+    end
+    c.send("hola")
+    c.close()
+    total = 0
+    for o in obreros
+        total = total + task_result(o)
+        task_free(o)
+    end
+end
+```
+
+| Qué | Hace |
+|--|--|
+| `channel(T)` | Un canal nuevo de `T`, sin tope. Su tipo es `Channel[T]`. |
+| `channel(T, n)` | Con sitio para `n` mensajes: `send` espera si está lleno. |
+| `c.send(v)` | Copia `v` al canal. `false` si está cerrado. |
+| `c.receive()` | Espera un mensaje. Cerrado y vacío: el valor cero (`0`, `""`, `nil`). |
+| `c.try_receive()` | Como `receive`, sin esperar. |
+| `c.pending()` | Cuántos mensajes esperan. |
+| `c.close()`, `c.closed()` | Cerrar el canal (lo que tiene se puede recibir aún) y saber si lo está. |
+| `for m in c` | Recibe hasta que el canal esté cerrado y vacío. |
+| `c.signal()` | Su señal, para `mui_wait_event_signals` (después, `try_receive`). |
+
+Un canal se puede guardar en un struct, pasar a una tarea y devolver de una función: no se copia, es el mismo para
+todos. Al acabar el programa, los canales se cierran (lo que espera en uno se despierta) y después se espera a las
+tareas.
+
+**En una ventana.** La tarea principal no se queda parada en `receive`: `On Message c` la despierta cuando llega algo.
+
+```dash
+EventLoop
+    On Message c
+        while c.pending() > 0
+            Print c.receive()
+        end
+    end
+    On Close
+        Stop
+    end
+end
+```
+
+Por el directo (`./dash` sin `--gcc`), hasta 4 `On Message` en un `EventLoop`.
+
+---
+
 ### C en otro proceso: task_start
 
 Una funcion `@native` que tarda (decodificar una imagen, por ejemplo) puede ir en otro proceso de
 AmigaOS mientras el programa sigue con lo suyo (su bucle de MUI):
 
-```ruby
+```dash
 @native func decodificar(datos: Int) -> Int
 """
     /* C: puede usar malloc/free (los de libnix toman un semaforo) */
@@ -4030,11 +4225,12 @@ if task_done(t)                            # true cuando la funcion ha vuelto (n
     task_free(t)                           # olvidarla (espera si aun corre)
 end
 t2 = task_start_with(decodificar, buffer, 65536, -1)   # pila en bytes (0: 128 KB) y prioridad
+task_set_priority(t2, 0)               # otra prioridad en marcha: a -1 no corre mientras otro programa calcula a 0
 ev = mui_wait_event_signals(task_signal())  # despierta cuando acaba una (0 si no quedan señales)
 ```
 
-En el otro proceso solo corre C: nada de textos, listas ni `Print` de Dash, que no estan
-preparados para dos tareas a la vez. La funcion recibe un `Int` (un numero o una direccion) y
+Con una función de C, en el otro proceso no se usan textos, listas ni `Print` de Dash (una función de Dash
+lleva su propia memoria: la sección anterior). La funcion recibe un `Int` (un numero o una direccion) y
 devuelve otro. `task_start` usa 128 KB de pila y la prioridad del programa; con prioridad `-1`
 solo avanza cuando el programa espera (por ejemplo en `mui_wait_event`), y la ventana responde
 antes. Al acabar, el programa espera a las tareas que sigan en marcha.
@@ -4082,7 +4278,7 @@ cerrando su ventana.
 
 ### Un programa sin ventana que se puede parar: break_check y single_instance
 
-```ruby
+```dash
 Main
     if not single_instance("Trasfondo")
         Print "Ya estaba en marcha: se para"    # la otra copia recibe Ctrl-C
@@ -4104,7 +4300,7 @@ programa sin ventana desde el Workbench lo cierra.
 Un programa sin ventana puede ser una commodity: sale en Exchange, que le manda órdenes (Mostrar, Ocultar,
 Desactivar, Activar, Eliminar), y puede tener una tecla rápida.
 
-```ruby
+```dash
 const CX_OCULTAR = 1
 const CX_MOSTRAR = 2
 const CX_DESACTIVAR = 3
@@ -4154,7 +4350,7 @@ Cada lectura se hace de nuevo, así que un volumen que se va, una red que se cae
 la siguiente. Solo el driver al que preguntan `wifi_read_device` y `net_driver_read` se queda abierto entre una
 lectura y otra (ver abajo). Ninguna espera más de su tiempo.
 
-```ruby
+```dash
 n = disks_read(500)                  # cada volumen montado, esperando 500 ms como mucho
 for i in (0..n - 1)
     if disk_kb(i) >= 0
@@ -4232,7 +4428,7 @@ Cada ratón con su aceleración: el del Amiga y cada ratón o trackpad USB (Pose
 USB llega a `input.device` desde la tarea de `hid.class` de ese ratón (`hid.class<emisor>`); el número de esa
 tarea es su **emisor**. El emisor 0 es el ratón Amiga (y cualquier movimiento que no venga de un ratón USB).
 
-```ruby
+```dash
 mouse_prefs_set(1, false)            # el sistema: velocidad 1, sin aceleración (vuelven solas al acabar)
 mouse_curve(0, [100, 100, 150, 200]) # el ratón Amiga: igual hasta 2, después más rápido
 n = usb_hid_read()                   # -1: no hay Poseidon
@@ -4269,7 +4465,7 @@ un trozo de 8 bytes que pasa todo sin tocar y no se libera nunca (`mouse_patch_l
 En vez de leer un fichero cada poco por si ha cambiado (los ajustes en `ENV:` que escribe un programa de
 preferencias), el sistema avisa cuando cambia:
 
-```ruby
+```dash
 ajustes = file_notify("ENV:MiPrograma.prefs")      # también si aún no existe; 0 si no se puede
 while true
     orden = cx_wait(1000)                           # 7: cambió un fichero vigilado
@@ -4292,6 +4488,10 @@ end
   puerto de `single_instance`, así que la copia nueva no encuentra a la vieja) y como arrancó: desde el Workbench
   con `OpenWorkbenchObject` (3.5 o posterior: lee los tooltypes de su icono) o desde una Shell con los mismos
   argumentos. Sirve para actualizarse: cambiar el ejecutable, `program_relaunch()` y acabar.
+- `wb_let_close()`: para un programa que siempre tiene una ventana en el Workbench (un dock, una barra). Cuando otro
+  programa va a cerrar esa pantalla (VisualPrefs, Plumage), este recibe un Ctrl-C, acaba como siempre y, cuando la
+  pantalla vuelve a estar abierta, empieza otra vez. Necesita `screennotify.library`; sin ella da `false` (lo contó
+  Oskis R.P).
 
 ### Simular teclado y ratón: input_*
 
@@ -4354,7 +4554,7 @@ end
 
 ### La fecha y la hora: clock_* y date_text
 
-```ruby
+```dash
 clock_read()                                   # toma la fecha y la hora del reloj del sistema
 Print "#{clock_day()}/#{clock_month()}/#{clock_year()} #{clock_hour()}:#{clock_minute()}"
 Print date_text("%A %d-%b-%Y %H:%M")           # "Saturday 24-Oct-2026 18:05", en el idioma del sistema
@@ -4383,7 +4583,7 @@ Print date_text("%A %d-%b-%Y %H:%M")           # "Saturday 24-Oct-2026 18:05", e
 Los textos que ve el usuario pueden salir de un catálogo de `locale.library`, en su idioma. El programa lleva
 sus textos en su propio idioma, y cada uno con un número:
 
-```ruby
+```dash
 @catalog "Tachyon.catalog" 1 "español"   # el catálogo, su versión (0: cualquiera) y el idioma de los textos
 
 const MSG_SALIR = 3
@@ -4397,7 +4597,8 @@ end
 - `@catalog "X.catalog" versión "idioma"` (al nivel de las funciones; el idioma es opcional, por omisión
   `english`): el catálogo se abre con el primer `tr` (también el de una global) desde `PROGDIR:Catalogs/<idioma>/` o
   `LOCALE:Catalogs/<idioma>/`, en los idiomas que el usuario eligió en Preferencias. Para el idioma de los textos del
-  programa no se busca catálogo. Se cierra solo al acabar. Con versión distinta de 0, solo vale un catálogo de esa
+  programa no se busca catálogo. Si no hay catálogo en ninguno de los idiomas del usuario ni está entre ellos el del
+  programa, se usa el inglés (`Catalogs/english/`), si lo hay. Se cierra solo al acabar. Con versión distinta de 0, solo vale un catálogo de esa
   versión.
 - `tr(número, "texto")`: el texto de ese número en el catálogo; el del programa si no hay catálogo, no tiene ese
   número o no hay `locale.library`. Sin `@catalog`, siempre el del programa.
@@ -4424,7 +4625,7 @@ Latin-1, como los textos del programa. La versión del `.ct` (`1.0`) debe coinci
 
 ### Sin requesters de DOS: dos_requesters
 
-```ruby
+```dash
 dos_requesters(false)            # sin "Inserte el volumen" ni errores de disco
 h = file_open("NOEXISTE:x", 1005)    # da 0 enseguida, sin esperar un clic
 dos_requesters(true)             # como estaban
@@ -4441,7 +4642,7 @@ escritos, o -1 si el texto no es base64 (entonces no escribe nada) o el fichero 
 
 ### CPU de cada tarea: cpu_sample
 
-```ruby
+```dash
 if cpu_start()                         # false sin EClock o antes de OS 2.04
     while true
         time_delay(50)                 # un segundo
@@ -4463,7 +4664,7 @@ toca ni se cuenta. La cuenta de una tarea incluye las interrupciones que llegan 
 
 ### Dibujar en el fondo del Workbench: desktop_canvas
 
-```ruby
+```dash
 func panel(x, y, w, h)
     gfx_pen(1)
     gfx_text_at(x + 4, y + 12, "CPU #{cpu_total() / 10} %")
@@ -4975,7 +5176,7 @@ long aplicar(long (*f)(long), long x) { return f(x) + triple(x); }
 
 El programa:
 
-```ruby
+```dash
 @link "c/saludo.o"
 
 @extern("saludo") func suma(a: Int, b: Int) -> Int
@@ -5021,6 +5222,12 @@ colocan distinto (un `Bool` ocupa 2 bytes, un `Double` 8), así que ese C se com
 su cabecera: `./dash --gcc --cabecera tipos.h programa.dash` escribe la del camino por C, con los mismos nombres.
 Un C que lee los campos por su nombre vale tal cual para los dos.
 
+**En Linux y Windows.** Cada camino coloca los structs a su manera, y la cabecera se pide para el que se usa:
+`./dash --linux programa.dash --cabecera tipos.h` da la del directo (cada campo ocupa 8 bytes; un `Int` o un `Bool`
+es un `int64_t`), y con `--gcc`, la del camino por C. `dl_arr_get` y `dl_dict_get` devuelven `DL_P`, del tamaño de
+un puntero. Con `--windows` es igual. (Desde Dash 3.0; antes, la cabecera del directo era la del Amiga y ese C leía
+mal los campos: lo vio Tachyon.)
+
 ### --memcheck, --fpu y --stack
 
 `--memcheck` es el de la 1.x (sección 1): avisa en cuanto algo se libera dos veces o se usa después de liberarse,
@@ -5036,6 +5243,9 @@ flotante. `--fpu --memcheck` va con su propio runtime.
 Un programa pide al arrancar al menos 16 KB de pila (32 KB con MUI y 64 KB con TLS) y la cambia por una nueva si
 el shell le da menos. `@stack N` y `--stack N` piden más; manda el mayor. A diferencia de la 1.x, `--stack 0` no
 deja la pila del shell.
+
+Con `--aos4`, el programa pide 256 KB. Si el Shell o el icono dan más, se queda con eso. Si `@stack` o `--stack` piden
+más, también se cambia a una nueva al arrancar.
 
 ### --debug y el depurador
 
@@ -5059,6 +5269,7 @@ lo depura gdb, como en la 1.x; `"debugger": "gdb"` en `launch.json` elige ese ca
 ```bash
 make -C dashc amiga                             # dashc/build/dashc.amiga (necesita el gcc de bebbo)
 python3 tools/paquete_amiga.py                  # el paquete para el Amiga, con su instalador
+python3 tools/paquete_amiga.py --aos4           # el de AmigaOS 4 (PowerPC)
 ```
 
 `dashc/build/dashc.amiga` es el compilador para el Amiga (corre en un 68000). El paquete lo copia con el nombre
@@ -5154,7 +5365,8 @@ con el aspecto de Material 3 en DashOS. De momento, estas: `mui_app_begin`/`end`
 
 `tr`, `@catalog`, `catalog_open` y `catalog_language` también funcionan. El catálogo se busca en
 `LOCALE:Catalogs/<idioma>/` (y en `PROGDIR:Catalogs/` en el PC). El idioma sale de `ENV:Sys/locale.prefs`, como en
-el Amiga; mientras DashOS no tenga `ENV:`, es el castellano (en el PC, con qemu, `DASH_LANGUAGE`). Los catálogos de
+el Amiga; mientras DashOS no tenga `ENV:`, es el castellano (en el PC, con qemu, `DASH_LANGUAGE`). En Linux, Windows y
+macOS es el del sistema, el mismo que da `locale_language()`, salvo que `DASH_LANGUAGE` diga otro. Los catálogos de
 DashOS van en UTF-8: `tools/catalogo.py catalog x.ct --utf8`. Uno del Amiga (Latin-1) también sirve.
 
 ### Ficheros en DashOS
@@ -5237,7 +5449,7 @@ ASM-One y vasm). Es para demos y para lo que tiene que ir lo más rápido posibl
 `./dash` lo ensambla él mismo y `./dash --gcc` se lo pasa al ensamblador de GCC. Diseño completo:
 `docs/ASM_DISEÑO.md`. Lo pidió el usuario, para demos.
 
-```ruby
+```dash
 func suma_lista(datos: [Int]) -> Int
     asm in a0 = datos, d0 = datos.length - 1 out total = d1
         moveq   #0,d1
@@ -5293,7 +5505,7 @@ derecha a izquierda (4 bytes cada uno), lo que devuelve en d0; el bloque quita l
 d0, d1, a0 y a1 (el compilador ya lo sabe) y deja los demás como estaban. Del runtime se usan las bases de las
 librerías: `SysBase`, `DOSBase`, `GfxBase`, `IntuitionBase`.
 
-```ruby
+```dash
 asm in d2 = 21 out r = d0
     move.l  d2,-(sp)
     jsr     doble               ; una función de Dash: doble(21)
@@ -5307,7 +5519,7 @@ Una función entera en ensamblador es una `asm func`. Sin `in`, los parámetros 
 `out`, lo que devuelve sale de d0 (`out d1`: de d1). Devuelve Int, Bool o Pointer, o nada. Se llama como cualquier
 otra, también con `jsr` y como valor:
 
-```ruby
+```dash
 asm func suma(a: Int, b: Int) -> Int
     add.l   d1,d0
 end
@@ -5320,7 +5532,9 @@ end
 Interrupciones: `vblank_server(f, datos)` pone `f(datos)` en el VBlank (50 veces por segundo en PAL);
 `int_server_add(intb, f, datos)`, en otra cadena de exec (4 copper, 3 CIA-A, 13 CIA-B). Devuelven el servidor;
 `int_server_remove(s)` lo quita, y al salir del programa (también tras un error) se quitan todos. `f` corre en la
-interrupción: lo normal es una `asm func` (de Dash, solo cuentas y peek/poke).
+interrupción: lo normal es una `asm func` (de Dash, solo cuentas y peek/poke). Ahí no se puede pedir memoria, y
+pasar un struct a otra función a veces la pide sin que se vea: cuando sale de una global, de un campo o de una
+lista, Dash guarda una referencia mientras dura la llamada. En la interrupción, usa números y `peek`/`poke`.
 
 Un error del bloque sale con la línea del `.dash`: `prog.dash:9:9: Error: asm: instrucción desconocida: movx`. En
 DashOS (AArch64) un bloque `asm` es un error.
@@ -5347,7 +5561,7 @@ Classic encima de Warp3D o Wazp3D, PiStorm3D o RadeonGL. La biblioteca necesita 
 biblioteca, `gl_open` da `false`. Van por los dos caminos, con y sin `--fpu` (con `--fpu`, las cuentas del programa
 van más rápidas). Lo pidió el usuario.
 
-```ruby
+```dash
 import "lib/amiga/gl.dash"      # GL_TRIANGLES, GL_DEPTH_TEST...
 
 Main
@@ -5391,7 +5605,7 @@ Con Dash se puede escribir un handler de DOS de AmigaOS 3.x: el programa que hay
 dos caminos: `./dash --handler` y `./dash --gcc --handler`, o la directiva `@handler`, que ya pone
 `lib/amiga/handler.dash` al importarlo. Idea del usuario. Plan y bitácora: [HANDLER_LOOP.md](HANDLER_LOOP.md).
 
-```ruby
+```dash
 import "lib/amiga/handler.dash"   # @handler, DosPacket, FileLock, FileInfoBlock, ACTION_*, ERROR_*...
 
 Main
@@ -5453,34 +5667,55 @@ protección y notas). Pruebas en el emulador: `tests/test_handler_*.dash`, con `
 
 ---
 
-<a id="29-linux-y-windows-dash-30-en-desarrollo"></a>
+<a id="29-linux-windows-y-dashos-dash-30"></a>
 
-## 29. Linux y Windows (Dash 3.0, en desarrollo)
+## 29. Linux, Windows y DashOS (Dash 3.0)
 
-El mismo programa compila también para Linux y Windows. Va por los dos caminos: directo y, con `--gcc`, por C. El
-diseño y el estado están en `docs/DASH3_LOOP.md`. macOS llegará después.
+Desde la 3.0, el mismo programa compila también para Linux, Windows y DashOS. Va por los dos caminos: directo y,
+con `--gcc`, por C (con el clang del sistema). La idea de Dash 3.0 fue de SantiDarkG. El diseño y su historia
+están en `docs/DASH3_LOOP.md`. macOS y PowerPC (MorphOS y AmigaOS 4) llegarán después.
 
 ```bash
-./dash --linux programa.dash -o programa              # este PC (x86-64), con la libc del sistema
-./dash --linux --arm64 programa.dash -o programa      # Raspberry Pi y otros ARM de 64 bits
-./dash --windows programa.dash -o programa.exe        # Windows 10 u 11 de 64 bits
+dash --linux programa.dash -o programa              # este PC (x86-64 o ARM64, el que sea)
+dash --linux --arm64 programa.dash -o programa      # Raspberry Pi y otros ARM de 64 bits
+dash --windows programa.dash -o programa.exe        # Windows 10 u 11 de 64 bits
+dash --dashos programa.dash -o programa             # DashOS ARM64 (--x64: DashOS x86-64)
 ```
 
-Para Windows hace falta llvm-mingw (`x86_64-w64-mingw32-clang` en el PATH, o `DASH_MINGW`). Para ventanas, también
-SDL3 para mingw (el paquete `SDL3-devel-...-mingw` de libsdl.org en `~/.local/opt/sdl3-mingw`, o
-`DASH_SDL3_MINGW`). `SDL3.dll` queda junto al `.exe` y hay que llevarla con él.
+Con los paquetes de la 3.0 (ver el README) todo va hecho: solo se piden `python3`, `clang`, `lld` y `llvm` en
+Linux, y nada en Windows. Algunos destinos piden algo la primera vez, y `dash --preparar` lo baja (con su SHA-256
+comprobado):
 
-Para ARM64 desde un PC hacen falta las bibliotecas de ese Linux (glibc, SDL3 y OpenSSL, de Arch Linux ARM, con su
-firma comprobada): `python3 tools/sysroot_linux.py` las deja en `~/.cache/dash-anfitrion/linux-arm64`. Sin ellas,
-`--arm64` hace un ejecutable estático solo de consola. En el PC se prueba con
-`QEMU_LD_PREFIX=~/.cache/dash-anfitrion/linux-arm64/sysroot qemu-aarch64 ./programa`. En una Raspberry Pi no hace
-falta nada de esto.
+- `dash --preparar windows`: llvm-mingw, el compilador y enlazador para Windows (unos 80 MB). El zip de Windows ya
+  lo trae.
+- `dash --preparar linux-arm64`: las bibliotecas de Linux ARM64 (glibc, SDL3 y OpenSSL, de Arch Linux ARM, con su
+  firma comprobada), en `~/.cache/dash-anfitrion/linux-arm64`. Sin ellas, `--arm64` hace un ejecutable estático solo
+  de consola. En el PC se prueba con `QEMU_LD_PREFIX=~/.cache/dash-anfitrion/linux-arm64/sysroot qemu-aarch64
+  ./programa`. En una Raspberry Pi no hace falta.
 
-Qué hay ya:
+Los ejecutables de Linux llevan dentro SDL3 y OpenSSL, y piden glibc 2.34 o más nueva (Ubuntu 22.04, Debian 12,
+Raspberry Pi OS 12 y posteriores): arrancan sin instalar nada. Los de Windows llevan `SDL3.dll` (y las DLL de
+OpenSSL si usan TLS) junto al `.exe`: hay que llevarlas con él. Un programa de Windows con ventanas (MUI, GadTools,
+ReAction, gráficos, OpenGL) es de ventanas: con doble clic no abre también una consola negra, y lo que escribe
+con `Print` solo se ve si se redirige (`programa.exe > salida.txt`). Los demás son de consola. DashOS no tiene aún imagen pública: lo compilado para
+él solo lo puede probar quien construye DashOS.
 
-- Programas de consola: textos, listas, ficheros, fechas, catálogos, red...
+Qué hay:
+
+- Programas de consola: textos, listas, ficheros, fechas, catálogos, red, HTTPS (OpenSSL en vez de AmiSSL),
+  `console_read_line`...
 - Ventanas y gráficos del Amiga (`Window`, `EventLoop`, `gfx_*`, bitmaps, teclado, ratón y joystick), imitados
-  sobre SDL3.
+  sobre SDL3. Pantallas propias (`OpenScreenTags`): una ventana a pantalla completa con su paleta, sin cambiar el modo
+  del monitor (Alt+Intro la pasa a ventana). En Linux, `kill` o Ctrl+C en la terminal acaban el programa como cerrar
+  sus ventanas (llega `On Close`); si en 2 segundos no mira sus eventos, o con una segunda vez, acaba ya.
+- GadTools y MUI: se dibujan con el kit de DashOS, igual en todos los sistemas. Las ventanas de `.dashui` valen tal
+  cual. Los menús del botón derecho (`mui_set_context_menu`) salen dentro de la ventana, en Linux y en Windows.
+- Diálogos de ficheros: `dialog_file`, `dialog_file_at`, `dialog_drawer`, `file_open_dialog` y `file_save_dialog` abren
+  el de Windows o, en Linux, el de `zenity` o `kdialog` (en KDE, antes `kdialog`). En Linux hace falta uno de los dos
+  instalado. Si no lo hay, el programa saca un aviso y el diálogo devuelve `""`. Las rutas salen como las del sistema
+  (`/home/x/foto.png`, `C:/x/foto.png`), de 255 bytes como mucho.
+- Sonido: `sound_*`, con los cuatro canales de Paula sobre SDL3.
+- 3D: `gl_*` (lo de MiniGL) sobre el OpenGL del sistema.
 - `@extern("lib")` llama a funciones de C de las librerías del sistema (`@extern("m")`: la libm; `@extern("z")`:
   zlib). Una `@extern` con el nombre de un builtin (`abs`) llama a la de C.
 - `@link "c/mio.c"` enlaza C propio: un `.c` se compila con el clang del sistema; un `.o` o un `.a` va tal cual. Sus
@@ -5488,8 +5723,11 @@ Qué hay ya:
 - Una función de Dash puede ir a C como callback (`Func`): sus parámetros `Int` y `Bool` llegan con su signo.
 - `@extern("lib", byval)`: los structs de esa función van y vuelven por valor, como los de C. Valen structs de 1 a
   4 campos `Int` (un `struct { int x, y; }` de C). Lo que devuelve es un struct nuevo.
+- `@extern("lib", leaf)`: el C de esa función nunca llama a una función de Dash (ni a un callback ni a una `@export`).
+  El compilador directo lo aprovecha para no copiar textos ni retener objetos por si acaso alrededor de la llamada. Si
+  no es verdad, el programa puede usar memoria ya liberada. Se puede poner junto a `byval`.
 
-```ruby
+```dash
 @link "c/geo.c"                       # int area(Rect r); Par doble(int x, int y);
 struct Rect
     x: Int
@@ -5509,8 +5747,11 @@ Los volúmenes del Amiga son carpetas del sistema:
 | PROGDIR: | la carpeta del ejecutable | la carpeta del `.exe` |
 | SYS: | `/` | la unidad de Windows |
 
-Un camino del sistema (`/home/x`, `C:/x`) también vale tal cual. Lo que aún no está (GadTools, ReAction, MUI,
-pantallas propias, copper, sonido...) da un error al compilar o responde como un Amiga que no lo tiene.
+Un camino del sistema (`/home/x`, `C:/x`) también vale tal cual. Lo que aún no está (ReAction, copper, sprites,
+blitter, ensamblador 68k, `peek`/`poke` al chipset...) da un error al compilar o responde como un Amiga que no lo
+tiene. En DashOS hay menos: consola, ficheros, ventanas MUI y gráficos de DashOS; lo del Amiga que no tiene da un
+error al compilar. Un programa de consola lanzado desde el Shell de DashOS escribe aún por la salida serie, no en la
+ventana del Shell (que da el código 20 al acabar): se arregla en 3.0.1.
 
 [Volver al índice](#tabla-de-contenidos)
 

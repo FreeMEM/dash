@@ -45,8 +45,11 @@ static struct { DbgVar *v; int n, cap; } dbg_vars;
 static struct { int *v; int n, cap; } brk_sites;   /* los NOP de Ctrl-C (brk_check), para la tabla _dl_brk_sites */
 static int prof_label = -1;   /* los nombres de las funciones, para el perfil */
 
+#include "nonil.c"
 #if defined(DASH_X64)
 #include "tx64_base.c"
+#elif defined(DASH_PPC)
+#include "tppc_base.c"
 #elif defined(DASH_A64)
 #include "ta64_base.c"
 #else
@@ -89,9 +92,9 @@ static char *c_symbol(const char *name)
 typedef struct {
     char *name;
     int slot, type, depth, frame;
-    long val;
+    nlong val;
     int ranged;
-    long lo, hi;
+    nlong lo, hi;
     int entry, entry_loops;
     int owned;   /* un texto que es suyo: se libera al salir de su bloque */
 } Local;
@@ -100,14 +103,15 @@ static int depth, cur_frame, frame_count;
 
 /* Cada variable local o parámetro de la función es un "hueco": en la primera pasada
    se cuentan sus usos; en la segunda, slot_reg dice en qué registro va (o -1). */
-static struct { long *v; int n, cap; } slot_uses, slot_start, slot_end;
-static long event;   /* posición en el código de cada uso (primera pasada) */
+static struct { nlong *v; int n, cap; } slot_uses, slot_start, slot_end;
+static nlong event;   /* posición en el código de cada uso (primera pasada) */
 /* Bucles abiertos: una variable de antes del bucle que se usa dentro tiene que
    seguir viva hasta el final del bucle (la vuelta siguiente la vuelve a leer). */
-typedef struct { long start; struct { int *v; int n, cap; } slots; } LoopLife;
+typedef struct { nlong start; struct { int *v; int n, cap; } slots; } LoopLife;
 static struct { LoopLife *v; int n, cap; } lives;
 static struct { int *v; int n, cap; } slot_reg, slot_off;
-static long loop_weight = 1;
+static struct { int *v; int n, cap; } slot_ptr;   /* 2: un objeto (se mira con a0); 1: un texto; 0: lo demás */
+static nlong loop_weight = 1;
 static int nframe;   /* huecos en el marco */
 static int pass;     /* 1: contando usos; 2: con los registros ya repartidos */
 static struct { int *v; int n, cap; } inl_stack;   /* funciones que se están generando o copiando */
@@ -132,7 +136,7 @@ static int cur_line;  /* la línea de la instrucción que se genera (errores: ca
 static int cur_file;  /* y su fichero (src_files) */
 static int *desc_label;   /* de cada struct: su _DashType (en el código) */
 static int *win_desc_label;   /* de cada Window: su DashWinDesc (en el código) */
-static long *win_off;         /* y dónde está su variable en los datos */
+static nlong *win_off;         /* y dónde está su variable en los datos */
 /* EventLoop abiertos: su salida y, dentro de sus On, la profundidad y la pila (Stop) */
 typedef struct { int done, depth, sp; } EvLoop;
 static struct { EvLoop *v; int n, cap; } evloops;
@@ -229,14 +233,15 @@ static int field_index(Struct *st, const char *name)
     return -1;
 }
 
-enum { V_NONE, V_LOCAL, V_REG, V_GLOBAL, V_CONST, V_STACK };
+/* V_AREG: en un registro de direcciones del 68000 (un puntero); V_FIELD: off(reg), un campo de un struct (field_ea) */
+enum { V_NONE, V_LOCAL, V_REG, V_GLOBAL, V_CONST, V_STACK, V_AREG, V_FIELD };
 
 /* Una función sin variables en el marco no hace link: lee sus parámetros con sp,
    sabiendo cuánto ha metido en la pila (sp_depth) en cada punto del código. */
 static int frameless, sp_depth, param_base;
-typedef struct { int kind, off, reg, type; long val; } Var;
+typedef struct { int kind, off, reg, type; nlong val; } Var;
 
-static int fold(Node *n, long *v);
+static int fold(Node *n, nlong *v);
 static int fold_literal;   /* fold sin las variables que valen una constante */
 
 /* Una global del programa principal no se ve desde sus módulos: allí ese nombre es una variable
@@ -330,7 +335,7 @@ static Var slot_var(int slot, int type)
     Var r = {V_LOCAL, 0, 0, TY_INT, 0};
     r.type = type;
     if (slot_reg.v[slot] >= 0) {
-        r.kind = V_REG;
+        r.kind = IS_AREG(slot_reg.v[slot]) ? V_AREG : V_REG;
         r.reg = slot_reg.v[slot];
     } else if (frameless) {
         r.kind = V_STACK;                              /* solo los parámetros llegan aquí */
@@ -382,6 +387,7 @@ static int new_slot_opt(int param_off, int opt)
     VEC_PUSH(slot_uses, 0);
     VEC_PUSH(slot_start, ++event);
     VEC_PUSH(slot_end, event);
+    VEC_PUSH(slot_ptr, 0);
     if (slot >= slot_reg.n) VEC_PUSH(slot_reg, -1);
     if (param_off) {
         VEC_PUSH(slot_off, param_off);
@@ -394,6 +400,9 @@ static int new_slot_opt(int param_off, int opt)
 }
 
 static int new_slot(int param_off) { return new_slot_opt(param_off, 0); }
+
+/* el tipo de lo que va en el hueco: en qué registros le conviene ir (var_regs) */
+static void slot_type(int slot, int type) { slot_ptr.v[slot] = IS_OBJ(type) ? 2 : type == TY_STR; }
 
 /* n se lee de un hueco (ver Repl) */
 static int repl_var(Node *n, Var *v)
@@ -455,6 +464,7 @@ static Var declare(const char *name, int type)
     lc.ranged = 0;
     lc.entry = 0;
     lc.owned = 0;
+    slot_type(lc.slot, type);
     VEC_PUSH(locals, lc);
     use_slot(lc.slot);
     dbg_var(name, type, lc.slot, cur_line);
@@ -477,7 +487,24 @@ static void leave_scope(void)
     }
 }
 
-static void enter_loop(void)
+static int list_assigns(NodeList *l, const char *name);
+
+/* un bucle con ese cuerpo: lo que asigna deja de saberse antes de empezar (a su principio se vuelve desde el final) */
+static void nn_loop(NodeList *body)
+{
+    int i, j;
+    if (!nn_cur || nn_cur == NN_ALL) return;
+    for (i = 0; i < nn_n; i++) {
+        if (!(nn_cur >> i & 1)) continue;
+        for (j = 0; j < locals.n; j++)
+            if (locals.v[j].slot == nn_slots[i] && list_assigns(body, locals.v[j].name)) {
+                nn_cur &= ~((uint64_t)1 << i);
+                break;
+            }
+    }
+}
+
+static void enter_loop(NodeList *body)
 {
     LoopLife lf;
     if (loop_weight < (1L << 20)) loop_weight *= 8;
@@ -485,12 +512,13 @@ static void enter_loop(void)
     lf.slots.v = NULL;
     lf.slots.n = lf.slots.cap = 0;
     VEC_PUSH(lives, lf);
+    nn_loop(body);
 }
 
 static void leave_loop(void)
 {
     LoopLife *lf = &lives.v[--lives.n];
-    long end = ++event;
+    nlong end = ++event;
     int i;
     if (loop_weight > 1) loop_weight /= 8;
     for (i = 0; i < lf->slots.n; i++)
@@ -527,6 +555,13 @@ static int32_t arith(int op, int32_t a, int32_t b, Node *at)
     return 0;
 }
 
+/* las partes de la expresión que ya están en una variable oculta: dónde iban y qué eran (orden.c) */
+typedef struct { Node **at, *was; } Hoist;
+static struct { Hoist *v; int n, cap; } hoists;
+static int ord_kind(Node *e);
+static void ord_begin(Node *n);
+static void ord_end(int h);
+static int ord_value_first(Node *v, Node *l, Node *i);
 static int expr_type(Node *n);
 static Local *find_local(const char *name);
 static int lookup_global(const char *name);
@@ -650,7 +685,7 @@ static int amiga_field_type(AField *f)
 }
 
 /* sizeof(S), offsetof(S, campo): constantes (0 si n no es eso) */
-static int amiga_const(Node *n, long *v)
+static int amiga_const(Node *n, nlong *v)
 {
     int si;
     if (n->kind != E_CALL || (strcmp(n->name, "sizeof") && strcmp(n->name, "offsetof")) || !n->args.n ||
@@ -666,10 +701,10 @@ static int amiga_const(Node *n, long *v)
     return 1;
 }
 
-static int fold(Node *n, long *v)
+static int fold(Node *n, nlong *v)
 {
     if (n->kind == E_CALL && amiga_const(n, v)) return 1;
-    long a, b;
+    nlong a, b;
     if (n->kind == E_BIN && expr_type(n) == TY_FIXED) {
         /* Fixed: solo lo que es una cuenta de enteros (Fixed + Fixed, Fixed * Int, Fixed / Int); Fixed * Fixed y
            un Int con un Fixed van por el runtime o se convierten */
@@ -685,7 +720,8 @@ static int fold(Node *n, long *v)
         Local *lc = find_local(n->name);
         int i;
         if (lc) {
-            if (lc->slot >= 0 || fold_literal) return 0;
+            /* (un Float fijo son sus bits: no es un entero con el que hacer cuentas. medio(5) con f / 2 daba 542113792) */
+            if (lc->slot >= 0 || fold_literal || lc->type == TY_FLOAT || lc->type == TY_DOUBLE) return 0;
             *v = lc->val;
             return 1;
         }
@@ -726,7 +762,7 @@ static int fold(Node *n, long *v)
 }
 
 /* k = ±2^s con s >= 1: devuelve s; si no, 0 */
-static int pow2(long k)
+static int pow2(nlong k)
 {
     uint32_t m = k < 0 ? 0u - (uint32_t)k : (uint32_t)k;
     int s = 0;
@@ -743,6 +779,8 @@ static int body_calls(NodeList *b);
 
 #if defined(DASH_X64)
 #include "tx64_ops.c"
+#elif defined(DASH_PPC)
+#include "tppc_ops.c"
 #elif defined(DASH_A64)
 #include "ta64_ops.c"
 #else
@@ -761,8 +799,9 @@ static int fold_type(Node *n)
 
 static int simple(Node *n, Var *v)
 {
-    long k;
+    nlong k;
     if (repl_var(n, v)) return 1;
+    if (n->kind == E_VAR && n->op) return 0;           /* (una global que otra parte de la expresión cambia: gen_expr) */
     if (fold(n, &k)) {
         v->kind = V_CONST;
         v->val = k;
@@ -796,6 +835,7 @@ static void keep_alive(Node *n)
 }
 
 static int gen_expr(Node *n);
+static int gen_expr_1(Node *n);
 static void gen_in(Node *n);
 static Node *in_const(Node *n);
 static void gen_branch(Node *n, int label, int when_true);
@@ -809,6 +849,29 @@ static void need_value(Node *n, int ty)
 static void value(Node *n) { need_value(n, gen_expr(n)); }
 
 /* mete en la pila el valor de n (un argumento) */
+/* p.campo con p una variable que se sabe que no es nil: se puede leer sin tocar d0 (field_ea, justo antes de usarlo) */
+static int field_ready(Node *n);
+static void field_ea(Node *n, Var *v);
+
+/* ¿n solo lee (variables, campos, elementos y cuentas)? Lo que se lea después no cambia por calcularlo antes */
+static int only_reads(Node *n)
+{
+    if (!n) return 1;
+    switch (n->kind) {
+    case E_INT: case E_BOOL: case E_STR: case E_NIL: case E_FLOAT: case E_VAR:
+        return 1;
+    case E_FIELD: case E_NEG: case E_BNOT: case E_NOT: case E_NN:
+        return only_reads(n->a);
+    case E_INDEX: case E_BIN: case E_CMP: case E_AND: case E_OR:
+        return only_reads(n->a) && only_reads(n->b);
+    default:
+        return 0;
+    }
+}
+
+/* las operaciones que miran su segundo operando una vez y sin usar a0 antes */
+static int field_op(int op) { return op == P_PLUS || op == P_MINUS || op == P_AMP || op == P_BAR; }
+
 static void push_value(Node *n)
 {
     Var v;
@@ -817,6 +880,11 @@ static void push_value(Node *n)
         return;
     }
     if (simple(n, &v)) {
+        push_var(&v);
+        return;
+    }
+    if (field_ready(n)) {
+        field_ea(n, &v);
         push_var(&v);
         return;
     }
@@ -902,9 +970,18 @@ static int expr_type(Node *n)
     case E_VAR:
         return var_type(n->name);
     case E_CALL:
-        if (amiga_const(n, (long[]){0})) return TY_INT;
+        if (amiga_const(n, (nlong[]){0})) return TY_INT;
         if (!strncmp(n->name, "__dash_asm", 10)) return n->name[10] ? TY_INT : TY_VOID;   /* asm (asm68k.c) */
         if (find_func(n->name, &idx)) return func_ret(idx);
+        if (!strcmp(n->name, "@task_result")) return (int)n->val;   /* (task_types) */
+        if (!strncmp(n->name, "@ch_", 4)) {                         /* (chan_rewrite) */
+            if (!strcmp(n->name, "@ch_recv") || !strcmp(n->name, "@ch_try") || !strcmp(n->name, "@ch_got"))
+                return (int)n->val;
+            if (!strcmp(n->name, "@ch_close")) return TY_VOID;
+            if (!strcmp(n->name, "@ch_send") || !strcmp(n->name, "@ch_next") || !strcmp(n->name, "@ch_closed"))
+                return TY_BOOL;
+            return TY_INT;
+        }
         if (!strcmp(n->name, "Float")) return TY_FLOAT;
         if (!strcmp(n->name, "Double")) return TY_DOUBLE;
         if (!strcmp(n->name, "Fixed") || !strcmp(n->name, "fx_sqrt") || !strcmp(n->name, "fx_sin") ||
@@ -986,6 +1063,7 @@ static int expr_type(Node *n)
             if (!strcmp(n->name, "get")) return dict_val(ta);
             if (!strcmp(n->name, "has")) return TY_BOOL;
             if (!strcmp(n->name, "keys")) return TY_ARR + dict_types.v[ta - TY_DICT].key;
+            if (!strcmp(n->name, "copy")) return ta;
         }
         if (IS_STRUCT(ta) && prog->structs.v[ta - TY_STRUCT].iface) {
             IfaceMethod *m;
@@ -1208,7 +1286,7 @@ static void infer_params(Program *p)
 /* ¿da dbl_value(n) una caja constante (un literal o un número fijo, ya convertido al compilar)? */
 static int dbl_const(Node *n)
 {
-    long k;
+    nlong k;
     if (n->kind == E_FLOAT || (n->kind == E_NEG && n->a->kind == E_FLOAT)) return 1;
     if (n->kind == E_CALL && !strcmp(n->name, "Double") && n->args.n == 1 && !find_func(n->name, NULL))
         return expr_type(n->args.v[0]) != TY_STR && dbl_const(n->args.v[0]);
@@ -1221,6 +1299,16 @@ static int is_tmp_expr(Node *e)
     if (expr_type(e) == TY_DOUBLE && dbl_const(e)) return 0;
     return e->kind == E_BIN || e->kind == E_INTERP || e->kind == E_SLICE || e->kind == E_CALL ||
            e->kind == E_MCALL || e->kind == E_LIST || e->kind == E_DICT;
+}
+
+static int fx_borrows(Node *e);
+
+/* ¿puede ser un temporal lo que da e? (lo que devuelve una función sin copiarlo, no) */
+static int may_be_tmp(Node *e)
+{
+    if (!is_tmp_expr(e)) return 0;
+    if (e->op || (e->kind != E_CALL && e->kind != E_MCALL) || !fx_borrows(e)) return 1;
+    return e->kind == E_MCALL && e->args.n == 2 && is_tmp_expr(e->args.v[1]);   /* (d.get(k, a + b)) */
 }
 
 /* un struct nuevo (Punto(...)) o una lista literal: nace con una referencia si se asigna */
@@ -1271,6 +1359,102 @@ static void str_value(Node *n)
 
 /* ---- Float: el de gcc por software (fp-bit y fastfp, como ./dash); sus bits en un LONG ---- */
 
+/* ¿Dos tipos que no tienen nada que ver? Un texto, un número, un struct, un diccionario y una lista no se mezclan, ni un
+   struct con otro, ni una lista o un diccionario con otro de otra cosa. Los números entre sí valen (se convierten), y de
+   lo que no se sabe bien (nil, un carácter, un puntero) no se dice nada */
+static int type_class(int t)
+{
+    switch (t) {
+    case TY_INT: case TY_BOOL: case TY_FLOAT: case TY_DOUBLE: case TY_FIXED: return 1;
+    case TY_STR: return 2;
+    }
+    if (t < 0 || IS_APTR(t) || (t >= TY_NAMED && t < TY_ARR)) return 0;
+    return IS_STRUCT(t) ? 3 : IS_DICT(t) ? 4 : IS_ARR(t) ? 5 : 0;
+}
+
+static int types_clash(int tt, int et)
+{
+    int a = type_class(tt), b = type_class(et);
+    if (!a || !b || tt == et) return 0;
+    if (a != b) return 1;
+    if (a == 3) {
+        /* (a una interfaz, los structs que la cumplen) */
+        Struct *si = &prog->structs.v[tt - TY_STRUCT], *st = &prog->structs.v[et - TY_STRUCT];
+        int i;
+        if (si->iface)
+            for (i = 0; i < st->ifaces.n; i++) if (!strcmp(st->ifaces.v[i], si->name)) return 0;
+        return 1;
+    }
+    if (a == 4) return dict_types.v[tt - TY_DICT].key != dict_types.v[et - TY_DICT].key ||
+                       types_clash(dict_val(tt), dict_val(et));
+    if (a == 5) {
+        tt -= TY_ARR;
+        et -= TY_ARR;
+        /* (en una lista los números van tal cual: [Float] por [Int] son otros bits) */
+        if (type_class(tt) == 1 && type_class(et) == 1)
+            return tt != et && !((tt == TY_INT || tt == TY_BOOL) && (et == TY_INT || et == TY_BOOL));
+        return types_clash(tt, et);
+    }
+    return 0;
+}
+
+/* el nombre de un tipo, para los errores: String, [Int], {String: Punto} */
+static const char *type_text(int t, char *b, size_t n)
+{
+    char e[80];
+    switch (t) {
+    case TY_INT: snprintf(b, n, "Int"); return b;
+    case TY_BOOL: snprintf(b, n, "Bool"); return b;
+    case TY_STR: snprintf(b, n, "String"); return b;
+    case TY_FLOAT: snprintf(b, n, "Float"); return b;
+    case TY_DOUBLE: snprintf(b, n, "Double"); return b;
+    case TY_FIXED: snprintf(b, n, "Fixed"); return b;
+    }
+    if (IS_STRUCT(t)) snprintf(b, n, "%s", prog->structs.v[t - TY_STRUCT].name);
+    else if (IS_DICT(t)) snprintf(b, n, "{%s: %s}", dict_types.v[t - TY_DICT].key == TY_INT ? "Int" : "String",
+                                  type_text(dict_val(t), e, sizeof e));
+    else if (IS_ARR(t)) snprintf(b, n, "[%s]", type_text(t - TY_ARR, e, sizeof e));
+    else snprintf(b, n, "?");
+    return b;
+}
+
+/* ¿Es un número de verdad? Int es también el tipo de lo que no se sabe (lo que sale de un Array sin decir de qué, y la
+   variable que lo guarda), y un 0 vale por nil */
+static int sure_number(Node *v)
+{
+    int idx;
+    switch (v->kind) {
+    case E_INT: return v->val != 0;
+    case E_FLOAT: case E_BOOL: case E_CMP: case E_NOT: case E_AND: case E_OR: case E_IN: case E_INRANGE: case E_BNOT:
+    case E_NEG: return 1;
+    case E_BIN: return 1;
+    case E_CALL: return !strcmp(v->name, "Int") || !strcmp(v->name, "Float") || !strcmp(v->name, "Double") ||
+                        !strcmp(v->name, "Fixed") || (!find_func(v->name, &idx) && find_struct(v->name) < 0 &&
+                        (idx = find_builtin(v->name)) >= 0 && builtin_info[idx].ret == 2);
+    case E_FIELD: return 1;
+    }
+    return 0;
+}
+
+/* Una variable que nació vacía (x = [], d = {}) y aún no se sabe de qué es: sale como de Int */
+static int maybe_empty(Node *v, int tt, int et)
+{
+    if (v->kind != E_VAR) return 0;
+    return (IS_ARR(tt) && IS_ARR(et) && et - TY_ARR == TY_INT) || (IS_DICT(tt) && IS_DICT(et) && dict_val(et) == TY_INT &&
+           dict_types.v[tt - TY_DICT].key == dict_types.v[et - TY_DICT].key);
+}
+
+/* v va a donde se espera un tt (what lo dice: "el argumento 2 de f"): error si no tiene nada que ver */
+static void check_value_type(Node *v, int tt, const char *what, const char *name, int num)
+{
+    int et = expr_type(v);
+    char a[120], b[120], donde[160];
+    if (!types_clash(tt, et) || (type_class(et) == 1 && !sure_number(v)) || maybe_empty(v, tt, et)) return;
+    if ((v->kind == E_LIST && IS_ARR(tt)) || (v->kind == E_DICT && IS_DICT(tt))) return;   /* (toma el tipo de su destino) */
+    snprintf(donde, sizeof donde, what, name, num);
+    fatal_node(v, "%s es %s y se le da %s", donde, type_text(tt, a, sizeof a), type_text(et, b, sizeof b));
+}
+
 /* d0, de tipo from, pasado a to: Int a Float (__floatsisf) o Float a Int (__fixsfsi, como C) */
 static void coerce(int from, int to)
 {
@@ -1293,13 +1477,13 @@ static void coerce(int from, int to)
    * 65536 */
 static void fix_value(Node *n)
 {
-    long k;
+    nlong k;
     int t;
     Node *lit = n->kind == E_NEG ? n->a : n;
     if ((lit->kind == E_FLOAT || lit->kind == E_INT) && expr_type(n) != TY_FIXED) {
         double v = lit->kind == E_FLOAT ? lit->x->dval : (double)(int32_t)lit->val;
         double r = v * 65536.0;
-        long q = (long)(r < 0 ? r - 0.5 : r + 0.5);       /* (round de Python, salvo los .5 exactos) */
+        nlong q = (nlong)(r < 0 ? r - 0.5 : r + 0.5);       /* (round de Python, salvo los .5 exactos) */
         if (n->kind == E_NEG) q = -q;
         if (q > 0x7FFFFFFFL) q = 0x7FFFFFFFL;
         if (q < -0x7FFFFFFFL - 1) q = -0x7FFFFFFFL - 1;
@@ -1307,7 +1491,7 @@ static void fix_value(Node *n)
         return;
     }
     if (expr_type(n) != TY_FIXED && expr_type(n) != TY_FLOAT && fold(n, &k)) {
-        load_imm(0, (long)(int32_t)((uint32_t)k << 16));
+        load_imm(0, (nlong)(int32_t)((uint32_t)k << 16));
         return;
     }
     t = gen_expr(n);
@@ -1324,7 +1508,7 @@ static void fix_value(Node *n)
 /* el valor de n como Float (un número fijo, ya convertido al compilar) */
 static void float_value(Node *n)
 {
-    long k;
+    nlong k;
     int t;
     if (fold(n, &k)) {
         load_imm(0, float_bits((double)(int32_t)k));
@@ -1339,10 +1523,20 @@ static void float_value(Node *n)
 static void load_dbl_lit(double d)
 {
     uint64_t b;
-    char hex[17];
+    char t[17], *p;
+    int i, n = memcheck ? 16 : 8;
+#ifdef DASH_A64
+    int be = elf_be;
+#else
+    int be = 1;
+#endif
     memcpy(&b, &d, 8);                                 /* (los bits, en el orden de esta máquina) */
-    snprintf(hex, sizeof hex, "%08lX%08lX", (unsigned long)(b >> 32), (unsigned long)(b & 0xFFFFFFFFu));
-    load_str_lit(hex, 16);
+    memset(t, 0, sizeof t);
+    if (memcheck) snprintf(t, sizeof t, "%08lX%08lX", (unsigned long)(b >> 32), (unsigned long)(b & 0xFFFFFFFFu));
+    else for (i = 0; i < 8; i++) t[be ? i : 7 - i] = (char)(b >> (56 - 8 * i));   /* (como dl_dbox de api.c) */
+    p = xmalloc(sizeof t);                             /* (dash_lit se queda con el puntero) */
+    memcpy(p, t, sizeof t);
+    load_str_lit(p, n);
 }
 
 /* d0, de tipo t, como Double (una caja temporal) */
@@ -1363,11 +1557,14 @@ static int has_float_lit(Node *n)
 }
 
 static int args_to_stack_dbl(Node *n);
+static void dbl_op_args(Node *n, int slot);
+static void dbl_in_slot(Node *e);
+static int is_dbl_op(Node *n);
 
 /* el valor de n como Double; un literal o un número fijo, con todas sus cifras, al compilar */
 static void dbl_value(Node *n)
 {
-    long k;
+    nlong k;
     int t;
     if (n->kind == E_FLOAT) {
         load_dbl_lit(n->x->dval);
@@ -1396,6 +1593,20 @@ static void dbl_value(Node *n)
 static void float_value(Node *n);
 
 static int arg_direct(Node *e, int i);   /* (t68k_opt.c) */
+static int args_pushed(Node **a, int n, const char *str);
+
+/* (5: un texto que se va a guardar y es de otro, una copia; 6: un Double) */
+static void kept_value(Node *n, int how)
+{
+    if (how == 7) {
+        dbl_in_slot(n);                                /* (7: un Double a medias, en un hueco) */
+        return;
+    }
+    if (how == 6) dbl_value(n);
+    else value(n);
+    push_d0();
+    rt_call("_dl_str_tmpcopy", 1, 1);
+}
 
 static void args_to_stack(Node **a, int n, const char *str)
 {
@@ -1404,18 +1615,21 @@ static void args_to_stack(Node **a, int n, const char *str)
         if (str && str[0] == 2) float_value(a[0]);
         else if (str && str[0] == 3) dbl_value(a[0]);
         else if (str && str[0] == 4) fix_value(a[0]);
+        else if (str && str[0] >= 5) kept_value(a[0], str[0]);
         else if (str && str[0]) str_value(a[0]);
         else if (arg_direct(a[0], -1)) return;
         else value(a[0]);
         push_d0();
         return;
     }
+    if (args_pushed(a, n, str)) return;
     int *tys = str ? xmalloc(sizeof(int) * n) : NULL;
     reserve_args(n);
     for (i = 0; i < n; i++) {
         if (str && str[i] == 2) float_value(a[i]);
         else if (str && str[i] == 3) dbl_value(a[i]);
         else if (str && str[i] == 4) fix_value(a[i]);
+        else if (str && str[i] >= 5) kept_value(a[i], str[i]);
         else if (str && str[i] == 1) {
             /* un número que pasa a texto, aún como número: se pasa después (dashweb D88) */
             tys[i] = gen_expr(a[i]);
@@ -1442,16 +1656,93 @@ static void args_to_stack(Node **a, int n, const char *str)
 /* dbl_value de un + - * / Float con un literal: los dos lados como Double y dl_d_op; 0 si no es de esos */
 static int args_to_stack_dbl(Node *n)
 {
-    Node *a[2];
-    static const char conv[2] = {3, 3};
     if (n->op != P_PLUS && n->op != P_MINUS && n->op != P_STAR && n->op != P_SLASH) return 0;
-    load_imm(0, n->op == P_PLUS ? 0 : n->op == P_MINUS ? 1 : n->op == P_STAR ? 2 : 3);
-    push_d0();
-    a[0] = n->a;
-    a[1] = n->b;
-    args_to_stack(a, 2, conv);
+    dbl_op_args(n, 0);
     rt_call("_dl_d_op", 3, 1);
     return 1;
+}
+
+/* ¿Es n una cuenta que dbl_value hace con dl_d_op? */
+static int is_dbl_op(Node *n)
+{
+    int t;
+    if (n->kind != E_BIN || (n->op != P_PLUS && n->op != P_MINUS && n->op != P_STAR && n->op != P_SLASH)) return 0;
+    t = expr_type(n);
+    return t == TY_DOUBLE || (t == TY_FLOAT && has_float_lit(n));
+}
+
+/* ¿Deja dbl_value(e) una caja nueva, que solo ve quien la pide? (dl_d_op mira además que sea un temporal) */
+static int dbl_fresh(Node *e)
+{
+    while (e->kind == E_NN) e = e->a;
+    if (dbl_const(e)) return 0;
+    if (is_dbl_op(e) || expr_type(e) != TY_DOUBLE) return 1;
+    return e->kind == E_NEG || (e->kind == E_CALL && may_be_tmp(e));
+}
+
+/* Los resultados a medias (x * y en x * y + z), en uno de los DBL_SLOTS huecos de dl_d_op, sin pedir memoria: el de la
+   izquierda sigue vivo mientras se calcula la derecha, así que solo si ella no llama al programa (que los usaría) */
+#define DBL_SLOTS 4
+static int dbl_top;                                    /* los huecos ocupados ahora */
+
+static int dbl_slotted(Node *e, int top)
+{
+    int t = expr_type(e);
+    return top < DBL_SLOTS && !dbl_const(e) &&
+           (is_dbl_op(e) || t == TY_INT || t == TY_CHAR || t == TY_BOOL || t == TY_FLOAT);
+}
+
+/* e, en el siguiente hueco, que queda ocupado */
+static void dbl_in_slot(Node *e)
+{
+    int k = dbl_top + 1, t;
+    if (is_dbl_op(e)) {
+        int h = hoists.n, l = locals.n;
+        ord_begin(e);
+        dbl_op_args(e, k);
+        rt_call("_dl_d_op", 3, 0);
+        if (hoists.n > h) {
+            ord_end(h);
+            locals_cut(l);
+        }
+    } else {
+        push_word(k);
+        t = gen_expr(e);
+        need_value(e, t);
+        push_d0();
+        rt_call(t == TY_FLOAT ? "_dl_d_float_in" : "_dl_d_int_in", 2, 0);
+    }
+    dbl_top = k;
+}
+
+/* los dos lados de una cuenta o una comparación de Double, en la pila */
+static void dbl_pair(Node *n)
+{
+    Node *a[2];
+    char conv[2];
+    int top = dbl_top, i, s = 0;
+    a[0] = n->a;
+    a[1] = n->b;
+    for (i = 0; i < 2; i++) {
+        if (dbl_slotted(a[i], top + s) && (i || ord_kind(a[1]) != 2)) {
+            conv[i] = 7;
+            s++;
+        } else {
+            conv[i] = expr_type(a[i]) == TY_DOUBLE && !dbl_const(a[i]) ? 0 : 3;
+        }
+    }
+    args_to_stack(a, 2, conv[0] || conv[1] ? conv : NULL);
+    dbl_top = top;
+}
+
+/* a, b y el número de la operación, en la pila, para dl_d_op y dl_d_assign_op. slot: el hueco del resultado, o 0. Sin
+   hueco, una cuenta de dentro da su caja para el resultado: f(x) * y + z pide una, no dos */
+static void dbl_op_args(Node *n, int slot)
+{
+    int op = n->op == P_PLUS ? 0 : n->op == P_MINUS ? 1 : n->op == P_STAR ? 2 : 3;
+    load_imm(0, op | (slot ? slot << 4 : (dbl_fresh(n->a) ? 4 : 0) | (dbl_fresh(n->b) ? 8 : 0)));
+    push_d0();
+    dbl_pair(n);
 }
 
 /* "a#{x}b": DashString_join(n, trozos), con los trozos en un array en la pila. Con muchos trozos, los primeros se
@@ -1691,9 +1982,18 @@ static void list_hint(Node *e, int t)
 
 static void str_kept(Node *e)
 {
-    if (is_tmp_expr(e) || e->kind == E_NIL) return;
+    if (may_be_tmp(e) || e->kind == E_NIL) return;
     push_d0();
     rt_call("_dl_str_tmpcopy", 1, 1);
+}
+
+/* ¿puede e, sin ser un texto recién hecho, dar un temporal de otro? Un parámetro (de quien llama), o lo que una función
+   devuelve prestado de él. El runtime se queda con los temporales que recibe en [e] y {k: e}, así que va una copia */
+static int others_tmp(Node *e)
+{
+    while (e->kind == E_NN) e = e->a;
+    return e->kind == E_VAR ? find_local(e->name) != NULL :
+           (e->kind == E_CALL || e->kind == E_MCALL) && !may_be_tmp(e);
 }
 
 /* [a, b, c]: fresh, con una referencia para una variable (DashArray_from_new); si no, un
@@ -1701,7 +2001,7 @@ static void str_kept(Node *e)
 static void gen_list(Node *n, int fresh)
 {
     int np = n->args.n, i, kind, all_const = 1, et;
-    long k;
+    nlong k;
     if (!np) {
         zero_d0();
         push_d0();
@@ -1724,7 +2024,8 @@ static void gen_list(Node *n, int fresh)
         rt_call(fresh ? "_dl_arr_from_new" : "_dl_arr_from", 2, !fresh);
     } else {
         char *conv = xmalloc(np + 1);
-        memset(conv, et == TY_DOUBLE ? 3 : et == TY_FLOAT ? 2 : et == TY_FIXED ? 4 : 0, np);
+        memset(conv, et == TY_DOUBLE ? 3 : et == TY_FLOAT ? 2 : et == TY_FIXED ? 4 : 0, (unsigned)np);
+        for (i = 0; i < np && kind == 2; i++) if (others_tmp(n->args.v[i])) conv[i] = et == TY_DOUBLE ? 6 : 5;
         args_to_stack(n->args.v, np, conv);
         xfree(conv);
         push_array(0, np, 0);
@@ -1753,7 +2054,53 @@ static void nil_check(void)
     fail_if_nil(cur_file, cur_line);
 }
 
-/* el struct de n en d0 y a0, comprobado (self no: ya se comprobó al llamar al método) */
+/* el hueco de n si es una variable local (no una constante), o -1: para nonil.c */
+static int nn_slot(Node *n)
+{
+    Local *lc;
+    Var v;
+    if (!nn_on || n->kind != E_VAR || repl_var(n, &v) || !(lc = find_local(n->name))) return -1;
+    return lc->slot;
+}
+
+/* ¿se sabe que n no es nil? Un struct recién hecho, p! o una variable ya comprobada (self: al llamar al método) */
+static int not_nil(Node *n)
+{
+    if (n->kind == E_VAR) return !strcmp(n->name, "self") || nn_known(nn_slot(n));
+    return n->kind == E_CALL && !find_func(n->name, NULL) && find_struct(n->name) >= 0;
+}
+
+/* comprobado n (o en el camino en que no es nil) */
+static void nn_checked(Node *n) { nn_learn(nn_slot(n)); }
+
+/* lo que se sabe si e es cierta: x != nil, y lo de los dos lados de un and */
+static uint64_t nn_facts(Node *e)
+{
+    if (!e) return 0;
+    if (e->kind == E_AND) return nn_facts(e->a) | nn_facts(e->b);
+    if (e->kind != E_CMP || e->op != P_NE) return 0;
+    if (expr_type(e->b) == TY_NIL) return nn_bit(nn_slot(e->a), 1);
+    return expr_type(e->a) == TY_NIL ? nn_bit(nn_slot(e->b), 1) : 0;
+}
+
+/* l es el principio de un bucle al que se entra saltando a su condición (cond), más abajo: allí se sabrá lo de aquí y lo
+   que diga ella */
+static void nn_enter(int l, Node *cond)
+{
+    if (nn_cur == NN_ALL) nn_lab.in[l] &= nn_last | nn_facts(cond);
+}
+
+/* n->name = un valor que no es nil (known) o que no se sabe */
+static void nn_assigned(Node *n, int known)
+{
+    Local *lc = find_local(n->name);
+    if (!lc) return;
+    nn_forget(lc->slot);
+    if (known) nn_learn(lc->slot);
+}
+
+/* n (un struct) en un registro, comprobado si hace falta: ptr_base dice en cuál (el de su variable, o a0) */
+static int ptr_base;
 static Struct *struct_ptr(Node *n, const char *field, int *off, int *ftype)
 {
     int t = expr_type(n), f;
@@ -1762,9 +2109,18 @@ static Struct *struct_ptr(Node *n, const char *field, int *off, int *ftype)
     st = &prog->structs.v[t - TY_STRUCT];
     f = field_index(st, field);
     if (f < 0) return NULL;
-    value(n);
-    if (!(n->kind == E_VAR && !strcmp(n->name, "self"))) nil_check();
-    move_d0_a0();
+    if (n->kind == E_VAR && not_nil(n)) {
+        Var v = lookup(n->name);
+        ptr_base = struct_base(&v);                    /* (sin tocar d0) */
+    } else {
+        value(n);
+        if (!not_nil(n)) {
+            nil_check();
+            nn_checked(n);
+        }
+        move_d0_a0();
+        ptr_base = BASE_A0;
+    }
     *off = field_off(f);
     *ftype = st->fields.v[f].type;
     return st;
@@ -1783,13 +2139,31 @@ static int gen_struct_field(Node *n)
 {
     int off, ft;
     if (!struct_ptr(n->a, n->name, &off, &ft)) return -1;
-    load_a0_off(off);
+    load_base_off(ptr_base, off);
     if (memcheck && field_weak(n)) {
         /* --memcheck: un weak a un objeto ya liberado es un error (y nil), como _DASH_WEAK de ./dash */
         push_d0();
         rt_call("_dl_weak_check", 1, 0);
     }
     return ft;
+}
+
+static int field_ready(Node *n)
+{
+    int t;
+    if (memcheck || debug || n->kind != E_FIELD || n->a->kind != E_VAR || n->op || n->a->op || is_repl(n)) return 0;
+    t = expr_type(n->a);
+    return IS_STRUCT(t) && !is_repl(n->a) && field_index(&prog->structs.v[t - TY_STRUCT], n->name) >= 0 && not_nil(n->a);
+}
+
+static void field_ea(Node *n, Var *v)
+{
+    int ft;
+    struct_ptr(n->a, n->name, &v->off, &ft);
+    v->kind = V_FIELD;
+    v->reg = ptr_base;
+    v->type = ft;
+    v->val = 0;
 }
 
 /* p.campo = v: un número va tal cual; un texto, _dash_str_set; un objeto, _dash_obj_set */
@@ -1812,19 +2186,45 @@ static int gen_field_store(Node *target, Node *v)
     }
     if (!IS_STRUCT(expr_type(target->a))) return 0;
     ft = expr_type(target);
+    check_value_type(v, ft, "el campo %s", target->name, 0);
     list_hint(v, ft);
+    if (ft == TY_DOUBLE && v->kind != E_NIL && !field_weak(target)) {
+        /* en la caja del campo, si tiene */
+        int op = is_dbl_op(v), h = hoists.n, l = locals.n;
+        if (op) {
+            ord_begin(v);
+            dbl_op_args(v, 0);
+            if (hoists.n > h) {
+                ord_end(h);
+                locals_cut(l);
+            }
+        } else {
+            dbl_value(v);
+            push_d0();
+        }
+        if (!struct_ptr(target->a, target->name, &off, &ft))
+            fatal_node(target, "%s no es un campo", target->name);
+        push_base_addr(ptr_base, off);
+        rt_call(op ? "_dl_d_set_op" : "_dl_d_set", op ? 4 : 2, 0);
+        return 1;
+    }
     if (ft == TY_DOUBLE) dbl_value(v);                 /* (un Int o un Float, convertido) */
     else if (ft == TY_FLOAT) float_value(v);
     else if (ft == TY_FIXED) fix_value(v);
     else value(v);
+    if (target->a->kind == E_VAR && not_nil(target->a) && (field_weak(target) || !(IS_STRLIKE(ft) || IS_OBJ(ft))) &&
+        struct_ptr(target->a, target->name, &off, &ft)) {
+        store_base_off(ptr_base, off);                 /* (p está en un registro o va a a0: d0 sigue) */
+        return 1;
+    }
     push_d0();
     if (!struct_ptr(target->a, target->name, &off, &ft))
         fatal_node(target, "%s no es un campo", target->name);
     if ((IS_STRLIKE(ft) || IS_OBJ(ft)) && !field_weak(target)) {
-        push_a0_addr(off);
-        rt_call(!IS_STRLIKE(ft) ? "_dl_obj_set" : is_tmp_expr(v) ? "_dl_str_set" : "_dl_str_set_copy", 2, 0);
+        push_base_addr(ptr_base, off);
+        rt_call(!IS_STRLIKE(ft) ? "_dl_obj_set" : may_be_tmp(v) ? "_dl_str_set" : "_dl_str_set_copy", 2, 0);
     } else {
-        pop_to_a0(off);
+        pop_to_base(ptr_base, off);
     }
     return 1;
 }
@@ -1850,6 +2250,7 @@ static int gen_new(Node *n, int si, int fresh)
         /* un Int a un campo Float o Double: convertido */
         conv[i] = st->fields.v[i].type == TY_FLOAT ? 2 : st->fields.v[i].type == TY_DOUBLE ? 3 :
                   st->fields.v[i].type == TY_FIXED ? 4 : 0;
+        if (i < n->args.n) check_value_type(vals[i], st->fields.v[i].type, "el campo %s", st->fields.v[i].name, 0);
         list_hint(vals[i], st->fields.v[i].type);
     }
     if (nf) args_to_stack(vals, nf, conv);
@@ -1868,7 +2269,7 @@ static int gen_new(Node *n, int si, int fresh)
             push_sp_off(SLOT * (i + 1));               /* el valor (por encima, lo guardado de obj_begin) */
             push_obj_field_addr(off);
             /* un texto que no es un temporal nuevo (una variable, un parámetro) se copia */
-            rt_call(is_tmp_expr(vals[i]) ? "_dl_str_set" : "_dl_str_set_copy", 2, 0);
+            rt_call(may_be_tmp(vals[i]) ? "_dl_str_set" : "_dl_str_set_copy", 2, 0);
         } else {
             obj_field_from_sp(off, SLOT * (i + 1));
             if (IS_OBJ(ft) && !st->fields.v[i].weak) {
@@ -1912,20 +2313,52 @@ static int field_is_set(int st, const char *name)
     return 0;
 }
 
-/* d0 tiene el valor del argumento a: si hace falta, prestado */
-static void lend(Node *a)
+static int fx_keeps_arg(Node *a, Node *call, int pos, int idx);   /* (efectos.c) */
+static int fx_lent(int idx);
+
+/* ¿el valor de a es un objeto recién hecho que aún no es de nadie? (con op, fx_own ya lo ha sostenido) */
+static int obj_is_tmp(Node *a) { return (a->kind == E_BIN || !a->op) && may_be_tmp(a); }
+
+/* ¿tiene que ir a, el argumento pos de call (una llamada a la función idx), como una copia o con una referencia? */
+static int lend_needed(Node *a, Node *call, int pos, int idx)
 {
-    int t = expr_type(a), shared;
-    if (!IS_STRLIKE(t) && !IS_OBJ(t)) return;
-    shared = a->kind == E_FIELD || a->kind == E_INDEX ||
-             (a->kind == E_VAR && !find_local(a->name) && lookup_global(a->name));
-    if (!shared) return;
-    if (a->kind == E_FIELD) {
-        int ts = expr_type(a->a);
-        if (IS_STRUCT(ts) && !field_is_set(ts - TY_STRUCT, a->name)) return;
+    int t = expr_type(a);
+    if (!IS_STRLIKE(t) && !IS_OBJ(t)) return 0;
+    while (a->kind == E_NN) a = a->a;                  /* (self de un método: comprobado) */
+    if (IS_OBJ(t) && obj_is_tmp(a)) {
+        /* un objeto recién hecho, aún temporal: el primero que gana una referencia lo saca de los temporales, y si la
+           función lo guarda y luego lo cambia (v = p; v = otro) se liberaba con ella usándolo */
+        return 1;
     }
+    switch (a->kind) {
+    case E_FIELD: {
+        /* un campo que nada cambia vive lo que su objeto; el de una local lo sostiene ella (otro puede irse: g = nil) */
+        int ts = expr_type(a->a);
+        Node *o = a->a;
+        while (o->kind == E_NN) o = o->a;
+        if (o->kind == E_VAR && find_local(o->name) && IS_STRUCT(ts) && !field_is_set(ts - TY_STRUCT, a->name)) return 0;
+        break;
+    }
+    case E_INDEX:
+        break;
+    case E_VAR:
+        if (find_local(a->name) || !lookup_global(a->name)) return 0;
+        break;
+    case E_CALL: case E_MCALL:                         /* (lo que devuelve otra sin copiarlo) */
+        if (a->op || !fx_borrows(a)) return 0;
+        break;
+    default:
+        return 0;
+    }
+    return !fx_keeps_arg(a, call, pos, idx);
+}
+
+/* d0 tiene el valor de a, el argumento pos de call: si hace falta, prestado */
+static void lend(Node *a, Node *call, int pos, int idx)
+{
+    if (!lend_needed(a, call, pos, idx)) return;
     push_d0();
-    rt_call(IS_STRLIKE(t) ? "_dl_str_tmpcopy" : "_dl_obj_lend", 1, 1);
+    rt_call(IS_STRLIKE(expr_type(a)) ? "_dl_str_tmpcopy" : "_dl_obj_lend", 1, 1);
 }
 
 /* p.metodo(args): la función "Struct.metodo" con p (comprobado) delante */
@@ -1949,9 +2382,17 @@ static int gen_iface_call(Node *n, int t)
     if (!m) fatal_node(n, "%s no tiene el método %s", prog->structs.v[t - TY_STRUCT].name, n->name);
     if (n->args.n != m->nparams)
         fatal_node(n, "%s pide %d argumentos y se le dan %d", n->name, m->nparams, n->args.n);
-    for (i = n->args.n - 1; i >= 0; i--) push_value(n->args.v[i]);
+    for (i = n->args.n - 1; i >= 0; i--) {
+        value(n->args.v[i]);
+        lend(n->args.v[i], n, i, -1);
+        push_d0();
+    }
     value(n->a);
-    nil_check();
+    lend(n->a, n, 0, -1);
+    if (!not_nil(n->a)) {
+        nil_check();
+        nn_checked(n->a);
+    }
     push_d0();                                         /* self */
     call_method(m->slot, n->args.n + 1);
     pop_args(n->args.n + 1);
@@ -1992,7 +2433,7 @@ static int gen_method(Node *n, int t)
 static int arr_local(Node *a, Var *va)
 {
     if (a->kind != E_VAR || !find_local(a->name) || !simple(a, va)) return 0;
-    return va->kind == V_REG || va->kind == V_LOCAL;
+    return va->kind == V_REG || va->kind == V_LOCAL || va->kind == V_AREG;
 }
 
 /* a[i] de una lista, en línea (como DashArray_get: nil o un índice fuera de rango dan 0; data en 0(a), length
@@ -2011,6 +2452,16 @@ static int gen_arr_index(Node *n)
         /* una lista global con un índice que no llama a nada (no la puede cambiar): igual, sin la pila */
         value(n->b);
         load_a0(&va);
+    } else if (field_ready(n->a) && only_reads(n->b)) {
+        value(n->b);
+        field_ea(n->a, &va);
+        load_a0(&va);
+    } else if (simple(n->b, &vi)) {
+        value(n->a);
+        move_d0_a0();
+        simple(n->b, &vi);
+        load_var(0, &vi);
+        keep_alive(n->b);
     } else {
         value(n->a);
         push_d0();
@@ -2048,10 +2499,12 @@ static int learn_elem(Node *list, Node *v)
     return t - TY_ARR;
 }
 
+static void value_first(Node **a, int na, int et, int kind);
+
 /* lista.metodo(args): push, insert, pop, remove, clear */
 static int gen_list_method(Node *n)
 {
-    int t = expr_type(n->a), et, kind;
+    int t = expr_type(n->a), et, kind, first;
     Node *a[3];
     if (!strcmp(n->name, "push") || !strcmp(n->name, "insert")) {
         int na = !strcmp(n->name, "push") ? 1 : 2;
@@ -2061,7 +2514,10 @@ static int gen_list_method(Node *n)
         a[0] = n->a;
         a[1] = n->args.v[0];
         if (na == 2) a[2] = n->args.v[1];
-        if (kind == 2) {
+        first = n->op || ord_value_first(a[na], a[0], na == 2 ? a[1] : NULL);
+        if (first) {
+            value_first(a, na + 1, et, kind);
+        } else if (kind == 2) {
             /* el último, como temporal */
             int i;
             reserve_args(na + 1);
@@ -2083,6 +2539,7 @@ static int gen_list_method(Node *n)
             static const char *const insert_sym[] = {"_dl_arr_insert", "_dl_arr_insert_obj", "_dl_arr_insert_str"};
             rt_call((na == 1 ? push_sym : insert_sym)[kind], na + 1, 0);
         }
+        if (first) pop_args(1);
         return TY_VOID;
     }
     if (!strcmp(n->name, "sort")) {
@@ -2162,7 +2619,18 @@ static int gen_dict(Node *n)
         vals[i] = n->args.v[2 * i + 1];
     }
     /* los valores y luego las claves, cada lista en su array de la pila */
-    args_to_stack(vals, np, NULL);
+    if (kind == 2) {
+        char *conv = xmalloc(np + 1);
+        int dbl = dict_val(t) == TY_DOUBLE, any = dbl;
+        for (i = 0; i < np; i++) {
+            conv[i] = others_tmp(vals[i]) ? 5 + dbl : dbl ? 3 : 0;
+            any |= conv[i];
+        }
+        args_to_stack(vals, np, any ? conv : NULL);
+        xfree(conv);
+    } else {
+        args_to_stack(vals, np, NULL);
+    }
     if (np == 1) {
         /* (con uno solo, args_to_stack lo mete con push: igual vale como array) */
     }
@@ -2297,7 +2765,7 @@ static int learn_val(Node *d, Node *k, Node *v)
 }
 
 /* d[k] = v: un texto va como temporal (_str_kept de ./dash), un objeto gana una referencia */
-static void gen_dict_set(Node *target, Node *v)
+static void gen_dict_set(Node *target, Node *v, int first)
 {
     int t = expr_type(target->a), vt = learn_val(target->a, target->b, v), kind = elem_kind(vt), i, ik;
     static const char *const sym[2][3] = {{"_dl_dict_set", "_dl_dict_set_obj", "_dl_dict_set_str"},
@@ -2308,6 +2776,12 @@ static void gen_dict_set(Node *target, Node *v)
     a[0] = target->a;
     a[1] = target->b;
     a[2] = v;
+    if (first || ord_value_first(v, a[0], a[1])) {
+        value_first(a, 3, vt, kind);
+        rt_call(sym[ik][kind], 3, 0);
+        pop_args(1);
+        return;
+    }
     reserve_args(3);
     for (i = 0; i < 3; i++) {
         if (i == 2) elem_value(a[i], vt);
@@ -2323,7 +2797,9 @@ static int gen_dict_method(Node *n)
 {
     int t = expr_type(n->a), ik = dict_ikeys(t);
     Node *a[3];
-    int na = n->args.n;
+    int na = n->args.n, vt = dict_val(t);
+    char conv[3] = {0, 0, 0};
+    conv[2] = vt == TY_FLOAT ? 2 : vt == TY_DOUBLE ? 3 : vt == TY_FIXED ? 4 : 0;   /* el defecto, como los valores */
     a[0] = n->a;
     if (na >= 1) a[1] = n->args.v[0];
     if (na >= 2) a[2] = n->args.v[1];
@@ -2333,7 +2809,7 @@ static int gen_dict_method(Node *n)
         return TY_BOOL;
     }
     if (!strcmp(n->name, "get") && na == 2 && push_key_hash(t, a[1])) {
-        args_to_stack(a, 3, NULL);
+        args_to_stack(a, 3, conv[2] ? conv : NULL);
         rt_call("_dl_dict_get_or_h", 4, 0);
         return dict_val(t);
     }
@@ -2348,7 +2824,7 @@ static int gen_dict_method(Node *n)
         return TY_VOID;
     }
     if (!strcmp(n->name, "get") && na == 2) {
-        args_to_stack(a, 3, NULL);
+        args_to_stack(a, 3, conv[2] ? conv : NULL);
         rt_call(ik ? "_dl_dict_get_ori" : "_dl_dict_get_or", 3, 0);
         return dict_val(t);
     }
@@ -2356,6 +2832,11 @@ static int gen_dict_method(Node *n)
         args_to_stack(a, 1, NULL);
         rt_call("_dl_dict_keys", 1, 1);
         return TY_ARR + dict_types.v[t - TY_DICT].key;
+    }
+    if (!strcmp(n->name, "copy") && na == 0) {
+        args_to_stack(a, 1, NULL);
+        rt_call("_dl_dict_copy", 1, 1);
+        return t;
     }
     if (!strcmp(n->name, "clear") && na == 0) {
         args_to_stack(a, 1, NULL);
@@ -2367,7 +2848,24 @@ static int gen_dict_method(Node *n)
 }
 
 /* a[i] = v */
-static void gen_arr_store(Node *target, Node *v)
+/* l[i] = f(), d[k] = f(), l.push(f()), con una f que puede cambiar dónde va (op, de fx_risks; ord_value_first): primero
+   el valor, y luego se busca la lista. Quedan en la pila los na argumentos (el último, el valor) y, detrás, el hueco del valor */
+static void value_first(Node **a, int na, int et, int kind)
+{
+    int i;
+    elem_value(a[na - 1], et);
+    if (kind == 2) str_kept(a[na - 1]);
+    push_d0();
+    reserve_args(na);
+    for (i = 0; i < na - 1; i++) {
+        value(a[i]);
+        store_d0_arg(i);
+    }
+    load_arg_d0(na);
+    store_d0_arg(na - 1);
+}
+
+static void gen_arr_store(Node *target, Node *v, int first)
 {
     int et = learn_elem(target->a, v), kind = elem_kind(et), i;
     Node *a[3];
@@ -2375,6 +2873,12 @@ static void gen_arr_store(Node *target, Node *v)
     a[0] = target->a;
     a[1] = target->b;
     a[2] = v;
+    if (first || ord_value_first(v, a[0], a[1])) {
+        value_first(a, 3, et, kind);
+        rt_call(kind == 2 ? "_dl_arr_set_str" : kind == 1 ? "_dl_arr_set_obj" : "_dl_arr_set", 3, 0);
+        pop_args(1);
+        return;
+    }
     if (kind == 0 && arr_local(a[0], &va)) {
         /* la lista es una variable local: el índice a d1 (simple, o por la pila si no), el valor a d0 y la lista a a0 */
         if (simple(a[1], &vi) && (vi.kind == V_CONST || vi.type == TY_INT || vi.type == TY_CHAR)) {
@@ -2490,6 +2994,8 @@ static void mark_end(MarkScope *m)
 
 #if defined(DASH_X64)
 #include "tx64_arith.c"
+#elif defined(DASH_PPC)
+#include "tppc_arith.c"
 #elif defined(DASH_A64)
 #include "ta64_arith.c"
 #else
@@ -2502,14 +3008,14 @@ static int commutative(int op)
 }
 
 static NodeList *cur_body(void);
-static long step_of(Node *s, const char *v);
+static nlong step_of(Node *s, const char *v);
 
 /* Una variable que solo se asigna con valores fijos o sumándole algo positivo nunca
    baja del menor de esos valores (como gcc, se da por hecho que no se desborda) */
-static int monotone(NodeList *l, const char *name, long *lo)
+static int monotone(NodeList *l, const char *name, nlong *lo)
 {
     int i;
-    long k;
+    nlong k;
     for (i = 0; i < l->n; i++) {
         Node *s = l->v[i];
         if ((s->kind == S_ASSIGN || s->kind == S_VAR || s->kind == S_FOR) && !strcmp(s->name, name)) {
@@ -2526,7 +3032,7 @@ static int monotone(NodeList *l, const char *name, long *lo)
 }
 
 /* entre qué valores está n, si se sabe */
-static int var_range(Node *n, long *lo, long *hi)
+static int var_range(Node *n, nlong *lo, nlong *hi)
 {
     Local *lc;
     int idx, i;
@@ -2536,7 +3042,7 @@ static int var_range(Node *n, long *lo, long *hi)
     }
     if (n->kind == E_BIN && (n->op == P_PLUS || n->op == P_MINUS) && expr_type(n) == TY_INT) {
         /* x + k, x - k y k + x: el rango de x, movido (si sigue dentro de 32 bits) */
-        long k, a, b;
+        nlong k, a, b;
         long long l2, h2;
         if (fold(n->b, &k) && var_range(n->a, &a, &b)) {
             if (n->op == P_MINUS) k = -k;
@@ -2545,8 +3051,8 @@ static int var_range(Node *n, long *lo, long *hi)
         l2 = (long long)a + k;
         h2 = (long long)b + k;
         if (l2 < INT32_MIN || h2 > INT32_MAX || b == INT32_MAX) return 0;
-        *lo = (long)l2;
-        *hi = (long)h2;
+        *lo = (nlong)l2;
+        *hi = (nlong)h2;
         return 1;
     }
     if (n->kind != E_VAR || !(lc = find_local(n->name)) || lc->slot < 0) return 0;
@@ -2568,6 +3074,8 @@ static int var_range(Node *n, long *lo, long *hi)
 
 #if defined(DASH_X64)
 #include "tx64_opt.c"
+#elif defined(DASH_PPC)
+#include "tppc_opt.c"
 #elif defined(DASH_A64)
 #include "ta64_opt.c"
 #else
@@ -2578,7 +3086,7 @@ static void gen_binary(Node *n)
 {
     Var v;
     Node *x;
-    long k;
+    nlong k;
     if (gen_ranged(n)) return;
     if (n->op == P_STAR && n->a->kind == E_VAR && n->b->kind == E_VAR && !strcmp(n->a->name, n->b->name) &&
         !fold(n->a, &k)) {
@@ -2601,6 +3109,14 @@ static void gen_binary(Node *n)
     } else if (simple(n->b, &v)) {
         value(n->a);
         keep_alive(n->b);
+        bin_ea(n->op, &v);
+    } else if (field_op(n->op) && field_ready(n->b)) {
+        value(n->a);
+        field_ea(n->b, &v);
+        bin_ea(n->op, &v);
+    } else if (field_op(n->op) && commutative(n->op) && field_ready(n->a) && only_reads(n->b)) {
+        value(n->b);
+        field_ea(n->a, &v);
         bin_ea(n->op, &v);
     } else if (commutative(n->op) && simple(n->a, &v)) {
         value(n->b);
@@ -2644,10 +3160,24 @@ static int swap_cc(int cc)
 
 /* Compara a con b y deja los códigos de condición. Devuelve el código de
    condición que hay que mirar para la comparación de n. */
+static int gen_compare_1(Node *n);
+
 static int gen_compare(Node *n)
 {
+    int h = hoists.n, l = locals.n, cc;
+    ord_begin(n);
+    cc = gen_compare_1(n);
+    if (hoists.n > h) {
+        ord_end(h);
+        locals_cut(l);
+    }
+    return cc;
+}
+
+static int gen_compare_1(Node *n)
+{
     Var va, vb;
-    long k;
+    nlong k;
     int cc = cmp_cc(n->op), ta = expr_type(n->a), tb = expr_type(n->b);
 
     /* x == nil: el puntero */
@@ -2680,11 +3210,7 @@ static int gen_compare(Node *n)
     }
     /* Double: dl_d_cmp da -1, 0, 1 o 2 (nan: solo != es cierto, como en C) */
     if (ta == TY_DOUBLE || tb == TY_DOUBLE) {
-        Node *a[2];
-        static const char conv[2] = {3, 3};
-        a[0] = n->a;
-        a[1] = n->b;
-        args_to_stack(a, 2, conv);
+        dbl_pair(n);
         rt_call("_dl_d_cmp", 2, 0);
         if (n->op == P_EQ || n->op == P_NE) {
             tst_d0();
@@ -2788,7 +3314,7 @@ static int gen_compare(Node *n)
                 return cc;
             }
             if (mask <= 127) {
-                load_imm(0, (long)mask);
+                load_imm(0, (nlong)mask);
                 and_ea(&va);
                 return cc;
             }
@@ -2828,6 +3354,18 @@ static int gen_compare(Node *n)
         cmp_reg_ea(0, &va);                            /* d0 con a */
         return swap_cc(cc);
     }
+    if (field_ready(n->b)) {
+        value(n->a);
+        field_ea(n->b, &vb);
+        cmp_reg_ea(0, &vb);
+        return cc;
+    }
+    if (field_ready(n->a) && only_reads(n->b)) {
+        value(n->b);
+        field_ea(n->a, &va);
+        cmp_reg_ea(0, &va);
+        return swap_cc(cc);
+    }
     value(n->a);
     push_d0();
     value(n->b);
@@ -2836,6 +3374,14 @@ static int gen_compare(Node *n)
     cmp_d0_d1();
     return cc;
 }
+/* por qué no está en DashOS (el final del error) */
+static __attribute__((unused)) const char *dashos_por_que(const char *name)
+{
+    if (!strncmp(name, "mui_", 4)) return " (de las ventanas mui_*, solo algunas)";
+    if (!strncmp(name, "console_read", 12)) return " (DashOS aún no da una entrada a los programas)";
+    return "";
+}
+
 
 
 /* funciones del runtime: argumentos Int, o S para un texto literal */
@@ -2845,8 +3391,8 @@ static const struct { const char *name, *sym, *args; int ret; } builtins[] = {
     {"bench_end", "__bench_end", "SI", TY_VOID},
     {NULL, NULL, NULL, 0}
 };
-static long sink_off = -1;
-#ifndef DASH_A64
+static nlong sink_off = -1;
+#ifndef DASH_ELF
 static char builtin_warned[4096];   /* los avisos de handler, uno por builtin */
 #endif
 
@@ -2858,7 +3404,7 @@ static int gen_dash_builtin(Node *n)
     int b, i, np;
     char *sym;
     if ((b = find_builtin(n->name)) < 0) fatal_node(n, "la función %s no existe", n->name);
-#ifndef DASH_A64
+#ifndef DASH_ELF
     if ((prog->handler || handler_mode) && (!strncmp(n->name, "file_", 5) || !strncmp(n->name, "dir_", 4) ||
                                             !strncmp(n->name, "path_", 5)) && b < (int)sizeof builtin_warned && !builtin_warned[b]) {
         /* un handler de DOS que pide al DOS algo de su propio volumen se espera a sí mismo (docs/HANDLER_LOOP.md) */
@@ -2868,21 +3414,21 @@ static int gen_dash_builtin(Node *n)
                    n->name);
     }
     if (builtin_info[b].dashos == 1) fatal_node(n, "%s es solo de DashOS (./dash --dashos)", n->name);
+#elif defined(DASH_PPC)
+    if (builtin_info[b].dashos == 1) fatal_node(n, "%s es solo de DashOS (./dash --dashos)", n->name);
 #elif defined(DASH_X64)
     /* el escritorio (Dash 3.0): lo de DashOS no; lo que falta en el escritorio, tampoco. Con --dashos (E12b), como
        dashc-a64 */
     if (!x64_dashos && builtin_info[b].dashos == 1) fatal_node(n, "%s es solo de DashOS (./dash --dashos)", n->name);
     if (!x64_dashos && builtin_info[b].dashos == 2) fatal_node(n, "%s aún no está en el escritorio (Dash 3.0)", n->name);
     if (x64_dashos && builtin_info[b].dashos >= 2)
-        fatal_node(n, "%s aún no está en DashOS%s", n->name,
-                   strncmp(n->name, "mui_", 4) ? "" : " (de las ventanas mui_*, solo algunas)");
+        fatal_node(n, "%s aún no está en DashOS%s", n->name, dashos_por_que(n->name));
 #else
     /* con --escritorio (Linux ARM64 con su libc, E12d), como dashc-x64 sin --dashos */
     if (a64_escritorio && builtin_info[b].dashos == 1) fatal_node(n, "%s es solo de DashOS (./dash --dashos)", n->name);
     if (a64_escritorio && builtin_info[b].dashos == 2) fatal_node(n, "%s aún no está en el escritorio (Dash 3.0)", n->name);
     if (!a64_escritorio && builtin_info[b].dashos >= 2)
-        fatal_node(n, "%s aún no está en DashOS%s", n->name,
-                   strncmp(n->name, "mui_", 4) ? "" : " (de las ventanas mui_*, solo algunas)");
+        fatal_node(n, "%s aún no está en DashOS%s", n->name, dashos_por_que(n->name));
 #endif
     {
         /* "_db_nombre", uno por builtin (lo guardan las reubicaciones: con uno por llamada, miles de copias) */
@@ -2899,7 +3445,8 @@ static int gen_dash_builtin(Node *n)
     if (builtin_info[b].dashos != 1 && !runtime_has(sym))
         fatal_node(n, "(sin --gcc) el builtin %s aún no está (ventanas y gráficos, Double...)", n->name);
     np = builtin_info[b].nparams;
-    if (n->args.n > np) fatal_node(n, "%s pide %d argumentos y se le dan %d", n->name, np, n->args.n);
+    if (n->args.n != np)                       /* como ./dash --gcc: ni de más ni de menos (lo vio rapido-tachyon) */
+        fatal_node(n, "%s pide %d argumentos y se le dan %d", n->name, np, n->args.n);
     if (np) {
         reserve_args(np);
         for (i = 0; i < np; i++) {
@@ -2941,94 +3488,88 @@ static int gen_dash_builtin(Node *n)
     }
 }
 
-/* task_start con una función de Dash: corre en otro proceso a la vez que el programa, y la memoria del runtime
-   (textos, listas, structs, Double, sus temporales) es de uno solo. Solo enteros, Bool, Float, globales de esos,
-   builtins que no dan textos ni listas, @extern y otras funciones así; un texto literal, solo para Print o
-   como argumento. Da por qué no (y dónde), o NULL. */
-static const char *task_impure(Node *n, int lit_ok, int *visited, Node **at);
+static int task_bridged(Func *f);
+static int task_values_ok(void);
+static int task_plain(int t);
 
-static const char *task_impure_list(NodeList *l, int lit_ok, int *visited, Node **at)
+/* Lo que no puede hacer una tarea de valores (docs/TAREAS_DISEÑO.md, "Qué no puede hacer una tarea"), en su función
+   y en lo que llama: usar una variable global (son de la tarea principal; una constante, sí) o la interfaz (ventanas,
+   su EventLoop) o un builtin sin revisar para tareas (builtin_info[].task, T4). Da por qué no (y dónde), o NULL */
+static const char *task_forbidden_func(int idx, int *visited, Node **at);
+
+/* una tarea de solo números (sin puente) puede usar las globales de números, como antes de T1, cuando su función
+   corría con la memoria del programa: así siguen compilando los programas de entonces */
+static int task_numbers;
+
+static int task_is_local(Func *f, const char *name)
 {
     int i;
-    const char *r;
-    for (i = 0; i < l->n; i++)
-        if ((r = task_impure(l->v[i], lit_ok, visited, at))) return r;
-    return NULL;
-}
-
-static const char *task_impure_func(int idx, int *visited, Node **at)
-{
-    Func *f = &prog->funcs.v[idx];
-    int i;
-    if (visited[idx]) return NULL;
-    visited[idx] = 1;
-    if (f->native) return f->ret == TY_STR ? "llamar a una función de C que da un texto" : NULL;
     for (i = 0; i < f->params.n; i++)
-        if (f->params.v[i].type != TY_INT && f->params.v[i].type != TY_BOOL && f->params.v[i].type != TY_FLOAT)
-            return "recibir un parámetro que no es Int, Bool ni Float";
-    if (f->ret != TY_VOID && f->ret != TY_INT && f->ret != TY_BOOL && f->ret != TY_FLOAT)
-        return "devolver algo que no es Int, Bool ni Float";
-    return task_impure_list(&f->body, 0, visited, at);
+        if (!strcmp(f->params.v[i].name, name)) return 1;
+    return 0;
 }
 
-static const char *task_impure(Node *n, int lit_ok, int *visited, Node **at)
+static int task_declares(NodeList *l, const char *name)
 {
-    const char *r = NULL;
     int i;
+    for (i = 0; i < l->n; i++)
+        if ((l->v[i]->kind == S_VAR && !strcmp(l->v[i]->name, name)) || task_declares(&l->v[i]->x->body, name) ||
+            task_declares(&l->v[i]->x->els, name))
+            return 1;
+    return 0;
+}
+
+static const char *task_forbidden(Func *f, Node *n, int *visited, Node **at)
+{
+    static char why[200];
+    const char *r;
+    int i, idx;
     if (!n) return NULL;
     *at = n;
     switch (n->kind) {
-    case E_STR:
-        return lit_ok ? NULL : "usar textos";
-    case E_INTERP: case E_LIST: case E_DICT: case E_INDEX: case E_SLICE: case E_FIELD: case E_MCALL:
-        return "usar textos, listas, diccionarios ni structs";
-    case S_STORE: case S_FOREACH:
-        return "usar listas ni structs";
     case S_WINDOW: case S_EVLOOP: case S_ON: case S_STOP:
-        return "usar ventanas ni eventos";
-    case E_VAR:
-        for (i = 0; i < prog->globals.n; i++)
-            if (!strcmp(prog->globals.v[i].name, n->name)) {
-                int t = global_type[i];
-                if (IS_STRLIKE(t) || IS_OBJ(t) || t == TY_FIXED) return "usar un global que no es Int, Bool ni Float";
-            }
-        for (i = 0; i < prog->consts.n; i++)
-            if (!strcmp(prog->consts.v[i].name, n->name) && prog->consts.v[i].value->kind == E_STR && !lit_ok)
-                return "usar textos";
-        return NULL;
-    case S_VAR:
-        if (n->x->type && n->x->type != TY_INT && n->x->type != TY_BOOL && n->x->type != TY_FLOAT)
-            return "tener una variable que no es Int, Bool ni Float";
+        return "usar ventanas ni su EventLoop (solo la tarea principal)";
+    case E_VAR: case S_ASSIGN:
+        if ((i = first_global(n->name, 0)) >= 0 && !task_is_local(f, n->name) && !task_declares(&f->body, n->name) &&
+            !(task_numbers && !IS_STRLIKE(global_type[i]) && !IS_OBJ(global_type[i]) && global_type[i] != TY_FIXED)) {
+            snprintf(why, sizeof why, "usar la variable global %s (es de la tarea principal: que le llegue por su "
+                     "argumento)", n->name);
+            return why;
+        }
         break;
-    case S_PRINT:
-        return task_impure(n->a, 1, visited, at);
-    case E_CALL: {
-        int idx, b;
-        Func *f = find_func(n->name, &idx);
-        if (!f && find_struct(n->name) >= 0) return "crear structs";
-        if (!f && lookup(n->name).kind != V_NONE) return "llamar a una función guardada en una variable";
-        if (f) {
-            if ((r = task_impure_func(idx, visited, at))) return r;
-        } else {
-            for (b = 0; builtins[b].name; b++)
-                if (!strcmp(builtins[b].name, n->name)) break;
-            if (!builtins[b].name) {
-                if (!strcmp(n->name, "Fixed") || !strcmp(n->name, "Double") || !strcmp(n->name, "String"))
-                    return "usar Fixed, Double ni textos";
-            } else if (builtins[b].ret >= 3) {
-                return "llamar a un builtin que da un texto, una lista o un Double";
-            }
+    case E_CALL: case E_FUNCREF:
+        if (find_func(n->name, &idx)) {
+            if (!task_is_local(f, n->name) && (r = task_forbidden_func(idx, visited, at))) return r;
+        } else if (n->kind == E_CALL && !task_numbers && (i = find_builtin(n->name)) >= 0 && !builtin_info[i].task) {
+            snprintf(why, sizeof why, "usar %s (aún no está revisado para tareas: docs/TAREAS_DISEÑO.md)", n->name);
+            return why;
         }
         *at = n;
-        return task_impure_list(&n->args, 1, visited, at);
-    }
+        break;
     default:
         break;
     }
-    if ((r = task_impure(n->a, 0, visited, at)) || (r = task_impure(n->b, 0, visited, at)) ||
-        (r = task_impure(n->x->c, 0, visited, at)) || (r = task_impure_list(&n->args, 0, visited, at)) ||
-        (r = task_impure_list(&n->x->body, 0, visited, at)) || (r = task_impure_list(&n->x->els, 0, visited, at)))
+    if ((r = task_forbidden(f, n->a, visited, at)) || (r = task_forbidden(f, n->b, visited, at)) ||
+        (r = task_forbidden(f, n->x->c, visited, at)))
         return r;
+    for (i = 0; i < n->args.n; i++)
+        if ((r = task_forbidden(f, n->args.v[i], visited, at))) return r;
+    for (i = 0; i < n->x->body.n; i++)
+        if ((r = task_forbidden(f, n->x->body.v[i], visited, at))) return r;
+    for (i = 0; i < n->x->els.n; i++)
+        if ((r = task_forbidden(f, n->x->els.v[i], visited, at))) return r;
+    return NULL;
+}
+
+static const char *task_forbidden_func(int idx, int *visited, Node **at)
+{
+    Func *f = &prog->funcs.v[idx];
+    const char *r;
+    int i;
+    if (visited[idx] || f->native) return NULL;
+    visited[idx] = 1;
+    for (i = 0; i < f->body.n; i++)
+        if ((r = task_forbidden(f, f->body.v[i], visited, at))) return r;
     return NULL;
 }
 
@@ -3053,18 +3594,99 @@ static int gen_builtin(Node *n)
         store_d0(&v);
         return TY_VOID;
     }
+    if (!strncmp(n->name, "@ch_", 4)) {
+        /* un canal (chan_rewrite): las dl_chan_* de api.c, del CHAN_RUNTIME de ./dash */
+        static const struct { const char *name, *sym; int nargs, ret; } ch[] = {
+            {"@ch_new", "_dl_chan_new", 2, TY_INT},   {"@ch_send", "_dl_chan_send", 2, TY_BOOL},
+            {"@ch_recv", "_dl_chan_receive", 2, -1},  {"@ch_try", "_dl_chan_receive", 2, -1},
+            {"@ch_next", "_dl_chan_next", 1, TY_BOOL}, {"@ch_got", "_dl_chan_got", 1, -1},
+            {"@ch_pending", "_dl_chan_pending", 1, TY_INT}, {"@ch_close", "_dl_chan_close", 1, TY_VOID},
+            {"@ch_closed", "_dl_chan_closed", 1, TY_BOOL}, {"@ch_signal", "_dl_chan_signal", 1, TY_INT}};
+        int k, t = (int)n->val;
+        for (k = 0; strcmp(ch[k].name, n->name); k++) ;
+        if (!task_values_ok())
+            fatal_node(n, "Channel: en DashOS las tareas todavía comparten la memoria y no hay canales "
+                       "(docs/TAREAS_DISEÑO.md)");
+        reserve_args(ch[k].nargs);
+        if (k == 0) {                                   /* channel(T, n): cómo viaja un T, el tope */
+            load_imm(0, n->val);
+            store_d0_arg(0);
+            value(n->args.v[0]);
+            store_d0_arg(1);
+        } else {
+            value(n->args.v[0]);                         /* el canal */
+            store_d0_arg(0);
+            if (k == 1) {                                /* send: el valor */
+                if (t == TY_FLOAT) float_value(n->args.v[1]);
+                else value(n->args.v[1]);
+                store_d0_arg(1);
+            } else if (k <= 3) {                         /* receive espera; try_receive, no */
+                load_imm(0, k == 2);
+                store_d0_arg(1);
+            }
+        }
+        rt_call(ch[k].sym, ch[k].nargs, ch[k].ret < 0 && !task_plain(t));
+        return ch[k].ret < 0 ? t : ch[k].ret;
+    }
+    if (!strcmp(n->name, "@task_result")) {
+        /* task_result de una tarea de valores (task_types): una copia en el montón de quien lo pide */
+        args_to_stack(n->args.v, 1, NULL);
+        rt_call("_dl_task_result_v", 1, 1);
+        return (int)n->val;
+    }
     if ((!strcmp(n->name, "task_start") || !strcmp(n->name, "task_start_with")) && n->args.n >= 1 &&
         n->args.v[0]->kind == E_FUNCREF) {
         int idx;
         Func *f = find_func(n->args.v[0]->name, &idx);
+        if (f && task_bridged(f)) {
+            /* una tarea de valores (T2): el valor viaja copiado a f, que corre con su propio montón, y su resultado
+               vuelve igual (_dash_task_start_g del MSG_RUNTIME de ./dash) */
+            int pt = f->params.n == 1 ? f->params.v[0].type : TY_INT, rt = f->ret, i;
+            if (!task_values_ok())
+                fatal_node(n, "task_start: %s lleva textos, listas o structs, y en DashOS las tareas todavía comparten "
+                           "la memoria: solo números (docs/TAREAS_DISEÑO.md)", f->name);
+            if (f->params.n != 1) fatal_node(n, "task_start: %s tiene que recibir un valor (uno solo)", f->name);
+            {
+                int *visited = xmalloc(sizeof(int) * (prog->funcs.n + 1));
+                Node *at = n->args.v[0];
+                const char *why;
+                memset(visited, 0, sizeof(int) * (prog->funcs.n + 1));
+                if ((why = task_forbidden_func(idx, visited, &at)))
+                    fatal_node(at, "task_start: %s corre en una tarea con su propia memoria y no puede %s", f->name, why);
+                xfree(visited);
+            }
+            if (pt == TY_DOUBLE || rt == TY_DOUBLE)
+                fatal_node(n, "task_start: un Double todavía no viaja solo a una tarea ni vuelve de ella; dentro de un "
+                           "struct, sí (%s)", f->name);
+            reserve_args(6);
+            value(n->args.v[0]);
+            store_d0_arg(0);
+            if (n->args.n < 2) zero_d0();
+            else if (pt == TY_FLOAT) float_value(n->args.v[1]);
+            else value(n->args.v[1]);
+            store_d0_arg(1);
+            load_imm(0, IS_STRLIKE(pt) ? 2 : IS_OBJ(pt) ? 1 : 0);       /* _DASH_MSG_STR, _OBJ, _VAL */
+            store_d0_arg(2);
+            load_imm(0, IS_STRLIKE(rt) ? 2 : IS_OBJ(rt) ? 1 : 0);
+            store_d0_arg(3);
+            for (i = 2; i < 4; i++) {                                    /* task_start_with: pila y prioridad */
+                if (n->args.n > i) value(n->args.v[i]);
+                else zero_d0();
+                store_d0_arg(i + 2);
+            }
+            rt_call("_dl_task_start_g", 6, 0);
+            return TY_INT;
+        }
         if (f && !f->native) {
             int *visited = xmalloc(sizeof(int) * (prog->funcs.n + 1));
             Node *at = n->args.v[0];
             const char *why;
             memset(visited, 0, sizeof(int) * (prog->funcs.n + 1));
             if (f->params.n != 1) fatal_node(n, "task_start: %s tiene que recibir un Int", f->name);
-            if ((why = task_impure_func(idx, visited, &at)))
-                fatal_node(at, "task_start: %s corre a la vez que el programa y no puede %s", f->name, why);
+            task_numbers = 1;                              /* (sus globales de números, como antes de T1) */
+            why = task_forbidden_func(idx, visited, &at);
+            task_numbers = 0;
+            if (why) fatal_node(at, "task_start: %s corre en una tarea con su propia memoria y no puede %s", f->name, why);
             xfree(visited);
         }
     }
@@ -3121,6 +3743,28 @@ static int gen_builtin(Node *n)
         return to;
     }
     if (!builtins[b].name) return gen_dash_builtin(n);
+    if (!strcmp(builtins[b].name, "Wait") && n->args.n == 1) {
+        int t = expr_type(n->args.v[0]);
+        if (t == TY_FLOAT || t == TY_DOUBLE || t == TY_FIXED) {
+            /* Wait 0.1: los segundos con decimales pasan a tics, Int(x * 50) (como por C: (x) * 50 y Delay) */
+            Node *fifty = node_alloc(), *mul = node_alloc(), *ticks = node_alloc();
+            fifty->kind = E_INT;
+            fifty->val = 50;
+            mul->kind = E_BIN;
+            mul->op = P_STAR;
+            mul->a = n->args.v[0];
+            mul->b = fifty;
+            ticks->kind = E_CALL;
+            ticks->name = "Int";
+            NL_PUSH(ticks->args, mul);
+            fifty->line = mul->line = ticks->line = n->line;
+            fifty->file = mul->file = ticks->file = n->file;
+            push_value(ticks);
+            call_sym("__dash_wait_ticks", 1);
+            pop_args(1);
+            return TY_VOID;
+        }
+    }
     if (n->args.n != (int)strlen(builtins[b].args))
         fatal_node(n, "%s pide %d argumentos y se le dan %d", n->name, (int)strlen(builtins[b].args), n->args.n);
     for (i = n->args.n - 1; i >= 0; i--) {
@@ -3288,7 +3932,7 @@ static Node *try_subst(Node *call, int *idx)
     Func *f;
     Node *e;
     int i;
-    long k;
+    nlong k;
     if (call->kind != E_CALL || !(f = find_func(call->name, idx)) || call->args.n != f->params.n) return NULL;
     if (f->body.n != 1 || f->body.v[0]->kind != S_RETURN || !(e = f->body.v[0]->a)) return NULL;
     if (!can_inline(*idx) || !subst_ok(e, f)) return NULL;
@@ -3300,8 +3944,9 @@ static Node *try_subst(Node *call, int *idx)
         if (num_kind(f->params.v[i].type) && expr_type(call->args.v[i]) != f->params.v[i].type) return NULL;
     for (i = 0; i < call->args.n; i++) {
         Node *a = call->args.v[i];
-        if (fold(a, &k) || a->kind == E_VAR) continue;
-        if (count_refs(e, f->params.v[i].name) == 1 && !has_call(a)) continue;
+        if (fold(a, &k)) continue;
+        if (ord_kind(a) == 2 || (ord_kind(a) && ord_kind(e) == 2)) return NULL;
+        if (a->kind == E_VAR || count_refs(e, f->params.v[i].name) == 1) continue;
         return NULL;
     }
     return subst(e, f, &call->args);
@@ -3324,7 +3969,7 @@ static int gen_inline(Node *n, Func *f, int idx, int branch_to, int when_true)
     for (i = n->args.n - 1; i >= 0; i--) {
         Node *a = n->args.v[i];
         Local *b = &binds[i], *src;
-        long k;
+        nlong k;
         b->name = f->params.v[i].name;
         b->type = f->params.v[i].type;
         b->depth = depth;
@@ -3336,7 +3981,7 @@ static int gen_inline(Node *n, Func *f, int idx, int branch_to, int when_true)
         b->owned = 0;
         if (!param_set[idx][i] && b->type != TY_DOUBLE && (b->type != TY_FIXED || expr_type(a) != TY_FLOAT) &&
             fold(a, &k)) {
-            if (b->type == TY_FIXED && expr_type(a) != TY_FIXED) k = (long)(int32_t)((uint32_t)k << 16);
+            if (b->type == TY_FIXED && expr_type(a) != TY_FIXED) k = (nlong)(int32_t)((uint32_t)k << 16);
             b->val = b->type == TY_FLOAT ? float_bits((double)(int32_t)k) : k;
             continue;
         }
@@ -3366,10 +4011,11 @@ static int gen_inline(Node *n, Func *f, int idx, int branch_to, int when_true)
                 else if (b->type == TY_DOUBLE && expr_type(a) != TY_DOUBLE) dbl_value(a);
                 else {
                     value(a);
-                    lend(a);
+                    lend(a, n, i, idx);
                 }
             }
             b->slot = new_slot(0);
+            slot_type(b->slot, b->type);
             use_slot(b->slot);
             t = slot_var(b->slot, b->type);
             if (var_range(a, &b->lo, &b->hi)) {
@@ -3377,6 +4023,7 @@ static int gen_inline(Node *n, Func *f, int idx, int branch_to, int when_true)
                 b->entry_loops = loops.n;
             }
             if (simple_arg && t.kind == V_REG) load_var(t.reg, &sv);   /* move.l x,dN */
+            else if (simple_arg && t.kind == V_AREG) load_areg(t.reg, &sv);
             else if (lit_arg && t.kind == V_REG) load_lit_reg(t.reg, a->x->str, a->x->len);   /* move.l #texto,dN */
             else {
                 if (simple_arg) load_var(0, &sv);
@@ -3432,16 +4079,20 @@ static int gen_inline(Node *n, Func *f, int idx, int branch_to, int when_true)
    entradas van ahí, se guardan con movem los registros de d2-d7/a2-a6 que el bloque toca, se cargan las entradas,
    va el bloque, cada salida a su hueco, se recuperan los registros y cada __dash_asm_out saca la suya (la última
    suelta los huecos que sobran). */
-#ifndef DASH_A64
-static int asm_const(const char *name, int file, long *val)
+#ifndef DASH_ELF
+static int asm_const(const char *name, int file, nlong *val)
 {
     int i;
     char priv[160];
+    /* (primero la privada de su módulo: el programa puede tener otra con el mismo nombre) */
     snprintf(priv, sizeof priv, "%s__m%d", name, file);
+    for (i = 0; name[0] == '_' && i < prog->consts.n; i++) {
+        Const *c = &prog->consts.v[i];
+        if (!strcmp(c->name, priv)) return c->value->kind != E_STR && fold(c->value, val);
+    }
     for (i = 0; i < prog->consts.n; i++) {
         Const *c = &prog->consts.v[i];
-        if (!strcmp(c->name, name) || (name[0] == '_' && !strcmp(c->name, priv)))
-            return c->value->kind != E_STR && fold(c->value, val);
+        if (!strcmp(c->name, name)) return c->value->kind != E_STR && fold(c->value, val);
     }
     return 0;
 }
@@ -3453,11 +4104,15 @@ static const char *const asm_bases[] = {"SysBase", "DOSBase", "GfxBase", "Intuit
 static int asm_sym(const char *name, int file)
 {
     int idx, k;
-    Func *f;
-    (void)file;
+    Func *f = NULL;
     for (k = 0; asm_bases[k]; k++)
         if (!strcmp(name, asm_bases[k])) return ASM_BASE + k;
-    f = find_func(name, &idx);
+    if (name[0] == '_') {                              /* (la privada de su módulo: _x__m2) */
+        char priv[160];
+        snprintf(priv, sizeof priv, "%s__m%d", name, file);
+        f = find_func(priv, &idx);
+    }
+    if (!f) f = find_func(name, &idx);
     if (f && !f->native) return idx + 1;
     return 0;
 }
@@ -3481,7 +4136,7 @@ static void asm_align_code(void)
 {
     int i;
     for (i = 0; i < asm_aligns.n; i++) {
-        long pos = labels.v[asm_aligns.v[i].label];
+        nlong pos = labels.v[asm_aligns.v[i].label];
         int k;
         if (pos < 0) continue;
         k = (int)(pos & (asm_aligns.v[i].align - 1));
@@ -3494,7 +4149,7 @@ static void asm_resolve(void)
 {
     int i;
     for (i = 0; i < sec_fix.n; i++) {
-        long v = labels.v[sec_fix.v[i].label];
+        nlong v = labels.v[sec_fix.v[i].label];
         if (v < 0) fatal("asm: etiqueta sin poner (fallo de dashc)");
         put_sec_long(sec_fix.v[i].hunk, sec_fix.v[i].off, (uint32_t)v);
     }
@@ -3514,9 +4169,13 @@ static int gen_asm(Node *n)
     if (n->args.n < 1 || n->args.v[0]->kind != E_INT || n->args.v[0]->val < 0 || n->args.v[0]->val >= asm_blocks.n)
         fatal_node(n, "%s es interna de los bloques asm", n->name);
     bk = &asm_blocks.v[n->args.v[0]->val];
-#ifdef DASH_A64
+#ifdef DASH_ELF
     (void)bk; (void)k; (void)m; (void)rs; (void)i; (void)ns;
+#ifdef DASH_PPC
+    fatal_node(n, "asm: el ensamblador en línea es de 68000: no vale en PowerPC");
+#else
     fatal_node(n, "asm: el ensamblador en línea es de 68000: no vale en DashOS");
+#endif
     return TY_VOID;
 #else
     k = bk->nin;
@@ -3637,7 +4296,7 @@ static int gen_asm(Node *n)
                     }
                 } else if (r->to == S_CODE) {
                     lab = new_label();
-                    label_put(lab, (long)(base + r->off));
+                    label_put(lab, (nlong)(base + r->off));
                 }
                 if (r->from == S_CODE) {
                     uint32_t at = base + r->at;
@@ -3773,6 +4432,8 @@ static void byval_ret(int si, int nf, int big)
 }
 #endif
 
+static const char *type_word(int t);
+
 static int gen_call(Node *n)
 {
     int i, idx;
@@ -3782,8 +4443,14 @@ static int gen_call(Node *n)
     if (!f && (idx = find_struct(n->name)) >= 0) return gen_new(n, idx, 0);
     if (!f && lookup(n->name).kind != V_NONE) {
         /* g(4) con g una variable Func: la función a la que apunta, como una de C (Int) */
-        Var v;
-        for (i = n->args.n - 1; i >= 0; i--) push_value(n->args.v[i]);
+        Var v = lookup(n->name);
+        if (v.type != TY_INT && v.type != TY_VOID && v.type != TY_NIL)   /* (Func es un Int: un número no se distingue) */
+            fatal_node(n, "%s no es una función: es %s", n->name, type_word(v.type));
+        for (i = n->args.n - 1; i >= 0; i--) {
+            value(n->args.v[i]);
+            lend(n->args.v[i], n, i, -1);
+            push_d0();
+        }
         v = lookup(n->name);
         load_var(0, &v);
         call_d0(n->args.n);
@@ -3794,6 +4461,8 @@ static int gen_call(Node *n)
     if (!f) return gen_builtin(n);
     if (n->args.n != f->params.n)
         fatal_node(n, "%s pide %d argumentos y se le dan %d", n->name, f->params.n, n->args.n);
+    for (i = 0; i < n->args.n; i++)
+        if (!f->params.v[i].untyped) check_value_type(n->args.v[i], f->params.v[i].type, "%s: el argumento %d", n->name, i + 1);
     if (f->native == 2) {
         /* @extern: la función de C de lo de @link, como una del runtime (los argumentos en la pila, de
            derecha a izquierda; lo devuelto en d0); un texto que devuelve se copia a un temporal de Dash */
@@ -3900,9 +4569,14 @@ static int gen_call(Node *n)
         } else if (f->params.v[i].type == TY_FIXED && expr_type(a) != TY_FIXED) {
             fix_value(a);                              /* un Int o un literal a un parámetro Fixed */
             push_d0();
-        } else if (in->kind == E_FIELD || in->kind == E_INDEX || (in->kind == E_VAR && !find_local(in->name))) {
+        } else if (in->kind == E_FIELD || in->kind == E_INDEX || in->kind == E_CALL || in->kind == E_MCALL ||
+                   (in->kind == E_VAR && !find_local(in->name))) {
+            if (field_ready(a) && !lend_needed(in, n, i, idx)) {
+                push_value(a);
+                continue;
+            }
             value(a);
-            lend(in);
+            lend(in, n, i, idx);
             push_d0();
         } else {
             push_value(a);
@@ -3911,13 +4585,42 @@ static int gen_call(Node *n)
     call_label(func_label[idx], n->args.n);
     pop_args(n->args.n);
     if (!needed[idx]) needed[idx] = 1;               /* 2: ya generada */
-    if (IS_STRLIKE(f->ret) || IS_OBJ(f->ret)) made_tmp = 1;   /* lo devuelto es un temporal de aquí */
+    if (!fx_lent(idx) && (IS_STRLIKE(f->ret) || IS_OBJ(f->ret))) made_tmp = 1;   /* lo devuelto es un temporal de aquí */
     return f->ret;
 }
 
+/* d0, lo que da la llamada n, de tipo t: si es prestado y algo que se calcula a la vez puede liberarlo (fx_risks), una
+   copia o una referencia temporales */
+static int fx_own(Node *n, int t)
+{
+    if (n->op && fx_borrows(n)) {
+        push_d0();
+        rt_call(IS_STRLIKE(t) ? "_dl_str_ret" : "_dl_obj_lend", 1, 1);
+    }
+    return t;
+}
+
+/* Un texto o un objeto de un campo, una lista, un diccionario o una global que algo que se calcula después en la misma
+   instrucción puede soltar (gl[0] + f(), con f cambiando gl; op, de fx_risks): una copia o una referencia temporales */
 static int gen_expr(Node *n)
 {
-    long k;
+    int h = hoists.n, l = locals.n, t;
+    ord_begin(n);
+    t = gen_expr_1(n);
+    if (hoists.n > h) {
+        ord_end(h);
+        locals_cut(l);
+    }
+    if (n->op && (n->kind == E_VAR || n->kind == E_FIELD || n->kind == E_INDEX)) {
+        push_d0();
+        rt_call(IS_STRLIKE(t) ? "_dl_str_tmpcopy" : "_dl_obj_lend", 1, 1);
+    }
+    return t;
+}
+
+static int gen_expr_1(Node *n)
+{
+    nlong k;
     Var v;
 
     if (repl_var(n, &v)) {
@@ -3982,7 +4685,10 @@ static int gen_expr(Node *n)
         int t = gen_expr(n->a);
         int saved = cur_line;
         cur_line = n->line;
-        nil_check();
+        if (!not_nil(n->a)) {
+            nil_check();
+            nn_checked(n->a);
+        }
         cur_line = saved;
         return t;
     }
@@ -3993,14 +4699,19 @@ static int gen_expr(Node *n)
         return gen_dict(n);
     case E_MCALL:
         if (IS_ARR(expr_type(n->a))) return gen_list_method(n);
-        if (IS_STRUCT(expr_type(n->a))) return gen_method(n, expr_type(n->a));
-        if (IS_DICT(expr_type(n->a))) return gen_dict_method(n);
+        if (IS_STRUCT(expr_type(n->a))) return fx_own(n, gen_method(n, expr_type(n->a)));
+        if (IS_DICT(expr_type(n->a))) return fx_own(n, gen_dict_method(n));
         if (expr_type(n->a) == TY_INT && !strcmp(n->name, "abs") && !n->args.n) {
             /* x.abs(): el abs() de C, como ./dash */
             need_value(n->a, gen_expr(n->a));
             abs_d0();
             return TY_INT;
         }
+        if (expr_type(n->a) == TY_STR)      /* s.ends_with(":"): como ./dash --gcc (lo vio distro32) */
+            fatal_node(n, "los textos no tienen el método .%s(): se usan las funciones str_*, con el texto como "
+                       "primer argumento", n->name);
+        if (expr_type(n->a) >= TY_INT && expr_type(n->a) <= TY_FIXED && expr_type(n->a) != TY_NIL)
+            fatal_node(n, "los números y los Bool no tienen el método .%s()", n->name);
         fatal_node(n, "(sin --gcc) .%s() aún no está", n->name);
         return TY_VOID;
     case E_VAR:
@@ -4032,12 +4743,12 @@ static int gen_expr(Node *n)
             return TY_VOID;
         }
     case E_CALL: {
-        long k;
+        nlong k;
         if (amiga_const(n, &k)) {                      /* sizeof, offsetof de una @amiga struct */
             load_imm(0, k);
             return TY_INT;
         }
-        return gen_call(n);
+        return fx_own(n, gen_call(n));
     }
     case E_ACAST:
         /* Ptr X(dirección): una dirección de 32 bits (en DashOS, con ceros arriba) */
@@ -4097,13 +4808,7 @@ static int gen_expr(Node *n)
         }
         if (expr_type(n) == TY_DOUBLE) {
             /* a op b con algún Double: dl_d_op(a, b, op), una caja nueva */
-            Node *a[2];
-            static const char conv[2] = {3, 3};
-            load_imm(0, n->op == P_PLUS ? 0 : n->op == P_MINUS ? 1 : n->op == P_STAR ? 2 : 3);
-            push_d0();
-            a[0] = n->a;
-            a[1] = n->b;
-            args_to_stack(a, 2, conv);
+            dbl_op_args(n, 0);
             rt_call("_dl_d_op", 3, 1);
             return TY_DOUBLE;
         }
@@ -4170,7 +4875,7 @@ static int gen_expr(Node *n)
 static Node *in_const(Node *n)
 {
     int i, t;
-    long a, b;
+    nlong a, b;
     for (i = 0; i < 4; i++) {
         t = expr_type(i < 3 ? n->args.v[i] : n->a);
         if (t != TY_INT && t != TY_CHAR && t != TY_BOOL)
@@ -4257,9 +4962,22 @@ static void gen_in(Node *n)
 }
 
 /* salta a label si n es verdadero (when_true) o falso */
+static void gen_branch_1(Node *n, int label, int when_true);
+
 static void gen_branch(Node *n, int label, int when_true)
 {
-    long k;
+    int h = hoists.n, l = locals.n;
+    if (n->kind == E_CALL) ord_begin(n);
+    gen_branch_1(n, label, when_true);
+    if (hoists.n > h) {
+        ord_end(h);
+        locals_cut(l);
+    }
+}
+
+static void gen_branch_1(Node *n, int label, int when_true)
+{
+    nlong k;
     Var v;
     switch (n->kind) {
     case E_NOT:
@@ -4289,7 +5007,17 @@ static void gen_branch(Node *n, int label, int when_true)
         return;
     case E_CMP: {
         int cc = gen_compare(n);
+        /* x != nil, x == nil: en uno de los dos caminos, x no es nil */
+        Node *x = expr_type(n->b) == TY_NIL ? n->a : expr_type(n->a) == TY_NIL ? n->b : NULL;
+        if (x && (n->op == P_NE) == when_true) {
+            uint64_t before = nn_cur;
+            nn_checked(x);
+            branch(cc ^ !when_true, label);
+            nn_cur = before;
+            return;
+        }
         branch(when_true ? cc : cc ^ 1, label);        /* cc ^ 1: la condición contraria */
+        if (x) nn_checked(x);
         return;
     }
     case E_INRANGE: {
@@ -4337,14 +5065,14 @@ static void gen_branch(Node *n, int label, int when_true)
 /* ---- instrucciones ---- */
 static void gen_block(NodeList *b);
 
-static int list_assigns(NodeList *l, const char *name);
 static int refs(Node *n, const char *name);
 static int list_refs(NodeList *l, const char *name);
 
 /* v = k */
-static void set_imm(Var *v, long k)
+static void set_imm(Var *v, nlong k)
 {
     if (v->kind == V_REG) load_imm(v->reg, k);
+    else if (v->kind == V_AREG && !k) clear_areg(v->reg);
     else {
         load_imm(0, k);
         store_d0(v);
@@ -4359,7 +5087,7 @@ static Var declare_slot(const char *name, int type, int *slot)
 }
 
 /* i * k en el cuerpo de un for, con k fijo y caro de multiplicar */
-typedef struct { Node *n; long k; } Mult;
+typedef struct { Node *n; nlong k; } Mult;
 #define MAX_MULTS 16
 #define MAX_SR 3
 
@@ -4414,7 +5142,7 @@ static void find_float_inv(Node *n, NodeList *body, const char *ivar, Node **inv
 static void find_mults(Node *n, const char *name, NodeList *body, Mult *m, int *nm)
 {
     Node *o = NULL;
-    long k;
+    nlong k;
     int i;
     if (!n || *nm >= MAX_MULTS) return;
     if (n->kind == E_BIN && n->op == P_STAR) {
@@ -4440,13 +5168,13 @@ static void find_mults(Node *n, const char *name, NodeList *body, Mult *m, int *
    i * k se lleva sumando paso * k en un hueco. Si no, se compara i con el final. */
 static void gen_for(Node *n)
 {
-    long from = 0, to = 0, step = 1, count = -1;
+    nlong from = 0, to = 0, step = 1, count = -1;
     int down = 0, top = new_label(), cont = new_label(), done = new_label(), test = -1;
     int step_known = 1, from_known, end_known, counted, use_i;
     int i_slot = -1, end_slot = -1, step_slot = -1, cnt_slot = -1, repl_base = repls.n;
     int nm = 0, nsr = 0, i, j;
     Mult m[MAX_MULTS];
-    long sr_k[MAX_SR];
+    nlong sr_k[MAX_SR];
     int sr_slot[MAX_SR];
     Node *inv[MAX_INV];
     int ninv = 0, inv_slot[MAX_INV];
@@ -4476,7 +5204,7 @@ static void gen_for(Node *n)
         if (down ? from >= to : from <= to)
             c = down ? ((long long)from - to) / -step + 1 : ((long long)to - from) / step + 1;
         if (c < 1 || c > 0xFFFFFFFFLL) counted = 0;     /* ninguna vuelta: como siempre */
-        else count = (long)c;
+        else count = (nlong)c;
     } else if (counted && step != 1 && step != -1) {
         counted = 0;
     }
@@ -4514,7 +5242,7 @@ static void gen_for(Node *n)
     for (j = 0; j < nsr; j++) {
         sr_v[j] = declare_slot("", TY_INT, &sr_slot[j]);   /* "": no se puede nombrar */
         if (from_known) {
-            set_imm(&sr_v[j], (long)(int32_t)((uint32_t)from * (uint32_t)sr_k[j]));
+            set_imm(&sr_v[j], (nlong)(int32_t)((uint32_t)from * (uint32_t)sr_k[j]));
         } else {
             load_var(0, &vi);
             mul_const(sr_k[j], -1);
@@ -4575,7 +5303,7 @@ static void gen_for(Node *n)
         }
     }
 
-    enter_loop();
+    enter_loop(&n->x->body);
     /* las veces que se usan en cada vuelta: comparar, contar e incrementar */
     if (i_slot >= 0) use_slot(i_slot);
     if (end_slot >= 0) use_slot(end_slot);
@@ -4588,6 +5316,7 @@ static void gen_for(Node *n)
     if (!counted) {
         test = new_label();
         branch(CC_T, test);
+        nn_enter(top, NULL);
     }
     def_label(top);
     mark_release(&ms);
@@ -4614,7 +5343,7 @@ static void gen_for(Node *n)
             add_imm_ea(step, &vi);
         }
     }
-    for (j = 0; j < nsr; j++) add_imm_ea((long)(int32_t)((uint32_t)step * (uint32_t)sr_k[j]), &sr_v[j]);
+    for (j = 0; j < nsr; j++) add_imm_ea((nlong)(int32_t)((uint32_t)step * (uint32_t)sr_k[j]), &sr_v[j]);
     if (counted) {
         loop_count(&vc, top, count < 0 || count > 65536);
     } else {
@@ -4730,7 +5459,7 @@ static int gen_update(Node *n)
 {
     Node *e = n->a, *other;
     Var v;
-    long k;
+    nlong k;
     int op, kind = lookup_kind(n->name);
     if (e->kind != E_BIN) return 0;
     op = e->op;
@@ -4744,7 +5473,7 @@ static int gen_update(Node *n)
         if (v.kind == V_NONE || v.kind == V_CONST) return 0;
         for (i = 0; i < nt; i++) {
             if (i) v = lookup(n->name);                /* cuenta cada uso */
-            if (fold(t[i], &k)) add_imm_ea(neg[i] ? (long)(int32_t)(0u - (uint32_t)k) : k, &v);
+            if (fold(t[i], &k)) add_imm_ea(neg[i] ? (nlong)(int32_t)(0u - (uint32_t)k) : k, &v);
             else op_into(neg[i], &v, t[i]);
         }
         return 1;
@@ -4781,7 +5510,7 @@ static int gen_update(Node *n)
    en un registro antes de empezar, si queda alguno: cmp.l dN,dM en vez de cmpi.l. */
 static void hoist_consts(Node *c)
 {
-    long k;
+    nlong k;
     Node *side;
     if (c->kind == E_NOT) hoist_consts(c->a);
     if (c->kind == E_AND || c->kind == E_OR) {
@@ -4831,7 +5560,7 @@ static int true_at_entry(Node *c)
 {
     Node *vn;
     Local *lc;
-    long k, lo, hi;
+    nlong k, lo, hi;
     int op;
     if (c->kind != E_CMP) return 0;
     op = c->op;
@@ -4865,10 +5594,10 @@ static int has_continue(NodeList *l)
 }
 
 /* ¿es s "v = v + d" (o v - d, d + v) con d fijo? Devuelve d (0 si no) */
-static long step_of(Node *s, const char *v)
+static nlong step_of(Node *s, const char *v)
 {
     Node *e = s->a;
-    long d;
+    nlong d;
     if (s->kind != S_ASSIGN || strcmp(s->name, v) || e->kind != E_BIN) return 0;
     if (e->op == P_PLUS && e->a->kind == E_VAR && !strcmp(e->a->name, v) && fold(e->b, &d)) return d;
     if (e->op == P_PLUS && e->b->kind == E_VAR && !strcmp(e->b->name, v) && fold(e->a, &d)) return d;
@@ -4886,7 +5615,7 @@ static int gen_counted_while(Node *n)
 {
     Node *c = n->a, *vn, *end;
     Local *lc;
-    long k;
+    nlong k;
     int op, up, i, inc = 0, slot, top, done;
     Var vv, vc;
     Loop lp;
@@ -4935,7 +5664,7 @@ static int gen_counted_while(Node *n)
     vc = slot_var(slot, TY_INT);
     store_d0(&vc);
     use_slot(slot);
-    enter_loop();
+    enter_loop(&n->x->body);
     use_slot(slot);
     /* si en la segunda pasada el hueco se queda sin registro, el bucle va con su condición (S_WHILE), que lee
        el fin en cada vuelta: tiene que seguir vivo en todo el bucle (si no, su registro lo toma otra variable) */
@@ -4969,7 +5698,7 @@ static int assign_in_reg(Node *n)
 {
     Node *e = n->a;
     Var v, va, vb;
-    long k;
+    nlong k;
     if (e->kind != E_BIN || (e->op != P_PLUS && e->op != P_MINUS) || expr_type(e) != TY_INT) return 0;
     v = lookup(n->name);
     if (v.kind != V_NONE && (v.kind != V_REG || v.type != TY_INT)) return 0;
@@ -5102,17 +5831,57 @@ static void gen_str_assign(Node *n, int ty)
         store_d0(&v);
         return;
     }
+    if ((lc || fresh) && is_lent(0, n->name)) {
+        /* toma prestado el texto (nil, un literal o algo que cuelga de donde nada cambia): ni copia ni free */
+        if (e->kind == E_NIL) load_imm(0, 0);
+        else if (ty == TY_DOUBLE) dbl_value(e);
+        else value(e);
+        v = fresh ? declare(n->name, ty) : lookup(n->name);
+        store_d0(&v);
+        return;
+    }
     if (fresh && e->kind == E_NIL) {
         v = declare(n->name, ty);
         locals.v[locals.n - 1].owned = 1;
         set_imm(&v, 0);
         return;
     }
-    if (ty == TY_STR && str_set_join(n, e, fresh)) return;
-    if (ty == TY_STR && e->kind != E_NIL && (lc || fresh) && is_lent(0, n->name)) {
-        /* toma prestado el texto (un literal, o de una lista o diccionario de un parámetro): ni copia ni free */
+    if (ty == TY_STR && e->kind == E_STR) {
+        /* un literal se comparte (KEEP en su cabecera): fuera el texto de antes y ya está */
+        if (!fresh) {
+            v = lookup(n->name);
+            push_ea(&v);
+            rt_call("_dl_str_free", 1, 0);
+        }
         value(e);
-        v = fresh ? declare(n->name, ty) : lookup(n->name);
+        if (fresh) {
+            v = declare(n->name, ty);
+            locals.v[locals.n - 1].owned = 1;
+        }
+        store_d0(&v);
+        return;
+    }
+    if (ty == TY_STR && str_set_join(n, e, fresh)) return;
+    if (ty == TY_DOUBLE && e->kind != E_NIL && (is_dbl_op(e) || !fresh)) {
+        /* en la caja de la variable, sin pedir otra */
+        int op = is_dbl_op(e);
+        if (op) {
+            dbl_op_args(e, 0);
+        } else {
+            dbl_value(e);
+            push_d0();
+        }
+        if (fresh) {
+            push_word(0);
+        } else {
+            v = lookup(n->name);
+            push_ea(&v);
+        }
+        rt_call(op ? "_dl_d_assign_op" : "_dl_d_assign", op ? 4 : 2, 0);
+        if (fresh) {
+            v = declare(n->name, ty);
+            locals.v[locals.n - 1].owned = 1;
+        }
         store_d0(&v);
         return;
     }
@@ -5126,7 +5895,7 @@ static void gen_str_assign(Node *n, int ty)
         v = lookup(n->name);
         push_ea(&v);
     }
-    rt_call(is_tmp_expr(e) ? "_dl_str_assign" : "_dl_str_assign_copy", 2, 0);
+    rt_call(may_be_tmp(e) ? "_dl_str_assign" : "_dl_str_assign_copy", 2, 0);
     if (fresh) {
         v = declare(n->name, ty);
         locals.v[locals.n - 1].owned = 1;
@@ -5141,11 +5910,12 @@ static void gen_global_inits(void)
     for (i = 0; i < prog->globals.n; i++) {
         Global *g = &prog->globals.v[i];
         Var v;
-        long k;
+        nlong k;
         v.kind = V_GLOBAL;
         v.off = global_off(i);
         v.type = global_type[i];
         if (g->init->kind == E_NIL) continue;
+        list_hint(g->init, global_type[i]);            /* ([1, 2] en una [Double]: cajas, no Float) */
         if (IS_STRLIKE(global_type[i])) {
             if (global_type[i] == TY_DOUBLE) dbl_value(g->init);
             else str_value(g->init);
@@ -5178,8 +5948,8 @@ static void gen_obj_assign(Node *n, int tt)
     int fresh = n->kind == S_VAR || (!lc && !lookup_global(n->name)), lit = is_new_obj(e);
     Var v;
     if (lc && lc->slot < 0) fatal_node(n, "%s es una constante", n->name);
-    if ((e->kind == E_FIELD || e->kind == E_INDEX) && (lc || fresh) && is_lent(1, n->name)) {
-        /* toma prestado el objeto (de un campo o elemento de lo que sostiene otro): sin referencia propia */
+    if ((lc || fresh) && is_lent(1, n->name)) {
+        /* toma prestado el objeto (algo que cuelga de donde nada cambia, o nil): sin referencia propia */
         value(e);
         v = fresh ? declare(n->name, tt) : lookup(n->name);
         store_d0(&v);
@@ -5242,7 +6012,7 @@ static void gen_foreach_str(Node *n)
         vl = declare_slot("", TY_INT, &len_slot);
         store_d0(&vl);
     }
-    enter_loop();
+    enter_loop(&n->x->body);
     if (src_slot >= 0) use_slot(src_slot);
     use_slot(idx_slot);
     if (len_slot >= 0) use_slot(len_slot);
@@ -5445,25 +6215,39 @@ static void compute_keeps(void)
     fixpoint(keeps_fn, keeps_eval);
 }
 
-/* ---- variables que toman prestado su valor, sin copia ni referencia propia (como ./dash: D66 los textos, Lorraine
-   D44 los objetos) ----
-   Una función "no libera" si nada de lo que hace, ni lo que llama, puede liberar algo que ya existía: ningún x[i] = y,
-   pop, remove ni clear; ningún campo que no sea un número asignado (de los objetos: tampoco un texto); ninguna global
-   ni parámetro que no sea un número reasignado; ni ventanas, ni EventLoop; solo builtins sin retrollamadas,
-   constructores y funciones como ella. En una así:
-   - un texto que solo recibe literales y elementos de una lista o diccionario de textos que cuelga de un parámetro
-     (d[k], l[i], d.get(k, literal o parámetro)) apunta al texto, sin copiarlo (y sin liberarlo al salir);
-   - un struct, lista o diccionario que solo recibe campos o elementos de un parámetro, global u otra variable así, y
-     que no sale de la función (return, a otra variable, campo, lista, literal, constructor o builtin), también. */
-typedef struct { char *name, *root; int kind; } LentAssign;   /* kind: 0 otro, 1 literal, 2 texto prestable, 3 objeto */
+/* ¿es name una variable de la función que se recorre (walk_types)? */
+static int in_tenv(const char *name)
+{
+    int i;
+    for (i = tenv.n - 1; i >= tenv_base; i--)
+        if (tenv.v[i].name[0] == name[0] && !strcmp(tenv.v[i].name, name)) return 1;
+    return 0;
+}
+
 typedef struct { char **v; int n, cap; } NameVec;
+#include "efectos.c"
+#include "orden.c"
+
+/* ---- variables que toman prestado su valor, sin copia ni referencia propia ----
+   Un texto u objeto que cuelga de algo que nada cambia mientras corre la función (efectos.c) no necesita copia ni
+   referencia. Una variable así:
+   - solo recibe nil, literales y cosas que cuelgan (a.b, l[i], d[k], d.get(k, x), o la cosa misma) de un parámetro que
+     la función no cambia, de una global, de la variable de un for o de otra variable así;
+   - y ninguno de los sitios por los que pasan está en W de la función (lo que puede escribir, ella o lo que llama).
+   Se usa como un parámetro: quien la guarda, la devuelve o la pasa hace con ella lo mismo que con uno.
+   (./dash tiene algo parecido, más corto: D66 y Lorraine D44)
+ */
+/* name recibe algo de la cadena chain (efectos.c; -1: algo nuevo, o no se sabe). loop: es la variable de un for, y list
+   la cadena de su lista. El bucle sostiene la lista: x vale mientras dura si nada escribe sus elementos; y para que otra
+   variable cuelgue de x, o devolverla, también tiene que valer la lista (LentName.leaf: no vale) */
+typedef struct { char *name; unsigned hash; int chain, str, loop, list, fresh; } LentAssign;
 typedef struct {
     struct { LentAssign *v; int n, cap; } as;
-    NameVec others, escaped, lstr, lobj;
-    int frees;   /* 1: puede liberar un texto u objeto (campo, parámetro o global); 2: un objeto */
+    NameVec lstr, lobj;
+    IntVec rets;   /* las cadenas de lo que devuelve */
+    int ch0, ch1;  /* sus cadenas en fx_ch */
 } LentInfo;
 static LentInfo *lent_info;
-static char *nofree_txt, *nofree_obj;
 
 static int name_in(NameVec *v, const char *name)
 {
@@ -5473,95 +6257,24 @@ static int name_in(NameVec *v, const char *name)
     return 0;
 }
 
-static void name_add(NameVec *v, char *name)
-{
-    if (!name_in(v, name)) VEC_PUSH(*v, name);
-}
-
-static int harmless(int t, int objs)
-{
-    return t == TY_INT || t == TY_BOOL || t == TY_CHAR || t == TY_FIXED || t == TY_FLOAT ||
-           (objs && (t == TY_STR || t == TY_DOUBLE));
-}
-
-/* el campo name del struct st (-1: de todos los structs con un campo así) guarda algo que no se libera */
-static int field_harmless(int st, const char *name, int objs)
-{
-    int i, j;
-    for (i = 0; i < prog->structs.n; i++) {
-        Struct *s = &prog->structs.v[i];
-        if (st >= 0 && i != st) continue;
-        for (j = 0; j < s->fields.n; j++)
-            if (!strcmp(s->fields.v[j].name, name) && !harmless(s->fields.v[j].type, objs)) return 0;
-    }
-    return 1;
-}
-
-static int in_tenv(const char *name)
-{
-    int i;
-    for (i = tenv.n - 1; i >= tenv_base; i--)
-        if (tenv.v[i].name[0] == name[0] && !strcmp(tenv.v[i].name, name)) return 1;
-    return 0;
-}
-
-/* la variable de la que cuelga e (a.b.c, l[i].x...), o NULL */
-static char *lent_root(Node *e, int index_too)
-{
-    while (e->kind == E_FIELD || (index_too && e->kind == E_INDEX)) e = e->a;
-    return e->kind == E_VAR ? e->name : NULL;
-}
-
-static int lent_str_value(Func *f, Node *v)
-{
-    int tc;
-    char *r;
-    Node *c;
-    if (v->kind == E_INDEX) {
-        c = v->a;
-    } else if (v->kind == E_MCALL && !strcmp(v->name, "get") && v->args.n == 2) {
-        Node *d = v->args.v[1];
-        int pi;
-        c = v->a;
-        if (!(d->kind == E_STR || (d->kind == E_VAR && (pi = param_index(f, d->name)) >= 0 &&
-                                   f->params.v[pi].type == TY_STR))) return 0;
-        if (!IS_DICT(expr_type(c))) return 0;
-    } else {
-        return 0;
-    }
-    tc = expr_type(c);
-    if (!((IS_DICT(tc) && dict_types.v[tc - TY_DICT].val == TY_STR) || tc == TY_ARR + TY_STR)) return 0;
-    r = lent_root(c, 0);
-    return r && param_index(f, r) >= 0;
-}
-
-static void lent_escape(LentInfo *li, Node *e)
-{
-    if (e && e->kind == E_VAR) name_add(&li->escaped, e->name);
-}
-
-/* los objetos que salen dentro de una expresión: a una lista o diccionario literal, a push/insert, a un builtin o
-   constructor */
-static void lent_escapes_expr(LentInfo *li, Node *e)
-{
-    int i;
-    if (!e) return;
-    if (e->kind == E_LIST) for (i = 0; i < e->args.n; i++) lent_escape(li, e->args.v[i]);
-    if (e->kind == E_DICT) for (i = 1; i < e->args.n; i += 2) lent_escape(li, e->args.v[i]);
-    if (e->kind == E_MCALL && (!strcmp(e->name, "push") || !strcmp(e->name, "insert")))
-        for (i = 0; i < e->args.n; i++) lent_escape(li, e->args.v[i]);
-    if (e->kind == E_CALL && !find_func(e->name, NULL))
-        for (i = 0; i < e->args.n; i++) lent_escape(li, e->args.v[i]);
-    lent_escapes_expr(li, e->a);
-    lent_escapes_expr(li, e->b);
-    lent_escapes_expr(li, e->x->c);
-    for (i = 0; i < e->args.n; i++) lent_escapes_expr(li, e->args.v[i]);
-}
-
 static void lent_begin(void)
 {
     lent_info = xmalloc(sizeof(LentInfo) * (prog->funcs.n + 1));
     memset(lent_info, 0, sizeof(LentInfo) * (prog->funcs.n + 1));
+    fx_begin();
+}
+
+static void lent_add(LentInfo *li, char *name, int str, int chain, int loop, int list, int fresh)
+{
+    LentAssign la;
+    la.name = name;
+    la.hash = name_hash(name);
+    la.chain = chain;
+    la.str = str;
+    la.loop = loop;
+    la.list = list;
+    la.fresh = fresh;
+    VEC_PUSH(li->as, la);
 }
 
 /* walk_types (collect_set) con los tipos de las variables a mano: lo de cada sentencia de la función collect_fn */
@@ -5569,159 +6282,246 @@ static void collect_lent(Node *st)
 {
     LentInfo *li;
     Func *f;
+    int t;
+    fx_scan_stmt(st);
     if (collect_fn < 0) return;
     li = &lent_info[collect_fn];
     f = &prog->funcs.v[collect_fn];
+    fx_stmt(&fx[collect_fn], st);
     switch (st->kind) {
-    case S_STORE:
-        if (st->b->kind == E_FIELD) {
-            int ts = expr_type(st->b->a), s = IS_STRUCT(ts) ? ts - TY_STRUCT : -1;
-            if (!field_harmless(s, st->b->name, 0)) li->frees |= 1;
-            if (!field_harmless(s, st->b->name, 1)) li->frees |= 2;
-        }
-        lent_escape(li, st->a);
+    case S_ASSIGN:
+        if (param_index(f, st->name) >= 0) break;
+        t = var_type(st->name);
+        if (!in_tenv(st->name) && t != TY_VOID) break;     /* una global */
+        if (t == TY_VOID) t = expr_type(st->a);
+        if (IS_REF(t)) lent_add(li, st->name, IS_STRLIKE(t), fx_build(st->a, t), 0, -1, fx_fresh(st->a));
         break;
-    case S_ASSIGN: {
-        int pi = param_index(f, st->name);
-        LentAssign la;
-        if (pi >= 0) {
-            if (!harmless(f->params.v[pi].type, 0)) li->frees |= 1;
-            if (!harmless(f->params.v[pi].type, 1)) li->frees |= 2;
-            break;
+    case S_VAR:
+        t = st->x->type;
+        if (IS_REF(t)) lent_add(li, st->name, IS_STRLIKE(t), fx_build(st->a, t), 0, -1, fx_fresh(st->a));
+        break;
+    case S_FOREACH: {
+        int c = -1, p;
+        t = expr_type(st->a);
+        if (!IS_ARR(t) || !IS_REF(t - TY_ARR)) break;
+        if ((p = fx_elem(t)) >= 0 && !list_assigns(&st->x->body, st->name)) {
+            FxChain q;
+            memset(&q, 0, sizeof q);
+            q.call = q.also = -1;
+            q.at = fx_pl.n;
+            q.n = 1;
+            VEC_PUSH(fx_pl, p);
+            c = fx_ch.n;
+            VEC_PUSH(fx_ch, q);
         }
-        if (!in_tenv(st->name) && var_type(st->name) != TY_VOID) {   /* una global */
-            li->frees |= 1;
-            if (!harmless(var_type(st->name), 1)) li->frees |= 2;
-            break;
-        }
-        la.name = st->name;
-        la.root = NULL;
-        la.kind = 0;
-        if (st->a->kind == E_STR) la.kind = 1;
-        else if (lent_str_value(f, st->a)) la.kind = 2;
-        else if ((st->a->kind == E_FIELD || st->a->kind == E_INDEX) && IS_OBJ(expr_type(st->a)) &&
-                 (la.root = lent_root(st->a, 1))) la.kind = 3;
-        VEC_PUSH(li->as, la);
-        lent_escape(li, st->a);
+        lent_add(li, st->name, IS_STRLIKE(t - TY_ARR), c, 1, fx_build(st->a, t), 0);
         break;
     }
-    case S_VAR: case S_FOREACH: case S_FOR:
-        name_add(&li->others, st->name);
-        break;
     case S_RETURN:
-        lent_escape(li, st->a);
+        if (st->a && IS_REF(f->ret)) VEC_PUSH(li->rets, fx_build(st->a, f->ret));
         break;
     }
-    lent_escapes_expr(li, st->a);
-    if (st->kind != S_ASSIGN && st->kind != S_VAR) lent_escapes_expr(li, st->b);
 }
 
-static int call_nofree(Node *e, char *nf)
+typedef struct { int first, bad, leaf, loop, str, seen; } LentName;   /* un nombre distinto: su primera asignación */
+
+/* de dónde cuelga lo que guarda la variable k (names) de la función i, que toma prestado su valor: a su fx_ret */
+static void lent_ret_var(int i, LentName *names, int nn, int k, FxRet *r);
+
+/* una cadena que devuelve la función i: a su fx_ret (r->lent 0 si no es prestado) */
+static void lent_ret_chain(int i, LentName *names, int nn, int c, FxRet *r)
 {
-    int idx, b;
-    if (find_func(e->name, &idx)) {
-        FIX_READ(idx);
-        return nf[idx];
+    IntVec pl;
+    NameVec roots;
+    int weak = 0, j, k;
+    memset(&pl, 0, sizeof pl);
+    memset(&roots, 0, sizeof roots);
+    if (c < 0 || !fx_walk(c, &pl, &roots, &weak)) r->lent = 0;
+    for (j = 0; j < pl.n && r->lent; j++) {
+        for (k = 0; k < r->w.n; k++) if (r->w.v[k] == pl.v[j]) break;
+        if (k == r->w.n) VEC_PUSH(r->w, pl.v[j]);
     }
-    if (find_struct(e->name) >= 0) return 1;
-    if (passes_func(e)) return 0;
-    if (!strncmp(e->name, "mui_", 4) || !strncmp(e->name, "ra_", 3)) return 0;
-    if (!strcmp(e->name, "Int") || !strcmp(e->name, "Float") || !strcmp(e->name, "Double") ||
-        !strcmp(e->name, "Fixed")) return 1;
-    if ((b = find_builtin(e->name)) >= 0) return 1;
+    if (weak) r->weak = 1;
+    for (j = 0; j < roots.n && r->lent; j++) {
+        if ((k = param_index(&prog->funcs.v[i], roots.v[j])) >= 0) {
+            if (param_set[i][k] || k > 31) r->lent = 0;
+            else r->params |= (uint32_t)1 << k;
+            continue;
+        }
+        for (k = 0; k < nn; k++) if (!strcmp(lent_info[i].as.v[names[k].first].name, roots.v[j])) break;
+        if (k == nn || names[k].bad || names[k].leaf) r->lent = 0;
+        else lent_ret_var(i, names, nn, k, r);
+    }
+    xfree(pl.v);
+    xfree(roots.v);
+}
+
+static void lent_ret_var(int i, LentName *names, int nn, int k, FxRet *r)
+{
+    LentInfo *li = &lent_info[i];
+    LentAssign *a = &li->as.v[names[k].first];
+    int j;
+    if (names[k].seen) return;
+    names[k].seen = 1;
+    for (j = 0; j < li->as.n && r->lent; j++)
+        if (li->as.v[j].hash == a->hash && !strcmp(li->as.v[j].name, a->name)) {
+            lent_ret_chain(i, names, nn, li->as.v[j].chain, r);
+            if (li->as.v[j].loop && r->lent) lent_ret_chain(i, names, nn, li->as.v[j].list, r);
+        }
+}
+
+/* las variables prestadas de la función i, y si lo que devuelve lo es (fx_ret), con lo que se sabe de las demás. 1: ha
+   cambiado lo que devuelve */
+static int lent_eval(int i)
+{
+    static IntVec pl, deps;                            /* deps: variable, la variable de la que cuelga ella (0) o su lista (1)... */
+    static NameVec roots;
+    LentInfo *li = &lent_info[i];
+    Func *f = &prog->funcs.v[i];
+    int j, k, m, n = li->as.n, nn = 0, changed, res = 0;
+    LentName *names = NULL;
+    li->lstr.n = li->lobj.n = 0;
+    if (n) {
+        int *var = xmalloc(sizeof(int) * n);
+        names = xmalloc(sizeof(LentName) * n);
+        deps.n = 0;
+        for (j = 0; j < n; j++) {
+            LentAssign *a = &li->as.v[j];
+            for (k = 0; k < nn; k++)
+                if (li->as.v[names[k].first].hash == a->hash && !strcmp(li->as.v[names[k].first].name, a->name)) break;
+            if (k == nn) {
+                memset(&names[nn], 0, sizeof *names);
+                names[nn].first = j;
+                names[nn].str = a->str;
+                names[nn++].loop = a->loop;
+            }
+            var[j] = k;
+            if (a->str != names[k].str || a->loop != names[k].loop) names[k].bad = 1;
+        }
+        for (j = 0; j < n; j++) {
+            LentAssign *a = &li->as.v[j];
+            int list;
+            k = var[j];
+            for (list = 0; list <= a->loop && !names[k].bad; list++) {
+                int c = list ? a->list : a->chain, weak = 0, *no = list ? &names[k].leaf : &names[k].bad;
+                pl.n = roots.n = 0;
+                if (c < 0 || !fx_walk(c, &pl, &roots, &weak) || ((pl.n || weak) && fx_own_hits(i, pl.v, pl.n, weak))) {
+                    *no = 1;
+                    continue;
+                }
+                for (m = 0; m < roots.n && !*no; m++) {
+                    int p = param_index(f, roots.v[m]), v;
+                    if (p >= 0) {
+                        if (param_set[i][p]) *no = 1;
+                        continue;
+                    }
+                    for (v = 0; v < nn; v++) if (!strcmp(li->as.v[names[v].first].name, roots.v[m])) break;
+                    if (v == nn) *no = 1;
+                    else {
+                        VEC_PUSH(deps, k);
+                        VEC_PUSH(deps, v);
+                        VEC_PUSH(deps, list);
+                    }
+                }
+            }
+        }
+        do {
+            changed = 0;
+            for (j = 0; j < deps.n; j += 3) {
+                int *no = deps.v[j + 2] ? &names[deps.v[j]].leaf : &names[deps.v[j]].bad;
+                if ((names[deps.v[j + 1]].bad || names[deps.v[j + 1]].leaf) && !*no) *no = changed = 1;
+            }
+        } while (changed);
+        for (k = 0; k < nn; k++)
+            if (!names[k].bad) {
+                char *name = li->as.v[names[k].first].name;
+                if (names[k].str) VEC_PUSH(li->lstr, name);
+                else VEC_PUSH(li->lobj, name);
+            }
+        xfree(var);
+    }
+    if (fx_ret[i].lent) {
+        FxRet *r = &fx_ret[i];
+        int w = r->w.n, weak = r->weak;
+        uint32_t params = r->params;
+        for (k = 0; k < nn; k++) names[k].seen = 0;
+        for (j = 0; j < li->rets.n && r->lent; j++) lent_ret_chain(i, names, nn, li->rets.v[j], r);
+        res = !r->lent || r->w.n != w || r->weak != weak || r->params != params;
+    }
+    xfree(names);
+    return res;
+}
+
+/* ¿la llama algo que no es una llamada por su nombre (C, un puntero a función, una interfaz)? */
+static int called_unseen(Func *f)
+{
+    int i, j;
+    const char *dot = strchr(f->name, '.');
+    if (f->native || f->as_value || f->exported) return 1;
+    if (!dot) return 0;
+    for (i = 0; i < prog->structs.n; i++) {
+        Struct *s = &prog->structs.v[i];
+        if (!s->iface) continue;
+        for (j = 0; j < s->methods.n; j++)
+            if (!strcmp(s->methods.v[j].name, dot + 1)) return 1;
+    }
     return 0;
 }
 
-static int node_nofree(Node *e, char *nf);
-
-static int list_nofree(NodeList *l, char *nf)
-{
-    int i;
-    for (i = 0; i < l->n; i++)
-        if (!node_nofree(l->v[i], nf)) return 0;
-    return 1;
-}
-
-static int node_nofree(Node *e, char *nf)
-{
-    if (!e) return 1;
-    switch (e->kind) {
-    case S_EVLOOP: case S_WINDOW: case S_ON: case S_STOP:
-        return 0;
-    case S_STORE:
-        if (e->b->kind == E_INDEX) return 0;
-        break;
-    case E_MCALL: {
-        int i;
-        if (!strcmp(e->name, "pop") || !strcmp(e->name, "remove") || !strcmp(e->name, "clear")) return 0;
-        methods_sync();
-        NIDX_FOR(&idx_methods, e->name, i)
-            if (!strcmp(method_suffix.v[i], e->name)) {
-                FIX_READ(i);
-                if (!nf[i]) return 0;
-            }
-        break;
-    }
-    case E_CALL:
-        if (!call_nofree(e, nf)) return 0;
-        break;
-    }
-    return node_nofree(e->a, nf) && node_nofree(e->b, nf) && node_nofree(e->x->c, nf) && list_nofree(&e->args, nf) &&
-           list_nofree(&e->x->body, nf) && list_nofree(&e->x->els, nf);
-}
-
-static char *nofree_cur;
-static int nofree_eval(int i) { return list_nofree(&prog->funcs.v[i].body, nofree_cur); }
-
-static void nofree_fixpoint(char *nf, int bit)
-{
-    int i;
-    for (i = 0; i < prog->funcs.n; i++) nf[i] = !prog->funcs.v[i].native && !(lent_info[i].frees & bit);
-    nofree_cur = nf;
-    fixpoint(nf, nofree_eval);
-}
-
+/* Con todo recogido: W cerrado y, hasta que nada cambie, qué variables toman prestado su valor y qué funciones lo
+   devuelven (se empieza por que sí todas las que se puede; cada vuelta solo quita variables y funciones y añade sitios;
+   cuando cambia lo que devuelve una, se vuelven a mirar las que la llaman) */
 static void lent_end(void)
 {
-    int i, j, k, changed;
-    nofree_txt = xmalloc(prog->funcs.n + 1);
-    nofree_obj = xmalloc(prog->funcs.n + 1);
-    nofree_fixpoint(nofree_txt, 1);
-    nofree_fixpoint(nofree_obj, 2);
-    for (i = 0; i < prog->funcs.n; i++) {
-        LentInfo *li = &lent_info[i];
-        Func *f = &prog->funcs.v[i];
-        for (j = 0; j < li->as.n; j++) {
-            char *name = li->as.v[j].name;
-            int all_str = 1, any_str = 0, all_obj = 1;
-            if (name_in(&li->lstr, name) || name_in(&li->lobj, name) || name_in(&li->others, name)) continue;
-            for (k = 0; k < li->as.n; k++)
-                if (!strcmp(li->as.v[k].name, name)) {
-                    int kd = li->as.v[k].kind;
-                    if (kd != 1 && kd != 2) all_str = 0;
-                    if (kd == 2) any_str = 1;
-                    if (kd != 3) all_obj = 0;
+    int n = prog->funcs.n, i, j, qh = 0, qt = 0, *queue = xmalloc(sizeof(int) * (n + 1));
+    char *inq = xmalloc(n + 1);
+    IntVec *callers = xmalloc(sizeof(IntVec) * (n + 1));
+    for (i = 0; i < n; i++)                            /* lo que escribe por una variable: si no es solo de lo que hace ella */
+        for (j = 0; j < fx[i].lw.n; j++) {
+            FxLocal *q = &fx[i].lw.v[j];
+            LentInfo *li = &lent_info[i];
+            int k, fresh = param_index(&prog->funcs.v[i], q->name) < 0, seen = 0;
+            for (k = 0; k < li->as.n && fresh; k++)
+                if (!strcmp(li->as.v[k].name, q->name)) {
+                    seen = 1;
+                    fresh = li->as.v[k].fresh;
                 }
-            if (nofree_txt[i] && all_str && any_str && !name_in(&li->escaped, name)) VEC_PUSH(li->lstr, name);
-            if (nofree_obj[i] && all_obj && !name_in(&li->escaped, name)) VEC_PUSH(li->lobj, name);
+            if (!fresh || !seen) fx_write(&fx[i], q->place);
         }
-        /* lo que cuelga de una variable con referencia propia puede irse cuando esa cambia */
-        cur_file_g = f->file;
-        for (changed = 1; changed; ) {
-            changed = 0;
-            for (j = 0; j < li->lobj.n; j++)
-                for (k = 0; k < li->as.n; k++) {
-                    char *r = li->as.v[k].root;
-                    if (strcmp(li->as.v[k].name, li->lobj.v[j])) continue;
-                    if (param_index(f, r) < 0 && !lookup_global(r) && !name_in(&li->lobj, r)) {
-                        li->lobj.v[j] = li->lobj.v[--li->lobj.n];
-                        changed = 1;
-                        break;
-                    }
-                }
+    fx_close();
+    memset(callers, 0, sizeof(IntVec) * (n + 1));
+    for (i = 0; i < n; i++) {
+        LentInfo *li = &lent_info[i];
+        fx_ret[i].lent = IS_REF(prog->funcs.v[i].ret) && li->rets.n && !called_unseen(&prog->funcs.v[i]);
+        for (j = li->ch0; j < li->ch1; j++) {
+            int c = fx_ch.v[j].call;
+            if (c >= 0 && (!callers[c].n || callers[c].v[callers[c].n - 1] != i)) VEC_PUSH(callers[c], i);
+        }
+        inq[i] = li->as.n || li->rets.n;
+        if (inq[i]) queue[qt++] = i;
+    }
+    qt %= n + 1;
+    while (qh != qt) {
+        i = queue[qh];
+        qh = (qh + 1) % (n + 1);
+        inq[i] = 0;
+        if (!lent_eval(i)) continue;
+        for (j = 0; j < callers[i].n; j++) {
+            int c = callers[i].v[j];
+            if (inq[c]) continue;
+            inq[c] = 1;
+            queue[qt] = c;
+            qt = (qt + 1) % (n + 1);
         }
     }
-    cur_file_g = 0;
+    for (i = 0; i < fx_risks.n; i++) {
+        FxRisk *q = &fx_risks.v[i];
+        if (fx_risky(q->chain, q->busy, q->nbusy)) q->n->op = 1;
+    }
+    for (i = 0; i < n; i++) xfree(callers[i].v);
+    xfree(callers);
+    xfree(queue);
+    xfree(inq);
 }
 
 /* ¿name toma prestado su valor en la función que se genera ahora (obj: un objeto; si no, un texto)? */
@@ -5802,17 +6602,15 @@ static void gen_keys_loop(Node *n)
     ms = mark_begin();
     enter_scope();
     value(n->a->a);
-    vd = declare_slot("", t, &d_slot);
-    locals.v[locals.n - 1].owned = 2;                  /* al acabar, _dash_release */
+    vd = declare_slot("", t, &d_slot);                 /* (lo sostiene su variable: el cuerpo no la cambia) */
     store_d0(&vd);
-    push_d0();
-    rt_call("_dl_hold", 1, 0);
     vi = declare_slot("", TY_INT, &idx_slot);
     set_imm(&vi, 0);
-    enter_loop();
+    enter_loop(&n->x->body);
     use_slot(d_slot);
     use_slot(idx_slot);
     branch(CC_T, test);
+    nn_enter(top, NULL);
     def_label(top);
     mark_release(&ms);
     if (auto_brk && body_calls(&n->x->body)) brk_check();   /* con llamadas: Ctrl-C (no cuesta nada a su lado) */
@@ -5913,6 +6711,12 @@ static int body_frozen(Node *e)
 
 /* for x in lista con el cuerpo sin nada que cambie listas (body_frozen) y sin referencia ni copia por vuelta: un
    puntero a los datos que avanza y las vueltas que quedan, leídos una vez (como gcc con el C de ./dash) */
+/* ¿sostiene ya otra cosa la lista l de un for mientras dura (una variable o parámetro que el cuerpo no cambia)? */
+static int loop_held(Node *n, Node *l)
+{
+    return l->kind == E_VAR && find_local(l->name) && !list_assigns(&n->x->body, l->name);
+}
+
 static void gen_foreach_frozen(Node *n, int t, int et, int arr_slot, MarkScope *ms)
 {
     int top = new_label(), cont = new_label(), done = new_label(), ptr_slot, cnt_slot;
@@ -5930,7 +6734,7 @@ static void gen_foreach_frozen(Node *n, int t, int et, int arr_slot, MarkScope *
     load_a0_raw(ARR_DATA);                             /* los datos */
     vp = declare_slot("", TY_INT, &ptr_slot);
     store_d0(&vp);
-    enter_loop();
+    enter_loop(&n->x->body);
     use_slot(arr_slot);
     use_slot(ptr_slot);
     use_slot(cnt_slot);
@@ -5985,11 +6789,14 @@ static void gen_foreach(Node *n)
     enter_scope();
     value(n->a);
     va = declare_slot("", t, &arr_slot);
-    locals.v[locals.n - 1].owned = 2;                  /* al acabar, _dash_release */
     store_d0(&va);
-    push_d0();
-    rt_call("_dl_hold", 1, 0);
-    keep = (IS_OBJ(et) && !loop_keeps_elements(n)) || (IS_STRLIKE(et) && list_assigns(&n->x->body, n->name));
+    if (!loop_held(n, n->a)) {
+        locals.v[locals.n - 1].owned = 2;              /* al acabar, _dash_release */
+        push_d0();
+        rt_call("_dl_hold", 1, 0);
+    }
+    keep = (IS_OBJ(et) && !is_lent(1, n->name) && !loop_keeps_elements(n)) ||
+           (IS_STRLIKE(et) && (list_assigns(&n->x->body, n->name) || !is_lent(0, n->name)));
     if (!keep && !debug) {
         int frozen = 1, i;
         for (i = 0; i < n->x->body.n && frozen; i++) frozen = body_frozen(n->x->body.v[i]);
@@ -6000,10 +6807,11 @@ static void gen_foreach(Node *n)
     }
     vi = declare_slot("", TY_INT, &idx_slot);
     set_imm(&vi, 0);
-    enter_loop();
+    enter_loop(&n->x->body);
     use_slot(arr_slot);
     use_slot(idx_slot);
     branch(CC_T, test);
+    nn_enter(top, NULL);
     def_label(top);
     mark_release(&ms);
     if (auto_brk && body_calls(&n->x->body)) brk_check();   /* con llamadas: Ctrl-C (no cuesta nada a su lado) */
@@ -6022,14 +6830,15 @@ static void gen_foreach(Node *n)
     vi = slot_var(idx_slot, TY_INT);
     load_var(0, &vi);
     load_elem();
-    keep = IS_OBJ(et) && !loop_keeps_elements(n);
+    keep = IS_OBJ(et) && !is_lent(1, n->name) && !loop_keeps_elements(n);
     if (keep) {
         /* un objeto, con una referencia durante la vuelta: el cuerpo podría sacarlo de la lista */
         push_d0();
         rt_call("_dl_retain_r", 1, 0);
-    } else if (IS_STRLIKE(et) && list_assigns(&n->x->body, n->name)) {
+    } else if (IS_STRLIKE(et) && (list_assigns(&n->x->body, n->name) || !is_lent(0, n->name))) {
         /* un texto que el cuerpo cambia (x = str_trim(x)): una copia suya, como ./dash; si no, la asignación
-           liberaba el de la lista (y la lista, otra vez al acabar) */
+           liberaba el de la lista (y la lista, otra vez al acabar). También si el cuerpo puede cambiar los textos
+           de listas (l[0] = otro): la lista libera el de antes y x se quedaba con memoria ya libre */
         push_d0();
         rt_call("_dl_str_dup", 1, 0);
         keep = 1;
@@ -6096,12 +6905,17 @@ static int cur_window = -1;
 /* EventLoop: cada mensaje (dl_event_next) con su marca de temporales; según su clase, los On */
 static void gen_evloop(Node *n)
 {
-    int top = new_label(), done = new_label(), i, wi = cur_window, timer = -1;
+    int top = new_label(), done = new_label(), i, wi = cur_window, timer = -1, nmsg = 0;
+    Node *chans[4];
     MarkScope ms;
     Loop lp;
     if (wi < 0) fatal_node(n, "EventLoop sin ventana abierta antes");
     for (i = 0; i < n->x->body.n; i++)
         if (n->x->body.v[i]->val == ON_TIMER) timer = i;
+        else if (n->x->body.v[i]->val == ON_MESSAGE) {
+            if (nmsg == 4) fatal_node(n->x->body.v[i], "un EventLoop espera a 4 canales como mucho (On Message)");
+            chans[nmsg++] = n->x->body.v[i]->a;
+        }
     if (uses_gadgets) {
         /* los mensajes con GT_GetIMsg, y el del gadget apuntado (gadget_id) */
         load_imm(0, gadget_keys);
@@ -6109,10 +6923,24 @@ static void gen_evloop(Node *n)
         rt_call("_dl_event_gt_on", 1, 0);
     }
     ms = mark_begin();
-    enter_loop();
+    enter_loop(&n->x->body);
     def_label(top);
     mark_release(&ms);
-    if (timer >= 0) {
+    if (nmsg) {
+        /* On Message (T3): dl_event_next_ch(ventana, ms o -1, n, c1..c4); los argumentos, del último al primero */
+        for (i = 3; i >= 0; i--) {
+            if (i < nmsg) value(chans[i]);
+            else zero_d0();
+            push_d0();
+        }
+        load_imm(0, nmsg);
+        push_d0();
+        if (timer >= 0) value(n->x->body.v[timer]->a);
+        else load_imm(0, -1);
+        push_d0();
+        pea_window(wi);
+        rt_call("_dl_event_next_ch", 7, 0);
+    } else if (timer >= 0) {
         Node *a[1];
         a[0] = n->x->body.v[timer]->a;
         args_to_stack(a, 1, NULL);                     /* el intervalo, en la pila */
@@ -6133,8 +6961,8 @@ static void gen_evloop(Node *n)
     }
     for (i = 0; i < n->x->body.n; i++) {
         Node *h = n->x->body.v[i];
-        static const long cls[] = {0x200 /* CLOSEWINDOW */, 0x400 /* RAWKEY */, 0x8 /* MOUSEBUTTONS */, -1, 0x40, 0x100,
-                                   0x8 /* MOUSEBUTTONS */, 0x80000 /* INACTIVEWINDOW */};
+        static const nlong cls[] = {0x200 /* CLOSEWINDOW */, 0x400 /* RAWKEY */, 0x8 /* MOUSEBUTTONS */, -1, 0x40, 0x100,
+                                   0x8 /* MOUSEBUTTONS */, 0x80000 /* INACTIVEWINDOW */, -2 /* un canal (T3) */};
         int next = new_label(), skip = new_label();
         /* la clase está en d0 hasta aquí: cada On la compara y, si no es la suya, salta al siguiente */
         cmp_d0_k(cls[h->val], 1);
@@ -6146,7 +6974,7 @@ static void gen_evloop(Node *n)
             test_bit_d0(7);                            /* IECODE_UP_PREFIX */
             branch(CC_NE, skip);
             if (h->a) {
-                long code = -1;
+                nlong code = -1;
                 if (h->a->kind == E_INT) code = h->a->val;
                 else if (h->a->x->len == 1) {
                     load_imm(0, (unsigned char)h->a->x->str[0]);
@@ -6169,6 +6997,18 @@ static void gen_evloop(Node *n)
                     branch(CC_NE, skip);
                 }
             }
+        } else if (h->val == ON_MESSAGE) {
+            /* el suyo tiene algo (pueden ser de otro canal) */
+            Node *p = node_alloc();
+            p->kind = E_CALL;
+            p->name = "@ch_pending";
+            p->line = h->line;
+            p->col = h->col;
+            p->file = h->file;
+            NL_PUSH(p->args, h->a);
+            value(p);
+            tst_d0();
+            branch(CC_EQ, skip);
         } else if (h->val == ON_CLICK || h->val == ON_RIGHTCLICK) {
             call_sym("_dl_event_code", 0);
             cmp_d0_k(h->val == ON_CLICK ? 0x68 : 0x69, 0);   /* SELECTDOWN (MENUDOWN) */
@@ -6229,7 +7069,7 @@ static const char *type_word(int t)
         snprintf(buf, sizeof buf, "un %s", prog->structs.v[t - TY_STRUCT].name);
         return buf;
     }
-    return IS_DICT(t) ? "un diccionario" : "una lista";
+    return IS_APTR(t) ? "un puntero" : IS_DICT(t) ? "un diccionario" : "una lista";
 }
 
 /* v = expr con v ya guardando algo: los mismos tipos que admite ./dash --gcc (analyzer.py, visit_Assignment).
@@ -6252,6 +7092,8 @@ static void check_assign_type(Node *n, int tt, int et)
         why = " (usa Float())";
     else if ((tt == TY_FIXED && (et == TY_FLOAT || et == TY_DOUBLE)) || (et == TY_FIXED && (tt == TY_FLOAT || tt == TY_DOUBLE)))
         why = tt == TY_FIXED ? " (usa Fixed())" : tt == TY_FLOAT ? " (usa Float())" : " (usa Double())";
+    else if (types_clash(tt, et) && !maybe_empty(n->a, tt, et) && !(tt >= TY_ARR && et >= TY_ARR && tt == TY_ARR + TY_INT) && !(n->a->kind == E_LIST && IS_ARR(tt)) && !(n->a->kind == E_DICT && IS_DICT(tt)))
+        why = "";                                      /* un struct por otro, una lista por un diccionario... */
     if (why) {
         char et_name[80];
         snprintf(et_name, sizeof et_name, "%s", type_word(et));
@@ -6259,10 +7101,12 @@ static void check_assign_type(Node *n, int tt, int et)
     }
 }
 
-static void gen_stmt(Node *n)
+static void gen_stmt(Node *n);
+
+static void gen_stmt_1(Node *n)
 {
     Var v;
-    long k;
+    nlong k;
     int ty, forced = forced_type;
     forced_type = -1;
     cur_line = n->line;
@@ -6284,12 +7128,27 @@ static void gen_stmt(Node *n)
     if (memcheck) {
         /* el sitio de la instrucción, para los avisos (_DASH_MC_WHERE de ./dash) */
         char where[600];
-        snprintf(where, sizeof where, "%s:%d", src_files.v[n->file], n->line);
+        snprintf(where, sizeof where, "%s:%d", visible_name(src_files.v[n->file]), n->line);
         set_rt_var("__dash_mc_where", where, 0);
     }
     switch (n->kind) {
     case S_PRINT:
-        if (n->a->kind == E_STR) {
+        if (n->val) {
+            /* Print x, newline = false: el texto sin salto de línea, por el mismo búfer de dos que Print (el orden se mantiene) */
+            if (n->a->kind == E_STR) {
+                if (!n->a->x->len) {
+                    if (print_flush) rt_call("_dl_print_flush", 0, 0);
+                    return;
+                }
+                pea_string(n->a->x->str, n->a->x->len);
+            } else {
+                ty = gen_expr(n->a);
+                need_value(n->a, ty);
+                if (ty != TY_STR && ty != TY_NIL) to_str(ty);
+                push_d0();
+            }
+            call_sym("__dash_print_raw", 1);
+        } else if (n->a->kind == E_STR) {
             pea_string(n->a->x->str, n->a->x->len);
             call_sym("__dash_print_str", 1);
         } else {
@@ -6321,7 +7180,7 @@ static void gen_stmt(Node *n)
         if (n->kind == S_ASSIGN && n->a->kind == E_CALL) {
             int idx;
             Node *e = try_subst(n->a, &idx), tmp;
-            if (e) {
+            if (e && e->kind != E_NIL) {               /* (una que solo da nil: su tipo lo dice ella) */
                 tmp = *n;
                 tmp.a = e;
                 VEC_PUSH(sub_stack, idx);
@@ -6427,12 +7286,13 @@ static void gen_stmt(Node *n)
            los huecos tienen que salir en el mismo orden que en la primera */
         if (slot_uses.n == slots) hoist_consts(n->a);
         ms = mark_begin();
-        enter_loop();
+        enter_loop(&n->x->body);
         /* La condición va al final. Si es barata, también al entrar (en vez de saltar
            al final): así al final solo se llega desde el cuerpo y su última instrucción
            puede servir de comparación. */
         if (has_call(n->a)) branch(CC_T, test);
         else if (!true_at_entry(n->a)) gen_branch(n->a, done, 0);   /* si se sabe que se cumple, nada */
+        nn_enter(top, n->a);
         def_label(top);
         mark_release(&ms);
         if (auto_brk) brk_check();
@@ -6479,12 +7339,12 @@ static void gen_stmt(Node *n)
         return;
     case S_STORE:
         if (n->b->kind == E_INDEX && IS_ARR(expr_type(n->b->a))) {
-            gen_arr_store(n->b, n->a);
+            gen_arr_store(n->b, n->a, n->op);
             return;
         }
         if (n->b->kind == E_FIELD && gen_field_store(n->b, n->a)) return;
         if (n->b->kind == E_INDEX && IS_DICT(expr_type(n->b->a))) {
-            gen_dict_set(n->b, n->a);
+            gen_dict_set(n->b, n->a, n->op);
             return;
         }
         fatal_node(n, "(sin --gcc) esta asignación aún no está");
@@ -6501,6 +7361,7 @@ static void gen_stmt(Node *n)
         return;
     case S_RETURN: {
         int owned = has_owned(0, 1);
+        int lent = inl_stack.n && fx_lent(inl_stack.v[inl_stack.n - 1]);   /* (nada que copiar ni retener) */
         if (n->a && ret_branch >= 0) {
             if (owned || sp_depth != ret_sp) {
                 value(n->a);
@@ -6533,7 +7394,7 @@ static void gen_stmt(Node *n)
         } else if (n->a && cur_ret == TY_DOUBLE) {
             /* un Double: su caja (un número, convertido); la de otro, como temporal de quien llama */
             dbl_value(n->a);
-            if (!is_tmp_expr(n->a)) {
+            if (!lent && (!is_tmp_expr(n->a) || fx_borrows(n->a))) {
                 push_d0();
                 rt_call("_dl_str_ret", 1, 1);
             }
@@ -6543,18 +7404,20 @@ static void gen_stmt(Node *n)
                 pop_d0();
             }
         } else if (n->a) {
+            if (cur_ret != TY_STR || type_class(expr_type(n->a)) != 1)      /* (return 5 en una -> String: "5") */
+                check_value_type(n->a, cur_ret, "lo que devuelve la función%s", "", 0);
             ty = gen_expr(n->a);
             need_value(n->a, ty);
             coerce(ty, cur_ret);
             if (cur_ret == TY_STR) {
                 to_str(ty);
                 /* un texto que ya es de alguien sale como temporal de quien llama */
-                if (!is_tmp_expr(n->a)) {
+                if (!lent && n->a->kind != E_STR && (!is_tmp_expr(n->a) || fx_borrows(n->a))) {
                     push_d0();
                     rt_call("_dl_str_ret", 1, 1);
                 }
             }
-            if (IS_OBJ(cur_ret)) {
+            if (IS_OBJ(cur_ret) && !lent) {
                 /* una referencia mientras se liberan las variables; luego flota (_dash_obj_float):
                    en una función, después de soltar sus temporales (en ret_label) */
                 push_d0();
@@ -6565,7 +7428,7 @@ static void gen_stmt(Node *n)
                 free_owned(0, 1);
                 pop_d0();
             }
-            if (IS_OBJ(cur_ret) && cur_frame) {
+            if (IS_OBJ(cur_ret) && !lent && cur_frame) {
                 push_d0();
                 rt_call("_dl_obj_float", 1, 1);
             }
@@ -6578,6 +7441,19 @@ static void gen_stmt(Node *n)
     }
     }
     fatal_node(n, "instrucción no admitida");
+}
+
+static void gen_stmt(Node *n)
+{
+    int set = n->kind == S_ASSIGN || n->kind == S_VAR, known = set && n->a && not_nil(n->a), h = hoists.n;
+    if (set && n->a) {
+        cur_line = n->line;
+        cur_file = cur_file_g = n->file;
+        ord_begin(n->a);                               /* (las variables ocultas acaban con el bloque: x puede ser nueva) */
+    }
+    gen_stmt_1(n);
+    ord_end(h);
+    if (set) nn_assigned(n, known);
 }
 
 /* --check: ¿lee la instrucción (sin sus bloques) una variable cuya asignación dio un error y que sigue sin existir? */
@@ -6598,10 +7474,12 @@ static void gen_stmt_check(Node *n)
     jmp_buf jb, *prev = check_jmp;
     int s_sp = sp_depth, s_locals = locals.n, s_depth = depth, s_loops = loops.n, s_inl = inl_stack.n,
         s_sub = sub_stack.n, s_repls = repls.n, s_lives = lives.n, s_tenv = tenv.n, s_frame = cur_frame,
-        s_loop_base = loop_base, s_made = made_tmp, s_win = cur_window, s_infer = infer_on, s_cf = cur_file_g;
-    long s_weight = loop_weight;
+        s_loop_base = loop_base, s_made = made_tmp, s_win = cur_window, s_infer = infer_on, s_cf = cur_file_g,
+        s_hoists = hoists.n;
+    nlong s_weight = loop_weight;
     if (setjmp(jb)) {
         check_jmp = prev;
+        ord_end(s_hoists);
         sp_depth = s_sp;
         locals_cut(s_locals);
         depth = s_depth;
@@ -6672,7 +7550,7 @@ static int len_uses(NodeList *body, const char *name)
 
 static void gen_function_pass(int label, Func *f, NodeList *body)
 {
-    int i, nregs = 0, used = 0;
+    int i, nregs = 0, used = 0, lent = f && fx_lent((int)(f - prog->funcs.v));
     MarkScope fm;
 
     n_plen = 0;
@@ -6686,6 +7564,7 @@ static void gen_function_pass(int label, Func *f, NodeList *body)
     slot_uses.n = 0;
     slot_start.n = 0;
     slot_end.n = 0;
+    slot_ptr.n = 0;
     event = 0;
     slot_off.n = 0;
     cur_frame = 0;
@@ -6703,6 +7582,7 @@ static void gen_function_pass(int label, Func *f, NodeList *body)
 
     sp_depth = 0;
     param_base = fn_param_base(nregs);
+    nn_start();
     def_label(label);
     if (debug && pass == 2) {
         DbgFunc d;
@@ -6726,6 +7606,7 @@ static void gen_function_pass(int label, Func *f, NodeList *body)
             if (f->as_value && f->params.v[i].sext) param_sext(i);
 #endif
             lc.type = f->params.v[i].type;
+            slot_type(lc.slot, lc.type);
             lc.depth = 0;
             lc.frame = 0;
             lc.val = 0;
@@ -6755,9 +7636,8 @@ static void gen_function_pass(int label, Func *f, NodeList *body)
             }
         n_plen = 0;
         plen_depth = -1;
-        /* (solo si la función no puede liberar textos ni objetos, ni ella ni lo que llama: si no, el texto del
-           parámetro podría liberarse, o su memoria ser de otro, mientras corre; Tachyon colgaba así) */
-        if (!debug && nofree_txt && nofree_txt[idx] && nofree_obj[idx])
+        /* (el texto de un parámetro vive y no cambia en toda la llamada: lend) */
+        if (!debug)
             for (i = 0; i < f->params.n && n_plen < 8; i++)
                 if (f->params.v[i].type == TY_STR && !param_set[idx][i] && len_uses(body, f->params.v[i].name)) {
                     Node pv;
@@ -6810,15 +7690,15 @@ static void gen_function_pass(int label, Func *f, NodeList *body)
         if (pass == 1) mark_need.v[fm.idx] = made_tmp;
         if (fm.on) {
             /* fuera los temporales de la función, menos el texto que devuelve */
-            int skip = new_label();
-            if (!IS_STRLIKE(cur_ret)) tmp_newer(0, skip);   /* (d0, lo que devuelve, no se toca) */
+            int skip = new_label(), keep = IS_STRLIKE(cur_ret) && !lent;
+            if (!keep) tmp_newer(0, skip);               /* (d0, lo que devuelve, no se toca) */
             push_d0();
             push_sp_off(SLOT);                           /* la marca */
-            rt_call(IS_STRLIKE(cur_ret) ? "_dl_tmp_release_keep" : "_dl_tmp_release_ret", 2, 0);
+            rt_call(keep ? "_dl_tmp_release_keep" : "_dl_tmp_release_ret", 2, 0);
             def_label(skip);
             pop_args(1);
         }
-        if (IS_OBJ(cur_ret)) {
+        if (IS_OBJ(cur_ret) && !lent) {
             push_d0();
             rt_call("_dl_obj_float", 1, 0);
         }
@@ -6845,7 +7725,7 @@ typedef struct {
     size_t code_n, data_n, chip_n;
     int relocs_n, fixups_n, labels_n, dlines_n, dfuncs_n, dvars_n, brk_n, srelocs_n, secfix_n, aligns_n;
     uint32_t bss, chipbss;
-    long sink;
+    nlong sink;
 } Mark;
 
 static Mark mark(void)
@@ -6861,7 +7741,7 @@ static Mark mark(void)
     m.dvars_n = dbg_vars.n;
     m.brk_n = brk_sites.n;
     m.sink = sink_off;
-#ifndef DASH_A64
+#ifndef DASH_ELF
     m.chip_n = obj->chip.n;
     m.bss = obj->bss;
     m.chipbss = obj->chipbss;
@@ -6886,13 +7766,15 @@ static void undo(Mark *m)
     dbg_vars.n = m->dvars_n;
     brk_sites.n = m->brk_n;
     sink_off = m->sink;
-#ifndef DASH_A64
+#ifndef DASH_ELF
     obj->chip.n = m->chip_n;
     obj->bss = m->bss;
     obj->chipbss = m->chipbss;
     obj->srelocs.n = m->srelocs_n;
     sec_fix.n = m->secfix_n;
     asm_aligns.n = m->aligns_n;
+    /* lo que se sabía de d0 y de los códigos de condición es de código que ya no está */
+    d0_loaded = d0_stored = flags_at = d0_load_end = (uint32_t)-1;
 #endif
 }
 
@@ -6901,14 +7783,16 @@ static int gen_discarding;   /* gen_program: una función que no va en el ejecut
 static void gen_function(int label, Func *f, NodeList *body)
 {
     Mark m = mark();
-    int i, r;
+    int i, r, k;
 
     /* primera pasada: todo en el marco, contando usos */
     slot_reg.n = 0;
     mark_need.n = 0;
     frameless = 0;
     pass = 1;
+    nn_on = !debug && !memcheck;                       /* (--memcheck sigue tras el error con una zona a cero) */
     gen_function_pass(label, f, body);
+    if (nn_bad) nn_on = 0;
 
     /* se deshace y se eligen los huecos más usados para d2-d7 */
     undo(&m);
@@ -6922,7 +7806,7 @@ static void gen_function(int label, Func *f, NodeList *body)
                 best = i;
         if (best < 0) break;
         slot_reg.v[best] = -2;                         /* visto: si no hay registro, al marco */
-        for (r = FIRST_REG; r < FIRST_REG + MAX_REGS; r++) {
+        for (k = 0; (r = var_regs(slot_ptr.v[best], k)) >= 0; k++) {
             for (j = 0; j < slot_uses.n; j++)
                 if (slot_reg.v[j] == r && slot_start.v[j] < slot_end.v[best] && slot_start.v[best] < slot_end.v[j])
                     break;
@@ -6943,6 +7827,11 @@ static void gen_function(int label, Func *f, NodeList *body)
     if (check_mode || gen_discarding) return;
     pass = 2;
     gen_function_pass(label, f, body);
+    if (nn_bad && nn_on) {
+        nn_on = 0;
+        undo(&m);
+        gen_function_pass(label, f, body);
+    }
 }
 
 /* tamaño del árbol, y de paso cuántas veces se llama a cada función */
@@ -6984,13 +7873,13 @@ static int assigns(Node *n, const char *name)
 
 static void gen_one(int idx, int label, Func *f, NodeList *body)
 {
-#ifndef DASH_A64
+#ifndef DASH_ELF
     /* lo ya hecho, aparte (menos lo último, que aún pueden mirar las mejoras de def_label y load_var): con un programa
        grande, el código y los datos no crecen copiándolo todo (gen_program los junta al acabar) */
     buf_spill(&obj->code, 64);
     buf_spill(&obj->data, 64);
     rel_spill();
-    lpos_trim((long)obj->code.n - 64);
+    lpos_trim((nlong)obj->code.n - 64);
 #endif
     VEC_PUSH(inl_stack, idx);
     gen_function(label, f, body);
@@ -7049,7 +7938,7 @@ static void gen_window_descs(void)
     int i, j;
     for (i = 0; i < prog->windows.n; i++) {
         WindowDef *wd = &prog->windows.v[i];
-        long left = 50, top = 50, width = 0, height = 0, flags = 1 | 2 | 4 | 32, k;
+        nlong left = 50, top = 50, width = 0, height = 0, flags = 1 | 2 | 4 | 32, k;
         const char *title = "";
         static const char *const fl[] = {"closegadget", "dragbar", "depthgadget", "sizegadget", "borderless", "activate",
                                          "rmbtrap", "backdrop"};
@@ -7094,6 +7983,9 @@ static int resolve_type(int t, int line, int col)
         t -= TY_ARR;
         d++;
     }
+    if (t >= TY_NAMED && (!strncmp(type_names.v[t - TY_NAMED], "Task#", 5) ||
+                          !strncmp(type_names.v[t - TY_NAMED], "Chan#", 5)))
+        return TY_INT + d * TY_ARR;
     if (t >= TY_NAMED && !strncmp(type_names.v[t - TY_NAMED], "Ptr ", 4))
         return aptr_of(type_names.v[t - TY_NAMED] + 4, line, col) + d * TY_ARR;
     if (t >= TY_NAMED) {
@@ -7105,14 +7997,339 @@ static int resolve_type(int t, int line, int col)
     return t + d * TY_ARR;
 }
 
+/* ---- tareas de valores (docs/TAREAS_DISEÑO.md, T2): textos, listas, diccionarios y structs a una tarea ---- */
+
+/* el R de un Task[R] sin resolver ("Task#R"), resuelto; -1 si t no es un Task[R] */
+static int task_ret_of(int t, int line, int col)
+{
+    if (t < TY_NAMED || t >= TY_ARR || strncmp(type_names.v[t - TY_NAMED], "Task#", 5)) return -1;
+    return resolve_type(atoi(type_names.v[t - TY_NAMED] + 5), line, col);
+}
+
+/* un tipo resuelto que va tal cual (un número): Int, Bool, Float, Fixed, un enum, un Pointer, Void */
+static int task_plain(int t)
+{
+    return !IS_STRLIKE(t) && !IS_OBJ(t);
+}
+
+/* f va con puente: recibe o da un texto, una lista, un diccionario o un struct (tipos aún sin resolver) */
+static int task_bridged(Func *f)
+{
+    int i;
+    if (f->native) return 0;
+    for (i = 0; i < f->params.n; i++)
+        if (!task_plain(resolve_type(f->params.v[i].type, f->line, f->col))) return 1;
+    return f->declared && !task_plain(resolve_type(f->ret, f->line, f->col));
+}
+
+/* el R de x = task_start(f, ...) con f con puente; -1 si no */
+static int task_start_ret(Node *e)
+{
+    Func *f;
+    if (!e || e->kind != E_CALL || (strcmp(e->name, "task_start") && strcmp(e->name, "task_start_with")) ||
+        e->args.n < 1 || (e->args.v[0]->kind != E_VAR && e->args.v[0]->kind != E_FUNCREF))
+        return -1;
+    if (!(f = find_func(e->args.v[0]->name, NULL)) || !task_bridged(f)) return -1;
+    return resolve_type(f->ret, f->line, f->col);
+}
+
+/* hay tareas de valores: no en DashOS (sus tareas aún comparten la memoria: su runtime no lleva el MSG_RUNTIME) */
+static int task_values_ok(void)
+{
+#if defined(DASH_X64)
+    return !x64_dashos;
+#elif defined(DASH_A64)
+    return a64_escritorio;
+#else
+    return 1;
+#endif
+}
+
+typedef struct { const char *name; int ret; } TaskVar;
+static struct { TaskVar *v; int n, cap; } task_vars;
+
+static void task_var(const char *name, int ret)
+{
+    TaskVar tv;
+    if (ret < 0 || (task_plain(ret) && !task_values_ok())) return;
+    tv.name = name;
+    tv.ret = ret;
+    VEC_PUSH(task_vars, tv);
+}
+
+static void task_collect(NodeList *l)
+{
+    int i;
+    for (i = 0; i < l->n; i++) {
+        Node *n = l->v[i];
+        if (n->kind == S_VAR) {
+            int r = task_ret_of(n->x->type, n->line, n->col);
+            task_var(n->name, r >= 0 ? r : task_start_ret(n->a));
+        } else if (n->kind == S_ASSIGN) {
+            task_var(n->name, task_start_ret(n->a));
+        }
+        task_collect(&n->x->body);
+        task_collect(&n->x->els);
+    }
+}
+
+/* task_result(t) de una tarea de valores o de un Task[R]: "@task_result", con val su tipo (el R de t; el de una
+   tarea de números sin puente, _dash_task_result_v lo da tal cual) */
+static void task_mark(Node *n)
+{
+    int i;
+    if (!n) return;
+    if (n->kind == E_CALL && !strcmp(n->name, "task_result") && n->args.n == 1 && n->args.v[0]->kind == E_VAR)
+        for (i = task_vars.n - 1; i >= 0; i--)
+            if (!strcmp(task_vars.v[i].name, n->args.v[0]->name)) {
+                n->name = "@task_result";
+                n->val = task_vars.v[i].ret;
+                break;
+            }
+    task_mark(n->a);
+    task_mark(n->b);
+    task_mark(n->x->c);
+    for (i = 0; i < n->args.n; i++) task_mark(n->args.v[i]);
+    for (i = 0; i < n->x->body.n; i++) task_mark(n->x->body.v[i]);
+    for (i = 0; i < n->x->els.n; i++) task_mark(n->x->els.v[i]);
+}
+
+/* ---- canales (docs/TAREAS_DISEÑO.md, T3): Channel[T] es un Int para todo lo demás; lo que se hace con un canal
+   pasa a "@ch_..." (gen_builtin), con val su T (resuelto) o, en "@ch_new", cómo viaja un T ---- */
+
+/* el T de un "Chan#T" sin resolver, resuelto; -1 si no lo es */
+static int chan_of_type(int t, int line, int col)
+{
+    if (t < TY_NAMED || t >= TY_ARR || strncmp(type_names.v[t - TY_NAMED], "Chan#", 5)) return -1;
+    return resolve_type(atoi(type_names.v[t - TY_NAMED] + 5), line, col);
+}
+
+/* el tipo escrito como argumento de channel(T): Pedido, String, [Int], {String: Punto}; -1 si no es un tipo */
+static int type_of_expr(Node *e)
+{
+    static const char *const names[] = {"Int", "Bool", "String", "Float", "Double", "Fixed", "Pointer", "Func", NULL};
+    static const int types[] = {TY_INT, TY_BOOL, TY_STR, TY_FLOAT, TY_DOUBLE, TY_FIXED, TY_INT, TY_INT};
+    int i, k, v;
+    if (e->kind == E_VAR) {
+        for (i = 0; names[i]; i++)
+            if (!strcmp(e->name, names[i])) return types[i];
+        if ((i = find_struct(e->name)) >= 0) return TY_STRUCT + i;
+        if (first_enum(e->name) >= 0) return TY_INT;
+        return -1;
+    }
+    if (e->kind == E_LIST && e->args.n == 1)
+        return (k = type_of_expr(e->args.v[0])) < 0 ? -1 : k + TY_ARR;
+    if (e->kind == E_DICT && e->args.n == 2) {
+        if ((k = type_of_expr(e->args.v[0])) < 0 || (v = type_of_expr(e->args.v[1])) < 0) return -1;
+        return dict_type(k, v);
+    }
+    return -1;
+}
+
+static int msg_kind(Node *at, int t)                  /* _DASH_MSG_VAL, _OBJ o _STR */
+{
+    if (t == TY_DOUBLE) fatal_node(at, "channel: un Double todavía no viaja solo por un canal; dentro de un struct, sí");
+    return t == TY_STR ? 2 : IS_OBJ(t) ? 1 : 0;
+}
+
+typedef struct { const char *name; int type; } ChanVar;
+static struct { ChanVar *v; int n, cap; } chan_vars, struct_vars;   /* (de un cuerpo) su T; su struct (TY_STRUCT+n) */
+
+static int cv_find(void *vars, const char *name)
+{
+    struct { ChanVar *v; int n, cap; } *l = vars;
+    int i;
+    for (i = l->n - 1; i >= 0; i--)
+        if (!strcmp(l->v[i].name, name)) return l->v[i].type;
+    return -1;
+}
+
+static void cv_add(void *vars, const char *name, int type)
+{
+    struct { ChanVar *v; int n, cap; } *l = vars;
+    ChanVar cv;
+    if (type < 0) return;
+    cv.name = name;
+    cv.type = type;
+    VEC_PUSH(*l, cv);
+}
+
+static int field_type_of(int st, const char *name)    /* (sin resolver) -1 si no lo tiene */
+{
+    int j;
+    if (st < TY_STRUCT || !IS_STRUCT(st)) return -1;
+    for (j = 0; j < prog->structs.v[st - TY_STRUCT].fields.n; j++)
+        if (!strcmp(prog->structs.v[st - TY_STRUCT].fields.v[j].name, name))
+            return prog->structs.v[st - TY_STRUCT].fields.v[j].type;
+    return -1;
+}
+
+static int struct_of(Node *e)                          /* TY_STRUCT + n, o -1 */
+{
+    int t = -1, idx;
+    Func *f;
+    if (!e) return -1;
+    if (e->kind == E_VAR) return cv_find(&struct_vars, e->name);
+    if (e->kind == E_CALL) {
+        if ((idx = find_struct(e->name)) >= 0) return TY_STRUCT + idx;
+        if ((f = find_func(e->name, NULL)) && f->declared) t = resolve_type(f->ret, f->line, f->col);
+    } else if (e->kind == E_FIELD) {
+        if ((t = field_type_of(struct_of(e->a), e->name)) >= 0) t = resolve_type(t, e->line, e->col);
+    }
+    return t >= 0 && IS_STRUCT(t) ? t : -1;
+}
+
+static int chan_of(Node *e)                            /* su T, o -1 si no es un canal conocido */
+{
+    Func *f;
+    if (!e) return -1;
+    if (e->kind == E_CALL && !strcmp(e->name, "channel") && e->args.n >= 1) return type_of_expr(e->args.v[0]);
+    if (e->kind == E_CALL && !strcmp(e->name, "@ch_new")) return (int)e->b->val;
+    if (e->kind == E_CALL && (f = find_func(e->name, NULL))) return chan_of_type(f->ret, f->line, f->col);
+    if (e->kind == E_VAR) return cv_find(&chan_vars, e->name);
+    if (e->kind == E_FIELD) return chan_of_type(field_type_of(struct_of(e->a), e->name), e->line, e->col);
+    return -1;
+}
+
+static void chan_collect(NodeList *l)
+{
+    int i, t;
+    for (i = 0; i < l->n; i++) {
+        Node *n = l->v[i];
+        if (n->kind == S_VAR) {
+            if ((t = chan_of_type(n->x->type, n->line, n->col)) >= 0) cv_add(&chan_vars, n->name, t);
+            else if ((t = resolve_type(n->x->type, n->line, n->col)) >= 0 && IS_STRUCT(t)) cv_add(&struct_vars, n->name, t);
+        } else if (n->kind == S_ASSIGN) {
+            if ((t = chan_of(n->a)) >= 0) cv_add(&chan_vars, n->name, t);
+            else cv_add(&struct_vars, n->name, struct_of(n->a));
+        }
+        chan_collect(&n->x->body);
+        chan_collect(&n->x->els);
+    }
+}
+
+static Node *ch_call(Node *like, const char *name, nlong val)
+{
+    Node *n = node_alloc();
+    n->kind = E_CALL;
+    n->name = (char *)name;
+    n->val = val;
+    n->line = like->line;
+    n->col = like->col;
+    n->file = like->file;
+    return n;
+}
+
+static void chan_rewrite(Node *n)
+{
+    static const char *const methods[] = {"send", "receive", "try_receive", "pending", "close", "closed", "signal",
+                                          NULL};
+    static const char *const calls[] = {"@ch_send", "@ch_recv", "@ch_try", "@ch_pending", "@ch_close", "@ch_closed",
+                                        "@ch_signal"};
+    static const int nargs[] = {1, 0, 0, 0, 0, 0, 0};
+    int i, t = -1;
+    if (!n) return;
+    chan_rewrite(n->a);
+    chan_rewrite(n->b);
+    chan_rewrite(n->x->c);
+    for (i = 0; i < n->args.n; i++) chan_rewrite(n->args.v[i]);
+    for (i = 0; i < n->x->body.n; i++) chan_rewrite(n->x->body.v[i]);
+    for (i = 0; i < n->x->els.n; i++) chan_rewrite(n->x->els.v[i]);
+    if (n->kind == E_CALL && !strcmp(n->name, "channel")) {
+        /* channel(T) o channel(T, n): "@ch_new" (b, un E_INT con su T) con su tope (0: sin tope) */
+        Node *cap;
+        if (n->args.n < 1 || n->args.n > 2 || (t = type_of_expr(n->args.v[0])) < 0)
+            fatal_node(n, "channel(T) o channel(T, n): T es un tipo (Int, String, Punto, [Int]...)");
+        cap = n->args.n == 2 ? n->args.v[1] : ch_call(n, "", 0);
+        if (n->args.n < 2) cap->kind = E_INT;
+        n->name = "@ch_new";
+        n->val = msg_kind(n, t);
+        n->b = ch_call(n, "", t);
+        n->b->kind = E_INT;
+        n->args.v[0] = cap;
+        n->args.n = 1;
+    } else if (n->kind == E_MCALL && (t = chan_of(n->a)) >= 0) {
+        NodeList args = {0};
+        for (i = 0; methods[i] && strcmp(methods[i], n->name); i++) ;
+        if (!methods[i]) fatal_node(n, "un canal no tiene el método %s (send, receive, try_receive, pending, close, "
+                                       "closed, signal)", n->name);
+        if (n->args.n != nargs[i]) fatal_node(n, "%s de un canal lleva %d argumento(s)", n->name, nargs[i]);
+        NL_PUSH(args, n->a);
+        if (nargs[i]) NL_PUSH(args, n->args.v[0]);
+        n->kind = E_CALL;
+        n->name = (char *)calls[i];
+        n->val = t;
+        n->a = NULL;
+        n->args = args;
+    } else if (n->kind == S_FOREACH && (t = chan_of(n->a)) >= 0) {
+        /* for m in c: while "@ch_next"(c) con m = "@ch_got"(c) delante */
+        Node *c = n->a, *got = ch_call(n, "@ch_got", t), *set = ch_call(n, "", 0);
+        NodeList body = {0};
+        NL_PUSH(got->args, c);
+        set->kind = S_ASSIGN;
+        set->name = n->name;
+        set->a = got;
+        NL_PUSH(body, set);
+        for (i = 0; i < n->x->body.n; i++) NL_PUSH(body, n->x->body.v[i]);
+        n->kind = S_WHILE;
+        n->a = ch_call(n, "@ch_next", 0);
+        NL_PUSH(n->a->args, c);
+        node_ext(n)->body = body;
+    }
+}
+
+/* los canales de un cuerpo: sus variables (y las de struct, para s.c), y lo que se hace con ellos */
+static void chan_types(NodeList *body, Func *f)
+{
+    int j, t;
+    chan_vars.n = struct_vars.n = 0;
+    for (j = 0; f && j < f->params.n; j++) {
+        if ((t = chan_of_type(f->params.v[j].type, f->line, f->col)) >= 0) cv_add(&chan_vars, f->params.v[j].name, t);
+        else if ((t = resolve_type(f->params.v[j].type, f->line, f->col)) >= 0 && IS_STRUCT(t))
+            cv_add(&struct_vars, f->params.v[j].name, t);
+    }
+    chan_collect(body);
+    for (j = 0; j < body->n; j++) chan_rewrite(body->v[j]);
+}
+
+/* antes de resolver los tipos (después, un Task[R] ya es un Int): las variables globales, los parámetros y las
+   locales de cada cuerpo que guardan una tarea de valores, por su nombre, y sus task_result; y los canales */
+static void task_types(Program *p)
+{
+    int i, j, globals;
+    task_vars.n = 0;
+    for (i = 0; i < p->globals.n; i++) {
+        int r = task_ret_of(p->globals.v[i].type, p->globals.v[i].line, p->globals.v[i].col);
+        task_var(p->globals.v[i].name, r >= 0 ? r : task_start_ret(p->globals.v[i].init));
+    }
+    globals = task_vars.n;
+    for (i = 0; i <= p->funcs.n; i++) {
+        NodeList *body = i < p->funcs.n ? &p->funcs.v[i].body : &p->main;
+        task_vars.n = globals;
+        if (i < p->funcs.n)
+            for (j = 0; j < p->funcs.v[i].params.n; j++)
+                task_var(p->funcs.v[i].params.v[j].name,
+                         task_ret_of(p->funcs.v[i].params.v[j].type, p->funcs.v[i].line, p->funcs.v[i].col));
+        task_collect(body);
+        for (j = 0; j < body->n; j++) task_mark(body->v[j]);
+        chan_types(body, i < p->funcs.n ? &p->funcs.v[i] : NULL);
+    }
+}
+
 /* el cuerpo que se resuelve (Main o una función, con sus parámetros): sus variables tapan a las funciones */
 static NodeList *resolving_body;
 static Func *resolving_func;
 static int list_assigns(NodeList *l, const char *name);
 
+/* las de los for x in lista en los que está lo que se resuelve: fuera del bucle, ese nombre es el de la función */
+static struct EachName { const char *name; struct EachName *up; } *each_names;
+
 static int is_local_name(const char *name)
 {
     int i;
+    struct EachName *en;
+    for (en = each_names; en; en = en->up)
+        if (!strcmp(en->name, name)) return 1;
     for (i = 0; resolving_func && i < resolving_func->params.n; i++)
         if (!strcmp(resolving_func->params.v[i].name, name)) return 1;
     return resolving_body && list_assigns(resolving_body, name);
@@ -7123,7 +8340,7 @@ static void subst_consts(Node **pe)
 {
     Node *e = *pe;
     int i;
-    long k;
+    nlong k;
     if (!e) return;
     if (e->kind == E_VAR) {
         if (first_global(e->name, 0) >= 0) return;
@@ -7159,19 +8376,26 @@ static void resolve_list(NodeList *l)
         subst_consts(&n->x->c);
         for (int j = 0; j < n->args.n; j++) subst_consts(&n->args.v[j]);
         if (n->kind == S_VAR) node_ext(n)->type = resolve_type(n->x->type, n->line, n->col);
-        resolve_list(&n->x->body);
+        if (n->kind == S_FOREACH) {
+            struct EachName en;
+            en.name = n->name;
+            en.up = each_names;
+            each_names = &en;
+            resolve_list(&n->x->body);
+            each_names = en.up;
+        } else resolve_list(&n->x->body);
         resolve_list(&n->x->els);
     }
 }
 
-/* De cada struct, su _DashType { destroy, tamaño, métodos } y su destroy: libera los textos y
+/* De cada struct, su _DashType { destroy, tamaño, métodos, campos } y su destroy: libera los textos y
    suelta los objetos de sus campos (_dash_release_child, como el de ./dash). Van en el código. */
 static void gen_struct_types(void)
 {
     int si, i;
     for (si = 0; si < prog->structs.n; si++) {
         Struct *st = &prog->structs.v[si];
-        int destroy = -1;
+        int destroy = -1, tab;
         for (i = 0; i < st->fields.n; i++)
             if ((IS_STRLIKE(st->fields.v[i].type) || IS_OBJ(st->fields.v[i].type)) && !st->fields.v[i].weak)
                 destroy = new_label();
@@ -7187,12 +8411,31 @@ static void gen_struct_types(void)
         }
         code_align();
         def_label(desc_label[si]);
-        code_ptr(destroy);                             /* _DashType: destroy, size, methods */
+        tab = st->ifaces.n ? new_label() : -1;
+        code_ptr(destroy);                             /* _DashType: destroy, size, methods, fields */
         code_long((uint32_t)struct_bytes(st->fields.n));
-        if (st->ifaces.n) {
-            /* la tabla de métodos de sus interfaces: justo detrás */
-            int tab = new_label(), j, k;
+        {
+            /* fields: sus campos de texto (2), objeto (1) y débiles (3), (offset << 2) | tipo y un 0, para copiar
+               el struct a otra tarea (el MSG_RUNTIME de compiler/codegen.py, T2); NULL si no tiene */
+            int fm = -1;
+            for (i = 0; i < st->fields.n; i++)
+                if (fm < 0 && (IS_STRLIKE(st->fields.v[i].type) || IS_OBJ(st->fields.v[i].type))) fm = new_label();
             code_ptr(tab);
+            code_ptr(fm);
+            if (fm >= 0) {
+                def_label(fm);
+                for (i = 0; i < st->fields.n; i++) {
+                    int ft = st->fields.v[i].type;
+                    if (IS_STRLIKE(ft) || IS_OBJ(ft))
+                        code_long((uint32_t)field_off(i) << 2 | (IS_STRLIKE(ft) ? 2 : st->fields.v[i].weak ? 3 : 1));
+                }
+                code_long(0);
+            }
+        }
+        if (st->ifaces.n) {
+            /* la tabla de métodos de sus interfaces: detrás */
+            int j, k;
+            code_align();
             def_label(tab);
             for (k = 0; k < prog->nslots; k++) {
                 /* el método de este slot: de una de sus interfaces, con su "Struct.metodo" */
@@ -7217,8 +8460,6 @@ static void gen_struct_types(void)
                 }
                 code_ptr(mname ? func_label[fi] : -1);
             }
-        } else {
-            code_ptr(-1);
         }
     }
 }
@@ -7265,11 +8506,14 @@ static void debug_text(Program *p)
     int i, j;
     debug_info.n = 0;
     dbg_printf("DASH-DEBUG 1\n");
+#ifdef DASH_PPC
+    dbg_printf("H %d\nM %d\n", (int)dbg_stub, (int)dbg_mark);
+#endif
     for (i = 0; i < src_files.n; i++) dbg_printf("F %d %s\n", i, src_files.v[i]);
     for (i = 0; i < p->globals.n; i++) {
         dbg_printf("G %s ", p->globals.v[i].name);
         dbg_type(global_type[i]);
-        dbg_printf(" %d %d\n", i * 4, p->globals.v[i].file);
+        dbg_printf(" %d %d\n", (int)global_off(i), p->globals.v[i].file);
     }
     for (i = 0; i < p->structs.n; i++) {
         Struct *st = &p->structs.v[i];
@@ -7355,6 +8599,7 @@ static int prog_handles_break(Program *p)
 void gen_program(Program *p, Obj *o)
 {
     int i, main_label, again, files_label, brk_label = -1;
+    (void)brk_label;
     prog = p;
     obj = o;
     {
@@ -7393,6 +8638,7 @@ void gen_program(Program *p, Obj *o)
     for (i = 0; i < p->amiga.n; i++) amiga_lay(i);
     /* los nombres de tipos, a sus structs (también lo que guarda cada diccionario) */
     for (i = 0; i < dict_types.n; i++) dict_types.v[i].val = resolve_type(dict_types.v[i].val, 0, 0);
+    task_types(p);       /* (Task[R] y Channel[T]: antes de que sean un Int) */
     desc_label = xmalloc(sizeof(int) * (p->structs.n + 1));
     for (i = 0; i < p->structs.n; i++) {
         int j;
@@ -7449,7 +8695,7 @@ void gen_program(Program *p, Obj *o)
     /* globales: sus valores iniciales van en el hunk de datos (los textos, al empezar Main) */
     global_type = xmalloc(sizeof(int) * (p->globals.n + 1));
     for (i = 0; i < p->globals.n; i++) {
-        long v = 0;
+        nlong v = 0;
         Global *g = &p->globals.v[i];
         global_type[i] = g->type;
         /* un número fijo va en los datos; lo demás, al empezar Main (gen_global_inits) */
@@ -7458,7 +8704,7 @@ void gen_program(Program *p, Obj *o)
     }
 
     /* las ventanas: su variable, tras las globales */
-    win_off = xmalloc(sizeof(long) * (p->windows.n + 1));
+    win_off = xmalloc(sizeof(nlong) * (p->windows.n + 1));
     win_desc_label = xmalloc(sizeof(int) * (p->windows.n + 1));
     for (i = 0; i < p->windows.n; i++) {
         win_off[i] = data_word(0);
@@ -7488,6 +8734,7 @@ void gen_program(Program *p, Obj *o)
         int j, r = TY_VOID;
         if (f->native) continue;
         collect_fn = i;
+        lent_info[i].ch0 = fx_ch.n;
         cur_file_g = f->file;
         for (j = 0; j < f->params.n; j++) {
             TBind b;
@@ -7496,8 +8743,10 @@ void gen_program(Program *p, Obj *o)
             VEC_PUSH(tenv, b);
         }
         walk_types(&f->body, &r);
+        lent_info[i].ch1 = fx_ch.n;
         tenv.n = tenv_base;
     }
+    for (i = 0; i < p->globals.n; i++) fx_scan(p->globals.v[i].init);
     cur_file_g = 0;
     tenv_on = 0;
     collect_set = 0;
@@ -7517,12 +8766,12 @@ void gen_program(Program *p, Obj *o)
     }
     if (p->wb_output) set_rt_var("__dash_stdiowin", p->wb_output, 0);
     if (p->version) set_rt_var("__dash_version", p->version, 0);   /* program_version() */
-#ifndef DASH_A64
+#ifndef DASH_ELF
     /* un handler de DOS: _dash_init toma el mensaje de arranque por el paquete del DOS (HANDLER_RUNTIME) */
     if (p->handler || handler_mode) set_rt_var("__dash_hd_on", NULL, 1);
 #endif
     if (autoclose) set_rt_var("__dash_ac_secs", NULL, autoclose);
-#ifndef DASH_A64
+#ifndef DASH_ELF
     if (auto_brk) {
         brk_label = new_label();
         set_rt_label("_dl_brk_sites", brk_label);    /* los NOP de Ctrl-C de los bucles (brk_check) */
@@ -7536,7 +8785,7 @@ void gen_program(Program *p, Obj *o)
     {
         /* la pila que pide (16 KB, como ./dash; 32 KB con MUI, 64 KB con AmiSSL; más con @stack): _dash_start
            cambia a una así si la del shell es menor */
-        long stack = uses_tls ? 65536 : uses_mui ? 32768 : 16384;
+        nlong stack = uses_tls ? 65536 : uses_mui ? 32768 : 16384;
         if (p->stack_min > stack) stack = p->stack_min;
         start_arg_long((uint32_t)stack);               /* la pila */
     }
@@ -7590,10 +8839,9 @@ void gen_program(Program *p, Obj *o)
     gen_struct_types();
     gen_window_descs();
     {
-        int i;
         def_label(lit_init_label);
         lit_init_begin();
-        for (i = 0; i < n_dash_lits; i++) lit_init_one(dash_lits[i].off);
+        lit_init_all();
         lit_init_end();
     }
     if (p->version) {
@@ -7609,9 +8857,12 @@ void gen_program(Program *p, Obj *o)
     /* los nombres de los ficheros (_dash_srcfiles de ./dash), terminados en 0 */
     code_align();
     def_label(files_label);
-    for (i = 0; i < src_files.n && i < 63; i++) code_data_ptr(add_string(src_files.v[i], (int)strlen(src_files.v[i])));
+    for (i = 0; i < src_files.n && i < 63; i++) {
+        const char *f = visible_name(src_files.v[i]);
+        code_data_ptr(add_string(f, (int)strlen(f)));
+    }
     code_long(0);
-#ifndef DASH_A64
+#ifndef DASH_ELF
     if (brk_label >= 0) {
         /* los NOP de Ctrl-C (brk_check), terminados en 0: el runtime los cambia por TRAP #14 al llegar Ctrl-C */
         code_align();
@@ -7627,14 +8878,17 @@ void gen_program(Program *p, Obj *o)
         code_data_ptr(add_string("Main", 4));
         for (i = 0; i < p->funcs.n; i++) code_data_ptr(add_string(p->funcs.v[i].name, (int)strlen(p->funcs.v[i].name)));
     }
-#ifndef DASH_A64
+#ifndef DASH_ELF
     node_free_all();                                   /* (el árbol ya no hace falta: su sitio, para juntar el código) */
     buf_flatten(&obj->code);
     buf_flatten(&obj->data);
     rel_flatten();
 #endif
+#ifdef DASH_PPC
+    if (debug) debug_hook();
+#endif
     resolve_fixups();
-#ifndef DASH_A64
+#ifndef DASH_ELF
     asm_resolve();
 #endif
     {
@@ -7643,6 +8897,20 @@ void gen_program(Program *p, Obj *o)
         if (memcmp(&node_no_ext, &zero, sizeof zero)) fatal("interno: se cambió node_no_ext");
     }
     if (debug) debug_text(p);
+    if (getenv("DASHC_SIMBOLOS")) {
+        /* para los perfiles: dónde empieza cada función en el código del programa */
+        FILE *fs = fopen(getenv("DASHC_SIMBOLOS"), "w");
+        for (i = 0; i < p->funcs.n; i++) {
+            Export e;
+            nlong at = labels.v[func_label[i]];
+            if (at < 0 || p->funcs.v[i].native) continue;
+            if (fs) fprintf(fs, "%ld %s\n", (long)at, p->funcs.v[i].name);
+            e.name = p->funcs.v[i].name;
+            e.off = (uint32_t)at;
+            VEC_PUSH(obj->syms, e);
+        }
+        if (fs) fclose(fs);
+    }
     /* las @export, con su nombre de C, para hunk.c */
     for (i = 0; i < p->funcs.n; i++)
         if (p->funcs.v[i].exported) {
@@ -7672,14 +8940,15 @@ void gen_program(Program *p, Obj *o)
         if (j == obj->deplibs.n) VEC_PUSH(obj->deplibs, lib);
     }
 #endif
-#ifndef DASH_A64
+#ifndef DASH_ELF
     labels_free();
 #endif
 }
 
 /* ---- dashc --cabecera: los structs del programa para el C de @link ---- */
 
-/* el tipo de C de un campo, tal como lo guarda dashc (4 bytes cada uno) */
+/* el tipo de C de un campo, tal como lo guarda dashc: 4 bytes cada uno en el 68000; 8 en x86-64 y ARM64 (field_off),
+   un número extendido a 64 bits (lo que no es un puntero, int64_t: el C escribe los 8 bytes, y dashc los lee todos) */
 static void c_field_type(FILE *f, int t)
 {
     if (IS_STRUCT(t)) fprintf(f, "struct _Dash_%s *", prog->structs.v[t - TY_STRUCT].name);
@@ -7687,28 +8956,45 @@ static void c_field_type(FILE *f, int t)
     else if (IS_DICT(t)) fprintf(f, "DashDict *");
     else if (t == TY_STR) fprintf(f, "STRPTR ");
     else if (t == TY_DOUBLE) fprintf(f, "STRPTR /* Double: su caja */ ");
+#ifdef DASH_A64
+    else if (t == TY_FLOAT) fprintf(f, "uint64_t /* Float: sus bits, en los 32 de abajo */ ");
+    else if (t == TY_BOOL) fprintf(f, "int64_t /* Bool: 0 o 1 */ ");
+    else fprintf(f, "int64_t ");
+#else
     else if (t == TY_FLOAT) fprintf(f, "ULONG /* Float: sus bits */ ");
     else if (t == TY_BOOL) fprintf(f, "LONG /* Bool: 0 o 1 */ ");
     else fprintf(f, "LONG ");
+#endif
 }
 
 void write_c_header(Program *p, FILE *f)
 {
     int i, j;
     prog = p;
+#ifdef DASH_A64
+    fprintf(f, "/* Los structs de Dash del programa tal como los coloca dashc en x86-64 y ARM64 (dashc --cabecera), y lo\n"
+               "   del runtime que puede usar el C de @link. El puntero a un objeto apunta a su primer campo; cada campo,\n"
+               "   8 bytes. Un texto que una función de C devuelve a Dash (@extern -> String) lo copia dashc: puede ser\n"
+               "   suyo. */\n"
+               "#ifndef DASH_TIPOS_H\n#define DASH_TIPOS_H\n#include <exec/types.h>\n#include <stdint.h>\n"
+               "/* un número o un puntero de una lista o un diccionario: del tamaño de un puntero */\n"
+               "#define DL_P intptr_t\n\n");
+#else
     fprintf(f, "/* Los structs de Dash del programa tal como los coloca dashc (dashc --cabecera), y lo del runtime que\n"
                "   puede usar el C de @link. El puntero a un objeto apunta a su primer campo; cada campo, 4 bytes. Un\n"
                "   texto que una función de C devuelve a Dash (@extern -> String) lo copia dashc: puede ser suyo. */\n"
-               "#ifndef DASH_TIPOS_H\n#define DASH_TIPOS_H\n#include <exec/types.h>\n\n"
-               "typedef struct DashArray DashArray;\ntypedef struct DashDict DashDict;\n\n"
+               "#ifndef DASH_TIPOS_H\n#define DASH_TIPOS_H\n#include <exec/types.h>\n"
+               "#define DL_P LONG\n\n");
+#endif
+    fprintf(f, "typedef struct DashArray DashArray;\ntypedef struct DashDict DashDict;\n\n"
                "/* textos: una copia de Dash (se libera con dl_str_free), su largo */\n"
                "STRPTR dl_str_dup(STRPTR s);\nvoid dl_str_free(STRPTR s);\nLONG dl_str_len(STRPTR s);\n"
                "/* objetos (structs, listas, diccionarios): sostenerlos y soltarlos */\n"
                "void dl_retain(void *o);\nvoid dl_release(void *o);\n"
                "/* listas: largo y elemento i (un número, o el puntero de un texto u objeto) */\n"
-               "LONG dl_arr_length(DashArray *a);\nLONG dl_arr_get(DashArray *a, LONG i);\n"
+               "LONG dl_arr_length(DashArray *a);\nDL_P dl_arr_get(DashArray *a, LONG i);\n"
                "/* diccionarios de texto: largo y valor */\n"
-               "LONG dl_dict_length(DashDict *d);\nLONG dl_dict_get(DashDict *d, STRPTR k);\n"
+               "LONG dl_dict_length(DashDict *d);\nDL_P dl_dict_get(DashDict *d, STRPTR k);\n"
                "/* un temporal de Dash (se libera solo); olvidar el largo guardado de un texto de C que se libera */\n"
                "STRPTR dl_str_temp(STRPTR s);\nvoid dl_str_forget(STRPTR s);\n"
                "/* los builtins, como db_nombre(LONG...) (db_time_ms()...) */\n\n"
@@ -7721,8 +9007,8 @@ void write_c_header(Program *p, FILE *f)
                "#define _dash_time_ms() db_time_ms()\nLONG db_time_ms(void);\n\n");
     fprintf(f, "typedef DashArray DashArrayLong;\n\n/* las constantes enteras del programa */\n");
     for (i = 0; i < p->consts.n; i++) {
-        long k;
-        if (fold(p->consts.v[i].value, &k)) fprintf(f, "#define %s %ldL\n", p->consts.v[i].name, k);
+        nlong k;
+        if (fold(p->consts.v[i].value, &k)) fprintf(f, "#define %s %ldL\n", p->consts.v[i].name, (long)k);
     }
     fprintf(f, "\n");
     for (i = 0; i < p->structs.n; i++)

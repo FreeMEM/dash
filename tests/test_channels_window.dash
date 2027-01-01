@@ -1,0 +1,47 @@
+# On Message c (docs/TAREAS_DISEÑO.md, T3): the EventLoop of a window waits for it and for a channel; a task sends
+# to the channel and the window takes what comes, without stopping.
+# anfitrion-only: en DashOS las tareas todavía comparten la memoria (sin canales)
+# expect-out: mensajes: 5 suma: 15
+# expect-out: fin
+Window Canal
+    title "Canal"
+    width 200
+    height 60
+end
+
+func productor(c: Channel[Int]) -> Int
+    for i in (1..5)
+        time_delay_ms(100)
+        c.send(i)
+    end
+    return 0
+end
+
+Main
+    c = channel(Int)
+    Canal.open
+    t = task_start(productor, c)
+    n = 0
+    suma = 0
+    EventLoop
+        On Message c
+            while c.pending() > 0
+                suma = suma + c.receive()
+                n = n + 1
+            end
+            if n == 5
+                Stop
+            end
+        end
+        On Timer 10000                             # (si no llegara nada: que no se quede colgada)
+            Stop
+        end
+        On Close
+            Stop
+        end
+    end
+    task_free(t)
+    Canal.close
+    Print "mensajes: #{n} suma: #{suma}"
+    Print "fin"
+end

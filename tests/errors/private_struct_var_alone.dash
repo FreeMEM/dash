@@ -1,0 +1,8 @@
+# expect: '_Caja' is private to module 'm.dash'
+# Un struct privado de otro módulo como tipo de una variable
+import "../lib/privado/m.dash"
+
+Main
+    var c: [_Caja] = []
+    Print "#{c.length} #{valor()}"
+end

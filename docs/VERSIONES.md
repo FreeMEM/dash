@@ -33,6 +33,144 @@ compilador que usa (ajuste `dash.updates.check`; la consulta va a `api.github.co
 
 ## Notas de cada versión
 
+### 3.2.2 (2026-12-27)
+
+Un arreglo para los programas que usan números con decimales, en todos los sistemas. Conviene volver a compilarlos. Los
+que se compilan con `--gcc` no tenían el fallo.
+
+- **Arreglado:** dar un entero a un parámetro `Float` de una función podía dar un número disparatado: con
+  `func medio(f: Float) -> Float` y `return f / 2`, `medio(5)` daba 542113792 en lugar de 2.5. Pasaba en
+  funciones cortas con un entero fijo en la llamada; con `medio(5.0)` salía bien.
+- **Arreglado:** `dialog_file_at` con el nombre vacío deja el campo vacío, como decía la ayuda. Antes salía el del último
+  fichero elegido.
+- El paquete del Amiga lleva Forja 0.9.2. "Guardar como" propone el nombre del fichero que tienes abierto, así que ya no
+  es fácil guardar encima de otro. "Nuevo proyecto → Aplicación MUI" vuelve a crear el proyecto, y un proyecto dañado ya
+  no hace que deje de responder a los clics.
+
+### 3.2.1 (2026-12-23)
+
+Arreglos de seguridad para los programas que abren fuentes, imágenes o respuestas que vienen de internet. Conviene
+volver a compilarlos con esta versión. Todo programa que compilaba sigue compilando y hace lo mismo.
+
+- **Arreglado (seguridad):** `font_from_ttf` y `font_ttf_icon` ya no leen ni escriben fuera de su memoria con una
+  fuente TTF, OTF, WOFF o WOFF2 cortada o hecha con mala idea. La fuente que no vale da 0.
+- **Arreglado (seguridad):** `image_decode` da 0 con una imagen que dice un tamaño que no cabe en memoria. Antes, en
+  el Amiga y en Windows, podía escribir fuera.
+- **Arreglado (seguridad):** `lib/red/http.dash` da el error "cut body" si un servidor manda un trozo con un tamaño
+  falso. Antes el programa se podía caer.
+- **Arreglado:** si falta memoria al recibir una respuesta grande, `lib/red` da el error "out of memory" y el programa
+  sigue. Antes se caía.
+- **Nuevo:** `red_max_bytes`, en `lib/red/red.dash`: lo más que guarda una conexión sin leer, en bytes. De serie,
+  512 MB; un programa puede bajarlo.
+
+### 3.2.0 (2026-12-21)
+
+Dos builtins nuevos, la memoria de los programas sale de la fast y arreglos de seguridad en `lib/red`. Todo programa
+que compilaba sigue compilando y hace lo mismo.
+
+- **Nuevo:** `tls_trust_host(huella, servidor)` acepta un certificado solo para ese servidor. El mismo certificado con
+  otro nombre se comprueba como siempre. `tls_trust` sigue aceptándolo para cualquier servidor.
+- **Nuevo:** `mem_fast_largest()` da el bloque de memoria fast libre más grande, en bytes (0 sin fast).
+- **Cambiado:** con memoria fast, lo que pide un programa sale de la fast. De la chip solo si después queda libre una
+  reserva (la cuarta parte de la chip, 2 MB como mucho). Si no cabe, nil. Antes, acabada la fast, seguía gastando la
+  chip y el Amiga entero se podía congelar sin memoria para la pantalla y el sonido. Sin fast, todo sale de la chip
+  como antes.
+- **Arreglado (seguridad):** `lib/red/http.dash` ya no manda `Authorization`, `Proxy-Authorization` ni `Cookie` de
+  las cabeceras extra a la web a la que redirige un servidor si es otra, otro puerto o pasa de https a http.
+- **Arreglado (seguridad):** `lib/red/cookies.dash` no acepta una cookie para un sufijo público (`co.uk`,
+  `github.io`...) ni con `Domain` en una IP.
+- **Arreglado:** usar como tipo un struct o un enum privado de otro módulo da error, también sin choque de nombres
+  (lo contó Aurora Rogers, de Perch Scan).
+- **Arreglado:** con `./dash --gcc`, `mem_chip_free() - x` y compañía dan un número con signo, como en `./dash`.
+- **Arreglado:** `./dash --linux` y `--dashos` con `-o` sin fichero detrás dicen cómo se usan, en vez de un error de
+  Python.
+- **Arreglado en Linux y Windows:** los programas con ventanas MUI vuelven a compilar por `--gcc` con el kit de
+  DashOS de ahora.
+
+### 3.1.0 (2026-12-10)
+
+Una forma nueva de `Print` y dos arreglos. Todo programa que compilaba sigue compilando y hace lo mismo.
+
+- **Nuevo:** `Print x, newline = false` escribe sin salto de línea. Lo siguiente sale en la misma línea. Es la única
+  opción de `Print` y lleva nombre, como en Python. `newline = true` es lo mismo que no ponerla (lo pidió Ferrán
+  García).
+- **Nuevo:** `Print` tiene su apartado en el manual: el salto de línea, la interpolación, el búfer de salida y
+  `console_write` (lo pidió Ferrán García).
+- **Nuevo en el paquete del Amiga:** los documentos de `docs/` van en `DASH:Docs`, cada uno con un icono para
+  abrirlo con MultiView (lo pidió Ferrán García).
+- **Arreglado:** el índice de la ayuda del Amiga (`Dash.guide`) ya no tiene entradas raras. "print" lleva a su
+  apartado, las palabras sin apartado llevan a su capítulo y los títulos repetidos dicen de dónde son (lo contó
+  Ferrán García).
+- **Arreglado:** `On Gadget` de un `EventLoop` recibe los gadgets de `gt_*`. Antes un `gt_button` en un `EventLoop`
+  no hacía nada, en el Amiga y en el PC. `gadget_id()` da su número.
+- **Arreglado en Linux:** un programa con ventanas acaba con `kill` o Ctrl-C como si se cerrara su ventana, con su
+  limpieza. Antes seguía en marcha y solo acababa con `kill -9`.
+
+### 3.0.1 (2026-12-10)
+
+Arreglos, sobre todo de Windows. Ningún programa tiene que cambiar.
+
+- **Arreglado:** `console_write` y `Print` mezclados salen en orden. Antes, en el Amiga, lo de `console_write`
+  podía salir antes que lo de un `Print` anterior (lo contó Ferrán García).
+- **Arreglado en Windows:** el programa tiene 8 MB de pila, como en Linux. Con 1 MB, una recursión honda se quedaba
+  sin pila en Windows y en Linux no.
+- **Arreglado en Windows:** algunos `.exe` grandes no arrancaban (en Wine, o en Windows con direcciones al azar).
+  Una reubicación del `.exe` salía mal porque el compilador directo no las daba ordenadas.
+- **Arreglado en Windows:** `PROGDIR:` y `LOCALE:` son la carpeta del programa. Antes eran la carpeta actual, y un
+  programa lanzado desde un acceso directo no encontraba sus iconos, catálogos ni fuentes.
+- **Arreglado en Windows:** un programa con ventanas (MUI, GadTools, gráficos u OpenGL) ya no abre también una
+  ventana negra de consola. Los demás siguen siendo de consola.
+- **Arreglado:** `--linux` y `--windows` vuelven a compilar programas con MUI desde el repositorio con el DashOS
+  más reciente. Los paquetes de 3.0.0 no tenían este fallo.
+- **Nuevo para quien estudia un `.exe` o un ejecutable de Linux:** `DASH_LDFLAGS` añade opciones al enlazar y
+  `DASH_GUARDAR_O` guarda una copia del `.o` del programa.
+- **Sigue pendiente en DashOS:** un programa de consola lanzado desde el Shell de DashOS escribe aún por la salida
+  serie y no en la ventana del Shell. Las notas de 3.0.0 decían que se arreglaba aquí; queda para una versión
+  posterior.
+
+### 3.0.0 (2026-12-08)
+
+El mismo programa de Dash compila ahora también para **Linux** (x86-64 y ARM64), **Windows** (x86-64) y
+**DashOS**, por los dos caminos (directo y `--gcc`). La idea fue de SantiDarkG, que quería llevar su 3D del Amiga
+al PC. Lo que ya compilaba para el Amiga sigue igual: el número sube a 3 porque cambia lo que es Dash, no porque
+haya que tocar los programas.
+
+- **Nuevo:** `dash --linux`, `dash --linux --arm64`, `dash --windows` y `dash --dashos` (`--x64`). Ventanas,
+  gráficos, pantallas propias, GadTools, MUI (con el kit de DashOS), sonido de Paula, MiniGL (`gl_*`) sobre OpenGL,
+  red y HTTPS (OpenSSL) funcionan allí sin cambiar el programa. Qué hay y qué no: sección 29 del manual.
+- **Nuevo:** paquetes para cada sistema donde corre el compilador: `dash-3.0.0-linux-x64.tar.gz`,
+  `dash-3.0.0-linux-arm64.tar.gz`, `dash-3.0.0-windows-x64.zip` (con Python y llvm-mingw dentro) y el de siempre del
+  Amiga. Se instalan sin compilar nada y sin permisos de administrador (README, "Instalación").
+- **Nuevo:** `dash --preparar windows` y `dash --preparar linux-arm64` bajan lo que esos destinos piden la primera
+  vez, con su SHA-256 comprobado.
+- **Nuevo:** `@extern("lib")` y `@link "c/x.c"` en el escritorio: funciones de C de las librerías del sistema o
+  propias, con callbacks y structs por valor.
+- **Nuevo:** los ejecutables de Linux llevan SDL3 y OpenSSL dentro y arrancan con glibc 2.34 o más nueva (Ubuntu
+  22.04, Debian 12, Raspberry Pi OS).
+- **Nuevo:** tareas de Dash con su propia memoria y canales, en el Amiga y en el escritorio, por los dos caminos.
+  `task_start(f, valor)` da un `Task[R]` y `task_result` una copia del resultado; viajan textos, listas,
+  diccionarios y structs. Canales entre tareas: `Channel[T]`, `channel(T, n)`, `send`, `receive`, `try_receive`,
+  `for m in c` y `On Message` en el `EventLoop`, y `cpu_cores()`. El compilador comprueba lo que una tarea no puede
+  hacer (globales, ventanas, builtins sin revisar para tareas). Manual, "Tareas de Dash con su propia memoria y
+  canales", y `docs/TAREAS_DISEÑO.md`.
+- **Nuevo en el Amiga:** pantallas con scroll de hardware (`scroll_screen_open`, `scroll_map`, `scroll_camera`...,
+  también de 256 colores en AGA), BOBs y líneas con el blitter programado por Dash, `console_read_line()` (lo pidió
+  Ferrán García), `mouse_dx`, `mouse_dy` y `mouse_hide`, y en el motor 3D de
+  `lib/` luz suave, sombras, agua y transparencia con MiniGL.
+- **Más rápido en el Amiga:** asignador con clases medianas hasta 2 KB y `mem_trim` más rápido; `regex_find`,
+  `color_pen` y las listas, más rápidos. TLS en un 68020/030 con curvas propias (X25519, P-256, P-384) y sesiones
+  compartidas entre programas.
+- **Arreglado:** el compilador directo de x86-64 en Windows perdía la parte alta de direcciones y constantes (un
+  `long` de Windows es de 32 bits); un builtin con argumentos de menos da error también por el directo; un método
+  sobre un texto o un número da error al analizar; en el directo de 68k, `a = b` en el mismo registro daba por
+  buenos los códigos de otra variable; un Float por un literal decimal dentro de una cuenta de Double da lo mismo por
+  los dos caminos; `gfx_rgb` ya no toca un color que la pantalla no tiene.
+- **Limitación conocida en DashOS:** un programa de consola lanzado desde el Shell de DashOS escribe por la salida
+  serie y no en la ventana del Shell, que da el código 20 al acabar aunque el programa acabe bien: Dash aún no habla
+  el protocolo de arranque del Shell. Se arregla en 3.0.1. Los programas con ventana, desde el lanzador, van bien.
+- **Queda para 3.1:** PowerPC (MorphOS y AmigaOS 4), macOS, ReAction y los controles nativos (GTK, Qt, Win32) en el
+  escritorio, el compilador corriendo dentro de DashOS.
+
 ### 2.21.0 (2026-11-25)
 
 - **Nuevo:** aceptar un certificado TLS que no se puede comprobar (autofirmado, de un emisor desconocido,

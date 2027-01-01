@@ -2,8 +2,8 @@
 # y @export: funciones de Dash que ese C llama por su nombre
 @link "c/externo.o"
 
-@extern("externo") func ext_suma(a: Int, b: Int) -> Int
-@extern("externo") func ext_largo(s: String) -> Int
+@extern("externo", leaf) func ext_suma(a: Int, b: Int) -> Int
+@extern("externo", leaf) func ext_largo(s: String) -> Int
 @extern("externo") func ext_saludo() -> String
 @extern("externo") func ext_es_par(n: Int) -> Bool
 @extern("externo") func ext_contar()
@@ -14,7 +14,7 @@
 @extern("externo") func ext_fecha(t: Int) -> String
 @extern("externo") func ext_mates(x: Int) -> Int
 @extern("externo") func ext_aplicar(f: Func, x: Int) -> Int
-@extern("externo") func ext_sumar_con(f: Func) -> Int
+@extern("externo", leaf) func ext_sumar_con(f: Func) -> Int
 @extern("externo") func ext_malloc_vueltas(n: Int) -> Int
 @extern("externo") func ext_llama_dash(x: Int) -> Int
 @extern("externo") func ext_largo_dash(n: Int) -> Int

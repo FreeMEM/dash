@@ -210,11 +210,19 @@ Le quita una referencia; si llega a 0, lo libera. Solo para deshacer un `retain`
 Takes a reference away; if it reaches 0, it frees it. Only to undo a `retain`.
 """, ["retain"]),
     "mem_trim": _f("""\
-Devuelve al sistema los bloques de memoria pequeña de Dash (hasta 128 bytes) que han quedado del todo libres.
+Devuelve al sistema los bloques de memoria pequeña y mediana de Dash (hasta 2 KB) que han quedado del todo libres.
 Devuelve cuántos bytes devolvió. Útil tras soltar muchos datos en un programa que sigue en marcha.
+
+También ordena los bloques libres que quedan: los nuevos salen primero de los charcos más llenos, y los de los casi
+vacíos quedan en reserva. Así esos charcos acaban vacíos y una llamada posterior los devuelve. Conviene llamarla de
+vez en cuando, por ejemplo cada pocos segundos.
 """, """\
-Gives back to the system Dash's small-memory blocks (up to 128 bytes) left completely free. Returns how many bytes
-it gave back. Handy after dropping lots of data in a program that keeps running.
+Gives back to the system Dash's small and medium memory blocks (up to 2 KB) left completely free. Returns how many
+bytes it gave back. Handy after dropping lots of data in a program that keeps running.
+
+It also sorts the free blocks left: new ones come first from the fullest slabs, and those of the nearly empty ones
+are kept in reserve. So those slabs end up empty, and a later call gives them back. Call it now and then, for
+example every few seconds.
 """, ["mem_puddle"]),
     "mem_puddle": _f("""\
 - `bytes`: el tamaño de cada trozo que Dash pide al sistema para su memoria, de 1 KB a 1 MB; 4 KB si no se dice.

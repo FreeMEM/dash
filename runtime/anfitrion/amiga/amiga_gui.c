@@ -16,8 +16,9 @@
    Sin pantalla (SDL no arranca, o SDL_VIDEO_DRIVER=dummy) todo sigue igual, sin enseñar nada.
 
    Para las pruebas:
-   - DASH_EVENTS="close@500,key@600:a,raw@650:0x45,click@700:10,20,rclick@750:5,5,move@800:30,40": eventos
-     metidos en la ventana activa, en milisegundos desde que se abrió la primera ventana (coordenadas del interior);
+   - DASH_EVENTS="close@500,key@600:a,raw@650:0x45,click@700:10,20,rclick@750:5,5,move@800:30,40,wheel@850:-1,wheelpart@900:10": eventos
+     metidos en la ventana activa, en milisegundos desde que se abrió la primera ventana (coordenadas del interior; la
+     rueda, en muescas, hacia arriba las positivas, y wheelpart, en centésimas de muesca);
    - DASH_SHOT=fichero.png: el interior de la primera ventana, en PNG, al cerrarla; con DASH_SHOT_MS=n, la primera
      vez que se enseña algo pasados n ms desde que se abrió. */
 #ifdef DASH_SIN_SDL
@@ -25,6 +26,7 @@
 #include "sdl_nada.h"
 #else
 #include <SDL3/SDL.h>
+#include "../dialogo_sdl.h"
 #define dash_raiz __builtin_sqrt
 #endif
 #include <stdio.h>
@@ -39,6 +41,8 @@
 #endif
 #include "amiga_motor.h"
 #include "fuente8.h"
+#include "../senal_fin.h"
+#include "../rueda.h"
 
 #undef Delay
 
@@ -62,6 +66,7 @@ struct Ventana {
     int nativa;                    /* con controles del sistema (dash_gui_hwnd) */
     float esc;                     /* píxeles de la ventana del sistema por píxel del Amiga (1; con controles
                                       nativos, lo que los agranda al tamaño de la letra del sistema) */
+    int sin_puntero;               /* SetPointer con un puntero vacío */
     struct Ventana *sig;
 };
 
@@ -95,6 +100,7 @@ struct Pantalla {
     SDL_Renderer *ren;
     SDL_Texture *tex;
     const struct BitMap *bm_vista; /* lo último enseñado: el bitmap, su gen y la paleta */
+    const struct BitMap *bm_otro;  /* el segundo búfer de AllocScreenBuffer: se pinta con la paleta de la pantalla */
     ULONG gen_vista, pal_vista;
     int cerrar;                    /* veces que se pidió cerrar su ventana del sistema */
     struct Pantalla *sig;
@@ -283,12 +289,13 @@ BYTE AllocSignal(LONG n)
 }
 
 void FreeSignal(LONG n) { if (n >= 0 && n < 32) tarea.tc_SigAlloc &= ~(1UL << n); }
-/* (puede llegar de otro hilo: una tarea de task_start que acaba; se despierta a quien espera en SDL) */
+/* (puede llegar de otro hilo: una tarea de task_start que acaba; se despierta a quien espera en SDL, sea esto o las
+   ventanas del kit, kit_ventanas.c, que también lo inician) */
 void Signal(struct Task *t, ULONG s)
 {
     (void)t;
     __atomic_or_fetch(&senales, s, __ATOMIC_SEQ_CST);
-    if (con_sdl) {
+    if (con_sdl || SDL_WasInit(SDL_INIT_EVENTS)) {
         SDL_Event e;
         SDL_zero(e);
         e.type = SDL_EVENT_USER;
@@ -333,6 +340,7 @@ void PutMsg(struct MsgPort *p, struct Message *m)
 }
 
 static void bombear(int espera_ms);
+static void puntero_mirar(void);
 static void presentar_todo(void);
 
 struct Message *GetMsg(struct MsgPort *p)
@@ -614,9 +622,9 @@ LONG ObtainBestPenA(struct ColorMap *cm, ULONG r, ULONG g, ULONG b, const struct
     r >>= 24; g >>= 24; b >>= 24;
     for (i = 0; i < 256; i++)
         if (p->uso[i] && (d = distancia(p->rgb[i], r, g, b)) < dm) { dm = d; mejor = i; }
-    /* (como graphics.library: con PRECISION_IMAGE vale uno que no se aleje más de 16 por componente; ICON y GUI
-       admiten más) */
-    tol = precision < 0 ? 0 : 3 * (16 + precision) * (16 + precision);
+    /* (como graphics.library: con PRECISION_IMAGE vale uno muy parecido, medido en 3.2 con 256 lápices: a 3 en un
+       componente, sí; a 5, o a 3 en los tres, no. ICON y GUI admiten más) */
+    tol = precision < 0 ? 0 : precision == PRECISION_IMAGE ? 16 : 3 * (16 + precision) * (16 + precision);
     if (mejor >= 0 && dm <= tol) { p->uso[mejor]++; return mejor; }
     for (i = 255; i >= 8 && p->uso[i]; i--) ;
     if (i >= 8) {
@@ -669,7 +677,10 @@ static void paleta_para(const struct BitMap *bm)
     struct Pantalla *p;
     pal_uso = &wb_pal;
     for (p = pantallas; p; p = p->sig)
-        if (bm == &p->s.BitMap || bm == p->ri.BitMap || bm == p->s.RastPort.BitMap) { pal_uso = &p->pal; return; }
+        if (bm == &p->s.BitMap || bm == p->ri.BitMap || bm == p->s.RastPort.BitMap || bm == p->bm_otro) {
+            pal_uso = &p->pal;
+            return;
+        }
 }
 static ULONG lapiz_rgb(ULONG pen) { return pal_uso->rgb[pen & 255] & 0xFFFFFF; }
 static UBYTE rgb_lapiz(ULONG rgb)
@@ -1557,6 +1568,26 @@ void BltMaskBitMapRastPort(const struct BitMap *src, LONG sx, LONG sy, struct Ra
     blit(src, sx, sy, &l, dx + l.ox, dy + l.oy, w, h, minterm, mask, mbpr);
 }
 
+/* Un dibujo de un bit por punto: los unos con el color de frente; los ceros, nada (JAM1) o el de fondo (JAM2) */
+void BltTemplate(const UBYTE *src, LONG sx, LONG mod, struct RastPort *rp, LONG dx, LONG dy, LONG w, LONG h)
+{
+    Lienzo l;
+    LONG x, y, e;
+    int comp, inv;
+    if (!src || !lienzo(rp, &l)) return;
+    comp = (rp->DrawMode & COMPLEMENT) != 0;
+    inv = (rp->DrawMode & INVERSVID) != 0;
+    for (y = 0; y < h; y++, src += mod) {
+        if (dy + y + l.oy < l.y0 || dy + y + l.oy > l.y1) continue;
+        for (x = 0; x < w; x = e) {                                 /* cada tramo de bits iguales, de una vez */
+            int b = (src[(sx + x) >> 3] >> (7 - ((sx + x) & 7))) & 1;
+            for (e = x + 1; e < w && ((src[(sx + e) >> 3] >> (7 - ((sx + e) & 7))) & 1) == b; e++) ;
+            if (b != inv) tramo(&l, dx + x, dx + e - 1, dy + y, (UBYTE)rp->FgPen, comp);
+            else if (l.jam2) tramo(&l, dx + x, dx + e - 1, dy + y, l.fondo, 0);
+        }
+    }
+}
+
 void ClipBlit(struct RastPort *srp, LONG sx, LONG sy, struct RastPort *drp, LONG dx, LONG dy, LONG w, LONG h,
               ULONG minterm)
 {
@@ -1715,7 +1746,9 @@ static void guion_leer(const char *s)
         guion[n_guion].tipo = !strcmp(tipo, "close") ? 'c' : !strcmp(tipo, "key") ? 'k' : !strcmp(tipo, "raw") ? 'r' :
                               !strcmp(tipo, "click") ? 'p' : !strcmp(tipo, "rclick") ? 'd' : !strcmp(tipo, "move") ? 'm' :
                               !strcmp(tipo, "down") ? '1' : !strcmp(tipo, "up") ? '2' : !strcmp(tipo, "rdown") ? '3' :
-                              !strcmp(tipo, "rup") ? '4' : 0;
+                              !strcmp(tipo, "rup") ? '4' : !strcmp(tipo, "mdown") ? '5' : !strcmp(tipo, "mup") ? '6' :
+                              !strcmp(tipo, "rawdown") ? 'K' : !strcmp(tipo, "rawup") ? 'U' :
+                              !strcmp(tipo, "wheel") ? 'w' : !strcmp(tipo, "wheelpart") ? 'W' : 0;
         if (guion[n_guion].tipo) n_guion++;
     }
 }
@@ -1731,6 +1764,10 @@ static void iniciar(void)
     tarea.tc_Node.ln_Type = NT_PROCESS;
     tarea.tc_SigAlloc = 0xFFFF;                    /* (las 16 de abajo son del sistema, como en el Amiga) */
     NewList(&puerto_intuition.mp_MsgList);
+    /* (SDL 3 elige X11 antes que Wayland si el compositor no tiene wp_fifo, como niri; por XWayland la pantalla completa
+       se quedaba en una ventana en mosaico: Wayland primero, salvo que SDL_VIDEO_DRIVER diga otra cosa) */
+    if (getenv("WAYLAND_DISPLAY") && !getenv("SDL_VIDEO_DRIVER")) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland,x11");
+    fin_instalar();
     if (SDL_Init(SDL_INIT_VIDEO)) {
         const SDL_DisplayMode *m = SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());
         con_sdl = 1;
@@ -1786,6 +1823,9 @@ static void iniciar(void)
 #define HW_POTGOR ((volatile UWORD *)0xDFF016)
 static int hw_ok = 0;
 static UWORD qual_raton, qual_teclas;
+/* los contadores del puerto del ratón (JOY0DAT: X en el byte bajo, Y en el alto, con la vuelta a los 256): lo que
+   se ha movido, en píxeles de la pantalla, aunque el puntero esté en el borde o escondido */
+static double raton_cx, raton_cy;
 static int tecla_abajo = -1;
 
 #ifdef _WIN32
@@ -1837,6 +1877,7 @@ static void hw_al_dia(void)
     if (!hw_ok) return;
     if (qual_raton & IEQUALIFIER_LEFTBUTTON) pra &= (UBYTE)~0x40;
     if (qual_raton & IEQUALIFIER_RBUTTON) potgor &= (UWORD)~0x0400;
+    if (qual_raton & IEQUALIFIER_MIDBUTTON) potgor &= (UWORD)~0x0100;
     if (con_sdl) {
         /* el joystick del puerto 2: los cursores y Control derecho (como FS-UAE con el teclado) */
         const bool *k = SDL_GetKeyboardState(NULL);
@@ -1849,7 +1890,7 @@ static void hw_al_dia(void)
     }
     *CIAA_PRA = pra;
     *HW_POTGOR = potgor;
-    *HW_JOY0DAT = 0;
+    *HW_JOY0DAT = (UWORD)(((UWORD)((long)raton_cy & 255) << 8) | (UWORD)((long)raton_cx & 255));
     *HW_JOY1DAT = j1;
     *CIAA_SDR = tecla_abajo < 0 ? 0xFF : (UBYTE)~(tecla_abajo << 1);
 }
@@ -2137,6 +2178,17 @@ static void mensaje(struct Ventana *v, ULONG clase, UWORD code, APTR iaddr)
 void dash_gui_mensaje(struct Window *w, ULONG clase, UWORD code, APTR iaddr)
 {
     mensaje((struct Ventana *)w, clase, code, iaddr);
+}
+
+/* la rueda, como NewMouse: RAWKEY 0x7A arriba y 0x7B abajo, una por muesca (rueda.h) */
+static void rueda(struct Ventana *v, float y)
+{
+    int n;
+    if (!v) return;
+    for (n = rueda_muescas(y, ahora_ms()); n; n += n > 0 ? -1 : 1) {
+        mensaje(v, IDCMP_RAWKEY, n > 0 ? 0x7A : 0x7B, NULL);
+        mensaje(v, IDCMP_RAWKEY, n > 0 ? 0xFA : 0xFB, NULL);
+    }
 }
 
 static struct Pantalla *pantalla_de_sdl(SDL_WindowID id)
@@ -2439,6 +2491,8 @@ static int evento_pantalla(SDL_Event *e)
     case SDL_EVENT_WINDOW_EXPOSED:
     case SDL_EVENT_WINDOW_RESIZED:
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+    case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+    case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
         pantalla_escala(p);
         p->bm_vista = NULL;
         return 1;
@@ -2452,6 +2506,12 @@ static int evento_pantalla(SDL_Event *e)
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
         if (p->ren) SDL_ConvertEventToRenderCoordinates(p->ren, e);
+        if (e->type == SDL_EVENT_MOUSE_MOTION) {
+            raton_cx += e->motion.xrel;
+            raton_cy += e->motion.yrel;
+            if (raton_cx > 1e9 || raton_cx < -1e9) raton_cx = 0.0;
+            if (raton_cy > 1e9 || raton_cy < -1e9) raton_cy = 0.0;
+        }
         x = (LONG)(e->type == SDL_EVENT_MOUSE_MOTION ? e->motion.x : e->button.x);
         y = (LONG)(e->type == SDL_EVENT_MOUSE_MOTION ? e->motion.y : e->button.y);
         if (x < 0) x = 0; else if (x >= p->s.Width) x = p->s.Width - 1;
@@ -2465,17 +2525,57 @@ static int evento_pantalla(SDL_Event *e)
         else raton_boton(v, e->button.button, e->type == SDL_EVENT_MOUSE_BUTTON_DOWN, x, y);
         return 1;
     case SDL_EVENT_MOUSE_WHEEL:
-        if ((v = ventana_en(p, p->s.MouseX, p->s.MouseY, 1)) && e->wheel.y != 0) {
-            mensaje(v, IDCMP_RAWKEY, e->wheel.y > 0 ? 0x7A : 0x7B, NULL);
-            mensaje(v, IDCMP_RAWKEY, e->wheel.y > 0 ? 0xFA : 0xFB, NULL);
-        }
+        rueda(ventana_en(p, p->s.MouseX, p->s.MouseY, 1), e->wheel.y);
         return 1;
     }
     return 0;
 }
 
+/* La ventana de 3D (amiga_gl.c, gl_open) se queda sus eventos: lo que leen los programas en los registros del
+   chipset (key_down en la CIA, los botones, los contadores del ratón de mouse_dx) se pone al día aquí con ellos. esc:
+   de lo que se mueve en la ventana a lo que se mueve en la imagen */
+void dash_gui_entrada_gl(const SDL_Event *e, float esc)
+{
+    UWORD q;
+    int raw;
+    switch (e->type) {
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP:
+        if ((raw = raw_de_sdl(e->key.scancode)) < 0) break;
+        if (e->type == SDL_EVENT_KEY_DOWN) tecla_abajo = raw;
+        else if (tecla_abajo == raw) tecla_abajo = -1;
+        break;
+    case SDL_EVENT_MOUSE_MOTION:
+        raton_cx += e->motion.xrel * esc;
+        raton_cy += e->motion.yrel * esc;
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        q = e->button.button == 1 ? IEQUALIFIER_LEFTBUTTON : e->button.button == 3 ? IEQUALIFIER_RBUTTON :
+            e->button.button == 2 ? IEQUALIFIER_MIDBUTTON : 0;
+        if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) qual_raton |= q;
+        else qual_raton &= (UWORD)~q;
+        break;
+    }
+    hw_al_dia();
+}
+
+/* (amiga_gl.c: la escala de la ventana de 3D si es esa, 0 si no; sin ella, 0) */
+__attribute__((weak)) float dash_gl_de(SDL_WindowID id) { (void)id; return 0.0f; }
+
 static void evento(SDL_Event *e)
 {
+    /* lo que llega de la ventana de 3D cuando bombea esta cola y no gl_swap: a los registros, como allí */
+    if ((e->type >= SDL_EVENT_MOUSE_MOTION && e->type <= SDL_EVENT_MOUSE_BUTTON_UP) ||
+        e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_KEY_UP) {
+        SDL_WindowID id = e->type == SDL_EVENT_MOUSE_MOTION ? e->motion.windowID :
+                          (e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_KEY_UP) ? e->key.windowID : e->button.windowID;
+        float k = dash_gl_de(id);
+        if (k > 0.0f) {
+            dash_gui_entrada_gl(e, k);
+            return;
+        }
+    }
     struct Ventana *v;
     if (pantallas && evento_pantalla(e)) return;
     switch (e->type) {
@@ -2542,11 +2642,8 @@ static void evento(SDL_Event *e)
             raton_boton(v, e->button.button, e->type == SDL_EVENT_MOUSE_BUTTON_DOWN, A_AMIGA(v, e->button.x),
                         A_AMIGA(v, e->button.y));
         break;
-    case SDL_EVENT_MOUSE_WHEEL:                     /* (la rueda, como NewMouse: RAWKEY 0x7A arriba, 0x7B abajo) */
-        if ((v = de_sdl(e->wheel.windowID)) && e->wheel.y != 0) {
-            mensaje(v, IDCMP_RAWKEY, e->wheel.y > 0 ? 0x7A : 0x7B, NULL);
-            mensaje(v, IDCMP_RAWKEY, e->wheel.y > 0 ? 0xFA : 0xFB, NULL);
-        }
+    case SDL_EVENT_MOUSE_WHEEL:
+        rueda(de_sdl(e->wheel.windowID), e->wheel.y);
         break;
     }
 }
@@ -2566,7 +2663,8 @@ static void guion_mirar(void)
         raton_boton(v, soltar_boton, 0, soltar_x, soltar_y);
         soltar_boton = 0;
     }
-    while (i_guion < n_guion && t >= guion[i_guion].ms && v) {
+    while (i_guion < n_guion && t >= guion[i_guion].ms &&
+           (v || guion[i_guion].tipo == 'K' || guion[i_guion].tipo == 'U')) {
         LONG a = guion[i_guion].a, b = guion[i_guion].b;
         switch (guion[i_guion].tipo) {
         case 'c': mensaje(v, IDCMP_CLOSEWINDOW, 0, NULL); break;
@@ -2593,7 +2691,18 @@ static void guion_mirar(void)
             soltar_ms = t + 60;
             raton_boton(v, soltar_boton, 1, a, b);
             break;
-        case 'm': raton_mueve(v, a, b); break;
+        case 'm':                                 /* (y los contadores del puerto, lo que se ha movido) */
+            raton_cx += a - v->w.GZZMouseX;
+            raton_cy += b - v->w.GZZMouseY;
+            raton_mueve(v, a, b);
+            break;
+        case 'w': rueda(v, (float)a); break;
+        case 'W': rueda(v, (float)a / 100.0f); break;
+        case '5': case '6': raton_boton(v, 2, guion[i_guion].tipo == '5', a, b); break;
+        case 'K': case 'U':                       /* (mantenida: key_down la ve, también sin ventanas) */
+            if (v) tecla(v, (int)(a & 0x7F), guion[i_guion].tipo == 'K', 0);
+            else tecla_abajo = guion[i_guion].tipo == 'K' ? (int)(a & 0x7F) : -1;
+            break;
         case '1': case '3': raton_boton(v, guion[i_guion].tipo == '1' ? 1 : 3, 1, a, b); break;
         case '2': case '4': raton_boton(v, guion[i_guion].tipo == '2' ? 1 : 3, 0, a, b); break;
         }
@@ -2613,8 +2722,15 @@ static void bombear(int espera_ms)
         while (SDL_PollEvent(&e)) evento(&e);
     } else if (espera_ms > 0)
         dash_plat_sleep((unsigned long)espera_ms * 1000UL);
+    if (fin_pedido()) {
+        /* SIGTERM o SIGINT (senal_fin.h): como cerrar cada ventana, y Ctrl-C, como cerrar la de una pantalla */
+        Signal(&tarea, SIGBREAKF_CTRL_C);
+        for (v = ventanas; v; v = v->sig)
+            if (v->w.IDCMPFlags & IDCMP_CLOSEWINDOW) mensaje(v, IDCMP_CLOSEWINDOW, 0, NULL);
+    }
     relojes_mirar();
     guion_mirar();
+    puntero_mirar();
     hw_al_dia();
     t = ahora_ms();
     for (v = ventanas; v; v = v->sig)
@@ -3164,8 +3280,46 @@ void SizeWindow(struct Window *win, LONG dx, LONG dy)
 }
 
 void ZipWindow(struct Window *win) { (void)win; }
-void SetPointer(struct Window *win, UWORD *d, LONG h, LONG w, LONG x, LONG y) { (void)win; (void)d; (void)h; (void)w; (void)x; (void)y; }
-void ClearPointer(struct Window *win) { (void)win; }
+/* El puntero: solo el vacío (todos sus puntos a 0) cuenta, y solo en una ventana de una pantalla propia: mientras
+   es la activa, el ratón queda atrapado en la pantalla y sin puntero (el modo relativo de SDL), como en un Amiga,
+   donde no sale de la pantalla y los contadores del puerto siguen contando; los juegos que apuntan con el ratón
+   leen ahí lo que se mueve (mouse_dx). Los demás punteros se quedan en la flecha del sistema */
+static void puntero_mirar(void)
+{
+    struct Pantalla *p;
+    struct Ventana *v = activa;
+    SDL_Window *atrapada = NULL;
+    static SDL_Window *antes = NULL;
+    if (!con_sdl) return;
+    if (v && v->sin_puntero && v->w.WScreen != &wb && (p = pantalla_de(v->w.WScreen)) && p->sdl &&
+        (SDL_GetWindowFlags(p->sdl) & SDL_WINDOW_INPUT_FOCUS))
+        atrapada = p->sdl;
+    if (atrapada == antes) return;
+    if (antes) {
+        for (p = pantallas; p && p->sdl != antes; p = p->sig) ;
+        if (p) SDL_SetWindowRelativeMouseMode(antes, false);
+    }
+    if (atrapada) SDL_SetWindowRelativeMouseMode(atrapada, true);
+    antes = atrapada;
+}
+
+void SetPointer(struct Window *win, UWORD *d, LONG h, LONG w, LONG x, LONG y)
+{
+    struct Ventana *v = (struct Ventana *)win;
+    LONG i, vacio = 1;
+    (void)w; (void)x; (void)y;
+    if (!win) return;
+    for (i = 0; d && i < h; i++)
+        if (d[2 + 2 * i] || d[3 + 2 * i]) vacio = 0;
+    v->sin_puntero = vacio;
+    puntero_mirar();
+}
+void ClearPointer(struct Window *win)
+{
+    if (!win) return;
+    ((struct Ventana *)win)->sin_puntero = 0;
+    puntero_mirar();
+}
 void SetWindowPointerA(struct Window *win, const struct TagItem *t) { (void)win; (void)t; }
 void SetWindowPointer(struct Window *win, Tag tag, ...) { (void)win; (void)tag; }
 
@@ -3226,10 +3380,15 @@ static void pantalla_escala(struct Pantalla *p)
 {
     int w = 0, h = 0;
     if (!p->ren) return;
+    int entera;
     SDL_GetRenderOutputSize(p->ren, &w, &h);
+    /* (en una ventana, a escala entera si cabe; a pantalla completa, lo más grande que quepa con su forma, que la
+       entera dejaba 640 x 512 en 1280 x 1024 en un monitor de 1440 de alto, con el filtro de SDL para pixel art:
+       sin emborronar y con los píxeles iguales) */
+    entera = w >= p->s.Width && h >= p->s.Height && !(p->sdl && (SDL_GetWindowFlags(p->sdl) & SDL_WINDOW_FULLSCREEN));
     SDL_SetRenderLogicalPresentation(p->ren, p->s.Width, p->s.Height,
-                                     w >= p->s.Width && h >= p->s.Height ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
-                                                                         : SDL_LOGICAL_PRESENTATION_LETTERBOX);
+                                     entera ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE : SDL_LOGICAL_PRESENTATION_LETTERBOX);
+    if (p->tex) SDL_SetTextureScaleMode(p->tex, entera ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_PIXELART);
 }
 
 static void pantalla_colores32(struct Pantalla *p, const ULONG *t) { if (t) LoadRGB32(&p->s.ViewPort, t); }
@@ -3307,7 +3466,7 @@ struct Screen *OpenScreenTagList(const void *ns, const struct TagItem *t)
             if (k < 1) k = 1;
         }
         p->sdl = SDL_CreateWindow(titulo ? (const char *)titulo : "", (int)(w * k), (int)(h * k),
-                                  SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE | (ventana ? 0 : SDL_WINDOW_FULLSCREEN));
+                                  SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE);
         if (p->sdl && !(p->ren = SDL_CreateRenderer(p->sdl, NULL))) { SDL_DestroyWindow(p->sdl); p->sdl = NULL; }
         if (p->ren && !(p->tex = SDL_CreateTexture(p->ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING,
                                                    (int)w, (int)h))) {
@@ -3320,6 +3479,14 @@ struct Screen *OpenScreenTagList(const void *ns, const struct TagItem *t)
             SDL_SetTextureScaleMode(p->tex, SDL_SCALEMODE_NEAREST);
             pantalla_escala(p);
             SDL_ShowWindow(p->sdl);
+            /* (a pantalla completa ya enseñada: así el gestor la pone antes en el monitor en el que se trabaja (si se
+               pide al crearla, SDL elige el primero, el de la izquierda) y la pantalla completa va a ese; niri,
+               además, no hace caso de la que se pide antes de enseñarla y la ponía en mosaico, como una más) */
+            if (!ventana) {
+                SDL_SyncWindow(p->sdl);
+                SDL_SetWindowFullscreen(p->sdl, true);
+                SDL_SyncWindow(p->sdl);
+            }
             if (!detras) SDL_RaiseWindow(p->sdl);
         }
     }
@@ -3407,6 +3574,9 @@ struct ScreenBuffer *AllocScreenBuffer(struct Screen *s, struct BitMap *bm, ULON
         b->es_propio = 1;
         b->sb.sb_BitMap = &b->propio;
     }
+    /* (el que no es el de la pantalla: el programa pinta en él mientras se enseña el otro, y sus lápices son los de
+       la pantalla; sin esto iban con la paleta del Workbench y salían negros un fotograma de cada dos) */
+    if (b->sb.sb_BitMap != &s->BitMap) pantalla_de(s)->bm_otro = b->sb.sb_BitMap;
     return &b->sb;
 }
 
@@ -3417,6 +3587,7 @@ void FreeScreenBuffer(struct Screen *s, struct ScreenBuffer *sb)
     if (!sb) return;
     if (p && p->ri.BitMap == sb->sb_BitMap) p->ri.BitMap = &s->BitMap;
     if (p && s->RastPort.BitMap == sb->sb_BitMap) s->RastPort.BitMap = &s->BitMap;
+    if (p && p->bm_otro == sb->sb_BitMap) p->bm_otro = NULL;
     if (b->es_propio) free(b->propio.Planes[0]);
     free(b);
 }

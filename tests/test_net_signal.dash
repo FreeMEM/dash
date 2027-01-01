@@ -3,8 +3,8 @@
 # connection when it is made and the data when they come in; with nothing coming in, no signal. A
 # stack that cannot (FS-UAE's bsdsocket.library: no SO_EVENTMASK) gives 0 and the program looks from
 # time to time: the output is the same. With signals it was tried in Amiberry 8.2 (bsdsocket_emu).
-# The runner's echo server on 127.0.0.1:40831 answers one line with "eco: <line>".
-# emu-net: 40831
+# The runner's echo server on 127.0.0.1:21831 answers one line with "eco: <line>".
+# emu-net: 21831
 # memcheck
 # expect-out: nombre encontrado
 # expect-out: conectado
@@ -34,7 +34,7 @@ func esperar_red(que: String)
 end
 
 Main
-    s = net_connect_start("localhost", 40831, 5000)
+    s = net_connect_start("localhost", 21831, 5000)
     while net_connect_stage(s) == 0
         esperar_red("al encontrar el nombre")
         net_connect_poll(s)

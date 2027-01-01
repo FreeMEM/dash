@@ -1,7 +1,7 @@
 # Test: net_bg_* (Dash 2.0, what Tachyon's lib/red.dash did with @native): two connections to the runner's echo
 # server in the network task while the program goes on with its own things, and one to a closed port (an error).
 # The echo server answers one line with "eco: " and closes.
-# emu-net: 40833
+# emu-net: 21833
 # expect-out: abiertas: 4 4
 # expect-out: peer: 127.0.0.1 127.0.0.1
 # expect-out: a: eco: hola a
@@ -31,8 +31,8 @@ func todo(c: Int) -> String
 end
 
 Main
-    a = net_bg_open("127.0.0.1", 40833, 5000)
-    b = net_bg_open("127.0.0.1", 40833, 5000)
+    a = net_bg_open("127.0.0.1", 21833, 5000)
+    b = net_bg_open("127.0.0.1", 21833, 5000)
     trabajo = 0
     vueltas = 0
     # (de 40 en 40 ms: time_delay_ms de menos de un tic, 20 ms, no espera)
