@@ -1592,6 +1592,7 @@ static jmp_buf dash_pila_fin;
 static int dash_pila_rc;
 static void (*dash_pila_prog)(void);
 #endif
+static ULONG dash_pila_falta;                 /* la pila que se pidió y no cabía: el programa acaba con su error */
 
 #ifdef __amigaos4__
 void _dash_en_pila(struct StackSwapStruct *s, void (*f)(void), struct ExecIFace *exec, APTR stackswap);
@@ -1611,7 +1612,10 @@ void _dashc_start(void);
 static void dash_corre(void (*prog)(void))
 {
     LONG rc;
-    if (!(rc = _dash_init(NULL, 0))) prog();
+    if (!(rc = _dash_init(NULL, 0))) {
+        if (dash_pila_falta) _dash_oom(dash_pila_falta);
+        prog();
+    }
     _dash_quit(rc);
 }
 
@@ -1633,8 +1637,10 @@ void _dash_start(void (*prog)(void), const char *const *files, ULONG stack)
         if (stack < DASH_PILA) stack = DASH_PILA;
         stack = (stack + 15) & ~15UL;
         /* (la que da el sistema se queda unos bytes por debajo de la pedida: esa vale) */
-        if ((ULONG)me->tc_SPUpper - (ULONG)me->tc_SPLower + 4096 < stack &&
-            (dash_pila_mem = AllocVecTags(stack, AVT_Type, MEMF_SHARED, AVT_Alignment, 16, TAG_DONE))) {
+        int poca = (ULONG)me->tc_SPUpper - (ULONG)me->tc_SPLower + 4096 < stack;
+        if (poca && !(dash_pila_mem = AllocVecTags(stack, AVT_Type, MEMF_SHARED, AVT_Alignment, 16, TAG_DONE)))
+            dash_pila_falta = stack;
+        else if (poca) {
             APTR mem = dash_pila_mem;
             ULONG *alto = (ULONG *)((ULONG)mem + stack - 32);
             alto[0] = alto[1] = alto[2] = alto[3] = 0;             /* (el primer marco: detrás no hay otro) */
@@ -1653,7 +1659,9 @@ void _dash_start(void (*prog)(void), const char *const *files, ULONG stack)
         struct ETask *et = FindTask(NULL)->tc_ETask;
         if (stack < DASH_PILA) stack = DASH_PILA;
         stack = (stack + 31) & ~31UL;
-        if ((ULONG)et->PPCSPUpper - (ULONG)et->PPCSPLower + 4096 < stack && (dash_pila_mem = AllocVecAligned(stack, MEMF_PUBLIC, 32, 0))) {
+        int poca = (ULONG)et->PPCSPUpper - (ULONG)et->PPCSPLower + 4096 < stack;
+        if (poca && !(dash_pila_mem = AllocVecAligned(stack, MEMF_PUBLIC, 32, 0))) dash_pila_falta = stack;
+        else if (poca) {
             struct PPCStackSwapArgs args = { { 0 } };
             dash_pila.stk_Lower = dash_pila_mem;
             dash_pila.stk_Upper = (ULONG)dash_pila_mem + stack;

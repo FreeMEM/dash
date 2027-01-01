@@ -150,7 +150,8 @@ Los programas necesitan Kickstart 3.0 o superior. Al arrancar piden una pila de 
 el shell de 3.1 da 4 KB y una recursion algo honda la desbordaria (cuesta 720 bytes por programa;
 `--stack 0` lo quita). Con MUI piden 32 KB y con TLS 64 KB. Un programa o un modulo que necesita
 mas lo dice con `@stack 262144` (en bytes, al nivel de las funciones): el programa toma la mayor de
-todas; `--stack` sigue mandando.
+todas; `--stack` sigue mandando. Si no hay memoria para esa pila, el programa no empieza: acaba con
+`Error: no hay memoria` (con `--gcc`, una ventana que lo dice en inglés).
 
 Arrancado desde el Workbench (su icono), un programa no tiene consola: lo primero que escribe abre una
 ventana `CON:` de libnix. `@workbench_output "NIL:"` (al nivel de las funciones) la quita: lo escrito se

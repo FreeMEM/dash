@@ -150,7 +150,8 @@ Programs need Kickstart 3.0 or higher. On startup they ask for a stack of at lea
 the 3.1 shell gives 4 KB and a moderately deep recursion would overflow it (it costs 720 bytes per program;
 `--stack 0` removes it). With MUI they ask for 32 KB and with TLS 64 KB. A program or module that needs
 more says so with `@stack 262144` (in bytes, at function level): the program takes the largest of
-them all; `--stack` still overrides.
+them all; `--stack` still overrides. With no memory for that stack the program does not start: it ends with
+`Error: no hay memoria` (with `--gcc`, a window that says so).
 
 Started from the Workbench (its icon), a program has no console: the first thing it writes opens a
 libnix `CON:` window. `@workbench_output "NIL:"` (at function level) removes it: whatever is written is

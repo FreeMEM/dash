@@ -1292,7 +1292,8 @@ Lorraine (suite ofimática en Dash, `~/Projects/lorraine`) encarga lo que le fal
       quedaba colgado esperándose a sí mismo (un error del procesador daba un Guru), y en el escritorio acababa entero.
       `tests/test_sin_memoria*.dash`, `tests/test_tarea_error*.dash`, `tests/test_tarea_excepcion*.dash`. Las
       pruebas de canales y tareas de valores vuelven a pasarse en el Amiga: su marca (`# anfitrion-only`) las saltaba
-      allí desde el 8-12; ahora es `# no-dashos`
+      allí desde el 8-12; ahora es `# no-dashos`. Tampoco había aviso sin memoria para la pila de `@stack`: el directo
+      seguía en la del Shell y pisaba la memoria de al lado (`tests/test_sin_memoria_pila_directo.dash`)
 - [x] `image_scale` promedia al reducir en el PC (2026-12-31, para Tachyon): cogía un punto de cada tantos y las fotos
       salían con los bordes dentados. En el Amiga sigue `BitMapScale`. Y `image_from_decoded_size` cuenta la parte de
       cada punto que cae dentro: a dos tercios, unos puntos mezclaban dos y otros uno.

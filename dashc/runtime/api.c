@@ -50,7 +50,8 @@ static void dl_asl_fin(void)
 }
 
 /* La pila de Main (_dash_start, rt_math.s): una nueva de size bytes si la que dio el shell o el Workbench es
-   menor (como swapstack de libnix); 0 si basta la que hay o no hay memoria */
+   menor (como swapstack de libnix); 0 si basta la que hay. Sin memoria para ella, el programa acaba con su error: en
+   una más pequeña pisaría la memoria de al lado */
 static struct StackSwapStruct dl_sss;
 static ULONG dl_stack_size;
 struct StackSwapStruct *_dash_stack_get(ULONG size)
@@ -58,7 +59,7 @@ struct StackSwapStruct *_dash_stack_get(ULONG size)
     struct Task *me = FindTask(NULL);
     APTR mem;
     if ((ULONG)me->tc_SPUpper - (ULONG)me->tc_SPLower >= size) return NULL;
-    if (!(mem = AllocMem(size, MEMF_ANY))) return NULL;
+    if (!(mem = AllocMem(size, MEMF_ANY))) return (struct StackSwapStruct *)_dash_oom(size);
     dl_sss.stk_Lower = mem;
     dl_sss.stk_Upper = (ULONG)mem + size;
     dl_sss.stk_Pointer = (APTR)dl_sss.stk_Upper;
