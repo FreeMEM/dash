@@ -8390,7 +8390,11 @@ Ver también: [`mui_set_text_pen`](#mui_set_text_pen).
 - `menu`: el menú de `mui_context_menu_begin`; 0 = ninguno.
 
 El botón derecho sobre el objeto abre ese menú, y sus opciones dan sus eventos. En una zona de dibujo,
-`mui_canvas_mouse_x` y `_y` dicen dónde se pulsó.
+`mui_canvas_mouse_x` y `_y` dicen dónde se pulsó. Ponlo con el objeto ya en su ventana, tras `mui_window_end`.
+
+El programa sigue con el menú abierto: le llegan el temporizador, las señales y lo demás. Con el botón derecho mantenido se
+elige al soltar; si se suelta sin mover, el menú se queda abierto. Esc o un clic fuera lo cierran. En el Amiga, un menú de
+más de 40 opciones, o que no cabe en la pantalla, lo abre MUI, y ese sí para el programa hasta que se cierra.
 
 En Linux y Windows el menú sale dentro de la ventana. Si no cabe entero, la rueda y las flechas lo desplazan. En DashOS
 todavía no se abre.

@@ -13101,7 +13101,11 @@ See also: [`mui_set_text_pen`](#mui_set_text_pen).
 - `menu`: the menu from `mui_context_menu_begin`; 0 = none.
 
 The right button over the object opens that menu, and its items give their events. On a drawing area,
-`mui_canvas_mouse_x` and `_y` say where it was pressed.
+`mui_canvas_mouse_x` and `_y` say where it was pressed. Set it once the object is in its window, after `mui_window_end`.
+
+The program goes on while the menu is open: the timer, the signals and the rest reach it. Holding the right button, letting go
+picks; letting go without moving leaves the menu open. Esc or a click outside close it. On the Amiga a menu of more than 40
+items, or one that does not fit on the screen, is opened by MUI, and that one does stop the program until it closes.
 
 On Linux and Windows the menu opens inside the window. If it does not fit, the wheel and the arrow keys scroll it. On
 DashOS it does not open yet.

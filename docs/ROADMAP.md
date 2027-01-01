@@ -1297,6 +1297,12 @@ Lorraine (suite ofimática en Dash, `~/Projects/lorraine`) encarga lo que le fal
       salían con los bordes dentados. En el Amiga sigue `BitMapScale`. Y `image_from_decoded_size` cuenta la parte de
       cada punto que cae dentro: a dos tercios, unos puntos mezclaban dos y otros uno.
       `tests/test_image_scale_suave.dash`
+- [x] El menú contextual de MUI ya no para el programa (2027-01-01, lo pidió Anubis para Tachyon; el prototipo, de la
+      sesión de Tachyon), en los dos caminos. El de MUI no vuelve de `MUIM_Application_NewInput` hasta que se cierra: ni
+      temporizador, ni señales. Ahora lo abre Dash, en ventanas de Intuition sin bordes, con su puerto en
+      `MUIM_Application_AddInputHandler` y un `MUI_EventHandlerNode` por objeto, que vale también para un `mui_string`.
+      La API y los `.dashui` no cambian. De más de 40 opciones, o si no cabe, el de MUI. Probado con MUI 3.8 y 5, en
+      AmigaOS 3.1, 3.2 y 4.1. `tests/test_mui_menu_vivo*.dash`
 - [x] Tres arreglos para Trasfondo (2026-12-26). `desktop_canvas` ya no toma por el escritorio el panel de un programa
       (fxPaint): solo la ventana de fondo que empieza en la barra de título (lo contó Ferrán García). `wm_show`, con
       PowerWindows en marcha, dejaba la ventana por encima de todas para siempre (lo contó Ferrán García). Y
