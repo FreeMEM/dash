@@ -1,0 +1,47 @@
+# test_sin_memoria_tarea.dash por el directo (./dash sin --gcc) en el Amiga
+# dash-direct:
+# dashos-skip: llena la memoria de la máquina
+# anfitrion-skip: llena la memoria de la máquina
+# no-memcheck: con su salida de más
+# expect-rc: 20
+# expect-out: Error: no hay memoria
+# expect-out: resultado 0
+# expect-out: otra 21
+# expect-out: fin 600
+# ignore-out: pedidos
+func llena(n: Int) -> Int
+    trozo = "0123456789abcdef"
+    while trozo.length < 65536
+        trozo = trozo + trozo
+    end
+    var gordos: [String] = []
+    k = 0
+    while k < 100000
+        gordos.push(trozo)
+        k = k + 1
+    end
+    return k + n
+end
+
+func suma(n: Int) -> Int
+    t = 0
+    for i in (1..n)
+        t = t + i
+    end
+    return t
+end
+
+Main
+    t = task_start(llena, 1)
+    r = task_result(t)
+    Print "resultado " + r
+    task_free(t)
+    u = task_start(suma, 6)
+    Print "otra " + task_result(u)
+    task_free(u)
+    var lista: [String] = []
+    for i in (1..600)
+        lista.push("texto " + i)
+    end
+    Print "fin " + lista.length
+end

@@ -1,0 +1,41 @@
+# test_tarea_excepcion.dash por el directo (./dash sin --gcc)
+# dash-direct:
+# Un error del procesador dentro de una tarea acaba solo esa tarea, con 0, y el programa sigue: en el Amiga de 68k salía
+# un Guru. Dos distintos, uno detrás de otro, y luego una tarea buena
+# dashos-skip: ensamblador del 68000
+# ppc-skip: ensamblador del 68000
+# expect-rc: 20
+# expect-out: Error: instrucción ilegal (excepción 4)
+# ignore-out: en el programa: hunk
+# expect-out: Error: instrucción privilegiada (excepción 8)
+# expect-out: 0 0 30
+func ilegal(n: Int) -> Int
+    asm
+        illegal
+    end
+    return n
+end
+
+func privilegiada(n: Int) -> Int
+    asm
+        move.w  #$2700,sr
+    end
+    return n
+end
+
+func buena(n: Int) -> Int
+    return n * 10
+end
+
+Main
+    t = task_start(ilegal, 1)
+    a = task_result(t)
+    task_free(t)
+    t = task_start(privilegiada, 2)
+    b = task_result(t)
+    task_free(t)
+    t = task_start(buena, 3)
+    c = task_result(t)
+    task_free(t)
+    Print "#{a} #{b} #{c}"
+end

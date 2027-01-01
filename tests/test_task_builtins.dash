@@ -1,7 +1,7 @@
 # Builtins in tasks of values (docs/TAREAS_DISEÑO.md, T4): the groups checked for tasks (texts, numbers, UTF-8,
 # buffers, zlib, wildcards, files), used by four tasks at once while the program works too.
 # A conversion to text (an Int, a Float, a Double, a character) has its buffers in each task: none sees another's.
-# anfitrion-only: en DashOS las tareas todavía comparten la memoria (solo números)
+# no-dashos: en DashOS las tareas todavía comparten la memoria (solo números)
 # expect-out: textos: 4 HOLA-MUNDO a+b+c 3
 # expect-out: números: 4 12 2
 # expect-out: utf8: 4 3

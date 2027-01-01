@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <stdarg.h>
 #include <math.h>
+#include <setjmp.h>
 typedef int32_t LONG; typedef uint32_t ULONG; typedef char *STRPTR; typedef const char *CONST_STRPTR; typedef short BOOL; typedef void *APTR; typedef unsigned char UBYTE; typedef uint16_t UWORD;
 typedef intptr_t _DashP;   /* an integer the size of a pointer (LONG on the Amiga) */
 typedef uintptr_t _DashUP;
@@ -18,17 +19,22 @@ typedef uintptr_t _DashUP;
 #define MEMF_CLEAR 0x10000
 static APTR CreatePool(ULONG r, ULONG p, ULONG t){ return malloc(1); }
 static long live = 0;   /* pooled blocks not yet freed */
-static APTR AllocPooled(APTR pool, ULONG n){ live++; return calloc(1,n); }
+static long no_memory = 0;   /* blocks of this many bytes or more: there is no memory for them (0: for all) */
+#define ROOM(n) (!no_memory || (long)(n) < no_memory)
+static APTR AllocPooled(APTR pool, ULONG n){ if (!ROOM(n)) return NULL; live++; return calloc(1,n); }
 static void FreePooled(APTR pool, APTR m, ULONG n){ live--; free(m); }
 #define TRUE 1
 #define FALSE 0
 static void DeletePool(APTR pool){ free(pool); }
-static APTR AllocMem(ULONG n, ULONG f){ return calloc(1,n); }
+static APTR AllocMem(ULONG n, ULONG f){ return ROOM(n) ? calloc(1,n) : NULL; }
 static void FreeMem(APTR m, ULONG n){ free(m); }
 static ULONG AvailMem(ULONG f){ return 64UL << 20; }
 /* the program's memory (PROGRAM_HEADER): without fast, as MEMF_ANY */
 #define MEMF_CHIP 2
 #define MEMF_FAST 4
+#define MEMF_LARGEST 0x20000
+#define Forbid()
+#define Permit()
 static ULONG _dash_chip_rsv = 1;
 #define _dash_mem_type() 0UL
 #define _dash_mem_alloc(n, f) AllocMem((n), (f))
@@ -38,6 +44,15 @@ static ULONG TypeOfMem(APTR p){ return 0; }
 static int Printf(CONST_STRPTR f, ...){ char fmt[256]; int j=0; va_list ap;
  for(int i=0; f[i] && j<250; i++){ if(f[i]=='%' && f[i+1]=='l' && f[i+2]=='d'){ fmt[j++]='%'; fmt[j++]='d'; i+=2; } else fmt[j++]=f[i]; }
  fmt[j]=0; va_start(ap,f); int n=vprintf(fmt,ap); va_end(ap); return n; }
+
+/* the errors that stop a program (PROGRAM_HEADER): their text, and back to EXPECT_ERROR */
+static char said[200];
+static jmp_buf stopped;
+static void _dash_fail_say(const char *fmt, _DashP a, _DashP b, _DashP c, _DashP d){ if (!said[0]) snprintf(said, sizeof said, "%s", fmt); }
+static void _dash_exit(int code){ longjmp(stopped, code); }
+static void _dash_fail(const char *what, const char *where){ _dash_fail_say(what, 0, 0, 0, 0); _dash_exit(20); }
+#define EXPECT_ERROR(text, stmt) do{ said[0] = 0; if (!setjmp(stopped)) { stmt; CHECK(!"no error"); } \
+ CHECK(!strncmp(said, text, strlen(text))); }while(0)
 
 /* the runtime reads the bytes before any text to see if it is Dash's (harmless on the Amiga) */
 #define _DASH_NOASAN __attribute__((no_sanitize_address))
@@ -209,7 +224,7 @@ int main(void){ int fails=0;
  }
  #endif
  { /* var = var + add past 8 MB (Tachyon, a 10.8 MB script): the doubled room would pass 16 MB, the exact
-      size fits (the 3 MB were lost); past 16 MB, var stays as it was */
+      size fits (the 3 MB were lost); past 16 MB, an error */
    const LONG MB = 1024 * 1024;
    STRPTR big = NULL, six = malloc(6 * MB + 1), three = malloc(3 * MB + 1);
    memset(six, 'a', 6 * MB); six[6 * MB] = 0;
@@ -217,7 +232,8 @@ int main(void){ int fails=0;
    _dash_str_append(&big, six); _dash_str_append(&big, three);
    CHECK(big && _dash_str_len(big) == 9 * MB && big[9 * MB - 1] == 'b' && big[6 * MB - 1] == 'a');
    _dash_str_append(&big, six); CHECK(_dash_str_len(big) == 15 * MB);
-   _dash_str_append(&big, three); CHECK(_dash_str_len(big) == 15 * MB && big[15 * MB] == 0);
+   EXPECT_ERROR("un texto de más de 16 MB", _dash_str_append(&big, three));
+   CHECK(_dash_str_len(big) == 15 * MB && big[15 * MB] == 0);
    _dash_str_free(big); free(six); free(three);
  }
  { /* D36: a temporary taken right after it was made gives its number back, so the release of the
@@ -236,6 +252,23 @@ int main(void){ int fails=0;
    CHECK(_dash_ts_n == 0 || _dash_ts[_dash_ts_n - 1].serial <= m2);     /* "tres" came after the mark: freed */
    _dash_str_free(t); _dash_str_free(v);
    _dash_tmp_release(m);
+ }
+ { /* without memory: an error and never NULL, but for who asks with _DASH_TRY */
+   STRPTR v = _dash_str_alloc(3000, FALSE), w = NULL;
+   memset(v, 'a', 3000);
+   no_memory = 5000;
+   EXPECT_ERROR("Error: no hay memoria", _dash_str_alloc(6000, FALSE));
+   EXPECT_ERROR("Error: no hay memoria", DashArray_create(5000));
+   EXPECT_ERROR("Error: no hay memoria", _dash_rc_alloc(6000));
+   EXPECT_ERROR("una lista de más de 16 millones", DashArray_create(0x1000000));
+   CHECK(_DASH_TRY(_dash_str_alloc(6000, FALSE)) == NULL);
+   EXPECT_ERROR("Error: no hay memoria", _dash_str_alloc(6000, FALSE));   /* (it asks again) */
+   _dash_str_append(&v, "bcd");                       /* (no room for the double: the exact size) */
+   CHECK(_dash_str_len(v) == 3003 && !strcmp(v + 2999, "abcd"));
+   no_memory = 2000;
+   EXPECT_ERROR("Error: no hay memoria", for (int i = 0; i < 1000; i++) { w = NULL; _dash_rc_new_obj(40, &_dash_any_type); });
+   no_memory = 0;
+   _dash_str_free(v); (void)w;
  }
  _dash_mem_cleanup(); CHECK(_dash_pool==NULL);
  printf("fallos: %d\n", fails); return fails; }

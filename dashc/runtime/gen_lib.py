@@ -83,6 +83,10 @@ def main():
     text = text.replace("    exit(code);\n", "    _dash_quit(code);\n")
     text = text.replace("static void _dash_exit(int code);\n",
                         "static void _dash_exit(int code);\nvoid _dash_quit(int code) __attribute__((noreturn));\n", 1)
+    # el código de una tarea que acabó con un error lo mira también _dash_quit (rt_math.s)
+    old = "static volatile int _dash_sub_rc = 0;"
+    assert text.count(old) == 1, "gen_lib: no encuentro _dash_sub_rc"
+    text = text.replace(old, old.replace("static ", ""))
     # el nombre del fuente lo pone dashc al arrancar
     text, n = re.subn(r"static const char \*const _dash_srcfiles\[\] = \{[^\n]*\};",
                       "const char *_dash_srcfiles[64];", text)

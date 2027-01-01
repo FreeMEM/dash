@@ -225,6 +225,15 @@ static __attribute__((unused)) APTR _dash_vec_alloc(ULONG n, ULONG flags) {
 
 static void _dash_exit(int code);
 
+/* An error or program_exit in a task of task_start, which is another process (a thread on a desktop): it can neither clean
+   up (the cleanup waits for the tasks) nor leave through the stack of Main. Only that task ends, its function giving 0, as
+   with Ctrl-C, and at its end the program gives that code if it is greater than its own. The first task sets these:
+   _dash_sub_exit returns if the caller is not a task; _dash_sub_say, an error's message from a task, is 0 if it is not one,
+   1 if it is written, 2 if there is no output for it */
+static void (*_dash_sub_exit)(int code) = NULL;
+static int (*_dash_sub_say)(const char *fmt, _DashP *args) = NULL;
+static volatile int _dash_sub_rc = 0;
+
 /* What runs when the program ends, however it ends (libnix's exit list), last in first: libnix's atexit
    takes its nodes from malloc, whose first block is 16 KB of memory for the whole program */
 static void (*_dash_atexit_f[16])(void);
@@ -249,14 +258,26 @@ static BPTR _dash_out_nil __attribute__((unused)) = 0;
 static void _dash_fail_say(const char *fmt, _DashP a, _DashP b, _DashP c, _DashP d) __attribute__((unused));
 static void _dash_fail_say(const char *fmt, _DashP a, _DashP b, _DashP c, _DashP d) {
     _DashP args[4];
+    int sub;
     args[0] = a; args[1] = b; args[2] = c; args[3] = d;
-    if (DOSBase && Output() && Output() != _dash_out_nil) {
+    if ((sub = _dash_sub_say ? _dash_sub_say(fmt, args) : 0) == 1) return;
+    if (!sub && DOSBase && Output() && Output() != _dash_out_nil) {
+#ifndef _DASH_DASHOS
+        LONG ok = VPrintf((CONST_STRPTR)fmt, args) >= 0;
+        ok = PutStr((CONST_STRPTR)"\\n") == 0 && ok;
+#else
         VPrintf((CONST_STRPTR)fmt, args);
         PutStr((CONST_STRPTR)"\\n");
+#endif
         Flush(Output());   /* now: if the cleanup after it fails, the message is already out */
+#ifndef _DASH_DASHOS
+        /* (the console window of a program started from the Workbench opens with the first thing written in it, and with no
+           memory left it may not: it takes 15 KB and the requester 3) */
+        if (ok || !IsInteractive(Output())) return;
+#endif
     }
 #ifndef _DASH_DASHOS
-    else if (IntuitionBase) {
+    if (IntuitionBase) {
         struct EasyStruct es;
         es.es_StructSize = sizeof(es);
         es.es_Flags = 0;
@@ -381,6 +402,8 @@ static void _dash_brk(void) {
 #include <exec/execbase.h>
 APTR _dash_trap_old = NULL;
 volatile ULONG _dash_trap_num = 0, _dash_trap_pc = 0, _dash_trap_addr = 0, _dash_trap_usp = 0;
+volatile ULONG _dash_trap_to = 0;           /* the user stack to go on with: Main's (usp) or a task's (_dash_brk_sub) */
+static struct Task *_dash_trap_main = NULL;
 volatile UBYTE _dash_trap_busy = 0, _dash_trap_010 = 0;
 void _dash_trap(void);
 void _dash_trap_recover(void) __attribute__((used, noreturn));
@@ -405,6 +428,9 @@ __asm__(
 "       tstb    __dash_trap_busy\\n"
 "       bne     9f\\n"
 "       moveb   #1,__dash_trap_busy\\n"
+"       movel   __dash_trap_usp,__dash_trap_to\\n"
+"       .globl  __dash_trap_go\\n"
+"__dash_trap_go:\\n"
 "       movel   sp@,d0\\n"
 "       movel   d0,__dash_trap_num\\n"
 "       lea     sp@(4),a0\\n"
@@ -435,7 +461,7 @@ __asm__(
 "       clrw    sp@-\\n"
 "6:     pea     __dash_trap_recover\\n"
 "       clrw    sp@-\\n"
-"       movel   __dash_trap_usp,a0\\n"
+"       movel   __dash_trap_to,a0\\n"
 "       movel   a0,usp\\n"
 "       rte\\n"
 "9:     movel   __dash_trap_old,sp@-\\n"
@@ -460,6 +486,7 @@ static __attribute__((noinline)) void _dash_trap_on(void) {
     if (_dash_trap_old) return;
     _dash_trap_010 = (SysBase->AttnFlags & AFF_68010) != 0;
     _dash_trap_usp = ((ULONG)&here - 16) & ~3UL;
+    _dash_trap_main = t;
     _dash_trap_old = t->tc_TrapCode;
     t->tc_TrapCode = (APTR)_dash_trap;
     _dash_atexit(_dash_trap_off);
@@ -470,7 +497,9 @@ static __attribute__((noinline)) void _dash_trap_on(void) {
    that ./dash puts in its loops (the table that ends in 0) into TRAP #14: the next time round, _dash_trap takes the
    program to _dash_brk_go (its "***Break" and the end). Until then a loop pays for a NOP (./dash) or for testing a
    byte (./dash --gcc). The signal is put back: whatever waits for it still sees it. Tasks of task_start: their
-   function ends there (_dash_brk_sub, _dash_task_quit), and the program waits for them at its end. */
+   function ends there (_dash_brk_sub, _dash_task_quit), and the program waits for them at its end.
+   _dash_brk_sub is the tc_TrapCode of those tasks: the errors of the CPU go to _dash_trap_recover too, on the task's
+   stack from where its function began (tc_TrapData: where it is kept), and end only the task (_dash_sub_exit) */
 volatile UBYTE _dash_brk_flag = 0;
 struct Task *_dash_brk_task = NULL;
 void (*_dash_brk_go)(void) = NULL;
@@ -510,7 +539,25 @@ __asm__(
 "       addql   #4,sp\\n"
 "       movel   __dash_brk_subquit,sp@(2)\\n"
 "       rte\\n"
-"1:     movel   __dash_brk_subold,sp@-\\n"
+"1:     cmpl    #2,sp@\\n"
+"       bcs     3f\\n"
+"       cmpl    #11,sp@\\n"
+"       bhi     3f\\n"
+"       cmpl    #9,sp@\\n"
+"       beq     3f\\n"
+"       tstb    __dash_trap_busy\\n"
+"       bne     3f\\n"
+"       movel   a0,sp@-\\n"
+"       movel   4:w,a0\\n"
+"       movel   a0@(276),a0\\n"
+"       movel   a0@(46),a0\\n"
+"       movel   a0@,__dash_trap_to\\n"
+"       movel   sp@+,a0\\n"
+"       tstl    __dash_trap_to\\n"
+"       beq     3f\\n"
+"       moveb   #1,__dash_trap_busy\\n"
+"       jmp     __dash_trap_go\\n"
+"3:     movel   __dash_brk_subold,sp@-\\n"
 "       rts\\n"
 );
 
@@ -540,7 +587,7 @@ void _dash_brk_on(void (*go)(void), ULONG *sites) {
 
 /* Where pc is in the program: its hunk (segment) and offset, from the process's segment list */
 static BOOL _dash_trap_where(ULONG pc, LONG *hunk, ULONG *offset) {
-    struct Process *pr = (struct Process *)FindTask(NULL);
+    struct Process *pr = (struct Process *)_dash_trap_main;    /* (a task has no segment list) */
     BPTR seg = 0;
     LONG n;
     if (pr->pr_Task.tc_Node.ln_Type != NT_PROCESS) return FALSE;
@@ -560,6 +607,7 @@ void _dash_trap_recover(void) {
     ULONG num = _dash_trap_num, pc = _dash_trap_pc, offset = 0;
     LONG hunk = 0;
     const char *what = num < 12 ? names[num] : "excepción";
+    if (FindTask(NULL) != _dash_trap_main) _dash_trap_busy = 0;    /* (a task: the program goes on, and may have another) */
 #ifdef _dash_debug_trap
     _dash_debug_trap(what);
 #endif
@@ -568,7 +616,10 @@ void _dash_trap_recover(void) {
     else
         _dash_fail_say("Error: %s (excepción %ld)\\nen $%lx, fuera del programa (una librería)", (LONG)what, (LONG)num, (LONG)pc, 0);
 #if defined(DASH_MEMCHECK) && defined(_DASH_MEMORY_RUNTIME)
-    if (_dash_mc_where && DOSBase && Output()) Printf((CONST_STRPTR)"en %s\\n", (_DashP)_dash_mc_where);
+    if (_dash_mc_where) {
+        _DashP where = (_DashP)_dash_mc_where;
+        if (!(_dash_sub_say && _dash_sub_say("en %s", &where)) && DOSBase && Output()) Printf((CONST_STRPTR)"en %s\\n", where);
+    }
 #endif
     _dash_exit(20);
     for (;;) ;
@@ -643,7 +694,7 @@ typedef struct _DashHeap {
     UWORD slab_blocks[_DASH_CLASSES];
     struct _DashSlab **trim_tab;            /* (while mem_trim runs) */
     ULONG trim_mask;
-    BOOL str_quiet;
+    BOOL mem_quiet;                         /* (_DASH_TRY) */
     STRPTR code_s;                          /* the text of C read last with str_code, and how much of it is known */
     LONG code_n;
     struct _DashAny *any;                   /* the tables of str_find_any (NULL: none yet) */
@@ -688,7 +739,7 @@ static __thread _DashHeap _dash_hh;
 #define _dash_slab_next (_dash_hh.slab_next)
 #define _dash_slab_end (_dash_hh.slab_end)
 #define _dash_slab_blocks (_dash_hh.slab_blocks)
-#define _dash_str_quiet (_dash_hh.str_quiet)
+#define _dash_mem_quiet (_dash_hh.mem_quiet)
 #ifdef DASH_MEMCHECK
 #define _dash_mc_objs (_dash_hh.mc_objs)
 #define _dash_mc_strs (_dash_hh.mc_strs)
@@ -787,11 +838,76 @@ static __attribute__((noinline)) APTR _dash_alloc_chip(ULONG size) {
 #define _dash_pool_free(b, n) FreePooled(_dash_pool, (b), (n))
 #endif
 
+/* No memory for what the program makes (a text, a list, a struct, a dictionary): an error, like a field of nil. Going on
+   with NULL, its next write went to address 0 (the exception vectors, ExecBase at 4) and the whole Amiga froze (found with
+   Tachyon, which keeps a brake of its own). n: the bytes asked for, 0 if not known.
+   Who can go on without it asks inside _DASH_TRY, and gets NULL */
+#define _DASH_TRY(e) ({ __typeof__(e) _q; _dash_mem_quiet = TRUE; _q = (e); _dash_mem_quiet = FALSE; _q; })
+
+#ifndef _DASH_DASHOS
+/* Without fast, the program can take all the memory there is, and the requester with the error needs some (3 KB, measured
+   on 3.1 and 3.2): a piece kept from the first block on, given back before the message. With fast there is always the
+   reserve of chip */
+#ifndef _DASH_OOM_RSV
+#define _DASH_OOM_RSV 8192
+#endif
+static APTR _dash_oom_rsv = NULL;
+static __attribute__((noinline)) void _dash_oom_hold(void) {
+    Forbid();                        /* (a task of the program may be here too) */
+    if (!_dash_oom_rsv) _dash_oom_rsv = AllocMem(_DASH_OOM_RSV, MEMF_ANY);
+    Permit();
+}
+static void _dash_oom_drop(void) {
+    APTR p;
+    Forbid();
+    p = _dash_oom_rsv;
+    _dash_oom_rsv = NULL;
+    Permit();
+    if (p) FreeMem(p, _DASH_OOM_RSV);
+}
+#define _DASH_OOM_HOLD() do { if (!_dash_oom_rsv && _dash_chip_rsv == 1) _dash_oom_hold(); } while (0)
+#else
+#define _dash_oom_drop()
+#define _DASH_OOM_HOLD()
+#endif
+
+static __attribute__((noinline)) APTR _dash_oom(ULONG n) {
+    ULONG all, big, t;
+    if (_dash_mem_quiet) return NULL;
+    t = _dash_mem_type();
+    all = AvailMem(t) >> 10;
+    big = AvailMem(t | MEMF_LARGEST) >> 10;
+    _dash_oom_drop();
+#ifdef _dash_debug_trap
+    _dash_debug_trap("no hay memoria");
+#endif
+    if (n) _dash_fail_say("Error: no hay memoria\\npedidos %ld KB, libres %ld KB (el trozo mayor, %ld KB)",
+                          (LONG)(((n - 1) >> 10) + 1), (LONG)all, (LONG)big, 0);
+    else _dash_fail_say("Error: no hay memoria\\nlibres %ld KB (el trozo mayor, %ld KB)", (LONG)all, (LONG)big, 0, 0);
+#ifdef DASH_MEMCHECK
+    if (_dash_mc_where) _dash_fail_say("en %s", (_DashP)_dash_mc_where, 0, 0, 0);
+#endif
+    _dash_exit(20);
+    return NULL;
+}
+
+/* A text or a list past what its header can say (24 bits) */
+static __attribute__((noinline)) APTR _dash_too_big(const char *what) {
+    if (_dash_mem_quiet) return NULL;
+#ifdef DASH_MEMCHECK
+    _dash_fail(what, _dash_mc_where);
+#else
+    _dash_fail(what, NULL);
+#endif
+    return NULL;
+}
+
 static APTR _dash_alloc(ULONG size) {
     APTR p;
     if (!_dash_pool) {
         _dash_pool = CreatePool(_dash_mem_type() | MEMF_CLEAR, _dash_puddle, _dash_puddle / 4);
         if (!_dash_pool) return NULL;
+        _DASH_OOM_HOLD();
     }
     p = AllocPooled(_dash_pool, size);
 #ifndef _DASH_DASHOS
@@ -861,7 +977,8 @@ static __attribute__((noinline)) APTR _dash_small_more(ULONG c) {
     n = _dash_slab_blocks[c];
     if (!n) n = c < _DASH_SMALL_CLASSES ? 16 : 4;
     s = (_DashSlab *)_dash_mem_alloc(sizeof(_DashSlab) + n * size, MEMF_ANY | MEMF_CLEAR);
-    if (!s) return NULL;
+    if (!s) return _dash_oom(sizeof(_DashSlab) + n * size);
+    _DASH_OOM_HOLD();
     s->next = _dash_slabs;
     _dash_slabs = s;
     s->bytes = sizeof(_DashSlab) + n * size;
@@ -878,6 +995,7 @@ static __attribute__((noinline)) APTR _dash_small_more(ULONG c) {
 
 /* a medium block (129 bytes to 2 KB), cleared like one of the pool (MEMF_CLEAR); a bigger one, from the pool */
 static __attribute__((noinline)) APTR _dash_block_get_mid(ULONG size) {
+    APTR p;
     if (size <= _DASH_MID_MAX) {
 #ifdef _DASH_DASHOS
         _dash_mid_mode = 1;
@@ -893,7 +1011,8 @@ static __attribute__((noinline)) APTR _dash_block_get_mid(ULONG size) {
             return b;
         }
     }
-    return _dash_alloc(size);
+    p = _dash_alloc(size);
+    return p ? p : _dash_oom(size);
 }
 
 /* contents undefined (a recycled block is not cleared) */
@@ -1192,22 +1311,12 @@ static __inline__ __attribute__((always_inline)) STRPTR _dash_str_alloc_in(ULONG
     _DashStrHdr *h;
     STRPTR text;
     /* (the size is 24 bits of the header: a text is 16 MB at most) */
-    if (size > 0x00FFFFFFUL || len > 0x00FFFFFFUL) {
-#ifdef DASH_MEMCHECK
-        if (!_dash_str_quiet) _dash_mc_error((CONST_STRPTR)"un texto de más de 16 MB: queda nil");
-#endif
-        return NULL;
-    }
+    if (size > 0x00FFFFFFUL || len > 0x00FFFFFFUL) return (STRPTR)_dash_too_big("un texto de más de 16 MB");
     /* a small one takes its whole block of 8, 16... bytes: room to be written again in place */
     if (size <= _DASH_SMALL_MAX) size = (size + 7) & ~7UL;
     if (temp && _dash_ts_n == _dash_ts_cap && !_dash_ts_grow()) h = NULL;
     else h = (_DashStrHdr *)_dash_block_get(size);
-    if (!h) {
-#ifdef DASH_MEMCHECK
-        if (!_dash_str_quiet) _dash_mc_error((CONST_STRPTR)"sin memoria para un texto: queda nil");
-#endif
-        return NULL;
-    }
+    if (!h) return NULL;                /* (only inside _DASH_TRY: _dash_oom) */
 #ifdef DASH_MEMCHECK
     _dash_mc_strs++;
 #endif
@@ -1730,6 +1839,7 @@ static void _dash_mem_cleanup(void) {
     }
 #endif
     _dash_heap_empty();
+    _dash_oom_drop();
 }
 
 /* A heap of its own for a task of task_start (TASK_RUNTIME), empty, to be loaded in _dash_hh when the task runs (on
@@ -1897,7 +2007,9 @@ static const _DashType _dash_array_type = { DashArray_destroy, sizeof(DashArrayL
 
 /* A new array is a temporary until a variable adopts it (memory runtime) */
 static DashArrayLong* DashArray_create(LONG size) {
-    DashArrayLong *arr = (DashArrayLong *)_dash_rc_alloc_obj(sizeof(DashArrayLong), &_dash_array_type);
+    DashArrayLong *arr;
+    if (size > 0x00FFFFFFL) return (DashArrayLong *)_dash_too_big("una lista de más de 16 millones de elementos");
+    arr = (DashArrayLong *)_dash_rc_alloc_obj(sizeof(DashArrayLong), &_dash_array_type);
     if (!arr) return NULL;
     arr->data = NULL;
     if (size > 0) {
@@ -3126,6 +3238,12 @@ static APTR _dash_msg_pack(_DashP v, LONG kind) {
     return k.m;
 }
 
+/* the message of a task's result: without memory for it, an error of the task */
+static __attribute__((unused)) APTR _dash_msg_result(_DashP v, LONG kind) {
+    APTR m = _dash_msg_pack(v, kind);
+    return m ? m : _dash_oom(0);
+}
+
 /* an object made here and not a temporary: count 0 until what points to it is set (pass 2) */
 static void *_dash_msg_obj(LONG size, const _DashType *t) {
     void *o = _dash_rc_new_obj(size, t);
@@ -3141,7 +3259,8 @@ static _DashP _dash_msg_unpack(APTR mp) {
     LONG i, pass;
     if (!m) return 0;
     if (m->kind == _DASH_MSG_VAL || !m->top) return m->kind == _DASH_MSG_VAL ? m->top : 0;
-    if (!(made = (void **)_dash_vec_alloc(m->n * sizeof(void *), MEMF_ANY | MEMF_CLEAR))) return 0;
+    if (!(made = (void **)_dash_vec_alloc(m->n * sizeof(void *), MEMF_ANY | MEMF_CLEAR)))
+        return (_DashP)_dash_oom(m->n * sizeof(void *));
     for (pass = 0; pass < 2; pass++) {
         w = (_DashP *)(m + 1);
         for (i = 0; i < m->n; i++) {
@@ -3648,6 +3767,59 @@ __asm__(
 "       rts\\n"
 );
 #endif
+/* The task that asks, if it is one of task_start still at its function; NULL for the program or another process */
+static struct _DashTask *_dash_task_me(void) {
+    struct Task *me = FindTask(NULL);
+    struct _DashTask *t;
+    Forbid();
+    for (t = _dash_tasks; t && (t->self != me || t->done); t = t->next) ;
+    Permit();
+    return t;
+}
+
+/* An error's message from a task (_dash_sub_say): the task's own output is NIL:, so to the program's, with Write (the
+   program may be using its buffer). Only %s, %ld and %lx */
+static BPTR _dash_task_out = 0;
+static int _dash_task_say(const char *fmt, _DashP *args) {
+    char text[320], d[12];
+    LONG n = 0, i;
+    if (!_dash_task_me()) return 0;
+    if (!_dash_task_out || _dash_task_out == _dash_out_nil) return 2;
+    for (; *fmt && n < 300; fmt++) {
+        if (*fmt != '%') text[n++] = *fmt;
+        else if (*++fmt == 's') {
+            const char *s = (const char *)*args++;
+            while (*s && n < 300) text[n++] = *s++;
+        } else {
+            ULONG v = (ULONG)*args++, base = *++fmt == 'x' ? 16 : 10;
+            if (base == 10 && (LONG)v < 0) { text[n++] = '-'; v = -v; }
+            i = 0;
+            do { d[i++] = "0123456789ABCDEF"[v % base]; v /= base; } while (v);
+            while (i) text[n++] = d[--i];
+        }
+    }
+    text[n++] = '\\n';
+    Write(_dash_task_out, text, n);
+    return 1;
+}
+
+#ifndef _DASH_DASHOS
+/* _dash_exit in a task (an error, program_exit): its function ends there, with 0 (_dash_sub_exit) */
+static void _dash_task_exit(int code) {
+    struct _DashTask *t = _dash_task_me();
+    if (!t || !t->sp) return;
+    if (code > _dash_sub_rc) _dash_sub_rc = code;
+    _dash_task_quit();
+}
+#endif
+
+#ifdef _DASH_MSG_RUNTIME
+/* A task of values without a bridge: what it takes and what it gives, inside its function (an error there ends it too) */
+static LONG _dash_task_values(LONG h) {
+    struct _DashTask *t = (struct _DashTask *)h;
+    return (LONG)_dash_msg_result((_DashP)t->func((LONG)_dash_msg_unpack(t->msg_in)), t->arg - 1);
+}
+#endif
 static void _dash_task_proc(void) {
     struct _DashTask *t = _dash_task_next;
     _dash_task_next = NULL;          /* (taken: task_start goes on) */
@@ -3664,20 +3836,19 @@ static void _dash_task_proc(void) {
     }
 #endif
 #ifndef _DASH_DASHOS
-    if (_dash_brk_task) {
-        _dash_brk_subquit = _dash_task_quit;
-        _dash_brk_subold = t->self->tc_TrapCode;
-        t->self->tc_TrapCode = (APTR)_dash_brk_sub;
-    }
+    _dash_sub_exit = _dash_task_exit;
+    if (_dash_brk_task) _dash_brk_subquit = _dash_task_quit;
+    _dash_brk_subold = t->self->tc_TrapCode;
+    t->self->tc_TrapData = (APTR)&t->sp;
+    t->self->tc_TrapCode = (APTR)_dash_brk_sub;
     SetTaskPri(t->self, t->pri);
 #ifdef _DASH_MSG_RUNTIME
-    if (t->bridged == 2)
-        t->msg_out = _dash_msg_pack((_DashP)_dash_task_call(t->func, (LONG)_dash_msg_unpack(t->msg_in), &t->sp),
-                                    t->arg - 1);
+    if (t->bridged == 2) t->msg_out = (APTR)_dash_task_call(_dash_task_values, (LONG)t, &t->sp);
     else if (t->bridged) t->msg_out = (APTR)_dash_task_call(t->func, (LONG)t->msg_in, &t->sp);
     else
 #endif
     t->result = _dash_task_call(t->func, t->arg, &t->sp);
+    t->sp = 0;            /* (from here on, an error has nowhere to go back to) */
 #else
     SetTaskPri(t->self, t->pri);
     t->result = t->func(t->arg);
@@ -3768,6 +3939,10 @@ static LONG _dash_task_start_in(APTR func, LONG arg, LONG stack, LONG pri, APTR 
     t->arg = arg;
     t->pri = me->tc_Node.ln_Pri + pri;
     t->owner = me;
+    if (!_dash_sub_say) {            /* (the first one: whoever starts it is the program) */
+        _dash_task_out = Output();
+        _dash_sub_say = _dash_task_say;
+    }
     _dash_task_next = t;
     t->next = _dash_tasks;           /* (in the list before it runs: task_wake looks there) */
     _dash_tasks = t;
@@ -10376,7 +10551,7 @@ static LONG _dash_dbg_output(void) {
     if ((f = Open((STRPTR)_dbg.outname, MODE_OLDFILE))) {
         Seek(f, 0, OFFSET_END);
         n = Seek(f, 0, OFFSET_BEGINNING);
-        if (n > 0 && (s = _dash_str_alloc(n, TRUE))) {
+        if (n > 0 && (s = _DASH_TRY(_dash_str_alloc(n, TRUE)))) {
             LONG got = Read(f, s, n);
             s[got > 0 ? got : 0] = 0;
         }
@@ -11217,7 +11392,7 @@ static STRPTR _dash_run_finish(LONG h) {
     if ((f = Open((CONST_STRPTR)r->file, MODE_OLDFILE))) {
         Seek(f, 0, OFFSET_END);
         n = Seek(f, 0, OFFSET_BEGINNING);
-        if (n > 0 && (s = _dash_str_alloc(n, TRUE))) {
+        if (n > 0 && (s = _DASH_TRY(_dash_str_alloc(n, TRUE)))) {
             LONG got = Read(f, s, n);
             s[got > 0 ? got : 0] = 0;
         }
@@ -14100,7 +14275,7 @@ static BOOL _dash_re_run(const UBYTE *s, LONG len, LONG pos, LONG pc, BOOL whole
         if (_dash_re.seen_size < bytes) {
             if (_dash_re.seen) _dash_re_free(_dash_re.seen, _dash_re.seen_size);
             _dash_re.seen_size = bytes < 256 ? 256 : bytes;
-            _dash_re.seen = (UBYTE *)_dash_block_get(_dash_re.seen_size);
+            _dash_re.seen = (UBYTE *)_DASH_TRY(_dash_block_get(_dash_re.seen_size));
             if (!_dash_re.seen) _dash_re.seen_size = 0;
         }
         seen = _dash_re.seen;
@@ -15020,10 +15195,16 @@ static BOOL DashArray_reserve(DashArrayLong *arr, LONG need) {
     LONG cap = _DASH_ARR_CAP(arr), sh = _DASH_ARR_SH(arr) + _DASH_SLOT_SH, newcap, i, n;
     _DashP *data;
     if (need <= cap) return TRUE;
+    if (need > 0x00FFFFFFL) { _dash_too_big("una lista de más de 16 millones de elementos"); return FALSE; }
     newcap = cap * 2;
     if (newcap < 4) newcap = 4;
     if (newcap < need) newcap = need;
-    data = (_DashP *)_dash_block_get((ULONG)newcap << sh);
+    if (newcap > 0x00FFFFFFL) newcap = 0x00FFFFFFL;
+    data = (_DashP *)_DASH_TRY(_dash_block_get((ULONG)newcap << sh));
+    if (!data) {                         /* (no room for twice as much: an eighth more) */
+        if (need + (need >> 3) < newcap) newcap = need + (need >> 3);
+        data = (_DashP *)_dash_block_get((ULONG)newcap << sh);
+    }
     if (!data) return FALSE;
     n = arr->length << (sh - _DASH_SLOT_SH);
     for (i = 0; i < n; i++) data[i] = arr->data[i];
@@ -15146,7 +15327,7 @@ static void DashArray_sort(DashArrayLong *arr, LONG (*after)(const _DashP *, con
     n = arr->length;
     sh = _DASH_ARR_SH(arr);
     w = 1 << sh;
-    buf = (_DashP *)_dash_block_get((ULONG)n << (sh + _DASH_SLOT_SH));
+    buf = (_DashP *)_DASH_TRY(_dash_block_get((ULONG)n << (sh + _DASH_SLOT_SH)));
     if (!buf) run = n;
     for (i = 0; i < n; i += run) {
         LONG end = i + run < n ? i + run : n;
@@ -15786,7 +15967,7 @@ static STRPTR _dash_clip_read_text(void) {
     if (form)
         while (_dash_clip_chunk(form, n, &at, &id, &data, &size))
             if (id == _DASH_CLIP_ID('C', 'H', 'R', 'S')) total += size;
-    if (!(l = _dash_str_alloc(total, TRUE))) { if (buf) FreeVec(buf); return NULL; }
+    if (!(l = _DASH_TRY(_dash_str_alloc(total, TRUE)))) { if (buf) FreeVec(buf); return NULL; }
     o = (UBYTE *)l;
     if (form)
         for (at = 0; _dash_clip_chunk(form, n, &at, &id, &data, &size); )
@@ -16019,7 +16200,7 @@ static STRPTR _dash_file_read_text(STRPTR name) {
     Seek(f, 0, OFFSET_END);
     size = Seek(f, 0, OFFSET_BEGINNING);
     if (size < 0) { Close(f); return NULL; }
-    r = _dash_str_alloc(size, TRUE);
+    r = _DASH_TRY(_dash_str_alloc(size, TRUE));
     if (!r) { Close(f); return NULL; }
     got = size > 0 ? Read(f, r, size) : 0;
     Close(f);
@@ -18448,16 +18629,11 @@ static void _dash_str_append(STRPTR *var, STRPTR add) {
         _dash_str_setlen(s, len + n);
         return;
     }
-    /* room to grow: double, or (past 8 MB, or without memory for that) just what it needs; if not even
-       that, var stays as it was (with --memcheck, an error says so) */
+    /* room to grow: double, or (past 8 MB, or without memory for that) just what it needs */
     cap = len + n <= 0x007FFFF0L ? (len + n) * 2 : len + n;
     if (cap < 24) cap = 24;
     r = NULL;
-    if (cap > len + n) {
-        _dash_str_quiet = TRUE;            /* (no error yet: there is the exact size to try) */
-        r = _dash_str_alloc(cap, FALSE);
-        _dash_str_quiet = FALSE;
-    }
+    if (cap > len + n) r = _DASH_TRY(_dash_str_alloc(cap, FALSE));
     if (!r) r = _dash_str_alloc(len + n, FALSE);
     if (!r) return;
     _dash_copy(r, s, len);
@@ -19137,7 +19313,9 @@ static void _dash_exit_cleanup(void) {
 }
 
 static void _dash_exit(int code) {
+    if (_dash_sub_exit) _dash_sub_exit(code);
     _dash_exit_cleanup();
+    if (_dash_sub_rc > code) code = _dash_sub_rc;
     exit(code);
 }
 
@@ -19152,7 +19330,7 @@ int main() {
 $user_code
 
     _dash_exit_cleanup();
-    return 0;
+    return _dash_sub_rc;
 }
 """)
 
@@ -19174,7 +19352,9 @@ static void _dash_exit_cleanup(void) {
 }
 
 static void _dash_exit(int code) {
+    if (_dash_sub_exit) _dash_sub_exit(code);
     _dash_exit_cleanup();
+    if (_dash_sub_rc > code) code = _dash_sub_rc;
     exit(code);
 }
 
@@ -19193,7 +19373,7 @@ int main() {
 $user_code
 
     _dash_exit_cleanup();
-    return 0;
+    return _dash_sub_rc;
 }
 """)
 
@@ -19216,7 +19396,9 @@ static void _dash_exit_cleanup(void) {
 }
 
 static void _dash_exit(int code) {
+    if (_dash_sub_exit) _dash_sub_exit(code);
     _dash_exit_cleanup();
+    if (_dash_sub_rc > code) code = _dash_sub_rc;
     exit(code);
 }
 
@@ -19240,7 +19422,7 @@ int main() {
 $user_code
 
     _dash_exit_cleanup();
-    return 0;
+    return _dash_sub_rc;
 }
 """)
 
@@ -35917,7 +36099,7 @@ static STRPTR _dash_run_finish(LONG h) {
         fseek(f, 0, SEEK_END);
         n = ftell(f);
         fseek(f, 0, SEEK_SET);
-        if (n > 0 && (s = _dash_str_alloc(n, TRUE))) {
+        if (n > 0 && (s = _DASH_TRY(_dash_str_alloc(n, TRUE)))) {
             size_t got = fread(s, 1, (size_t)n, f), a, b = 0;
             /* the text of Dash: a line ends in \\n (not \\r\\n, as in Windows) and in Latin-1 (UTF-8 of the
                system: the letters of Latin-1 in two bytes come as one; the others stay as they are) */
@@ -36658,15 +36840,44 @@ static struct _DashTask *_dash_tasks = NULL;
 static volatile ULONG _dash_task_sigmask = 0;
 static BYTE _dash_task_sigbit = -1;
 
-static void *_dash_task_proc(void *p) {
-    struct _DashTask *t = (struct _DashTask *)p;
+/* An error or program_exit in a task (_dash_sub_exit): its function ends there, with 0. On Windows without unwinding the
+   frames on the way (the code of ./dash has no tables for it) */
+#include <setjmp.h>
+#ifdef _WIN32
+#define _DASH_SETJMP(b) _setjmp((b), NULL)
+#else
+#define _DASH_SETJMP(b) _setjmp(b)
+#endif
+static __thread jmp_buf *_dash_task_end;
+static void _dash_task_exit(int code) {
+    jmp_buf *b = _dash_task_end;
+    if (!b) return;
+    _dash_task_end = NULL;
+    if (code > _dash_sub_rc) _dash_sub_rc = code;
+#ifdef _WIN32
+    longjmp(*b, 1);
+#else
+    _longjmp(*b, 1);
+#endif
+}
+
+static void _dash_task_run(struct _DashTask *t) {
+    jmp_buf end;
+    if (_DASH_SETJMP(end)) return;
+    _dash_task_end = &end;
 #ifdef _DASH_MSG_RUNTIME
     if (t->bridged == 2)
-        t->msg_out = _dash_msg_pack(((_DashP (*)(_DashP))(void *)t->func)(_dash_msg_unpack(t->msg_in)), t->arg - 1);
+        t->msg_out = _dash_msg_result(((_DashP (*)(_DashP))(void *)t->func)(_dash_msg_unpack(t->msg_in)), t->arg - 1);
     else if (t->bridged) t->msg_out = ((APTR (*)(APTR))(void *)t->func)(t->msg_in);
     else
 #endif
     t->result = t->func(t->arg);
+    _dash_task_end = NULL;
+}
+
+static void *_dash_task_proc(void *p) {
+    struct _DashTask *t = (struct _DashTask *)p;
+    _dash_task_run(t);
 #if defined(_DASH_MEMORY_RUNTIME) && !defined(_DASH_HEAP_GLOBAL)
     _dash_heap_empty();              /* all the memory of this thread's heap at once */
 #endif
@@ -36711,6 +36922,7 @@ static LONG _dash_task_start_in(APTR func, LONG arg, LONG stack, LONG pri, APTR 
     t->arg = arg;
     t->next = _dash_tasks;
     _dash_tasks = t;
+    _dash_sub_exit = _dash_task_exit;
     /* (64-bit code wants more stack than the 68000's: four times what is asked, at least 1 MB) */
     if (!(t->thread = dash_plat_thread_start(_dash_task_proc, t, stack < 262144 ? 1048576UL : 4UL * (ULONG)stack))) {
         _dash_tasks = t->next;
@@ -41473,12 +41685,12 @@ static {ret_type} {method_name}({params_str}) {{
                    else f"({pc})({arg})")
             call = f"{func.name}({arg})"
             if rc == "void" or (not func.return_type and self._infer_function_return_type(func) == "void"):
-                body = f"{call}; return _dash_msg_pack(0, _DASH_MSG_VAL);"
+                body = f"{call}; return _dash_msg_result(0, _DASH_MSG_VAL);"
             elif rc == "float":
                 body = (f"union {{ float f; LONG l; }} u; u.f = {call}; "
-                        f"return _dash_msg_pack((_DashP)u.l, _DASH_MSG_VAL);")
+                        f"return _dash_msg_result((_DashP)u.l, _DASH_MSG_VAL);")
             else:
-                body = f"return _dash_msg_pack((_DashP)({call}), {self._msg_kind(func.return_type)});"
+                body = f"return _dash_msg_result((_DashP)({call}), {self._msg_kind(func.return_type)});"
             self.lambda_funcs.append(f"\n/* the bridge of a task of values: {func.name} in the task's heap (T2) */\n"
                                      f"static APTR {bridge}(APTR m) {{ {body} }}\n")
         value = self._generate_expression(arguments[1]) if len(arguments) > 1 else "0"

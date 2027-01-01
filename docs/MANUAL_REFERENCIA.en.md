@@ -2872,6 +2872,17 @@ return code 20. The system keeps working.
 |---|---|
 | A field or a method of `nil` | `Error: campo de nil (en prog.dash:12)` |
 | A processor exception | `Error: division por cero (excepcion 5)` and, below it, `en el programa: hunk 0 + $4AC` |
+| No memory left for a struct, a string, a list or a dictionary | `Error: no hay memoria` and, below it, `pedidos 65 KB, libres 94 KB (el trozo mayor, 62 KB)`: asked for, free, and the largest piece |
+| A string of more than 16 MB, or a list of more than 16 million elements | `Error: un texto de más de 16 MB` |
+
+**Running out of memory.** Free memory is usually in pieces, and what is asked for has to fit in one of them: that is why
+the message also gives the largest. With `--memcheck` you also get the Dash line. A program that may need a lot of memory
+should look at what is left first, with `mem_fast_largest()` or `mem_largest()`. The functions that report it themselves
+stay the same: `buffer_alloc` gives 0, `file_read_text` gives `nil` if the file does not fit, `c.send(v)` gives `false`.
+
+**In a task.** An error (the processor's ones too), or `program_exit`, inside a `task_start` task ends only that task: `task_result` gives 0 (or
+`nil`), its memory goes back and the program carries on. When the program ends, it gives the task's return code if it is
+greater than its own: 20 after an error.
 
 Processor exceptions are the ones that give a Guru in C: bus error (2), odd address (3, a jump or a word at an
 odd address on a 68000), illegal instruction (4), division by zero (5), CHK (6), TRAPV (7), privileged
@@ -2886,8 +2897,8 @@ exception; the handler drops the exception frame and continues in user mode, on 
 function that writes the message and calls the cleanup. With `./dash --debug`, the debugger stops first.
 
 What can't be prevented: AmigaOS 3 has no memory protection. A write through a wild pointer (in `@native`)
-can break another part of the system without anyone noticing, and a fault inside another task (a
-`task_start` process, an input handler) or with the system in `Forbid()`/`Disable()` can leave it damaged.
+can break another part of the system without anyone noticing, and a fault inside another task (an
+input handler) or with the system in `Forbid()`/`Disable()` can leave it damaged.
 With no console (a program started from the Workbench), the message comes up in a requester.
 
 ### Program arguments

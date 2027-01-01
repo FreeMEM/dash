@@ -1281,6 +1281,18 @@ Lorraine (suite ofimática en Dash, `~/Projects/lorraine`) encarga lo que le fal
       `mem_fast_largest()`. Pendiente: las librerías de C aparte (imágenes, fuentes, el estado de zlib) y el `malloc`
       de libnix en `--gcc` siguen con `MEMF_ANY`. `tests/test_mem_fast.dash`, `test_mem_fast_directo.dash`,
       `test_mem_fast_largest.dash`
+- [x] Quedarse sin memoria es un error del programa (2027-01-01, lo encontró la sesión de Tachyon el 28-12), en los dos
+      caminos. Un struct, un texto, una lista o un diccionario sin sitio quedaba en `nil` sin avisar, lo siguiente se
+      escribía en la dirección 0 y el Amiga se congelaba; `texto = texto + algo` se quedaba como estaba. Ahora
+      `_dash_oom`: "no hay memoria", lo pedido, lo libre y el trozo mayor, la limpieza de siempre y código 20. Sin fast
+      se guardan 8 KB para poder enseñarlo (un requester pide 3 KB en 3.1 y 3.2; la consola del Workbench, 15: si no se
+      abre, requester). Quien puede seguir sin esa memoria la pide con `_DASH_TRY` y recibe NULL (`file_read_text`, el
+      doble de sitio al crecer, el búfer de `sort`). También avisan un texto de más de 16 MB y una lista de más de 16
+      millones de elementos. Y un error o `program_exit` en una tarea acaba solo la tarea: en el 68k el programa se
+      quedaba colgado esperándose a sí mismo (un error del procesador daba un Guru), y en el escritorio acababa entero.
+      `tests/test_sin_memoria*.dash`, `tests/test_tarea_error*.dash`, `tests/test_tarea_excepcion*.dash`. Las
+      pruebas de canales y tareas de valores vuelven a pasarse en el Amiga: su marca (`# anfitrion-only`) las saltaba
+      allí desde el 8-12; ahora es `# no-dashos`
 - [x] Tres arreglos para Trasfondo (2026-12-26). `desktop_canvas` ya no toma por el escritorio el panel de un programa
       (fxPaint): solo la ventana de fondo que empieza en la barra de título (lo contó Ferrán García). `wm_show`, con
       PowerWindows en marcha, dejaba la ventana por encima de todas para siempre (lo contó Ferrán García). Y

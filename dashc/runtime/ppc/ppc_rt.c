@@ -62,7 +62,7 @@ static void _dash_task_proc(void) {
     if (setjmp(fin)) goto acaba;                /* (Ctrl-C en un bucle: dl_brk) */
     t->heap->fin = &fin;
     if (t->bridged == 2)
-        t->msg_out = _dash_msg_pack((_DashP)t->func((LONG)_dash_msg_unpack(t->msg_in)), t->arg - 1);
+        t->msg_out = _dash_msg_result((_DashP)t->func((LONG)_dash_msg_unpack(t->msg_in)), t->arg - 1);
     else if (t->bridged) t->msg_out = (APTR)t->func((LONG)t->msg_in);
     else t->result = t->func(t->arg);
 acaba:

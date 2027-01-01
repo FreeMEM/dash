@@ -19,7 +19,8 @@ Catalogs/<idioma>/ de su cajón, con el idioma english; "# dashos-catalog: lib/x
 idioma (el castellano de serie). En DashOS los textos son UTF-8 (en el Amiga, Latin-1): una
 línea "# dashos-line N: texto" cambia la línea N de la salida esperada, y "# dashos-skip: motivo" deja fuera el test;
 con --anfitrion, "# anfitrion-line N: texto" y "# anfitrion-skip: motivo" (el escritorio no tiene chip RAM...).
-"# anfitrion-only: motivo" lo deja solo para el escritorio (las librerías del sistema...).
+"# anfitrion-only: motivo" lo deja solo para el escritorio (las librerías del sistema...); "# no-dashos: motivo", para
+el escritorio y el Amiga.
 "# windows-skip: motivo" lo deja fuera solo en Windows.
 En el escritorio, "<DH0:x.txt" en "# emu-args:" (la entrada redirigida en el Shell) es la entrada del programa, desde
 el fichero de "# emu-file:" con ese nombre; sin él, la entrada está vacía.
@@ -108,7 +109,7 @@ def _servers(f):
 def one(f, tmp):
     k, m = _one(f, tmp)
     if (HOST and k in ("rc", "salida", "timeout") and POSTERIOR.search(with_imports(f.resolve()))
-            and "# anfitrion-only:" not in f.read_text(encoding="utf-8", errors="replace")):
+            and not any(m in f.read_text(encoding="utf-8", errors="replace") for m in ("# anfitrion-only:", "# no-dashos:"))):
         return "posterior", m                        # (compila, pero lo que prueba es de una fase posterior)
     # En DashOS mismo, los gráficos de E4 van sin pantalla (E12a C3): un test del Amiga con ventanas, pantallas o
     # sonido compila, pero lo que prueba llega con las ventanas de DashOS. Los de tests/dashos/ sí cuentan
@@ -275,7 +276,7 @@ def main():
           and "# dashos-skip:" not in t and not (HOST and "# anfitrion-skip:" in t)
           and not (QEMU and "# qemu-skip:" in t)
           and not (SISTEMA == "windows" and "# windows-skip:" in t)
-          and (HOST or "# anfitrion-only:" not in t)]
+          and (HOST or "# anfitrion-only:" not in t and "# no-dashos:" not in t)]
     with tempfile.TemporaryDirectory() as tmp, cf.ThreadPoolExecutor(6 if SISTEMA == "windows" else os.cpu_count()) as ex:   # (ssh: pocas a la vez)
         res = dict(zip(fs, ex.map(lambda f: one(f, tmp), fs)))
     errs = collections.Counter()

@@ -1,0 +1,33 @@
+# test_sin_memoria.dash por el directo (./dash sin --gcc) en el Amiga
+# dash-direct:
+# dashos-skip: llena la memoria de la máquina
+# anfitrion-skip: llena la memoria de la máquina
+# no-memcheck: con su salida de más
+# expect-rc: 20
+# expect-out: lleno
+# expect-out: Error: no hay memoria
+# ignore-out: pedidos
+struct Nodo
+    a: Int
+    otro: Nodo
+end
+
+Main
+    # lo gordo, deprisa: textos de 64 KB mientras quepan; lo que queda, con structs pequeños
+    trozo = "0123456789abcdef"
+    while trozo.length < 65536
+        trozo = trozo + trozo
+    end
+    var gordos: [String] = []
+    while mem_fast_largest() > 200000
+        gordos.push(trozo)
+    end
+    Print "lleno"
+    var cabeza: Nodo = nil
+    k = 0
+    while k < 4000000
+        cabeza = Nodo(k, cabeza)
+        k = k + 1
+    end
+    Print "no tenía que llegar aquí"
+end

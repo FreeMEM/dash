@@ -1,7 +1,7 @@
 # test_channels.dash por el directo (./dash sin --gcc)
 # Channels (docs/TAREAS_DISEÑO.md, T3): Channel[T] between tasks. What is sent is copied; each message is received by
 # one task only; for m in c ends when c is closed and empty; several tasks share the work of one channel.
-# anfitrion-only: en DashOS las tareas todavía comparten la memoria (sin canales)
+# no-dashos: en DashOS las tareas todavía comparten la memoria (sin canales)
 # dash-direct:
 # expect-out: suma: 55
 # expect-out: vacío: 0 0 false

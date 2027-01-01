@@ -2870,6 +2870,17 @@ retorno 20. El sistema sigue funcionando.
 |---|---|
 | Un campo o un metodo de `nil` | `Error: campo de nil (en prog.dash:12)` |
 | Una excepcion del procesador | `Error: division por cero (excepcion 5)` y, debajo, `en el programa: hunk 0 + $4AC` |
+| No queda memoria para un struct, un texto, una lista o un diccionario | `Error: no hay memoria` y, debajo, `pedidos 65 KB, libres 94 KB (el trozo mayor, 62 KB)` |
+| Un texto de más de 16 MB, o una lista de más de 16 millones de elementos | `Error: un texto de más de 16 MB` |
+
+**Quedarse sin memoria.** La memoria libre suele estar en trozos, y lo que se pide tiene que caber en uno: por eso el
+mensaje dice también el mayor. Con `--memcheck` sale además la línea de Dash. Un programa que puede necesitar mucha
+memoria debería mirar antes lo que queda, con `mem_fast_largest()` o `mem_largest()`. Las funciones que avisan ellas
+mismas siguen igual: `buffer_alloc` da 0, `file_read_text` da `nil` si el fichero no cabe, `c.send(v)` da `false`.
+
+**En una tarea.** Un error (también los del procesador), o `program_exit`, dentro de una tarea de `task_start` acaba solo esa tarea: `task_result` da 0
+(o `nil`), su memoria se devuelve y el programa sigue. Al acabar, el programa da el código de la tarea si es mayor que el
+suyo: 20 tras un error.
 
 Las excepciones del procesador son las que en C dan el Guru: error de bus (2), direccion impar (3, un salto o
 una palabra en direccion impar en un 68000), instruccion ilegal (4), division por cero (5), CHK (6), TRAPV (7),
@@ -2885,7 +2896,7 @@ que escribe el mensaje y llama a la limpieza. Con `./dash --debug`, el depurador
 
 Lo que no se puede evitar: AmigaOS 3 no protege la memoria. Una escritura por un puntero salvaje (en
 `@native`) puede romper otra parte del sistema sin que nadie se entere, y un fallo dentro de otra tarea
-(un proceso de `task_start`, un manejador de entrada) o con el sistema en `Forbid()`/`Disable()` puede
+(un manejador de entrada) o con el sistema en `Forbid()`/`Disable()` puede
 dejarlo tocado. Sin consola (un programa arrancado desde el Workbench), el mensaje sale en un requester.
 
 ### Argumentos del programa

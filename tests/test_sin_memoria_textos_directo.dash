@@ -1,0 +1,23 @@
+# test_sin_memoria_textos.dash por el directo (./dash sin --gcc) en el Amiga
+# dash-direct:
+# dashos-skip: llena la memoria de la máquina
+# anfitrion-skip: llena la memoria de la máquina
+# no-memcheck: con su salida de más
+# expect-rc: 20
+# expect-out: trozo: 65536
+# expect-out: Error: no hay memoria
+# ignore-out: pedidos
+Main
+    trozo = "0123456789abcdef"
+    while trozo.length < 65536
+        trozo = trozo + trozo
+    end
+    Print "trozo: " + trozo.length
+    var gordos: [String] = []
+    k = 0
+    while k < 100000
+        gordos.push(trozo)
+        k = k + 1
+    end
+    Print "no tenía que llegar aquí"
+end
