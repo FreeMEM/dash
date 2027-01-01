@@ -118,12 +118,12 @@ def one(f, tmp):
     k, m = _one(f, tmp)
     if (HOST and k in ("rc", "salida", "timeout") and POSTERIOR.search(with_imports(f.resolve()))
             and not any(m in f.read_text(encoding="utf-8", errors="replace") for m in ("# anfitrion-only:", "# no-dashos:"))):
-        return "posterior", m                        # (compila, pero lo que prueba es de una fase posterior)
+        return "posterior", f"[{k}] {m}"             # (compila, pero lo que prueba es de una fase posterior)
     # En DashOS mismo, los gráficos de E4 van sin pantalla (E12a C3): un test del Amiga con ventanas, pantallas o
     # sonido compila, pero lo que prueba llega con las ventanas de DashOS. Los de tests/dashos/ sí cuentan
     if (not HOST and k in ("rc", "salida", "timeout") and f.resolve().parent != (REPO / "tests" / "dashos")
             and POSTERIOR.search(with_imports(f.resolve()))):
-        return "posterior", m
+        return "posterior", f"[{k}] {m}"
     return k, m
 
 
@@ -144,7 +144,7 @@ def _one(f, tmp):
         if HOST and ("is only for DashOS" in msg or "es solo de DashOS" in msg):
             return "solo-dashos", msg                # (canales, llaves... de DashOS: no son del escritorio)
         if HOST and POSTERIOR.search(with_imports(f.resolve())):
-            return "posterior", msg
+            return "posterior", f"[build] {msg}"
         return "build", msg
     if COMPILAR:
         return "compila", ""
@@ -287,10 +287,12 @@ def main():
           and (HOST or "# anfitrion-only:" not in t and "# no-dashos:" not in t)]
     with tempfile.TemporaryDirectory() as tmp, cf.ThreadPoolExecutor(6 if SISTEMA == "windows" else os.cpu_count()) as ex:   # (ssh: pocas a la vez)
         res = dict(zip(fs, ex.map(lambda f: one(f, tmp), fs)))
-    errs = collections.Counter()
+    errs, dentro = collections.Counter(), collections.Counter()
     for f, (k, m) in res.items():
+        if k == "posterior":                         # (qué da de verdad: uno que iba y deja de ir se ve comparando)
+            dentro[m[1:m.index("]")]] += 1
         if a.lista:
-            print(k, f.relative_to(REPO))
+            print(k + (" " + m[:m.index("]") + 1] if k == "posterior" else ""), f.relative_to(REPO))
         if a.v and k != "ok":
             print(f"--- {f.name}: {k}\n{m[:1500]}")
         if k == "build":
@@ -302,6 +304,12 @@ def main():
         for e, n in errs.most_common(15):
             print(f"{n:5} {e}")
     c = collections.Counter(k for k, m in res.values())
+    if not a.lista:
+        for f, (k, m) in res.items():
+            if k not in ("ok", "sin-kit-c", "posterior", "solo-dashos", "compila"):
+                print(f"{k}: {f.relative_to(REPO)}")
+    if dentro:
+        print("posterior, por dentro:", " ".join(f"{k}={n}" for k, n in dentro.most_common()))
     print(" ".join(f"{k}={n}" for k, n in c.most_common()), f"de {len(fs)}")
     sys.exit(0 if c["ok"] + c["sin-kit-c"] + c["posterior"] + c["solo-dashos"] == len(fs) else 1)
 
