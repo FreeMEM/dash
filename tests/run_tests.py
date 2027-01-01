@@ -1263,8 +1263,8 @@ def run_emu_boot(tests: List[Path], machine: dict, rom: Optional[str], system: O
                  stall: float = None) -> List[TestResult]:
     """Run these tests in one boot of the machine with these Workbench files (shots: emu_shots of
     the only test, checked after it). One that takes more than stall seconds (default: the machine's) or is
-    still running when the boot's time is up counts as hung, and the machine boots again with the ones after it,
-    so that it does not leave them without their turn."""
+    still running when the boot's time is up goes again, the first of another boot; if it does not end there either, it
+    counts as hung, and the machine boots again with the ones after it, so that it does not leave them without their turn."""
     sys.path.insert(0, str(PROJECT_ROOT / "tools"))
     from emu_run import run_programs
     prefix = machine["prefix"]
@@ -1314,14 +1314,19 @@ def run_emu_boot(tests: List[Path], machine: dict, rom: Optional[str], system: O
             return show([TestResult(name=prefix, passed=False, transpile_ok=True, compile_ok=True,
                                     error_message=str(e))])
         hung = next((i for i, r in enumerate(batch) if r.timed_out), None)
-        # (one that never started: the machine did not boot, and would not boot the next time either)
-        if hung is None or hung == len(batch) - 1 or batch[hung].output is None:
+        # (the first one never started: the machine did not boot, and would not boot the next time either)
+        if hung is None or hung == 0 and batch[0].output is None:
             runs += batch
             break
-        print(f"  {prefix}/{todo[hung][0].stem} hung: booting again with the {len(todo) - hung - 1} after it",
-              file=sys.stderr)
-        runs += batch[:hung + 1]
-        todo = todo[hung + 1:]
+        name, after = f"{prefix}/{todo[hung][0].stem}", len(todo) - hung - 1
+        if hung:   # others ran before it: maybe the time of the boot was up, on a busy PC
+            print(f"  {name} did not end: booting again with it first, and the {after} after it", file=sys.stderr)
+            runs += batch[:hung]
+            todo = todo[hung:]
+            continue
+        print(f"  {name} hung: booting again with the {after} after it", file=sys.stderr)
+        runs += batch[:1]
+        todo = todo[1:]
     duration = (time.time() - start_time) / len(selected)
     results = []
     for (test_file, wanted), run in zip(selected, runs):
