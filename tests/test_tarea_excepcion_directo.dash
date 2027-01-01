@@ -7,6 +7,7 @@
 # expect-rc: 20
 # expect-out: Error: instrucción ilegal (excepción 4)
 # ignore-out: en el programa: hunk
+# ignore-out: en tests/
 # expect-out: Error: instrucción privilegiada (excepción 8)
 # expect-out: 0 0 30
 func ilegal(n: Int) -> Int
