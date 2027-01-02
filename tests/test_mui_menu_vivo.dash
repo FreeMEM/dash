@@ -1,0 +1,142 @@
+# Un menú de contexto de MUI no para el programa (lo pidió Anubis para Tachyon): con él abierto siguen llegando los avisos del
+# temporizador, que aquí dan cada paso. Con el botón derecho mantenido, con clics, con las teclas, con submenú, sobre un
+# mui_string, al quitarle una opción y al salir con él abierto.
+# emu-needs: muimaster.library
+# autoclose: 60
+# expect-out: abierto: true
+# expect-out: evento 42, botón 2
+# expect-out: abierto: true
+# expect-out: evento 44, botón 2
+# expect-out: con Esc, la ventana: Menú vivo
+# expect-out: evento 46, botón 2
+# expect-out: evento 43, botón 2
+# expect-out: evento 51, botón 2
+# expect-out: sin Más, la ventana: Menú vivo
+# expect-out: abierto: true
+# expect-out: fin
+
+Main
+    if mui_app_begin("Menú vivo", "DASHVIVO") == 0
+        Print "sin MUI"
+    else
+        win = mui_window_begin("Menú vivo", 0)
+        campo = mui_string("texto", 40)
+        lienzo = mui_canvas(300, 130)
+        mui_window_end()
+        celdas = mui_context_menu_begin("Celdas")
+            mui_menu_item("Copiar", "", 41)
+            mui_menu_item("Pegar", "", 42)
+            mui_menu_separator()
+            mui_menu_check("Negrita", "", 43, false)
+            mui_menu_item("Borrar", "", 44)
+            mas = mui_submenu_begin("Más")
+                mui_menu_item("Una", "", 45)
+                mui_menu_item("Otra", "", 46)
+            mui_submenu_end()
+        mui_menu_end()
+        del_campo = mui_context_menu_begin("Campo")
+            mui_menu_item("Ir", "", 51)
+        mui_menu_end()
+        mui_set_context_menu(lienzo, celdas)
+        mui_set_context_menu(campo, del_campo)
+        mui_window_open(win)
+        time_delay(50)
+        w = window_find("Menú vivo")
+        window_found_activate(w)
+        time_delay(10)
+        x = window_found_box(w, 0) + 60
+        y = window_found_box(w, 1) + window_found_box(w, 5) + 50
+        y_campo = window_found_box(w, 1) + window_found_box(w, 5) + 9
+        f = screen_font_height() + 4         # el alto de una opción; una raya, 6
+        paso = 0
+        ev = 0
+        mui_timer(200, 99)
+        while paso < 40
+            # (cada paso lo da el temporizador: si el menú parase el programa, no habría siguiente)
+            if paso % 2 == 0
+                ev = mui_wait_event()
+            else
+                ev = mui_wait_event_signals(0)
+            end
+            if ev == -1
+                paso = 100
+            elif ev != 99
+                if ev > 0
+                    Print "evento #{ev}, botón #{mui_canvas_button(lienzo)}"
+                end
+            else
+                paso = paso + 1
+                # mantener, arrastrar hasta Pegar y soltar
+                if paso == 1
+                    input_move_screen(x, y, 0)
+                elif paso == 2
+                    input_button(2, true)
+                elif paso == 4
+                    Print "abierto: #{input_active_title() == ""}"
+                    input_move_screen(x + 20, y + 3 + f + f / 2, 2)
+                elif paso == 5
+                    input_button(2, false)
+                # pulsar y soltar sin moverse: se queda abierto; con el izquierdo, Borrar
+                elif paso == 7 or paso == 12 or paso == 16 or paso == 21
+                    input_move_screen(x, y, 0)
+                    input_button(2, true)
+                elif paso == 8 or paso == 13 or paso == 17 or paso == 22
+                    input_button(2, false)
+                elif paso == 9
+                    Print "abierto: #{input_active_title() == ""}"
+                    input_move_screen(x + 20, y + 9 + 3 * f + f / 2, 0)
+                    input_button(1, true)
+                elif paso == 10
+                    input_button(1, false)
+                # Esc lo cierra
+                elif paso == 14
+                    input_key(0x45, 0)
+                elif paso == 15
+                    Print "con Esc, la ventana: #{input_active_title()}"
+                # con las teclas: el submenú, y la marca
+                elif paso == 18
+                    input_key(0x4C, 0)
+                    input_key(0x4E, 0)
+                    input_key(0x4D, 0)
+                elif paso == 19
+                    input_key(0x44, 0)
+                elif paso == 23
+                    input_key(0x4D, 0)
+                    input_key(0x4D, 0)
+                    input_key(0x4D, 0)
+                    input_key(0x44, 0)
+                # sobre un mui_string
+                elif paso == 25
+                    input_move_screen(x, y_campo, 0)
+                    input_button(2, true)
+                elif paso == 26
+                    input_button(2, false)
+                elif paso == 27
+                    input_key(0x4D, 0)
+                    input_key(0x44, 0)
+                # quitar una opción lo cierra
+                elif paso == 29
+                    input_move_screen(x, y, 0)
+                    input_button(2, true)
+                elif paso == 30
+                    input_button(2, false)
+                elif paso == 31
+                    mui_menu_remove(mas)
+                elif paso == 32
+                    Print "sin Más, la ventana: #{input_active_title()}"
+                # y salir con él abierto
+                elif paso == 33
+                    input_button(2, true)
+                elif paso == 34
+                    input_button(2, false)
+                elif paso == 36
+                    Print "abierto: #{input_active_title() == ""}"
+                    paso = 100
+                end
+                mui_timer(200, 99)
+            end
+        end
+        mui_app_end()
+        Print "fin"
+    end
+end

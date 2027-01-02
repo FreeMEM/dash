@@ -58,7 +58,7 @@ Dash es un lenguaje de programacion de alto nivel disenado para crear aplicacion
 - Sintaxis clara y moderna inspirada en Ruby y Python
 - Integracion nativa con AmigaOS (Intuition, Graphics, DOS, Exec, Commodities, Locale...)
 - Sistema de ventanas y graficos simplificado
-- 1163 funciones built-in (cada una explicada en [BUILTINS.md](BUILTINS.md)) para graficos, audio, archivos, red (TCP, UDP,
+- 1164 funciones built-in (cada una explicada en [BUILTINS.md](BUILTINS.md)) para graficos, audio, archivos, red (TCP, UDP,
   TLS), GUI (GadTools, ReAction, MUI), commodities, catalogos, fecha y hora, discos y WiFi, y mas
 - Structs con metodos (programacion orientada a objetos ligera)
 - Gestion automatica de memoria con Reference Counting
@@ -150,7 +150,8 @@ Los programas necesitan Kickstart 3.0 o superior. Al arrancar piden una pila de 
 el shell de 3.1 da 4 KB y una recursion algo honda la desbordaria (cuesta 720 bytes por programa;
 `--stack 0` lo quita). Con MUI piden 32 KB y con TLS 64 KB. Un programa o un modulo que necesita
 mas lo dice con `@stack 262144` (en bytes, al nivel de las funciones): el programa toma la mayor de
-todas; `--stack` sigue mandando.
+todas; `--stack` sigue mandando. Si no hay memoria para esa pila, el programa no empieza: acaba con
+`Error: no hay memoria` (con `--gcc`, una ventana que lo dice en inglés).
 
 Arrancado desde el Workbench (su icono), un programa no tiene consola: lo primero que escribe abre una
 ventana `CON:` de libnix. `@workbench_output "NIL:"` (al nivel de las funciones) la quita: lo escrito se
@@ -2870,6 +2871,17 @@ retorno 20. El sistema sigue funcionando.
 |---|---|
 | Un campo o un metodo de `nil` | `Error: campo de nil (en prog.dash:12)` |
 | Una excepcion del procesador | `Error: division por cero (excepcion 5)` y, debajo, `en el programa: hunk 0 + $4AC` |
+| No queda memoria para un struct, un texto, una lista o un diccionario | `Error: no hay memoria` y, debajo, `pedidos 65 KB, libres 94 KB (el trozo mayor, 62 KB)` |
+| Un texto de más de 16 MB, o una lista de más de 16 millones de elementos | `Error: un texto de más de 16 MB` |
+
+**Quedarse sin memoria.** La memoria libre suele estar en trozos, y lo que se pide tiene que caber en uno: por eso el
+mensaje dice también el mayor. Con `--memcheck` sale además la línea de Dash. Un programa que puede necesitar mucha
+memoria debería mirar antes lo que queda, con `mem_fast_largest()` o `mem_largest()`. Las funciones que avisan ellas
+mismas siguen igual: `buffer_alloc` da 0, `file_read_text` da `nil` si el fichero no cabe, `c.send(v)` da `false`.
+
+**En una tarea.** Un error (también los del procesador), o `program_exit`, dentro de una tarea de `task_start` acaba solo esa tarea: `task_result` da 0
+(o `nil`), su memoria se devuelve y el programa sigue. Al acabar, el programa da el código de la tarea si es mayor que el
+suyo: 20 tras un error.
 
 Las excepciones del procesador son las que en C dan el Guru: error de bus (2), direccion impar (3, un salto o
 una palabra en direccion impar en un 68000), instruccion ilegal (4), division por cero (5), CHK (6), TRAPV (7),
@@ -2885,7 +2897,7 @@ que escribe el mensaje y llama a la limpieza. Con `./dash --debug`, el depurador
 
 Lo que no se puede evitar: AmigaOS 3 no protege la memoria. Una escritura por un puntero salvaje (en
 `@native`) puede romper otra parte del sistema sin que nadie se entere, y un fallo dentro de otra tarea
-(un proceso de `task_start`, un manejador de entrada) o con el sistema en `Forbid()`/`Disable()` puede
+(un manejador de entrada) o con el sistema en `Forbid()`/`Disable()` puede
 dejarlo tocado. Sin consola (un programa arrancado desde el Workbench), el mensaje sale en un requester.
 
 ### Argumentos del programa
@@ -3833,7 +3845,8 @@ Cada una explicada, con sus parámetros y dos ejemplos que se prueban: [BUILTINS
 | `mui_menu_check(texto, tecla, id, marcada)` | Opción con marca (casilla): elegirla cambia la marca y da su `id`. `mui_get_value(op)` dice si está marcada (1/0) y `mui_set_value(op, 1)` la marca desde el programa. |
 | `mui_menu_radio(texto, tecla, id, marcada)` | Opción de un grupo: las opciones seguidas, sin nada entre medias (ni una raya), son un grupo de hasta 16, y elegir una la marca y desmarca las otras. Da su `id`; `mui_get_value`/`mui_set_value` como en `mui_menu_check` (marcar una desmarca las de su grupo). |
 | `mui_submenu_begin(titulo)` ... `mui_submenu_end()` | Submenú dentro del menú (un nivel, como Intuition). |
-| `mui_context_menu_begin(titulo)` ... `mui_menu_end()` | Menú contextual (del botón derecho), dentro o fuera de una ventana: sus opciones como las de un menú. `mui_set_context_menu(obj, menu)` hace que el botón derecho sobre `obj` lo abra; cada opción da su `id`. En un lienzo, `mui_canvas_mouse_x`/`_y` dicen dónde se pulsó y `mui_canvas_button` es 2. |
+| `mui_context_menu_begin(titulo)` ... `mui_menu_end()` | Menú contextual (del botón derecho), dentro o fuera de una ventana: sus opciones como las de un menú. `mui_set_context_menu(obj, menu)` hace que el botón derecho sobre `obj` lo abra; cada opción da su `id`. En un lienzo, `mui_canvas_mouse_x`/`_y` dicen dónde se pulsó y `mui_canvas_button` es 2. El programa sigue mientras está abierto. |
+| `mui_string_edit(campo, que)` | En un campo de texto o un desplegable con texto: 0 corta, 1 copia, 2 pega y 3 lo marca todo, como sus teclas (sin nada marcado, corta o copia el texto entero). Para el menú contextual de un campo. `false` si no se puede, como con MUI 3.8, que no marca texto. |
 | `mui_menu_add(ventana, titulo)` ... `mui_menu_end()` | Un menú nuevo al final de la barra de una ventana ya hecha, también abierta (el menú de una extensión). Devuelve el menú. |
 | `mui_menu_extend(menu)` ... `mui_menu_end()` | Más opciones al final de un menú o submenú ya hecho, también con la ventana abierta. |
 | `mui_menu_remove(obj)` | Quita una opción, un submenú o un menú entero, y lo libera. Con la ventana abierta, MUI 4 y 5 cambian los menús sin más; con MUI 3.8, Dash cierra la ventana y la vuelve a abrir. |

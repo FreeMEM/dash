@@ -181,13 +181,13 @@ an empty list, `""`. It is the opposite of `str_split`: `str_join(lines, "\\n")`
     "file_read_text": _f("""\
 - `filename`: la ruta.
 
-Devuelve el fichero entero como un texto, o `nil` si no se puede leer. Los bytes 0 se vuelven espacios. Para
-ficheros grandes hace falta memoria para todo el texto.
+Devuelve el fichero entero como un texto, o `nil` si no se puede leer, no cabe en la memoria o pasa de
+16 MB. Los bytes 0 se vuelven espacios.
 """, """\
 - `filename`: the path.
 
-Returns the whole file as a text, or `nil` if it cannot be read. 0 bytes turn into spaces. Large files need memory
-for the whole text.
+Returns the whole file as a text, or `nil` if it cannot be read, does not fit in memory or is over 16 MB. 0
+bytes turn into spaces.
 """, ["file_write_text", "str_split"]),
     "file_write_text": _f("""\
 - `filename`: la ruta; si existía, se reemplaza.

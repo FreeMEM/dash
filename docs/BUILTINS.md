@@ -7,7 +7,7 @@
 Las marcadas **sin implementar** están declaradas pero no tienen código C:
 usarlas da el error `Builtin 'x' is declared but not implemented yet`.
 
-Total: 1163 funciones, 1163 implementadas, 0 sin implementar.
+Total: 1164 funciones, 1164 implementadas, 0 sin implementar.
 
 <a id="indice"></a>
 
@@ -41,7 +41,7 @@ Total: 1163 funciones, 1163 implementadas, 0 sin implementar.
   - [Gestor de ventanas (las de todos los programas)](#wm_functions) (39 funciones)
   - [Intuition](#intuition_expanded) (61 funciones)
   - [Menús](#menu_functions) (10 funciones)
-  - [MUI](#mui_functions) (127 funciones)
+  - [MUI](#mui_functions) (128 funciones)
   - [ReAction](#reaction_functions) (80 funciones)
   - [Requesters ASL](#asl_functions) (5 funciones)
   - [Ventanas de otros programas (pruebas)](#otherwin_functions) (12 funciones)
@@ -5221,7 +5221,8 @@ Ver también: [`image_draw`](#image_draw), [`image_free`](#image_free), [`image_
 - `image`: la imagen.
 - `w`, `h`: el tamaño nuevo.
 
-Devuelve una copia de ese tamaño, otra imagen que también hay que liberar, o 0.
+Devuelve una copia de ese tamaño, otra imagen que también hay que liberar, o 0. En Linux, Windows y macOS, al reducir
+promedia los puntos; en el Amiga coge el más cercano.
 
 Ver también: [`image_draw`](#image_draw).
 
@@ -7351,6 +7352,7 @@ end
 | [`mui_slider(min, max, value)`](#mui_slider) | Int (dirección) | Un deslizador horizontal |  |
 | [`mui_space()`](#mui_space) | Int (dirección) | Un espacio vacío que ocupa lo que sobra |  |
 | [`mui_string(initial, maxlen)`](#mui_string) | Int (dirección) | Un campo de texto de hasta maxlen caracteres |  |
+| [`mui_string_edit(obj, what)`](#mui_string_edit) | Bool | En un campo de texto, con lo marcado: 0 cortar, 1 copiar, 2 pegar, 3 marcarlo todo. False si no puede (MUI 3.8 no marca nada); para un menú del campo (Tachyon) |  |
 | [`mui_string_pos(obj)`](#mui_string_pos) | Int | Dónde está el cursor de un campo de texto: 0 delante del primer carácter, su largo al final |  |
 | [`mui_submenu_begin(title)`](#mui_submenu_begin) | Int (dirección) | Empieza un submenú en el menú que se está haciendo (un nivel): sus opciones van dentro hasta mui_submenu_end |  |
 | [`mui_submenu_end()`](#mui_submenu_end) | — | Acaba el submenú |  |
@@ -8389,7 +8391,14 @@ Ver también: [`mui_set_text_pen`](#mui_set_text_pen).
 - `menu`: el menú de `mui_context_menu_begin`; 0 = ninguno.
 
 El botón derecho sobre el objeto abre ese menú, y sus opciones dan sus eventos. En una zona de dibujo,
-`mui_canvas_mouse_x` y `_y` dicen dónde se pulsó.
+`mui_canvas_mouse_x` y `_y` dicen dónde se pulsó. Ponlo con el objeto ya en su ventana, tras `mui_window_end`.
+
+El programa sigue con el menú abierto: le llegan el temporizador, las señales y lo demás. Con el botón derecho mantenido se
+elige al soltar; si se suelta sin mover, el menú se queda abierto. Esc o un clic fuera lo cierran. En el Amiga, un menú de
+más de 40 opciones, o que no cabe en la pantalla, lo abre MUI, y ese sí para el programa hasta que se cierra.
+
+En el Amiga, el evento de la opción puede llegar antes de que la ventana vuelva a estar activa. Con varias ventanas,
+no mires entonces `mui_window_active`: recuerda la última con `mui_on_activate`.
 
 En Linux y Windows el menú sale dentro de la ventana. Si no cabe entero, la rueda y las flechas lo desplazan. En DashOS
 todavía no se abre.
@@ -8513,6 +8522,25 @@ cada cambio. Ctrl o Amiga con V pegan donde está el cursor; con MUI 3.8, que no
 copia todo el texto y X lo corta (lo contaron Alex Agauser y Ferrán García).
 
 Ver también: [`mui_get_text`](#mui_get_text), [`mui_on_ack`](#mui_on_ack), [`mui_text_editor`](#mui_text_editor).
+
+<a id="mui_string_edit"></a>
+
+#### [`mui_string_edit(obj, what)`](#mui_functions_table) → `Bool` · [índice](#indice)
+
+- `obj`: un campo de texto o un desplegable con texto.
+- `what`: 0 cortar, 1 copiar, 2 pegar, 3 marcarlo todo.
+
+Hace en el campo lo mismo que sus teclas, con lo que el usuario tiene marcado: es para las opciones de un menú, como el de
+`mui_set_context_menu`. Si el campo no era el activo, lo hace activo. Devuelve si se ha podido: `false` con MUI 3.8, que no
+marca texto, con la ventana cerrada, con otro objeto o si no había nada que copiar o pegar. Con MUI 3.8 se puede copiar
+el campo entero con `mui_get_text` y `clip_write_text`.
+
+Sin nada marcado, copia o corta el texto entero.
+
+En el Amiga, al volver ya está hecho. En Linux y Windows se hace en la siguiente espera de eventos, y devuelve `true` si el
+campo lo va a recibir. En DashOS todavía da `false`.
+
+Ver también: [`mui_set_context_menu`](#mui_set_context_menu), [`mui_string_pos`](#mui_string_pos), [`mui_get_text`](#mui_get_text), [`clip_write_text`](#clip_write_text).
 
 <a id="mui_string_pos"></a>
 
@@ -13785,7 +13813,7 @@ Ver también: [`task_start`](#task_start).
 
 - `task`: el número de `task_start`.
 
-Devuelve lo que devolvió la función; si no ha acabado, espera.
+Devuelve lo que devolvió la función; si no ha acabado, espera. Da 0 (o `nil`) si la tarea acabó con un error.
 
 Ver también: [`task_done`](#task_done).
 
@@ -14727,8 +14755,8 @@ end
 
 - `filename`: la ruta.
 
-Devuelve el fichero entero como un texto, o `nil` si no se puede leer. Los bytes 0 se vuelven espacios. Para
-ficheros grandes hace falta memoria para todo el texto.
+Devuelve el fichero entero como un texto, o `nil` si no se puede leer, no cabe en la memoria o pasa de
+16 MB. Los bytes 0 se vuelven espacios.
 
 Ver también: [`file_write_text`](#file_write_text), [`str_split`](#str_split).
 

@@ -636,6 +636,33 @@ Pone el cursor ahí. `mui_set_text` lo deja al final del texto nuevo, así que p
 
 Puts the cursor there. `mui_set_text` leaves it at the end of the new text, so to paste in the middle it goes after.
 """, ["mui_string_pos", "mui_set_text"]),
+    "mui_string_edit": _f("""\
+- `obj`: un campo de texto o un desplegable con texto.
+- `what`: 0 cortar, 1 copiar, 2 pegar, 3 marcarlo todo.
+
+Hace en el campo lo mismo que sus teclas, con lo que el usuario tiene marcado: es para las opciones de un menú, como el de
+`mui_set_context_menu`. Si el campo no era el activo, lo hace activo. Devuelve si se ha podido: `false` con MUI 3.8, que no
+marca texto, con la ventana cerrada, con otro objeto o si no había nada que copiar o pegar. Con MUI 3.8 se puede copiar
+el campo entero con `mui_get_text` y `clip_write_text`.
+
+Sin nada marcado, copia o corta el texto entero.
+
+En el Amiga, al volver ya está hecho. En Linux y Windows se hace en la siguiente espera de eventos, y devuelve `true` si el
+campo lo va a recibir. En DashOS todavía da `false`.
+""", """\
+- `obj`: a text field or a drop-down with text.
+- `what`: 0 cut, 1 copy, 2 paste, 3 mark it all.
+
+Does in the field what its keys do, on what the user has marked: it is for the items of a menu, like that of
+`mui_set_context_menu`. If the field was not the active one, it becomes it. Returns whether it could: `false` with MUI 3.8,
+which marks no text, with the window closed, with another object, or with nothing to copy or paste. With MUI 3.8 the whole
+field can be copied with `mui_get_text` and `clip_write_text`.
+
+With nothing marked, it copies or cuts the whole text.
+
+On the Amiga it is done when it returns. On Linux and Windows it is done in the next wait for events, and it returns `true`
+if the field is going to get it. On DashOS it gives `false` yet.
+""", ["mui_set_context_menu", "mui_string_pos", "mui_get_text", "clip_write_text"]),
     "mui_set_enabled": _f("""\
 - `obj`: un objeto, una opción de menú o un menú entero.
 - `enabled`: `false` lo desactiva (en gris, no responde); `true` lo vuelve a activar.
@@ -1115,7 +1142,14 @@ Starts a context menu, anywhere in the program; its items as in a menu, up to `m
 - `menu`: el menú de `mui_context_menu_begin`; 0 = ninguno.
 
 El botón derecho sobre el objeto abre ese menú, y sus opciones dan sus eventos. En una zona de dibujo,
-`mui_canvas_mouse_x` y `_y` dicen dónde se pulsó.
+`mui_canvas_mouse_x` y `_y` dicen dónde se pulsó. Ponlo con el objeto ya en su ventana, tras `mui_window_end`.
+
+El programa sigue con el menú abierto: le llegan el temporizador, las señales y lo demás. Con el botón derecho mantenido se
+elige al soltar; si se suelta sin mover, el menú se queda abierto. Esc o un clic fuera lo cierran. En el Amiga, un menú de
+más de 40 opciones, o que no cabe en la pantalla, lo abre MUI, y ese sí para el programa hasta que se cierra.
+
+En el Amiga, el evento de la opción puede llegar antes de que la ventana vuelva a estar activa. Con varias ventanas,
+no mires entonces `mui_window_active`: recuerda la última con `mui_on_activate`.
 
 En Linux y Windows el menú sale dentro de la ventana. Si no cabe entero, la rueda y las flechas lo desplazan. En DashOS
 todavía no se abre.
@@ -1124,7 +1158,14 @@ todavía no se abre.
 - `menu`: the menu from `mui_context_menu_begin`; 0 = none.
 
 The right button over the object opens that menu, and its items give their events. On a drawing area,
-`mui_canvas_mouse_x` and `_y` say where it was pressed.
+`mui_canvas_mouse_x` and `_y` say where it was pressed. Set it once the object is in its window, after `mui_window_end`.
+
+The program goes on while the menu is open: the timer, the signals and the rest reach it. Holding the right button, letting go
+picks; letting go without moving leaves the menu open. Esc or a click outside close it. On the Amiga a menu of more than 40
+items, or one that does not fit on the screen, is opened by MUI, and that one does stop the program until it closes.
+
+On the Amiga the item's event may come before the window is active again. With several windows, do not look at
+`mui_window_active` then: remember the last one with `mui_on_activate`.
 
 On Linux and Windows the menu opens inside the window. If it does not fit, the wheel and the arrow keys scroll it. On
 DashOS it does not open yet.

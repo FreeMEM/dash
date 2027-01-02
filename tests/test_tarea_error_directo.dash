@@ -1,0 +1,59 @@
+# test_tarea_error.dash por el directo (./dash sin --gcc) en el Amiga
+# dash-direct:
+# dashos-skip: las tareas de DashOS no llevan esto
+# no-memcheck: un campo de nil avisa y sigue
+# anfitrion-skip: ya va test_tarea_error
+# expect-rc: 20
+# expect-out: Error: campo de nil (en tests/test_tarea_error_directo.dash:28)
+# expect-out: Error: campo de nil (en tests/test_tarea_error_directo.dash:38)
+# expect-out: nil: 0
+# expect-out: salida: 0
+# expect-out: texto: []
+# expect-out: bien: [hola, mundo]
+struct Nodo
+    a: Int
+    otro: Nodo
+end
+
+func busca(n: Int) -> Nodo
+    if n > 100
+        return Nodo(n, nil)
+    end
+    return nil
+end
+
+func mala(n: Int) -> Int
+    v = busca(n)
+    # (la línea del error)
+    return v.a + n
+end
+
+func sale(n: Int) -> Int
+    program_exit(7)
+    return 3
+end
+
+func saluda(s: String) -> String
+    if s == "mal"
+        return s + busca(1).a
+    end
+    return s + ", mundo"
+end
+
+Main
+    # (los Print, al final: con la salida a un fichero, lo que escribe la tarea llega antes que ellos)
+    t = task_start(mala, 5)
+    r1 = task_result(t)
+    task_free(t)
+    u = task_start(sale, 5)
+    r2 = task_result(u)
+    task_free(u)
+    v = task_start(saluda, "mal")
+    s = task_result(v)
+    w = task_start(saluda, "hola")
+    bien = task_result(w)
+    Print "nil: " + r1
+    Print "salida: " + r2
+    Print "texto: [" + s + "]"
+    Print "bien: [" + bien + "]"
+end

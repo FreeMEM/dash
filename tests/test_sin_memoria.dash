@@ -1,0 +1,34 @@
+# Quedarse sin memoria: los structs (28/12/2026, lo encontró la sesión de Tachyon). Antes un struct nuevo sin sitio era
+# nil sin avisar, se escribía en la dirección 0 y el Amiga entero se quedaba congelado. Ahora el programa acaba con un
+# error, como con un campo de nil, y devuelve lo que tenía.
+# dashos-skip: llena la memoria de la máquina
+# anfitrion-skip: llena la memoria de la máquina
+# no-memcheck: con su salida de más
+# expect-rc: 20
+# expect-out: lleno
+# expect-out: Error: no hay memoria
+# ignore-out: pedidos
+struct Nodo
+    a: Int
+    otro: Nodo
+end
+
+Main
+    # lo gordo, deprisa: textos de 64 KB mientras quepan; lo que queda, con structs pequeños
+    trozo = "0123456789abcdef"
+    while trozo.length < 65536
+        trozo = trozo + trozo
+    end
+    var gordos: [String] = []
+    while mem_fast_largest() > 200000
+        gordos.push(trozo)
+    end
+    Print "lleno"
+    var cabeza: Nodo = nil
+    k = 0
+    while k < 4000000
+        cabeza = Nodo(k, cabeza)
+        k = k + 1
+    end
+    Print "no tenía que llegar aquí"
+end

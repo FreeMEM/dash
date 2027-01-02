@@ -1,7 +1,7 @@
 # Tasks of values (docs/TAREAS_DISEÑO.md, T2): a task gets and gives texts, lists, dictionaries and structs. What
 # travels is copied into the heap of whoever gets it: the shape stays (a struct shared by two fields is shared in the
 # copy, a cycle is a cycle), a weak field points into the copy, and task_result has the type the function returns.
-# anfitrion-only: en DashOS las tareas todavía comparten la memoria (solo números)
+# no-dashos: en DashOS las tareas todavía comparten la memoria (solo números)
 # expect-out: Hola, mundo!
 # expect-out: suma: 15
 # expect-out: punto: 2 4 p'

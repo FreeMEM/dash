@@ -1,7 +1,7 @@
 # A context menu on a MUI drawing area from a .dashui (Lorraine D15): "context_menus" of the window and
 # "context_menu" on the canvas. A helper process opens it with the right button at two places and picks an item
-# each time (MUI 5's popup menu holds the program while it is open, so the program cannot do it itself), and a
-# third time lets go without picking one. Each item gives its event, and the canvas says where the right button was.
+# each time, and a third time lets go without moving: the menu stays open, and the program ends with it. Each item gives
+# its event, and the canvas says where the right button was.
 # emu-needs: muimaster.library
 # expect-c: _dash_mui_context_menu_begin(
 # expect-c: _dash_mui_set_context_menu(
@@ -33,12 +33,12 @@ const PASO = 99
 end
 
 # The helper: the right button down at a point of the canvas, to an item of the menu that opens there (its
-# lines are 27, 41, 62 and 76 pixels under the pointer with Topaz), and up
+# lines are 9, 21, 39 and 51 pixels under the pointer with Topaz), and up
 @native func proceso_menu()
 """
     struct MsgPort *port = CreateMsgPort();
     struct IOStdReq *io = port ? (struct IOStdReq *)CreateIORequest(port, sizeof(struct IOStdReq)) : NULL;
-    static const WORD veces[3][4] = { { 60, 30, 20, 41 }, { 150, 20, 20, 76 }, { 30, 80, 0, 0 } };
+    static const WORD veces[3][4] = { { 60, 30, 20, 21 }, { 150, 20, 20, 51 }, { 30, 80, 0, 0 } };
     Delay(50);
     if (menu_win && io && OpenDevice((CONST_STRPTR)"input.device", 0, (struct IORequest *)io, 0) == 0) {
         struct InputEvent ie;

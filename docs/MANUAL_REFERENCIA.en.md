@@ -58,7 +58,7 @@ Dash is a high-level programming language designed for writing applications and 
 - Clear, modern syntax inspired by Ruby and Python
 - Native integration with AmigaOS (Intuition, Graphics, DOS, Exec, Commodities, Locale...)
 - Simplified window and graphics system
-- 1163 built-in functions (each one explained in [BUILTINS.en.md](BUILTINS.en.md)) for graphics, audio, files, networking (TCP, UDP,
+- 1164 built-in functions (each one explained in [BUILTINS.en.md](BUILTINS.en.md)) for graphics, audio, files, networking (TCP, UDP,
   TLS), GUI (GadTools, ReAction, MUI), commodities, catalogs, date and time, disks and WiFi, and more
 - Structs with methods (lightweight object-oriented programming)
 - Automatic memory management with Reference Counting
@@ -150,7 +150,8 @@ Programs need Kickstart 3.0 or higher. On startup they ask for a stack of at lea
 the 3.1 shell gives 4 KB and a moderately deep recursion would overflow it (it costs 720 bytes per program;
 `--stack 0` removes it). With MUI they ask for 32 KB and with TLS 64 KB. A program or module that needs
 more says so with `@stack 262144` (in bytes, at function level): the program takes the largest of
-them all; `--stack` still overrides.
+them all; `--stack` still overrides. With no memory for that stack the program does not start: it ends with
+`Error: no hay memoria` (with `--gcc`, a window that says so).
 
 Started from the Workbench (its icon), a program has no console: the first thing it writes opens a
 libnix `CON:` window. `@workbench_output "NIL:"` (at function level) removes it: whatever is written is
@@ -2872,6 +2873,17 @@ return code 20. The system keeps working.
 |---|---|
 | A field or a method of `nil` | `Error: campo de nil (en prog.dash:12)` |
 | A processor exception | `Error: division por cero (excepcion 5)` and, below it, `en el programa: hunk 0 + $4AC` |
+| No memory left for a struct, a string, a list or a dictionary | `Error: no hay memoria` and, below it, `pedidos 65 KB, libres 94 KB (el trozo mayor, 62 KB)`: asked for, free, and the largest piece |
+| A string of more than 16 MB, or a list of more than 16 million elements | `Error: un texto de más de 16 MB` |
+
+**Running out of memory.** Free memory is usually in pieces, and what is asked for has to fit in one of them: that is why
+the message also gives the largest. With `--memcheck` you also get the Dash line. A program that may need a lot of memory
+should look at what is left first, with `mem_fast_largest()` or `mem_largest()`. The functions that report it themselves
+stay the same: `buffer_alloc` gives 0, `file_read_text` gives `nil` if the file does not fit, `c.send(v)` gives `false`.
+
+**In a task.** An error (the processor's ones too), or `program_exit`, inside a `task_start` task ends only that task: `task_result` gives 0 (or
+`nil`), its memory goes back and the program carries on. When the program ends, it gives the task's return code if it is
+greater than its own: 20 after an error.
 
 Processor exceptions are the ones that give a Guru in C: bus error (2), odd address (3, a jump or a word at an
 odd address on a 68000), illegal instruction (4), division by zero (5), CHK (6), TRAPV (7), privileged
@@ -2886,8 +2898,8 @@ exception; the handler drops the exception frame and continues in user mode, on 
 function that writes the message and calls the cleanup. With `./dash --debug`, the debugger stops first.
 
 What can't be prevented: AmigaOS 3 has no memory protection. A write through a wild pointer (in `@native`)
-can break another part of the system without anyone noticing, and a fault inside another task (a
-`task_start` process, an input handler) or with the system in `Forbid()`/`Disable()` can leave it damaged.
+can break another part of the system without anyone noticing, and a fault inside another task (an
+input handler) or with the system in `Forbid()`/`Disable()` can leave it damaged.
 With no console (a program started from the Workbench), the message comes up in a requester.
 
 ### Program arguments
@@ -3833,7 +3845,8 @@ Each one explained, with its parameters and two examples run by the tests: [BUIL
 | `mui_menu_check(text, key, id, checked)` | Item with a check mark: choosing it toggles the mark and gives its `id`. `mui_get_value(item)` says whether it is checked (1/0) and `mui_set_value(item, 1)` checks it from the program. |
 | `mui_menu_radio(text, key, id, checked)` | Option of a group: the options one after another, with nothing between them (not even a bar), are a group of up to 16, and choosing one checks it and unchecks the others. It gives its `id`; `mui_get_value`/`mui_set_value` as in `mui_menu_check` (checking one unchecks the rest of its group). |
 | `mui_submenu_begin(title)` ... `mui_submenu_end()` | Submenu inside the menu (one level, as in Intuition). |
-| `mui_context_menu_begin(title)` ... `mui_menu_end()` | Context menu (right button), inside or outside a window: its items as in a menu. `mui_set_context_menu(obj, menu)` makes the right button over `obj` open it; each item gives its `id`. On a canvas, `mui_canvas_mouse_x`/`_y` say where it was pressed and `mui_canvas_button` is 2. |
+| `mui_context_menu_begin(title)` ... `mui_menu_end()` | Context menu (right button), inside or outside a window: its items as in a menu. `mui_set_context_menu(obj, menu)` makes the right button over `obj` open it; each item gives its `id`. On a canvas, `mui_canvas_mouse_x`/`_y` say where it was pressed and `mui_canvas_button` is 2. The program goes on while it is open. |
+| `mui_string_edit(field, what)` | In a text field or a drop-down with text: 0 cuts, 1 copies, 2 pastes and 3 marks it all, as its keys do (with nothing marked, it cuts or copies the whole text). For the context menu of a field. `false` if it cannot, as with MUI 3.8, which marks no text. |
 | `mui_menu_add(window, title)` ... `mui_menu_end()` | A new menu at the end of the bar of a window already made, also open (an extension's menu). Returns the menu. |
 | `mui_menu_extend(menu)` ... `mui_menu_end()` | More items at the end of a menu or submenu already made, also with the window open. |
 | `mui_menu_remove(obj)` | Takes away an item, a submenu or a whole menu, and frees it. With the window open, MUI 4 and 5 just change the menus; with MUI 3.8, Dash closes the window and opens it again. |

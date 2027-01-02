@@ -43,6 +43,12 @@ end
 
 Main
     W.open
+    antes = [0, 0, 0, 0]
+    for i in (0..3)
+        gfx_pen(i)
+        gfx_rect(20, 20, 24, 24)
+        antes[i] = gfx_pixel_rgb(21, 21)
+    end
     m = m3d_nuevo(64, 48, 8, 1, false)
     m3d_paleta_cielo(m)
     m3d_tonos(m, 32, 200, 100, 50)
@@ -102,4 +108,8 @@ Main
     end
     Print "niebla: #{m3d_niebla(t, 50.0)} #{m3d_niebla(t, 300.0)} #{lejos}"
     m3d_liberar(t)
+    # (los colores del Workbench, como estaban: la prueba siguiente los mira)
+    for i in (0..3)
+        gfx_rgb8(i, antes[i] / 65536, antes[i] / 256 % 256, antes[i] % 256)
+    end
 end

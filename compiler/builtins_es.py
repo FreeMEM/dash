@@ -1347,6 +1347,8 @@ DESC_ES = {
     "mui_active_object": "El objeto de la ventana que tiene el teclado (un campo de texto donde se escribe), o 0 "
                          "(Tachyon, lo contaron Alex Agauser y Ferrán García)",
     "mui_string_pos": "Dónde está el cursor de un campo de texto: 0 delante del primer carácter, su largo al final",
+    "mui_string_edit": "En un campo de texto, con lo marcado: 0 cortar, 1 copiar, 2 pegar, 3 marcarlo todo. False si no "
+                       "puede (MUI 3.8 no marca nada); para un menú del campo (Tachyon)",
     "mui_set_string_pos": "Pone el cursor de un campo de texto en esa posición (0 es el principio; pasado el final, "
                           "al final)",
     "mui_set_enabled": "Activa o desactiva (en gris) un objeto, una opción de menú o un menú entero",

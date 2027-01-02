@@ -23,6 +23,8 @@ REPO = Path(__file__).resolve().parent.parent
 HERE = REPO / "dashc" / "runtime" / "ppc"
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(REPO / "tools"))
+import temporales  # noqa: E402
 
 SISTEMAS = {
     "aos4": {"env": "DASH_AOS4", "gcc": "ppc-amigaos-gcc", "dir": "/opt/ppc-amigaos/bin",
@@ -73,7 +75,9 @@ def ejecuta(sistema, ordenes):
                 montados |= {str(Path(a).parent) for a in map(str, o[1:]) if a.startswith("/") and Path(a).parent.is_dir()
                              and Path(a).parent != Path("/")}
             montados = [m for m in montados if os.path.isdir(m) and not m.startswith((s["dir"].rsplit("/", 1)[0], "/usr"))]
+            # (DASH_CONTENEDOR: más opciones para él, como "--cpus 4": no hereda el tope de quien lo lanza)
             cmd = [motor, "run", "--rm", "--network=none", "--security-opt", "label=disable",
+                   *shlex.split(os.environ.get("DASH_CONTENEDOR", "")),
                    *[x for m in sorted(montados) for x in ("-v", f"{m}:{m}")], "-w", str(REPO), "--entrypoint", "sh",
                    os.environ.get(s["env"] + "_IMAGEN") or s["imagen"], "-c", guion]
         r = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
@@ -93,6 +97,11 @@ def build_dir(sistema):
 
 def runtime(sistema, memcheck=False):
     """La biblioteca del runtime, rehecha si cambió algo: (ruta, mensajes); ruta None si falla"""
+    with temporales.cerrojo(build_dir(sistema) / "runtime.lock"):      # (dos compilaciones a la vez se la pisaban)
+        return _runtime(sistema, memcheck)
+
+
+def _runtime(sistema, memcheck):
     import adaptar
     from compiler.clibs import LIBRARIES
     s = SISTEMAS[sistema]

@@ -1,0 +1,19 @@
+# texto = texto + algo sin sitio: antes se quedaba como estaba, sin avisar; y un texto de más de 16 MB quedaba en nil.
+# En una máquina con poca memoria falla por lo primero, y con mucha por lo segundo
+# dashos-skip: llena la memoria de la máquina
+# anfitrion-skip: llena la memoria de la máquina
+# no-memcheck: con su salida de más
+# expect-rc: 20
+# expect-out: empieza
+# ignore-out: pedidos
+# ignore-out: Error: 
+Main
+    Print "empieza"
+    texto = "0123456789abcdef"
+    k = 0
+    while k < 30
+        texto = texto + texto
+        k = k + 1
+    end
+    Print "no tenía que llegar aquí"
+end

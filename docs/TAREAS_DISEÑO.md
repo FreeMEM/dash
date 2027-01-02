@@ -189,8 +189,10 @@ pequeños. Los píxeles, en búferes, que viajan como número.
 - **Al acabar `Main`**, el programa cierra todos los canales. Las tareas que esperaban en un `receive` despiertan
   con el valor cero, o salen de su `for`. El programa espera a que acaben todas (como hoy) y se va.
 - **Ctrl-C** para las tareas en la siguiente vuelta de un bucle, como hoy. Su montón se libera igual.
-- **Si una tarea se queda sin memoria**, sus textos y listas nuevos salen `nil`, como en la tarea principal. No
-  afecta a las demás.
+- **Si una tarea se queda sin memoria**, acaba con el error "no hay memoria", como con cualquier otro: un campo de
+  `nil`, `program_exit`... Acaba solo ella, con resultado 0 (o `nil`), y su memoria se devuelve. El programa sigue, y al
+  acabar da el código de la tarea si es mayor que el suyo (20 tras un error). En el Amiga, el mensaje sale por la salida
+  del programa: la de una tarea es `NIL:`.
 
 ## Cómo se hace por dentro
 

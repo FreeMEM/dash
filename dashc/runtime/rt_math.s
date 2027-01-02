@@ -261,7 +261,11 @@ __dash_start:
 __dash_quit:
 	move.l	4(sp),d2
 	jsr	__dash_finish
-	move.l	dash_sss,d0
+	move.l	__dash_sub_rc,d0	| el código de una tarea que acabó con un error, si es mayor
+	cmp.l	d0,d2
+	jge	2f
+	move.l	d0,d2
+2:	move.l	dash_sss,d0
 	jeq	1f
 	clr.l	dash_sss
 	move.l	d0,a0

@@ -225,6 +225,15 @@ static __attribute__((unused)) APTR _dash_vec_alloc(ULONG n, ULONG flags) {
 
 static void _dash_exit(int code);
 
+/* An error or program_exit in a task of task_start, which is another process (a thread on a desktop): it can neither clean
+   up (the cleanup waits for the tasks) nor leave through the stack of Main. Only that task ends, its function giving 0, as
+   with Ctrl-C, and at its end the program gives that code if it is greater than its own. The first task sets these:
+   _dash_sub_exit returns if the caller is not a task; _dash_sub_say, an error's message from a task, is 0 if it is not one,
+   1 if it is written, 2 if there is no output for it */
+static void (*_dash_sub_exit)(int code) = NULL;
+static int (*_dash_sub_say)(const char *fmt, _DashP *args) = NULL;
+static volatile int _dash_sub_rc = 0;
+
 /* What runs when the program ends, however it ends (libnix's exit list), last in first: libnix's atexit
    takes its nodes from malloc, whose first block is 16 KB of memory for the whole program */
 static void (*_dash_atexit_f[16])(void);
@@ -249,14 +258,26 @@ static BPTR _dash_out_nil __attribute__((unused)) = 0;
 static void _dash_fail_say(const char *fmt, _DashP a, _DashP b, _DashP c, _DashP d) __attribute__((unused));
 static void _dash_fail_say(const char *fmt, _DashP a, _DashP b, _DashP c, _DashP d) {
     _DashP args[4];
+    int sub;
     args[0] = a; args[1] = b; args[2] = c; args[3] = d;
-    if (DOSBase && Output() && Output() != _dash_out_nil) {
+    if ((sub = _dash_sub_say ? _dash_sub_say(fmt, args) : 0) == 1) return;
+    if (!sub && DOSBase && Output() && Output() != _dash_out_nil) {
+#ifndef _DASH_DASHOS
+        LONG ok = VPrintf((CONST_STRPTR)fmt, args) >= 0;
+        ok = PutStr((CONST_STRPTR)"\\n") == 0 && ok;
+#else
         VPrintf((CONST_STRPTR)fmt, args);
         PutStr((CONST_STRPTR)"\\n");
+#endif
         Flush(Output());   /* now: if the cleanup after it fails, the message is already out */
+#ifndef _DASH_DASHOS
+        /* (the console window of a program started from the Workbench opens with the first thing written in it, and with no
+           memory left it may not: it takes 15 KB and the requester 3) */
+        if (ok || !IsInteractive(Output())) return;
+#endif
     }
 #ifndef _DASH_DASHOS
-    else if (IntuitionBase) {
+    if (IntuitionBase) {
         struct EasyStruct es;
         es.es_StructSize = sizeof(es);
         es.es_Flags = 0;
@@ -381,6 +402,8 @@ static void _dash_brk(void) {
 #include <exec/execbase.h>
 APTR _dash_trap_old = NULL;
 volatile ULONG _dash_trap_num = 0, _dash_trap_pc = 0, _dash_trap_addr = 0, _dash_trap_usp = 0;
+volatile ULONG _dash_trap_to = 0;           /* the user stack to go on with: Main's (usp) or a task's (_dash_brk_sub) */
+static struct Task *_dash_trap_main = NULL;
 volatile UBYTE _dash_trap_busy = 0, _dash_trap_010 = 0;
 void _dash_trap(void);
 void _dash_trap_recover(void) __attribute__((used, noreturn));
@@ -405,6 +428,9 @@ __asm__(
 "       tstb    __dash_trap_busy\\n"
 "       bne     9f\\n"
 "       moveb   #1,__dash_trap_busy\\n"
+"       movel   __dash_trap_usp,__dash_trap_to\\n"
+"       .globl  __dash_trap_go\\n"
+"__dash_trap_go:\\n"
 "       movel   sp@,d0\\n"
 "       movel   d0,__dash_trap_num\\n"
 "       lea     sp@(4),a0\\n"
@@ -435,7 +461,7 @@ __asm__(
 "       clrw    sp@-\\n"
 "6:     pea     __dash_trap_recover\\n"
 "       clrw    sp@-\\n"
-"       movel   __dash_trap_usp,a0\\n"
+"       movel   __dash_trap_to,a0\\n"
 "       movel   a0,usp\\n"
 "       rte\\n"
 "9:     movel   __dash_trap_old,sp@-\\n"
@@ -460,6 +486,7 @@ static __attribute__((noinline)) void _dash_trap_on(void) {
     if (_dash_trap_old) return;
     _dash_trap_010 = (SysBase->AttnFlags & AFF_68010) != 0;
     _dash_trap_usp = ((ULONG)&here - 16) & ~3UL;
+    _dash_trap_main = t;
     _dash_trap_old = t->tc_TrapCode;
     t->tc_TrapCode = (APTR)_dash_trap;
     _dash_atexit(_dash_trap_off);
@@ -470,7 +497,9 @@ static __attribute__((noinline)) void _dash_trap_on(void) {
    that ./dash puts in its loops (the table that ends in 0) into TRAP #14: the next time round, _dash_trap takes the
    program to _dash_brk_go (its "***Break" and the end). Until then a loop pays for a NOP (./dash) or for testing a
    byte (./dash --gcc). The signal is put back: whatever waits for it still sees it. Tasks of task_start: their
-   function ends there (_dash_brk_sub, _dash_task_quit), and the program waits for them at its end. */
+   function ends there (_dash_brk_sub, _dash_task_quit), and the program waits for them at its end.
+   _dash_brk_sub is the tc_TrapCode of those tasks: the errors of the CPU go to _dash_trap_recover too, on the task's
+   stack from where its function began (tc_TrapData: where it is kept), and end only the task (_dash_sub_exit) */
 volatile UBYTE _dash_brk_flag = 0;
 struct Task *_dash_brk_task = NULL;
 void (*_dash_brk_go)(void) = NULL;
@@ -510,7 +539,25 @@ __asm__(
 "       addql   #4,sp\\n"
 "       movel   __dash_brk_subquit,sp@(2)\\n"
 "       rte\\n"
-"1:     movel   __dash_brk_subold,sp@-\\n"
+"1:     cmpl    #2,sp@\\n"
+"       bcs     3f\\n"
+"       cmpl    #11,sp@\\n"
+"       bhi     3f\\n"
+"       cmpl    #9,sp@\\n"
+"       beq     3f\\n"
+"       tstb    __dash_trap_busy\\n"
+"       bne     3f\\n"
+"       movel   a0,sp@-\\n"
+"       movel   4:w,a0\\n"
+"       movel   a0@(276),a0\\n"
+"       movel   a0@(46),a0\\n"
+"       movel   a0@,__dash_trap_to\\n"
+"       movel   sp@+,a0\\n"
+"       tstl    __dash_trap_to\\n"
+"       beq     3f\\n"
+"       moveb   #1,__dash_trap_busy\\n"
+"       jmp     __dash_trap_go\\n"
+"3:     movel   __dash_brk_subold,sp@-\\n"
 "       rts\\n"
 );
 
@@ -540,7 +587,7 @@ void _dash_brk_on(void (*go)(void), ULONG *sites) {
 
 /* Where pc is in the program: its hunk (segment) and offset, from the process's segment list */
 static BOOL _dash_trap_where(ULONG pc, LONG *hunk, ULONG *offset) {
-    struct Process *pr = (struct Process *)FindTask(NULL);
+    struct Process *pr = (struct Process *)_dash_trap_main;    /* (a task has no segment list) */
     BPTR seg = 0;
     LONG n;
     if (pr->pr_Task.tc_Node.ln_Type != NT_PROCESS) return FALSE;
@@ -560,6 +607,7 @@ void _dash_trap_recover(void) {
     ULONG num = _dash_trap_num, pc = _dash_trap_pc, offset = 0;
     LONG hunk = 0;
     const char *what = num < 12 ? names[num] : "excepción";
+    if (FindTask(NULL) != _dash_trap_main) _dash_trap_busy = 0;    /* (a task: the program goes on, and may have another) */
 #ifdef _dash_debug_trap
     _dash_debug_trap(what);
 #endif
@@ -568,7 +616,10 @@ void _dash_trap_recover(void) {
     else
         _dash_fail_say("Error: %s (excepción %ld)\\nen $%lx, fuera del programa (una librería)", (LONG)what, (LONG)num, (LONG)pc, 0);
 #if defined(DASH_MEMCHECK) && defined(_DASH_MEMORY_RUNTIME)
-    if (_dash_mc_where && DOSBase && Output()) Printf((CONST_STRPTR)"en %s\\n", (_DashP)_dash_mc_where);
+    if (_dash_mc_where) {
+        _DashP where = (_DashP)_dash_mc_where;
+        if (!(_dash_sub_say && _dash_sub_say("en %s", &where)) && DOSBase && Output()) Printf((CONST_STRPTR)"en %s\\n", where);
+    }
 #endif
     _dash_exit(20);
     for (;;) ;
@@ -643,7 +694,7 @@ typedef struct _DashHeap {
     UWORD slab_blocks[_DASH_CLASSES];
     struct _DashSlab **trim_tab;            /* (while mem_trim runs) */
     ULONG trim_mask;
-    BOOL str_quiet;
+    BOOL mem_quiet;                         /* (_DASH_TRY) */
     STRPTR code_s;                          /* the text of C read last with str_code, and how much of it is known */
     LONG code_n;
     struct _DashAny *any;                   /* the tables of str_find_any (NULL: none yet) */
@@ -688,7 +739,7 @@ static __thread _DashHeap _dash_hh;
 #define _dash_slab_next (_dash_hh.slab_next)
 #define _dash_slab_end (_dash_hh.slab_end)
 #define _dash_slab_blocks (_dash_hh.slab_blocks)
-#define _dash_str_quiet (_dash_hh.str_quiet)
+#define _dash_mem_quiet (_dash_hh.mem_quiet)
 #ifdef DASH_MEMCHECK
 #define _dash_mc_objs (_dash_hh.mc_objs)
 #define _dash_mc_strs (_dash_hh.mc_strs)
@@ -787,11 +838,85 @@ static __attribute__((noinline)) APTR _dash_alloc_chip(ULONG size) {
 #define _dash_pool_free(b, n) FreePooled(_dash_pool, (b), (n))
 #endif
 
+/* No memory for what the program makes (a text, a list, a struct, a dictionary): an error, like a field of nil. Going on
+   with NULL, its next write went to address 0 (the exception vectors, ExecBase at 4) and the whole Amiga froze (found with
+   Tachyon, which keeps a brake of its own). n: the bytes asked for, 0 if not known.
+   Who can go on without it asks inside _DASH_TRY, and gets NULL */
+#define _DASH_TRY(e) ({ __typeof__(e) _q; _dash_mem_quiet = TRUE; _q = (e); _dash_mem_quiet = FALSE; _q; })
+
+#ifndef _DASH_DASHOS
+/* Without fast, the program can take all the memory there is, and the requester with the error needs some (3 KB, measured
+   on 3.1 and 3.2): a piece kept from the first block on, given back before the message. With fast there is always the
+   reserve of chip */
+#ifndef _DASH_OOM_RSV
+#define _DASH_OOM_RSV 8192
+#endif
+static APTR _dash_oom_rsv = NULL;
+static __attribute__((noinline)) void _dash_oom_hold(void) {
+    Forbid();                        /* (a task of the program may be here too) */
+    if (!_dash_oom_rsv) _dash_oom_rsv = AllocMem(_DASH_OOM_RSV, MEMF_ANY);
+    Permit();
+}
+static void _dash_oom_drop(void) {
+    APTR p;
+    Forbid();
+    p = _dash_oom_rsv;
+    _dash_oom_rsv = NULL;
+    Permit();
+    if (p) FreeMem(p, _DASH_OOM_RSV);
+}
+#define _DASH_OOM_HOLD() do { if (!_dash_oom_rsv && _dash_chip_rsv == 1) _dash_oom_hold(); } while (0)
+#else
+#define _dash_oom_drop()
+#define _DASH_OOM_HOLD()
+#endif
+
+static __attribute__((noinline)) APTR _dash_oom(ULONG n) {
+#if !defined(_DASH_DASHOS) || defined(DASH_PLAT_POSIX)
+    ULONG all, big, t;
+#endif
+    if (_dash_mem_quiet) return NULL;
+#if !defined(_DASH_DASHOS) || defined(DASH_PLAT_POSIX)
+    t = _dash_mem_type();
+    all = AvailMem(t) >> 10;
+    big = AvailMem(t | MEMF_LARGEST) >> 10;
+#endif
+    _dash_oom_drop();
+#ifdef _dash_debug_trap
+    _dash_debug_trap("no hay memoria");
+#endif
+#if defined(_DASH_DASHOS) && !defined(DASH_PLAT_POSIX)     /* (DashOS does not say how much is free) */
+    if (n) _dash_fail_say("Error: no hay memoria\\npedidos %ld KB", (LONG)(((n - 1) >> 10) + 1), 0, 0, 0);
+    else _dash_fail_say("Error: no hay memoria", 0, 0, 0, 0);
+#else
+    if (n) _dash_fail_say("Error: no hay memoria\\npedidos %ld KB, libres %ld KB (el trozo mayor, %ld KB)",
+                          (LONG)(((n - 1) >> 10) + 1), (LONG)all, (LONG)big, 0);
+    else _dash_fail_say("Error: no hay memoria\\nlibres %ld KB (el trozo mayor, %ld KB)", (LONG)all, (LONG)big, 0, 0);
+#endif
+#ifdef DASH_MEMCHECK
+    if (_dash_mc_where) _dash_fail_say("en %s", (_DashP)_dash_mc_where, 0, 0, 0);
+#endif
+    _dash_exit(20);
+    return NULL;
+}
+
+/* A text or a list past what its header can say (24 bits) */
+static __attribute__((noinline)) APTR _dash_too_big(const char *what) {
+    if (_dash_mem_quiet) return NULL;
+#ifdef DASH_MEMCHECK
+    _dash_fail(what, _dash_mc_where);
+#else
+    _dash_fail(what, NULL);
+#endif
+    return NULL;
+}
+
 static APTR _dash_alloc(ULONG size) {
     APTR p;
     if (!_dash_pool) {
         _dash_pool = CreatePool(_dash_mem_type() | MEMF_CLEAR, _dash_puddle, _dash_puddle / 4);
         if (!_dash_pool) return NULL;
+        _DASH_OOM_HOLD();
     }
     p = AllocPooled(_dash_pool, size);
 #ifndef _DASH_DASHOS
@@ -861,7 +986,8 @@ static __attribute__((noinline)) APTR _dash_small_more(ULONG c) {
     n = _dash_slab_blocks[c];
     if (!n) n = c < _DASH_SMALL_CLASSES ? 16 : 4;
     s = (_DashSlab *)_dash_mem_alloc(sizeof(_DashSlab) + n * size, MEMF_ANY | MEMF_CLEAR);
-    if (!s) return NULL;
+    if (!s) return _dash_oom(sizeof(_DashSlab) + n * size);
+    _DASH_OOM_HOLD();
     s->next = _dash_slabs;
     _dash_slabs = s;
     s->bytes = sizeof(_DashSlab) + n * size;
@@ -878,6 +1004,7 @@ static __attribute__((noinline)) APTR _dash_small_more(ULONG c) {
 
 /* a medium block (129 bytes to 2 KB), cleared like one of the pool (MEMF_CLEAR); a bigger one, from the pool */
 static __attribute__((noinline)) APTR _dash_block_get_mid(ULONG size) {
+    APTR p;
     if (size <= _DASH_MID_MAX) {
 #ifdef _DASH_DASHOS
         _dash_mid_mode = 1;
@@ -893,7 +1020,8 @@ static __attribute__((noinline)) APTR _dash_block_get_mid(ULONG size) {
             return b;
         }
     }
-    return _dash_alloc(size);
+    p = _dash_alloc(size);
+    return p ? p : _dash_oom(size);
 }
 
 /* contents undefined (a recycled block is not cleared) */
@@ -1192,22 +1320,12 @@ static __inline__ __attribute__((always_inline)) STRPTR _dash_str_alloc_in(ULONG
     _DashStrHdr *h;
     STRPTR text;
     /* (the size is 24 bits of the header: a text is 16 MB at most) */
-    if (size > 0x00FFFFFFUL || len > 0x00FFFFFFUL) {
-#ifdef DASH_MEMCHECK
-        if (!_dash_str_quiet) _dash_mc_error((CONST_STRPTR)"un texto de más de 16 MB: queda nil");
-#endif
-        return NULL;
-    }
+    if (size > 0x00FFFFFFUL || len > 0x00FFFFFFUL) return (STRPTR)_dash_too_big("un texto de más de 16 MB");
     /* a small one takes its whole block of 8, 16... bytes: room to be written again in place */
     if (size <= _DASH_SMALL_MAX) size = (size + 7) & ~7UL;
     if (temp && _dash_ts_n == _dash_ts_cap && !_dash_ts_grow()) h = NULL;
     else h = (_DashStrHdr *)_dash_block_get(size);
-    if (!h) {
-#ifdef DASH_MEMCHECK
-        if (!_dash_str_quiet) _dash_mc_error((CONST_STRPTR)"sin memoria para un texto: queda nil");
-#endif
-        return NULL;
-    }
+    if (!h) return NULL;                /* (only inside _DASH_TRY: _dash_oom) */
 #ifdef DASH_MEMCHECK
     _dash_mc_strs++;
 #endif
@@ -1730,6 +1848,7 @@ static void _dash_mem_cleanup(void) {
     }
 #endif
     _dash_heap_empty();
+    _dash_oom_drop();
 }
 
 /* A heap of its own for a task of task_start (TASK_RUNTIME), empty, to be loaded in _dash_hh when the task runs (on
@@ -1897,7 +2016,9 @@ static const _DashType _dash_array_type = { DashArray_destroy, sizeof(DashArrayL
 
 /* A new array is a temporary until a variable adopts it (memory runtime) */
 static DashArrayLong* DashArray_create(LONG size) {
-    DashArrayLong *arr = (DashArrayLong *)_dash_rc_alloc_obj(sizeof(DashArrayLong), &_dash_array_type);
+    DashArrayLong *arr;
+    if (size > 0x00FFFFFFL) return (DashArrayLong *)_dash_too_big("una lista de más de 16 millones de elementos");
+    arr = (DashArrayLong *)_dash_rc_alloc_obj(sizeof(DashArrayLong), &_dash_array_type);
     if (!arr) return NULL;
     arr->data = NULL;
     if (size > 0) {
@@ -3126,6 +3247,12 @@ static APTR _dash_msg_pack(_DashP v, LONG kind) {
     return k.m;
 }
 
+/* the message of a task's result: without memory for it, an error of the task */
+static __attribute__((unused)) APTR _dash_msg_result(_DashP v, LONG kind) {
+    APTR m = _dash_msg_pack(v, kind);
+    return m ? m : _dash_oom(0);
+}
+
 /* an object made here and not a temporary: count 0 until what points to it is set (pass 2) */
 static void *_dash_msg_obj(LONG size, const _DashType *t) {
     void *o = _dash_rc_new_obj(size, t);
@@ -3141,7 +3268,8 @@ static _DashP _dash_msg_unpack(APTR mp) {
     LONG i, pass;
     if (!m) return 0;
     if (m->kind == _DASH_MSG_VAL || !m->top) return m->kind == _DASH_MSG_VAL ? m->top : 0;
-    if (!(made = (void **)_dash_vec_alloc(m->n * sizeof(void *), MEMF_ANY | MEMF_CLEAR))) return 0;
+    if (!(made = (void **)_dash_vec_alloc(m->n * sizeof(void *), MEMF_ANY | MEMF_CLEAR)))
+        return (_DashP)_dash_oom(m->n * sizeof(void *));
     for (pass = 0; pass < 2; pass++) {
         w = (_DashP *)(m + 1);
         for (i = 0; i < m->n; i++) {
@@ -3648,6 +3776,59 @@ __asm__(
 "       rts\\n"
 );
 #endif
+/* The task that asks, if it is one of task_start still at its function; NULL for the program or another process */
+static struct _DashTask *_dash_task_me(void) {
+    struct Task *me = FindTask(NULL);
+    struct _DashTask *t;
+    Forbid();
+    for (t = _dash_tasks; t && (t->self != me || t->done); t = t->next) ;
+    Permit();
+    return t;
+}
+
+/* An error's message from a task (_dash_sub_say): the task's own output is NIL:, so to the program's, with Write (the
+   program may be using its buffer). Only %s, %ld and %lx */
+static BPTR _dash_task_out = 0;
+static int _dash_task_say(const char *fmt, _DashP *args) {
+    char text[320], d[12];
+    LONG n = 0, i;
+    if (!_dash_task_me()) return 0;
+    if (!_dash_task_out || _dash_task_out == _dash_out_nil) return 2;
+    for (; *fmt && n < 300; fmt++) {
+        if (*fmt != '%') text[n++] = *fmt;
+        else if (*++fmt == 's') {
+            const char *s = (const char *)*args++;
+            while (*s && n < 300) text[n++] = *s++;
+        } else {
+            ULONG v = (ULONG)*args++, base = *++fmt == 'x' ? 16 : 10;
+            if (base == 10 && (LONG)v < 0) { text[n++] = '-'; v = -v; }
+            i = 0;
+            do { d[i++] = "0123456789ABCDEF"[v % base]; v /= base; } while (v);
+            while (i) text[n++] = d[--i];
+        }
+    }
+    text[n++] = '\\n';
+    Write(_dash_task_out, text, n);
+    return 1;
+}
+
+#ifndef _DASH_DASHOS
+/* _dash_exit in a task (an error, program_exit): its function ends there, with 0 (_dash_sub_exit) */
+static void _dash_task_exit(int code) {
+    struct _DashTask *t = _dash_task_me();
+    if (!t || !t->sp) return;
+    if (code > _dash_sub_rc) _dash_sub_rc = code;
+    _dash_task_quit();
+}
+#endif
+
+#ifdef _DASH_MSG_RUNTIME
+/* A task of values without a bridge: what it takes and what it gives, inside its function (an error there ends it too) */
+static LONG _dash_task_values(LONG h) {
+    struct _DashTask *t = (struct _DashTask *)h;
+    return (LONG)_dash_msg_result((_DashP)t->func((LONG)_dash_msg_unpack(t->msg_in)), t->arg - 1);
+}
+#endif
 static void _dash_task_proc(void) {
     struct _DashTask *t = _dash_task_next;
     _dash_task_next = NULL;          /* (taken: task_start goes on) */
@@ -3664,20 +3845,19 @@ static void _dash_task_proc(void) {
     }
 #endif
 #ifndef _DASH_DASHOS
-    if (_dash_brk_task) {
-        _dash_brk_subquit = _dash_task_quit;
-        _dash_brk_subold = t->self->tc_TrapCode;
-        t->self->tc_TrapCode = (APTR)_dash_brk_sub;
-    }
+    _dash_sub_exit = _dash_task_exit;
+    if (_dash_brk_task) _dash_brk_subquit = _dash_task_quit;
+    _dash_brk_subold = t->self->tc_TrapCode;
+    t->self->tc_TrapData = (APTR)&t->sp;
+    t->self->tc_TrapCode = (APTR)_dash_brk_sub;
     SetTaskPri(t->self, t->pri);
 #ifdef _DASH_MSG_RUNTIME
-    if (t->bridged == 2)
-        t->msg_out = _dash_msg_pack((_DashP)_dash_task_call(t->func, (LONG)_dash_msg_unpack(t->msg_in), &t->sp),
-                                    t->arg - 1);
+    if (t->bridged == 2) t->msg_out = (APTR)_dash_task_call(_dash_task_values, (LONG)t, &t->sp);
     else if (t->bridged) t->msg_out = (APTR)_dash_task_call(t->func, (LONG)t->msg_in, &t->sp);
     else
 #endif
     t->result = _dash_task_call(t->func, t->arg, &t->sp);
+    t->sp = 0;            /* (from here on, an error has nowhere to go back to) */
 #else
     SetTaskPri(t->self, t->pri);
     t->result = t->func(t->arg);
@@ -3768,6 +3948,10 @@ static LONG _dash_task_start_in(APTR func, LONG arg, LONG stack, LONG pri, APTR 
     t->arg = arg;
     t->pri = me->tc_Node.ln_Pri + pri;
     t->owner = me;
+    if (!_dash_sub_say) {            /* (the first one: whoever starts it is the program) */
+        _dash_task_out = Output();
+        _dash_sub_say = _dash_task_say;
+    }
     _dash_task_next = t;
     t->next = _dash_tasks;           /* (in the list before it runs: task_wake looks there) */
     _dash_tasks = t;
@@ -5102,7 +5286,8 @@ static LONG _dash_image_from_rgb_direct(UBYTE *pixels, LONG w, LONG h, LONG alph
 
 /* image_from_decoded_size: the pixels made w x h first (Trasfondo's dock: the PNG pictures of a dock, at the size
    of its boxes). Each pixel of the new size is the average of the ones it covers (a box filter), with the colour
-   weighted by the alpha so the edges do not darken; then image_from_rgb. 0 if there is no memory. */
+   weighted by the alpha so the edges do not darken; then image_from_rgb. 0 if there is no memory. On a PC a pixel
+   that is only partly under the new one counts for that part: reducing to 2/3, some averaged two and others one. */
 static LONG _dash_image_from_rgb(APTR pixels, LONG w, LONG h, LONG alpha);
 static LONG _dash_image_from_rgb_sized(APTR pixels, LONG sw, LONG sh, LONG alpha, LONG w, LONG h) {
     UBYTE *src = (UBYTE *)pixels, *dst, *o;
@@ -5111,6 +5296,31 @@ static LONG _dash_image_from_rgb_sized(APTR pixels, LONG sw, LONG sh, LONG alpha
     if (w <= 0 || h <= 0 || (w == sw && h == sh)) return _dash_image_from_rgb(pixels, sw, sh, alpha);
     if (!(dst = (UBYTE *)_dash_vec_alloc(w * h * bpp, MEMF_ANY))) return 0;
     o = dst;
+#ifdef _DASH_HOST
+    if (w <= sw && h <= sh) {
+        for (y = 0; y < h; y++) {
+            double ya = (double)y * sh / h, yb = (double)(y + 1) * sh / h;
+            for (x = 0; x < w; x++, o += bpp) {
+                double xa = (double)x * sw / w, xb = (double)(x + 1) * sw / w, sr = 0, sg = 0, sb = 0, sa = 0, n = 0;
+                LONG i, j;
+                for (j = (LONG)ya; j < sh && j < yb; j++) {
+                    double fy = (j + 1 < yb ? j + 1 : yb) - (j > ya ? j : ya);
+                    UBYTE *p = src + ((size_t)j * sw + (LONG)xa) * bpp;
+                    for (i = (LONG)xa; i < sw && i < xb; i++, p += bpp) {
+                        double f = fy * ((i + 1 < xb ? i + 1 : xb) - (i > xa ? i : xa)), a = alpha ? f * p[3] : f * 255;
+                        sr += p[0] * a; sg += p[1] * a; sb += p[2] * a; sa += a; n += f;
+                    }
+                }
+                if (sa > 0) { o[0] = (UBYTE)(sr / sa + 0.5); o[1] = (UBYTE)(sg / sa + 0.5); o[2] = (UBYTE)(sb / sa + 0.5); }
+                else o[0] = o[1] = o[2] = 0;
+                if (alpha) o[3] = (UBYTE)(sa / n + 0.5);
+            }
+        }
+        r = _dash_image_from_rgb(dst, w, h, alpha);
+        FreeVec(dst);
+        return r;
+    }
+#endif
     for (y = 0; y < h; y++) {
         LONG y0 = y * sh / h, y1 = (y + 1) * sh / h;
         if (y1 <= y0) y1 = y0 + 1;
@@ -5254,12 +5464,39 @@ static void _dash_image_draw(LONG image, LONG x, LONG y) {
     if (img) _dash_image_draw_part(image, 0, 0, x, y, img->w, img->h);
 }
 
+#ifdef _DASH_HOST
+/* On a PC an image is reduced like image_from_decoded_size, averaging: with the nearest pixel a photo came out with jagged
+   edges. 0 if it is not a reduction, or not in true colour: BitMapScale, as on the Amiga */
+static LONG _dash_image_reduce(_DashImg *src, LONG w, LONG h) {
+    LONG sw = src->w, sh = src->h, x, y, r;
+    int clear = src->alpha || src->mask;
+    struct RastPort rp;
+    UBYTE *pix;
+    if (w > sw || h > sh || (w == sw && h == sh) || GetBitMapAttr(src->bm, BMA_DEPTH) < 24) return 0;
+    if (!(pix = (UBYTE *)malloc((size_t)sw * sh * 4))) return 0;
+    InitRastPort(&rp);
+    rp.BitMap = src->bm;
+    ReadPixelArray(pix, 0, 0, sw * (clear ? 4 : 3), &rp, 0, 0, sw, sh, clear ? RECTFMT_RGBA : RECTFMT_RGB);
+    if (clear)
+        for (y = 0; y < sh; y++)
+            for (x = 0; x < sw; x++)
+                pix[((size_t)y * sw + x) * 4 + 3] = src->alpha ? src->alpha[(size_t)y * sw + x]
+                    : (src->mask[y * src->mmod + (x >> 3)] & (0x80 >> (x & 7))) ? 255 : 0;
+    r = _dash_image_from_rgb_sized(pix, sw, sh, clear, w, h);
+    free(pix);
+    return r;
+}
+#endif
+
 /* A copy of the image at w x h (BitMapScale; its mask and alphas too): a new image, 0 if there is no memory */
 static LONG _dash_image_scale(LONG image, LONG w, LONG h) {
     _DashImg *src = _dash_img(image), *img;
     struct BitScaleArgs bsa;
     UWORD *xs;
     if (!src || w <= 0 || h <= 0 || w > 16383 || h > 16383) return 0;
+#ifdef _DASH_HOST
+    { LONG soft = _dash_image_reduce(src, w, h); if (soft) return soft; }
+#endif
     img = (_DashImg *)AllocVec(sizeof(_DashImg), MEMF_CLEAR);
     if (!img) return 0;
     img->w = w;
@@ -10376,7 +10613,7 @@ static LONG _dash_dbg_output(void) {
     if ((f = Open((STRPTR)_dbg.outname, MODE_OLDFILE))) {
         Seek(f, 0, OFFSET_END);
         n = Seek(f, 0, OFFSET_BEGINNING);
-        if (n > 0 && (s = _dash_str_alloc(n, TRUE))) {
+        if (n > 0 && (s = _DASH_TRY(_dash_str_alloc(n, TRUE)))) {
             LONG got = Read(f, s, n);
             s[got > 0 ? got : 0] = 0;
         }
@@ -11217,7 +11454,7 @@ static STRPTR _dash_run_finish(LONG h) {
     if ((f = Open((CONST_STRPTR)r->file, MODE_OLDFILE))) {
         Seek(f, 0, OFFSET_END);
         n = Seek(f, 0, OFFSET_BEGINNING);
-        if (n > 0 && (s = _dash_str_alloc(n, TRUE))) {
+        if (n > 0 && (s = _DASH_TRY(_dash_str_alloc(n, TRUE)))) {
             LONG got = Read(f, s, n);
             s[got > 0 ? got : 0] = 0;
         }
@@ -14100,7 +14337,7 @@ static BOOL _dash_re_run(const UBYTE *s, LONG len, LONG pos, LONG pc, BOOL whole
         if (_dash_re.seen_size < bytes) {
             if (_dash_re.seen) _dash_re_free(_dash_re.seen, _dash_re.seen_size);
             _dash_re.seen_size = bytes < 256 ? 256 : bytes;
-            _dash_re.seen = (UBYTE *)_dash_block_get(_dash_re.seen_size);
+            _dash_re.seen = (UBYTE *)_DASH_TRY(_dash_block_get(_dash_re.seen_size));
             if (!_dash_re.seen) _dash_re.seen_size = 0;
         }
         seen = _dash_re.seen;
@@ -15020,10 +15257,16 @@ static BOOL DashArray_reserve(DashArrayLong *arr, LONG need) {
     LONG cap = _DASH_ARR_CAP(arr), sh = _DASH_ARR_SH(arr) + _DASH_SLOT_SH, newcap, i, n;
     _DashP *data;
     if (need <= cap) return TRUE;
+    if (need > 0x00FFFFFFL) { _dash_too_big("una lista de más de 16 millones de elementos"); return FALSE; }
     newcap = cap * 2;
     if (newcap < 4) newcap = 4;
     if (newcap < need) newcap = need;
-    data = (_DashP *)_dash_block_get((ULONG)newcap << sh);
+    if (newcap > 0x00FFFFFFL) newcap = 0x00FFFFFFL;
+    data = (_DashP *)_DASH_TRY(_dash_block_get((ULONG)newcap << sh));
+    if (!data) {                         /* (no room for twice as much: an eighth more) */
+        if (need + (need >> 3) < newcap) newcap = need + (need >> 3);
+        data = (_DashP *)_dash_block_get((ULONG)newcap << sh);
+    }
     if (!data) return FALSE;
     n = arr->length << (sh - _DASH_SLOT_SH);
     for (i = 0; i < n; i++) data[i] = arr->data[i];
@@ -15146,7 +15389,7 @@ static void DashArray_sort(DashArrayLong *arr, LONG (*after)(const _DashP *, con
     n = arr->length;
     sh = _DASH_ARR_SH(arr);
     w = 1 << sh;
-    buf = (_DashP *)_dash_block_get((ULONG)n << (sh + _DASH_SLOT_SH));
+    buf = (_DashP *)_DASH_TRY(_dash_block_get((ULONG)n << (sh + _DASH_SLOT_SH)));
     if (!buf) run = n;
     for (i = 0; i < n; i += run) {
         LONG end = i + run < n ? i + run : n;
@@ -15786,7 +16029,7 @@ static STRPTR _dash_clip_read_text(void) {
     if (form)
         while (_dash_clip_chunk(form, n, &at, &id, &data, &size))
             if (id == _DASH_CLIP_ID('C', 'H', 'R', 'S')) total += size;
-    if (!(l = _dash_str_alloc(total, TRUE))) { if (buf) FreeVec(buf); return NULL; }
+    if (!(l = _DASH_TRY(_dash_str_alloc(total, TRUE)))) { if (buf) FreeVec(buf); return NULL; }
     o = (UBYTE *)l;
     if (form)
         for (at = 0; _dash_clip_chunk(form, n, &at, &id, &data, &size); )
@@ -16019,7 +16262,7 @@ static STRPTR _dash_file_read_text(STRPTR name) {
     Seek(f, 0, OFFSET_END);
     size = Seek(f, 0, OFFSET_BEGINNING);
     if (size < 0) { Close(f); return NULL; }
-    r = _dash_str_alloc(size, TRUE);
+    r = _DASH_TRY(_dash_str_alloc(size, TRUE));
     if (!r) { Close(f); return NULL; }
     got = size > 0 ? Read(f, r, size) : 0;
     Close(f);
@@ -18448,16 +18691,11 @@ static void _dash_str_append(STRPTR *var, STRPTR add) {
         _dash_str_setlen(s, len + n);
         return;
     }
-    /* room to grow: double, or (past 8 MB, or without memory for that) just what it needs; if not even
-       that, var stays as it was (with --memcheck, an error says so) */
+    /* room to grow: double, or (past 8 MB, or without memory for that) just what it needs */
     cap = len + n <= 0x007FFFF0L ? (len + n) * 2 : len + n;
     if (cap < 24) cap = 24;
     r = NULL;
-    if (cap > len + n) {
-        _dash_str_quiet = TRUE;            /* (no error yet: there is the exact size to try) */
-        r = _dash_str_alloc(cap, FALSE);
-        _dash_str_quiet = FALSE;
-    }
+    if (cap > len + n) r = _DASH_TRY(_dash_str_alloc(cap, FALSE));
     if (!r) r = _dash_str_alloc(len + n, FALSE);
     if (!r) return;
     _dash_copy(r, s, len);
@@ -19137,7 +19375,9 @@ static void _dash_exit_cleanup(void) {
 }
 
 static void _dash_exit(int code) {
+    if (_dash_sub_exit) _dash_sub_exit(code);
     _dash_exit_cleanup();
+    if (_dash_sub_rc > code) code = _dash_sub_rc;
     exit(code);
 }
 
@@ -19152,7 +19392,7 @@ int main() {
 $user_code
 
     _dash_exit_cleanup();
-    return 0;
+    return _dash_sub_rc;
 }
 """)
 
@@ -19174,7 +19414,9 @@ static void _dash_exit_cleanup(void) {
 }
 
 static void _dash_exit(int code) {
+    if (_dash_sub_exit) _dash_sub_exit(code);
     _dash_exit_cleanup();
+    if (_dash_sub_rc > code) code = _dash_sub_rc;
     exit(code);
 }
 
@@ -19193,7 +19435,7 @@ int main() {
 $user_code
 
     _dash_exit_cleanup();
-    return 0;
+    return _dash_sub_rc;
 }
 """)
 
@@ -19216,7 +19458,9 @@ static void _dash_exit_cleanup(void) {
 }
 
 static void _dash_exit(int code) {
+    if (_dash_sub_exit) _dash_sub_exit(code);
     _dash_exit_cleanup();
+    if (_dash_sub_rc > code) code = _dash_sub_rc;
     exit(code);
 }
 
@@ -19240,7 +19484,7 @@ int main() {
 $user_code
 
     _dash_exit_cleanup();
-    return 0;
+    return _dash_sub_rc;
 }
 """)
 
@@ -30727,6 +30971,7 @@ static ULONG _dash_mui_timer_sig = 0;               /* timer.device signal, once
 static LONG (*_dash_mui_timer_hook)(void) = NULL;   /* the timer's id if it went off, else 0 */
 static LONG (*_dash_mui_move_hook)(void) = NULL;    /* a canvas the pointer moved over: its id, else 0 (D63) */
 static ULONG _dash_mui_got = 0;                     /* signals of the program's mask that arrived */
+static void (*_dash_mui_pop_hook)(Object *win, LONG what) = NULL;   /* the context menu open (MUI_POPUP_RUNTIME) */
 
 static void _dash_mui_on_end(void (*hook)(void)) {
     LONG i;
@@ -30789,6 +31034,7 @@ static struct DiskObject *_dash_mui_icon = NULL;
 static BOOL _dash_mui_icon_lib = FALSE;
 
 static void _dash_mui_app_end(void) {
+    if (_dash_mui_pop_hook) { _dash_mui_pop_hook(NULL, 2); _dash_mui_pop_hook = NULL; }
     _dash_mui_nmodal = _dash_mui_nsleep = 0;   /* (nothing to wake: the windows close as they go) */
     if (_dash_mui_app) MUI_DisposeObject(_dash_mui_app);   /* windows and all their objects */
     _dash_mui_app = NULL;
@@ -31048,6 +31294,7 @@ static void _dash_mui_window_activate(APTR win) {
 }
 
 static void _dash_mui_window_close(APTR win) {
+    if (win && _dash_mui_pop_hook) _dash_mui_pop_hook((Object *)win, 0);
     if (win) SetAttrs(win, MUIA_Window_Open, FALSE, TAG_DONE);
 }
 
@@ -31337,6 +31584,7 @@ static Object *_dash_mui_chg_win = NULL;     /* MUI 3.8: the window closed for t
 
 static void _dash_mui_menu_change(Object *win, Object *strip) {
     IPTR open = 0;
+    if (_dash_mui_pop_hook) _dash_mui_pop_hook(NULL, 0);
     if (!win || !strip) return;
     GetAttr(MUIA_Window_Open, win, &open);
     if (!open) return;
@@ -31394,10 +31642,6 @@ static APTR _dash_mui_context_menu_begin(STRPTR title) {
     _dash_mui_cur_menu = menu;
     _dash_mui_menu_pos = _dash_mui_nmradio = 0;
     return strip;
-}
-
-static void _dash_mui_set_context_menu(APTR obj, APTR menu) {
-    if (obj) SetAttrs(obj, MUIA_ContextMenu, (IPTR)menu, TAG_DONE);
 }
 
 /* Menus changed after the window is made (Forja: the menu of an extension). mui_menu_add(win, title): a menu at the
@@ -32345,6 +32589,7 @@ static void _dash_mui_window_dispose(APTR win_) {
     for (i = 0; i < _dash_mui_nwins; i++)
         if (_dash_mui_wins[i] == win) k = i;
     if (k < 0 || win == _dash_mui_cur_win) return;
+    if (_dash_mui_pop_hook) _dash_mui_pop_hook(win, 1);
     SetAttrs(win, MUIA_Window_Open, FALSE, TAG_DONE);
     _dash_mui_modal_forget(win);
     /* (each entry knows its window; MUIA_WindowObject for one set up later, from outside) */
@@ -32663,6 +32908,649 @@ static LONG _dash_mui_signals(void) {
     return (LONG)_dash_mui_got;
 }
 
+"""
+
+    # mui_string_edit (Tachyon: the menu of the address bar)
+    MUI_STREDIT_RUNTIME = """\
+/* Cut, copy, paste and mark it all in a text field, as its keys do: MUI gives a key to the active object with
+   MUIM_HandleEvent, and the field of MUI 4 and 5 knows them (22, 23 and 24 are MUIKEY_CUT, _COPY and _PASTE, only in the
+   mui.h of MUI 4 and later). Marking it all: to the start, and to the end with Shift and Alt, the keys that mark (Amiga+A
+   only works in the first field of a window, in MUI 5.0). MUI 3.8 marks nothing */
+#include <devices/inputevent.h>
+
+static BOOL _dash_mui_string_key(Object *str, struct Window *w, LONG key, UWORD qual) {
+    struct IntuiMessage im;
+    memset(&im, 0, sizeof(im));
+    im.Class = IDCMP_RAWKEY;
+    im.Code = 0x7F;                                   /* (no key of its own: the MUI key says it all) */
+    im.Qualifier = qual;
+    im.IDCMPWindow = w;
+    return _DASH_MUI_DO(str, MUIM_HandleEvent, (IPTR)&im, key, 0) != 0;
+}
+
+/* With nothing marked, MUI copies the whole field, but cutting empties it and copies nothing: the text would be lost.
+   So a cut that empties the field puts the text back, copies it all and empties it again (copying first is no use:
+   copying takes the mark away) */
+static BOOL _dash_mui_string_cut(Object *str, struct Window *w) {
+    IPTR text = 0;
+    STRPTR was;
+    BOOL ok;
+    GetAttr(MUIA_String_Contents, str, &text);
+    if (!text || !*(STRPTR)text) return FALSE;
+    was = (STRPTR)AllocVec(strlen((char *)text) + 1, MEMF_ANY);
+    if (!was) return FALSE;
+    strcpy((char *)was, (char *)text);
+    ok = _dash_mui_string_key(str, w, 22, 0);
+    text = 0;
+    GetAttr(MUIA_String_Contents, str, &text);
+    if (ok && (!text || !*(STRPTR)text)) {
+        SetAttrs(str, MUIA_NoNotify, TRUE, MUIA_String_Contents, (IPTR)was, TAG_DONE);
+        ok = _dash_mui_string_key(str, w, 23, 0);
+        if (ok) SetAttrs(str, MUIA_NoNotify, TRUE, MUIA_String_Contents, (IPTR)"", TAG_DONE);
+    }
+    FreeVec(was);
+    return ok;
+}
+
+static BOOL _dash_mui_string_edit(APTR obj, LONG what) {
+    IPTR win = 0, open = 0, active = 0;
+    Object *str = _dash_mui_combo_str(obj);
+    if (!str || what < 0 || what > 3 || MUIMasterBase->lib_Version < 20 ||
+        _dash_mui_text_attr(obj) != MUIA_String_Contents) return FALSE;
+    GetAttr(MUIA_WindowObject, str, &win);
+    if (!win) return FALSE;
+    GetAttr(MUIA_Window_Window, (Object *)win, &open);
+    if (!open) return FALSE;
+    GetAttr(MUIA_Window_ActiveObject, (Object *)win, &active);
+    if ((Object *)active != str) SetAttrs((Object *)win, MUIA_Window_ActiveObject, (IPTR)str, TAG_DONE);
+    if (what == 0) return _dash_mui_string_cut(str, (struct Window *)open);
+    if (what < 3) return _dash_mui_string_key(str, (struct Window *)open, 22 + what, 0);
+    _dash_mui_string_key(str, (struct Window *)open, MUIKEY_LINESTART, 0);
+    return _dash_mui_string_key(str, (struct Window *)open, MUIKEY_LINEEND, IEQUALIFIER_LSHIFT | IEQUALIFIER_LALT);
+}
+
+"""
+
+    # Context menus without stopping the program (Tachyon, asked by Anubis); made by the session of Tachyon
+    MUI_POPUP_RUNTIME = """\
+/* Context menus that do not stop the program (Tachyon, asked by Anubis): MUI's (MUIA_ContextMenu) does not come back
+   from MUIM_Application_NewInput until it closes, in 3.8 and in 5. Here:
+   - each object with a menu has a MUI_EventHandlerNode in its window, with ehn_Object = the object and ehn_Class = a class
+     of ours: MUI calls _dash_pop_disp with somebody else's object (a String, a List), without a subclass of its own.
+   - the right button down over the object: the menu is asked for with MUIM_ContextMenuBuild (the canvas notes where it was)
+     and a borderless window of Intuition opens per level, on the screen of MUI's window, all with the same port.
+   - the port goes in with MUIM_Application_AddInputHandler: its signal is in NewInput's mask, so every wait serves it.
+   - the item chosen gets MUIA_Menuitem_Trigger: its notification goes off, as always (MUIM_Application_ReturnID).
+   A menu that does not fit on the screen, or of more than 40 items, is MUI's, which waits. */
+#include <intuition/imageclass.h>
+#include <graphics/gfxmacros.h>
+#define _DASH_POP_SENAL 0x8d5a0001UL       /* el método del MUI_InputHandlerNode */
+#define _DASH_POP_ABRIR38 0x8042d532UL     /* lo que MUI 3.8 (19.35, la última) le manda a un Menustrip para abrirlo de contexto */
+#define _DASH_POP_FILAS 40                 /* opciones de un menú; con más, el de MUI */
+#define _DASH_POP_BARRA 6                  /* el alto de una raya */
+#define _DASH_POP_QUIETO 4                 /* menos píxeles que esto es no haberse movido */
+
+struct _DashPopWin {                      /* una ventana del menú: la 0, el menú; la 1, un submenú */
+    struct Window *w;
+    LONG n, sel;                     /* filas, y la señalada (-1, ninguna) */
+    Object *it[_DASH_POP_FILAS];
+    WORD y[_DASH_POP_FILAS + 1];
+    WORD xt, xk;                     /* dónde van el texto y el atajo (o la flecha) */
+};
+
+struct _DashPopNode {                     /* un objeto con menú */
+    struct _DashPopNode *sig;
+    struct MUI_EventHandlerNode ehn;
+    Object *obj, *win, *strip;
+};
+
+static struct {
+    struct MUI_CustomClass *cl, *cl38;
+    Object *h;                       /* h: el objeto que recibe la señal del puerto */
+    Object *vacio;                   /* MUI 3.8: un menú sin nada, de cl38, para que no abra el suyo y avise */
+    struct MsgPort *port;
+    struct MUI_InputHandlerNode ihn;
+    struct _DashPopNode *nodos;
+    /* mientras está abierto */
+    LONG nv;
+    struct _DashPopWin v[2];
+    Object *obj, *win;
+    struct Window *padre;
+    struct Screen *scr;
+    struct DrawInfo *dri;
+    struct Image *im_marca, *im_amiga;
+    WORD x0, y0, xa, ya;             /* donde se pulsó, y el último sitio del puntero */
+    UBYTE sujeto;                    /* el derecho: 0 suelto, 1 pulsado sin moverse, 2 pulsado y movido */
+    UBYTE traga;                     /* el clic que lo cerró no es para la ventana */
+    ULONG cerro_s, cerro_m;
+} _dash_pop;
+
+static ULONG _dash_pop_get(Object *o, ULONG a) {
+    ULONG v = 0;
+    GetAttr(a, o, &v);
+    return v;
+}
+
+static ULONG _dash_pop_pen(LONG cual, LONG si_no) {
+    return _dash_pop.dri->dri_Pens[_dash_pop.dri->dri_NumPens > cual ? cual : si_no];
+}
+
+static BOOL _dash_pop_has_sub(Object *it) {
+    struct MinList *l = (struct MinList *)_dash_pop_get(it, MUIA_Family_List);
+    return l && l->mlh_Head->mln_Succ;
+}
+
+static BOOL _dash_pop_is_bar(Object *it) {
+    return (STRPTR)_dash_pop_get(it, MUIA_Menuitem_Title) == (STRPTR)NM_BARLABEL;
+}
+
+static BOOL _dash_pop_enabled(Object *it) {
+    return !_dash_pop_is_bar(it) && _dash_pop_get(it, MUIA_Menuitem_Enabled);
+}
+
+/* ---- pintar ---- */
+static void _dash_pop_text(struct RastPort *rp, LONG x, LONG y, STRPTR t) {
+    Move(rp, x, y + _dash_pop.dri->dri_Font->tf_Baseline);
+    Text(rp, t, strlen((char *)t));
+}
+
+static void _dash_pop_row(struct _DashPopWin *v, LONG i) {
+    static UWORD trama[] = { 0x1111, 0x4444 };
+    struct RastPort *rp = v->w->RPort;
+    Object *it = v->it[i];
+    LONG y = v->y[i], y2 = v->y[i + 1] - 1, x2 = v->w->Width - 3, ty = y + 2;
+    BOOL vale = _dash_pop_enabled(it), sel = i == v->sel && vale;
+    ULONG fondo = sel ? _dash_pop_pen(FILLPEN, FILLPEN) : _dash_pop_pen(BARBLOCKPEN, BACKGROUNDPEN);
+    ULONG letra = sel ? _dash_pop_pen(FILLTEXTPEN, FILLTEXTPEN) : _dash_pop_pen(BARDETAILPEN, TEXTPEN);
+    STRPTR k;
+    SetDrMd(rp, JAM1);
+    SetAPen(rp, fondo);
+    RectFill(rp, 2, y, x2, y2);
+    if (_dash_pop_is_bar(it)) {
+        y = (y + y2) / 2;
+        SetAPen(rp, _dash_pop_pen(SHADOWPEN, SHADOWPEN));
+        Move(rp, 4, y);
+        Draw(rp, x2 - 2, y);
+        SetAPen(rp, _dash_pop_pen(SHINEPEN, SHINEPEN));
+        Move(rp, 4, y + 1);
+        Draw(rp, x2 - 2, y + 1);
+        return;
+    }
+    SetAPen(rp, letra);
+    SetFont(rp, _dash_pop.dri->dri_Font);
+    if (_dash_pop_get(it, MUIA_Menuitem_Checkit) && _dash_pop_get(it, MUIA_Menuitem_Checked) && _dash_pop.im_marca)
+        DrawImageState(rp, _dash_pop.im_marca, 4, y + (y2 - y + 1 - _dash_pop.im_marca->Height) / 2, IDS_NORMAL, _dash_pop.dri);
+    _dash_pop_text(rp, v->xt, ty, (STRPTR)_dash_pop_get(it, MUIA_Menuitem_Title));
+    k = (STRPTR)_dash_pop_get(it, MUIA_Menuitem_Shortcut);
+    if (_dash_pop_has_sub(it)) _dash_pop_text(rp, v->xk, ty, (STRPTR)"\\273");
+    else if (k && *k && _dash_pop.im_amiga) {
+        DrawImageState(rp, _dash_pop.im_amiga, v->xk, y + (y2 - y + 1 - _dash_pop.im_amiga->Height) / 2, IDS_NORMAL, _dash_pop.dri);
+        SetAPen(rp, letra);
+        _dash_pop_text(rp, v->xk + _dash_pop.im_amiga->Width + 3, ty, k);
+    }
+    if (!vale) {                     /* apagada: la trama de Intuition */
+        SetAPen(rp, fondo);
+        SetAfPt(rp, trama, 1);
+        RectFill(rp, 2, y, x2, y2);
+        SetAfPt(rp, NULL, 0);
+    }
+}
+
+static void _dash_pop_paint(struct _DashPopWin *v) {
+    struct RastPort *rp = v->w->RPort;
+    LONG i, x2 = v->w->Width - 1, y2 = v->w->Height - 1;
+    SetDrMd(rp, JAM1);
+    SetAPen(rp, _dash_pop_pen(BARBLOCKPEN, BACKGROUNDPEN));
+    RectFill(rp, 1, 1, x2 - 1, y2 - 1);
+    SetAPen(rp, _dash_pop_pen(BARTRIMPEN, SHADOWPEN));
+    Move(rp, 0, 0); Draw(rp, x2, 0); Draw(rp, x2, y2); Draw(rp, 0, y2); Draw(rp, 0, 1);
+    for (i = 0; i < v->n; i++) _dash_pop_row(v, i);
+}
+
+/* ---- abrir y cerrar ---- */
+static void _dash_pop_close_win(struct _DashPopWin *v) {
+    struct IntuiMessage *im, *s;
+    if (!v->w) return;
+    Forbid();                        /* (el puerto es de las dos: se quitan antes sus mensajes) */
+    for (im = (struct IntuiMessage *)_dash_pop.port->mp_MsgList.lh_Head;
+         (s = (struct IntuiMessage *)im->ExecMessage.mn_Node.ln_Succ); im = s)
+        if (im->IDCMPWindow == v->w) {
+            Remove((struct Node *)im);
+            ReplyMsg((struct Message *)im);
+        }
+    v->w->UserPort = NULL;
+    ModifyIDCMP(v->w, 0);
+    Permit();
+    CloseWindow(v->w);
+    v->w = NULL;
+    v->n = 0;
+}
+
+/* volver: la ventana de MUI, activa otra vez (no, si lo cerró activar otra) */
+static void _dash_pop_close(BOOL volver) {
+    struct Window *w;
+    if (!_dash_pop.nv) return;
+    while (_dash_pop.nv > 0) _dash_pop_close_win(&_dash_pop.v[--_dash_pop.nv]);
+    if (_dash_pop.im_marca) DisposeObject((Object *)_dash_pop.im_marca);
+    if (_dash_pop.im_amiga) DisposeObject((Object *)_dash_pop.im_amiga);
+    _dash_pop.im_marca = _dash_pop.im_amiga = NULL;
+    if (_dash_pop.dri) FreeScreenDrawInfo(_dash_pop.scr, _dash_pop.dri);
+    _dash_pop.dri = NULL;
+    w = (struct Window *)_dash_pop_get(_dash_pop.win, MUIA_Window_Window);
+    if (volver && w && w == _dash_pop.padre) ActivateWindow(w);
+    _dash_pop.obj = _dash_pop.win = NULL;
+    _dash_pop.padre = NULL;
+    _dash_pop.sujeto = 0;
+}
+
+/* ¿Caben en la pantalla las opciones de `fam`, y las de sus submenús? */
+static BOOL _dash_pop_fits(Object *fam, struct Screen *scr, LONG alto) {
+    struct MinList *l = (struct MinList *)_dash_pop_get(fam, MUIA_Family_List);
+    APTR est;
+    Object *it;
+    LONG n = 0, yy = 4;
+    if (!l) return TRUE;
+    est = l->mlh_Head;
+    while ((it = NextObject(&est)) != NULL) {
+        yy += _dash_pop_is_bar(it) ? _DASH_POP_BARRA : alto;
+        if (++n > _DASH_POP_FILAS || yy > scr->Height || (_dash_pop_has_sub(it) && !_dash_pop_fits(it, scr, alto))) return FALSE;
+    }
+    return TRUE;
+}
+
+/* Las opciones de `fam` (un Menu, o un Menuitem con submenú) en la ventana `v`, con su esquina en x, y de la pantalla;
+   si a la derecha no cabe, acaba en x_otro */
+static BOOL _dash_pop_open_win(struct _DashPopWin *v, Object *fam, LONG x, LONG y, LONG x_otro) {
+    struct MinList *l = (struct MinList *)_dash_pop_get(fam, MUIA_Family_List);
+    struct RastPort rp;
+    APTR est;
+    Object *it;
+    STRPTR t;
+    LONG alto = _dash_pop.dri->dri_Font->tf_YSize + 4, w, wt = 0, wk = 0, marca = 0, yy = 2;
+    LONG sw = _dash_pop.scr->Width, sh = _dash_pop.scr->Height;
+    if (!l) return FALSE;
+    InitRastPort(&rp);
+    SetFont(&rp, _dash_pop.dri->dri_Font);
+    v->n = 0;
+    v->sel = -1;
+    est = l->mlh_Head;
+    while (v->n < _DASH_POP_FILAS && (it = NextObject(&est)) != NULL) {
+        LONG h = alto;
+        if (_dash_pop_is_bar(it)) h = _DASH_POP_BARRA;
+        else {
+            if ((t = (STRPTR)_dash_pop_get(it, MUIA_Menuitem_Title)) && (w = TextLength(&rp, t, strlen((char *)t))) > wt) wt = w;
+            t = (STRPTR)_dash_pop_get(it, MUIA_Menuitem_Shortcut);
+            w = 0;
+            if (_dash_pop_has_sub(it)) w = TextLength(&rp, (STRPTR)"\\273", 1);
+            else if (t && *t && _dash_pop.im_amiga) w = _dash_pop.im_amiga->Width + 3 + TextLength(&rp, t, strlen((char *)t));
+            if (w > wk) wk = w;
+            if (_dash_pop_get(it, MUIA_Menuitem_Checkit) && _dash_pop.im_marca) marca = _dash_pop.im_marca->Width + 4;
+        }
+        v->it[v->n] = it;
+        v->y[v->n++] = yy;
+        yy += h;
+    }
+    if (!v->n) return FALSE;
+    v->y[v->n] = yy;
+    v->xt = 8 + marca;
+    v->xk = v->xt + wt + 12;
+    w = wk ? v->xk + wk + 6 : v->xt + wt + 8;
+    if (w > sw) w = sw;
+    if (x + w > sw) x = x_otro >= w ? x_otro - w : sw - w;
+    if (x < 0) x = 0;
+    if (y + yy + 2 > sh) y = sh - yy - 2;
+    if (y < 0) y = 0;
+    v->w = OpenWindowTags(NULL, WA_CustomScreen, (ULONG)_dash_pop.scr, WA_Left, x, WA_Top, y, WA_Width, w, WA_Height, yy + 2,
+                          WA_Borderless, TRUE, WA_RMBTrap, TRUE, WA_Activate, v == _dash_pop.v, WA_ReportMouse, TRUE,
+                          WA_SmartRefresh, TRUE, WA_NoCareRefresh, TRUE, TAG_DONE);
+    if (!v->w) return FALSE;
+    v->w->UserPort = _dash_pop.port;
+    if (!ModifyIDCMP(v->w, IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_INTUITICKS | IDCMP_RAWKEY | IDCMP_INACTIVEWINDOW)) {
+        v->w->UserPort = NULL;
+        CloseWindow(v->w);
+        v->w = NULL;
+        return FALSE;
+    }
+    _dash_pop_paint(v);
+    return TRUE;
+}
+
+/* El menú de `obj`, con el derecho pulsado en mx, my de su ventana: ¿se abrió? */
+static BOOL _dash_pop_open(struct _DashPopNode *n, struct Window *w, LONG mx, LONG my) {
+    Object *obj = n->obj, *win = n->win, *strip = (Object *)_DASH_MUI_DO(obj, MUIM_ContextMenuBuild, mx, my), *menu;
+    struct MinList *l;
+    APTR est;
+    if ((ULONG)strip == MUIV_ContextMenuBuild_Default || strip == _dash_pop.vacio) strip = n->strip;
+    if (!strip || !_dash_pop_get(strip, MUIA_Menustrip_Enabled) || !(l = (struct MinList *)_dash_pop_get(strip, MUIA_Family_List))) return FALSE;
+    est = l->mlh_Head;
+    if (!(menu = NextObject(&est)) || !_dash_pop_get(menu, MUIA_Menu_Enabled)) return FALSE;
+    if (!(_dash_pop.dri = GetScreenDrawInfo(w->WScreen))) return FALSE;
+    _dash_pop.scr = w->WScreen;
+    if (!_dash_pop_fits(menu, _dash_pop.scr, _dash_pop.dri->dri_Font->tf_YSize + 4)) {
+        FreeScreenDrawInfo(_dash_pop.scr, _dash_pop.dri);
+        _dash_pop.dri = NULL;
+        return FALSE;
+    }
+    _dash_pop.obj = obj;
+    _dash_pop.win = win;
+    _dash_pop.padre = w;
+    _dash_pop.im_marca = (struct Image *)NewObject(NULL, (STRPTR)"sysiclass", SYSIA_Which, MENUCHECK, SYSIA_DrawInfo, (ULONG)_dash_pop.dri,
+                                             SYSIA_ReferenceFont, (ULONG)_dash_pop.dri->dri_Font, TAG_DONE);
+    _dash_pop.im_amiga = (struct Image *)NewObject(NULL, (STRPTR)"sysiclass", SYSIA_Which, AMIGAKEY, SYSIA_DrawInfo, (ULONG)_dash_pop.dri,
+                                             SYSIA_ReferenceFont, (ULONG)_dash_pop.dri->dri_Font, TAG_DONE);
+    _dash_pop.x0 = _dash_pop.xa = _dash_pop.scr->MouseX;
+    _dash_pop.y0 = _dash_pop.ya = _dash_pop.scr->MouseY;
+    _dash_pop.sujeto = 1;
+    _dash_pop.nv = 1;
+    if (!_dash_pop_open_win(&_dash_pop.v[0], menu, w->LeftEdge + mx + 1, w->TopEdge + my + 1, w->LeftEdge + mx)) {
+        _dash_pop_close(FALSE);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL _dash_pop_inside(Object *obj, LONG x, LONG y) {
+    x -= _dash_pop_get(obj, MUIA_LeftEdge);
+    y -= _dash_pop_get(obj, MUIA_TopEdge);
+    return x >= 0 && y >= 0 && x < (LONG)_dash_pop_get(obj, MUIA_Width) && y < (LONG)_dash_pop_get(obj, MUIA_Height);
+}
+
+/* El menú del objeto que haya bajo el puntero en la ventana `w`; el nodo del que no se pudo abrir (NULL, no hay o se abrió) */
+static struct _DashPopNode *_dash_pop_open_under(struct Window *w) {
+    struct _DashPopNode *n;
+    for (n = _dash_pop.nodos; n; n = n->sig)
+        if ((struct Window *)_dash_pop_get(n->win, MUIA_Window_Window) == w && _dash_pop_inside(n->obj, w->MouseX, w->MouseY))
+            return _dash_pop_open(n, w, w->MouseX, w->MouseY) ? NULL : n;
+    return NULL;
+}
+
+/* ---- el ratón y las teclas, con el menú abierto ---- */
+/* La fila bajo el ratón: -1, ninguna; en *nivel, su ventana (-1, fuera de todas) */
+static LONG _dash_pop_under(LONG *nivel) {
+    LONG k, i, x, y;
+    for (k = _dash_pop.nv - 1; k >= 0; k--) {
+        struct _DashPopWin *v = &_dash_pop.v[k];
+        x = _dash_pop.scr->MouseX - v->w->LeftEdge;
+        y = _dash_pop.scr->MouseY - v->w->TopEdge;
+        if (x < 0 || y < 0 || x >= v->w->Width || y >= v->w->Height) continue;
+        *nivel = k;
+        for (i = 0; i < v->n; i++) if (y >= v->y[i] && y < v->y[i + 1]) return i;
+        return -1;
+    }
+    *nivel = -1;
+    return -1;
+}
+
+static void _dash_pop_point(LONG nivel, LONG fila) {
+    struct _DashPopWin *v = &_dash_pop.v[nivel];
+    LONG antes = v->sel;
+    if (antes == fila) return;
+    if (nivel == 0 && _dash_pop.nv > 1) _dash_pop_close_win(&_dash_pop.v[--_dash_pop.nv]);
+    v->sel = fila;
+    if (antes >= 0) _dash_pop_row(v, antes);
+    if (fila < 0) return;
+    _dash_pop_row(v, fila);
+    if (nivel == 0 && _dash_pop_enabled(v->it[fila]) && _dash_pop_has_sub(v->it[fila]) &&
+        _dash_pop_open_win(&_dash_pop.v[1], v->it[fila], v->w->LeftEdge + v->w->Width - 2, v->w->TopEdge + v->y[fila] - 2, v->w->LeftEdge + 2))
+        _dash_pop.nv = 2;
+}
+
+static void _dash_pop_move(void) {
+    LONG nivel, fila;
+    if (_dash_pop.scr->MouseX == _dash_pop.xa && _dash_pop.scr->MouseY == _dash_pop.ya) return;     /* (quieto, no quita lo señalado con las teclas) */
+    _dash_pop.xa = _dash_pop.scr->MouseX;
+    _dash_pop.ya = _dash_pop.scr->MouseY;
+    fila = _dash_pop_under(&nivel);
+    if (_dash_pop.sujeto == 1 && (abs(_dash_pop.scr->MouseX - _dash_pop.x0) > _DASH_POP_QUIETO || abs(_dash_pop.scr->MouseY - _dash_pop.y0) > _DASH_POP_QUIETO)) _dash_pop.sujeto = 2;
+    /* (fuera: nada señalado, pero un submenú abierto se queda) */
+    _dash_pop_point(nivel < 0 ? _dash_pop.nv - 1 : nivel, fila);
+}
+
+static void _dash_pop_choose(Object *it) {
+    BOOL marca = _dash_pop_get(it, MUIA_Menuitem_Checkit) != 0, alterna = _dash_pop_get(it, MUIA_Menuitem_Toggle) != 0;
+    _dash_pop_close(TRUE);
+    if (marca) SetAttrs(it, MUIA_Menuitem_Checked, alterna ? !_dash_pop_get(it, MUIA_Menuitem_Checked) : TRUE, TAG_DONE);
+    SetAttrs(it, MUIA_Menuitem_Trigger, (ULONG)it, TAG_DONE);
+}
+
+/* Se suelta un botón: elige lo que haya debajo. Fuera de todo, lo cierra */
+static void _dash_pop_release(BOOL derecho) {
+    LONG nivel, fila;
+    _dash_pop_move();
+    if (derecho) {
+        UBYTE s = _dash_pop.sujeto;
+        _dash_pop.sujeto = 0;
+        if (s == 1) return;          /* (sin moverse: se queda abierto) */
+    }
+    fila = _dash_pop_under(&nivel);
+    if (nivel < 0) { _dash_pop_close(TRUE); return; }
+    if (fila >= 0 && _dash_pop_enabled(_dash_pop.v[nivel].it[fila]) && !_dash_pop_has_sub(_dash_pop.v[nivel].it[fila])) _dash_pop_choose(_dash_pop.v[nivel].it[fila]);
+}
+
+static void _dash_pop_key(LONG c) {
+    struct _DashPopWin *v = &_dash_pop.v[_dash_pop.nv - 1];
+    LONG i = v->sel, k;
+    if (c & 0x80) return;
+    switch (c) {
+    case 0x45: _dash_pop_close(TRUE); return;                        /* Esc */
+    case 0x4C: case 0x4D:                                       /* arriba, abajo */
+        for (k = 0; k < v->n; k++) {
+            i = c == 0x4D ? (i + 1 >= v->n ? 0 : i + 1) : (i <= 0 ? v->n - 1 : i - 1);
+            if (_dash_pop_enabled(v->it[i])) { _dash_pop_point(_dash_pop.nv - 1, i); return; }
+        }
+        return;
+    case 0x4F:                                                  /* izquierda: sale del submenú */
+        if (_dash_pop.nv > 1) _dash_pop_close_win(&_dash_pop.v[--_dash_pop.nv]);
+        return;
+    case 0x4E:                                                  /* derecha: entra en él */
+        if (_dash_pop.nv > 1 && v->sel < 0) _dash_pop_key(0x4D);
+        return;
+    case 0x40: case 0x43: case 0x44:                            /* espacio, Intro y Return */
+        if (i >= 0 && _dash_pop_enabled(v->it[i]) && !_dash_pop_has_sub(v->it[i])) _dash_pop_choose(v->it[i]);
+    }
+}
+
+static BOOL _dash_pop_is_mine(struct Window *w) {
+    LONG i;
+    for (i = 0; i < _dash_pop.nv; i++) if (_dash_pop.v[i].w == w) return TRUE;
+    return FALSE;
+}
+
+static ULONG _dash_pop_serve(void) {
+    struct IntuiMessage *im;
+    while (_dash_pop.nv && (im = (struct IntuiMessage *)GetMsg(_dash_pop.port)) != NULL) {
+        ULONG c = im->Class, s = im->Seconds, m = im->Micros;
+        UWORD code = im->Code;
+        ReplyMsg((struct Message *)im);
+        /* (MUI cerró la suya: los ajustes, el icono) */
+        if ((struct Window *)_dash_pop_get(_dash_pop.win, MUIA_Window_Window) != _dash_pop.padre) { _dash_pop_close(FALSE); break; }
+        switch (c) {
+        case IDCMP_MOUSEMOVE: case IDCMP_INTUITICKS: _dash_pop_move(); break;
+        case IDCMP_RAWKEY: _dash_pop_key(code); break;
+        case IDCMP_MOUSEBUTTONS:
+            if (code == MENUUP) { if (_dash_pop.sujeto) _dash_pop_release(TRUE); }
+            else if (code == SELECTUP) _dash_pop_release(FALSE);
+            else if (code == MENUDOWN) {
+                LONG nivel;
+                _dash_pop_under(&nivel);
+                if (nivel >= 0) _dash_pop.sujeto = 2;
+                else {               /* (fuera: se cierra y, si allí hay otro menú, se abre) */
+                    struct Window *w = _dash_pop.padre;
+                    _dash_pop_close(TRUE);
+                    _dash_pop_open_under(w);
+                }
+            }
+            break;
+        case IDCMP_INACTIVEWINDOW:
+            if (_dash_pop_is_mine(IntuitionBase->ActiveWindow)) break;
+            _dash_pop.cerro_s = s;
+            _dash_pop.cerro_m = m;
+            _dash_pop_close(FALSE);
+        }
+    }
+    return 0;
+}
+
+/* Un botón del ratón en la ventana de un objeto con menú */
+static ULONG _dash_pop_button(Object *obj, struct IntuiMessage *im) {
+    struct _DashPopNode *n;
+    LONG x = im->MouseX, y = im->MouseY;
+    if (im->Class != IDCMP_MOUSEBUTTONS) return 0;
+    for (n = _dash_pop.nodos; n && n->obj != obj; n = n->sig) ;
+    if (!n) return 0;
+    switch (im->Code) {
+    case MENUDOWN:
+        if (_dash_pop.nv) _dash_pop_close(FALSE);
+        if (!_dash_pop_inside(obj, x, y)) return 0;
+        return _dash_pop_open(n, im->IDCMPWindow, x, y) ? MUI_EventHandlerRC_Eat : 0;
+    case MENUUP:                     /* (soltado antes de que la nuestra estuviera activa) */
+        if (!_dash_pop.nv || !_dash_pop.sujeto) return 0;
+        _dash_pop_release(TRUE);
+        return MUI_EventHandlerRC_Eat;
+    case SELECTDOWN:                 /* el clic que lo cierra no hace nada más */
+        if (_dash_pop.nv) _dash_pop_close(FALSE);
+        else {                       /* (o ya se cerró al activarse esta ventana, por el mismo clic) */
+            LONG ds = (LONG)(im->Seconds - _dash_pop.cerro_s), dm = (LONG)(im->Micros - _dash_pop.cerro_m);
+            if (!_dash_pop.cerro_s || ds < -1 || ds > 1 || abs(ds * 1000000L + dm) > 200000L) return 0;
+        }
+        _dash_pop.cerro_s = 0;
+        _dash_pop.traga = 1;
+        return MUI_EventHandlerRC_Eat;
+    case SELECTUP:
+        if (!_dash_pop.traga) return 0;
+        _dash_pop.traga = 0;
+        return MUI_EventHandlerRC_Eat;
+    }
+    return 0;
+}
+
+static ULONG _dash_pop_disp(struct IClass *cl __asm("a0"), Object *obj __asm("a2"), Msg msg __asm("a1")) {
+    if (msg->MethodID == MUIM_HandleEvent) {
+        struct IntuiMessage *im = ((struct MUIP_HandleEvent *)msg)->imsg;
+        return im ? _dash_pop_button(obj, im) : 0;
+    }
+    if (msg->MethodID == _DASH_POP_SENAL) return _dash_pop_serve();
+    return DoSuperMethodA(cl, obj, msg);
+}
+
+/* MUI 3.8 abre el menú de contexto antes de mirar los MUI_EventHandlerNode, y el derecho no llega a _dash_pop_button. Sus objetos
+   llevan un Menustrip sin menús: no abre nada, no espera, y lo que le manda para abrirlo es el aviso */
+static ULONG _dash_pop_disp38(struct IClass *cl __asm("a0"), Object *obj __asm("a2"), Msg msg __asm("a1")) {
+    ULONG r = DoSuperMethodA(cl, obj, msg);
+    struct _DashPopNode *n;
+    if (msg->MethodID == _DASH_POP_ABRIR38) {
+        if (_dash_pop.nv) _dash_pop_close(FALSE);
+        if (IntuitionBase->ActiveWindow && (n = _dash_pop_open_under(IntuitionBase->ActiveWindow)) != NULL)
+            SetAttrs(n->obj, MUIA_ContextMenu, (ULONG)n->strip, TAG_DONE);   /* (ha crecido y no cabe: el de MUI desde ahora) */
+    }
+    return r;
+}
+
+/* ---- para el programa ---- */
+/* La ventana de MUI donde está `obj`: la de la aplicación cuyo objeto raíz es él o uno de sus padres (MUI 5 mete un grupo
+   suyo entre el raíz y la ventana, y MUIA_WindowObject no lo dice hasta que se abre) */
+static Object *_dash_pop_window_of(Object *obj) {
+    struct List *l = (struct List *)_dash_pop_get(_dash_mui_app, MUIA_Application_WindowList);
+    Object *w;
+    APTR est;
+    if (!l) return NULL;
+    for (; obj; obj = (Object *)_dash_pop_get(obj, MUIA_Parent)) {
+        est = l->lh_Head;
+        while ((w = NextObject(&est)) != NULL) if ((Object *)_dash_pop_get(w, MUIA_Window_RootObject) == obj) return w;
+    }
+    return NULL;
+}
+
+/* MUI 3.8: lo que va en MUIA_ContextMenu, el vacío que avisa o, si no cabría en la pantalla, el menú (y lo abre MUI) */
+static Object *_dash_pop_strip38(Object *strip) {
+    struct MinList *l = (struct MinList *)_dash_pop_get(strip, MUIA_Family_List);
+    struct Screen *scr = LockPubScreen(NULL);
+    APTR est = l ? l->mlh_Head : NULL;
+    Object *menu = l ? NextObject(&est) : NULL;
+    BOOL cabe = TRUE;
+    if (menu && scr) cabe = _dash_pop_fits(menu, scr, scr->RastPort.Font->tf_YSize + 4);
+    if (scr) UnlockPubScreen(NULL, scr);
+    return cabe ? _dash_pop.vacio : strip;
+}
+
+/* El menú `strip` en `obj` (ya dentro de su ventana). Si algo falta, se queda el de MUI */
+static BOOL _dash_pop_set(Object *obj, Object *strip) {
+    struct _DashPopNode *n;
+    BOOL mui38 = MUIMasterBase->lib_Version < 20;
+    for (n = _dash_pop.nodos; n && n->obj != obj; n = n->sig) ;
+    if (n) n->strip = strip;
+    if (n || !strip) {
+        SetAttrs(obj, MUIA_ContextMenu, (ULONG)(strip && mui38 ? _dash_pop_strip38(strip) : strip), TAG_DONE);
+        return n != NULL;
+    }
+    SetAttrs(obj, MUIA_ContextMenu, (ULONG)strip, TAG_DONE);    /* (con él, MUI pone RMBTRAP al pasar por encima) */
+    if (!_dash_pop.cl) {
+        if (!(_dash_pop.cl = MUI_CreateCustomClass(NULL, (CONST_STRPTR)MUIC_Notify, NULL, 4, (APTR)_dash_pop_disp))) return FALSE;
+        _dash_pop.h = NewObject(_dash_pop.cl->mcc_Class, NULL, TAG_DONE);
+        _dash_pop.port = CreateMsgPort();
+        if (_dash_pop.h && _dash_pop.port) {
+            _dash_pop.ihn.ihn_Object = _dash_pop.h;
+            _dash_pop.ihn.ihn_Signals = 1UL << _dash_pop.port->mp_SigBit;
+            _dash_pop.ihn.ihn_Method = _DASH_POP_SENAL;
+            _DASH_MUI_DO(_dash_mui_app, MUIM_Application_AddInputHandler, (ULONG)&_dash_pop.ihn);
+        }
+    }
+    if (mui38 && !_dash_pop.vacio) {
+        if (!(_dash_pop.cl38 = MUI_CreateCustomClass(NULL, (CONST_STRPTR)MUIC_Menustrip, NULL, 4, (APTR)_dash_pop_disp38))) return FALSE;
+        if (!(_dash_pop.vacio = NewObject(_dash_pop.cl38->mcc_Class, NULL, TAG_DONE))) return FALSE;
+    }
+    if (!_dash_pop.h || !_dash_pop.port || !(n = AllocVec(sizeof *n, MEMF_CLEAR))) return FALSE;
+    if (!(n->win = _dash_pop_window_of(obj))) { FreeVec(n); return FALSE; }
+    n->obj = obj;
+    n->strip = strip;
+    if (mui38) SetAttrs(obj, MUIA_ContextMenu, (ULONG)_dash_pop_strip38(strip), TAG_DONE);
+    n->ehn.ehn_Object = obj;
+    n->ehn.ehn_Class = _dash_pop.cl->mcc_Class;
+    n->ehn.ehn_Events = IDCMP_MOUSEBUTTONS;
+    n->ehn.ehn_Priority = 10;
+    n->ehn.ehn_Flags = MUI_EHF_GUIMODE;                         /* (no, mientras no se ve: otra página, MUIA_ShowMe) */
+    _DASH_MUI_DO(n->win, MUIM_Window_AddEventHandler, (ULONG)&n->ehn);
+    n->sig = _dash_pop.nodos;
+    _dash_pop.nodos = n;
+    return TRUE;
+}
+
+/* Antes de deshacer la ventana `win` o el objeto `obj` (con los dos a NULL, todo): fuera el menú abierto y sus nodos */
+static void _dash_pop_forget(Object *win, Object *obj) {
+    struct _DashPopNode **p = &_dash_pop.nodos, *n;
+    if (_dash_pop.nv && (!win || _dash_pop.win == win) && (!obj || _dash_pop.obj == obj)) _dash_pop_close(FALSE);
+    while ((n = *p) != NULL) {
+        if ((win && n->win != win) || (obj && n->obj != obj)) { p = &n->sig; continue; }
+        *p = n->sig;
+        _DASH_MUI_DO(n->win, MUIM_Window_RemEventHandler, (ULONG)&n->ehn);
+        FreeVec(n);
+    }
+}
+
+/* Al acabar, antes de deshacer la aplicación */
+static void _dash_pop_end(void) {
+    _dash_pop_forget(NULL, NULL);
+    if (_dash_pop.h && _dash_pop.port) _DASH_MUI_DO(_dash_mui_app, MUIM_Application_RemInputHandler, (ULONG)&_dash_pop.ihn);
+    if (_dash_pop.h) MUI_DisposeObject(_dash_pop.h);
+    if (_dash_pop.vacio) MUI_DisposeObject(_dash_pop.vacio);
+    if (_dash_pop.cl38) MUI_DeleteCustomClass(_dash_pop.cl38);
+    if (_dash_pop.port) DeleteMsgPort(_dash_pop.port);
+    if (_dash_pop.cl) MUI_DeleteCustomClass(_dash_pop.cl);
+    memset(&_dash_pop, 0, sizeof _dash_pop);
+}
+
+/* _dash_mui_pop_hook: what 0, win is going to close (NULL: some menu changes); 1, to be disposed; 2, the application */
+static void _dash_pop_gone(Object *win, LONG what) {
+    if (what == 2) _dash_pop_end();
+    else if (what == 1) _dash_pop_forget(win, NULL);
+    else if (_dash_pop.nv && (!win || win == _dash_pop.win)) _dash_pop_close(FALSE);
+}
+
+static void _dash_mui_set_context_menu(APTR obj, APTR menu) {
+    if (!obj || !_dash_mui_app) return;
+    _dash_mui_pop_hook = _dash_pop_gone;
+    _dash_pop_set((Object *)obj, (Object *)menu);
+}
 """
 
     # MUI drawing area (custom class) and scrollbar: needs the graphics runtime (_dash_rp)
@@ -33877,6 +34765,8 @@ _RUNTIME_FLAGS = [
     ("RTG_RUNTIME", "needs_rtg"),
     ("MUI_RUNTIME", "needs_mui"),
     ("MUI_APPDROP_RUNTIME", "uses_mui_drop"),   # dashweb D83: icons dropped on a MUI window
+    ("MUI_STREDIT_RUNTIME", "uses_mui_stredit"),
+    ("MUI_POPUP_RUNTIME", "uses_mui_popup"),
     ("MUI_CANVAS_RUNTIME", "uses_mui_canvas"),
     ("MUI_TIMER_RUNTIME", "uses_mui_timer"),
 ]
@@ -34250,6 +35140,8 @@ class CodeGenerator(ASTVisitor):
         self.needs_reaction: bool = False  # Track if ReAction is used
         self.needs_mui: bool = False  # MUI builtins (mui_*)
         self.uses_menu_handler: bool = False  # EventLoop On Menu
+        self.uses_mui_stredit: bool = False  # mui_string_edit
+        self.uses_mui_popup: bool = False  # mui_set_context_menu
         self.uses_mui_canvas: bool = False  # MUI drawing area / scrollbar
         self.uses_mui_timer: bool = False  # mui_timer (timer.device)
         self.needs_area: bool = False  # Track if Area fill functions are used
@@ -34714,6 +35606,10 @@ class CodeGenerator(ASTVisitor):
         # (on DashOS and a desktop, the timer and dropping are in DASHOS_MUI_RUNTIME: E12a C4)
         if self.uses_mui_drop and self.target != "dashos":
             parts.append(CTemplates.MUI_APPDROP_RUNTIME)
+        if self.uses_mui_stredit and self.target != "dashos":
+            parts.append(CTemplates.MUI_STREDIT_RUNTIME)
+        if self.uses_mui_popup and self.target != "dashos":
+            parts.append(CTemplates.MUI_POPUP_RUNTIME)
         if self.uses_mui_canvas:
             parts.append(self.DASHOS_MUI_CANVAS_RUNTIME if self.target == "dashos" else CTemplates.MUI_CANVAS_RUNTIME)
         if self.uses_mui_timer and self.target != "dashos":
@@ -35950,7 +36846,7 @@ static STRPTR _dash_run_finish(LONG h) {
         fseek(f, 0, SEEK_END);
         n = ftell(f);
         fseek(f, 0, SEEK_SET);
-        if (n > 0 && (s = _dash_str_alloc(n, TRUE))) {
+        if (n > 0 && (s = _DASH_TRY(_dash_str_alloc(n, TRUE)))) {
             size_t got = fread(s, 1, (size_t)n, f), a, b = 0;
             /* the text of Dash: a line ends in \\n (not \\r\\n, as in Windows) and in Latin-1 (UTF-8 of the
                system: the letters of Latin-1 in two bytes come as one; the others stay as they are) */
@@ -36767,15 +37663,44 @@ static struct _DashTask *_dash_tasks = NULL;
 static volatile ULONG _dash_task_sigmask = 0;
 static BYTE _dash_task_sigbit = -1;
 
-static void *_dash_task_proc(void *p) {
-    struct _DashTask *t = (struct _DashTask *)p;
+/* An error or program_exit in a task (_dash_sub_exit): its function ends there, with 0. On Windows without unwinding the
+   frames on the way (the code of ./dash has no tables for it) */
+#include <setjmp.h>
+#ifdef _WIN32
+#define _DASH_SETJMP(b) _setjmp((b), NULL)
+#else
+#define _DASH_SETJMP(b) _setjmp(b)
+#endif
+static __thread jmp_buf *_dash_task_end;
+static void _dash_task_exit(int code) {
+    jmp_buf *b = _dash_task_end;
+    if (!b) return;
+    _dash_task_end = NULL;
+    if (code > _dash_sub_rc) _dash_sub_rc = code;
+#ifdef _WIN32
+    longjmp(*b, 1);
+#else
+    _longjmp(*b, 1);
+#endif
+}
+
+static void _dash_task_run(struct _DashTask *t) {
+    jmp_buf end;
+    if (_DASH_SETJMP(end)) return;
+    _dash_task_end = &end;
 #ifdef _DASH_MSG_RUNTIME
     if (t->bridged == 2)
-        t->msg_out = _dash_msg_pack(((_DashP (*)(_DashP))(void *)t->func)(_dash_msg_unpack(t->msg_in)), t->arg - 1);
+        t->msg_out = _dash_msg_result(((_DashP (*)(_DashP))(void *)t->func)(_dash_msg_unpack(t->msg_in)), t->arg - 1);
     else if (t->bridged) t->msg_out = ((APTR (*)(APTR))(void *)t->func)(t->msg_in);
     else
 #endif
     t->result = t->func(t->arg);
+    _dash_task_end = NULL;
+}
+
+static void *_dash_task_proc(void *p) {
+    struct _DashTask *t = (struct _DashTask *)p;
+    _dash_task_run(t);
 #if defined(_DASH_MEMORY_RUNTIME) && !defined(_DASH_HEAP_GLOBAL)
     _dash_heap_empty();              /* all the memory of this thread's heap at once */
 #endif
@@ -36820,6 +37745,7 @@ static LONG _dash_task_start_in(APTR func, LONG arg, LONG stack, LONG pri, APTR 
     t->arg = arg;
     t->next = _dash_tasks;
     _dash_tasks = t;
+    _dash_sub_exit = _dash_task_exit;
     /* (64-bit code wants more stack than the 68000's: four times what is asked, at least 1 MB) */
     if (!(t->thread = dash_plat_thread_start(_dash_task_proc, t, stack < 262144 ? 1048576UL : 4UL * (ULONG)stack))) {
         _dash_tasks = t->next;
@@ -37464,6 +38390,8 @@ extern _DASH_UI int dash_kit_menu_pide(int *, int *);
 extern _DASH_UI int dash_kit_menu_abre(void);
 extern _DASH_UI int dash_kit_menu_elegido(void);
 extern _DASH_UI void dash_kit_abre_de(int);
+extern _DASH_UI int dash_kit_edita(int, int);
+extern _DASH_UI void dash_kit_campo(int);
 extern _DASH_UI void dash_ctx_empieza(void);
 extern _DASH_UI void dash_ctx_opcion(int, int, const char *, const char *, int, int);
 extern _DASH_UI void dash_ctx_separador(int);
@@ -37609,7 +38537,14 @@ static void _dash_mui_window_close(APTR win) { dash_ui_window_close(_DASH_UI_H(w
 static _DashP _dash_mui_text(STRPTR text) { return dash_ui_text(_DASH_UI_S(text)); }
 static _DashP _dash_mui_label(STRPTR text) { return dash_ui_label(_DASH_UI_S(text)); }
 static _DashP _dash_mui_button(STRPTR text) { return dash_ui_button(_DASH_UI_S(text)); }
-static _DashP _dash_mui_string(STRPTR initial, LONG maxlen) { return dash_ui_string(_DASH_UI_S(initial), maxlen); }
+/* (on a desktop, kit_ventanas.c notes which objects are text fields, for mui_string_edit: the kit does not say) */
+static int _dash_mui_field(int h) {
+#ifdef _DASH_HOST
+    if (dash_kit_campo) dash_kit_campo(h);
+#endif
+    return h;
+}
+static _DashP _dash_mui_string(STRPTR initial, LONG maxlen) { return _dash_mui_field(dash_ui_string(_DASH_UI_S(initial), maxlen)); }
 static _DashP _dash_mui_checkbox(LONG checked) { return dash_ui_checkbox(checked); }
 static _DashP _dash_mui_cycle(STRPTR options) { return dash_ui_cycle(_DASH_UI_S(options)); }
 static _DashP _dash_mui_list(void) { return dash_ui_list(); }
@@ -37785,6 +38720,17 @@ static APTR _dash_mui_active_object(APTR win) { return dash_ui_active ? (APTR)(_
 static LONG _dash_mui_string_pos(APTR obj) { return dash_ui_get_cursor ? dash_ui_get_cursor(_DASH_UI_H(obj)) : 0; }
 static void _dash_mui_set_string_pos(APTR obj, LONG pos) {
     if (dash_ui_set_cursor) dash_ui_set_cursor(_DASH_UI_H(obj), pos);
+}
+/* (on a desktop, Ctrl and its letter for the field, in the next wait; the kit of DashOS has nothing for it yet) */
+static BOOL _dash_mui_string_edit(APTR obj, LONG what) {
+#ifdef _DASH_HOST
+    if (what < 0 || what > 3 || !dash_kit_edita || !dash_ui_set_active || !dash_ui_active) return FALSE;
+    return dash_kit_edita(_DASH_UI_H(obj), what) != 0;
+#else
+    (void)obj;
+    (void)what;
+    return FALSE;
+#endif
 }
 /* (C4: the one timer, a button pressed by the program, the active window, the bar between two parts; what the kit
    has not yet (bubble help, dropped files, moving a window, full screen, other screens, iconifying, signals) does
@@ -37987,7 +38933,8 @@ static void _dash_mui_group_end(void) {
     dash_ui_group_end();
 }
 static _DashP _dash_mui_combo(STRPTR text, STRPTR options) {
-    return dash_ui_combo ? dash_ui_combo(_DASH_UI_S(text), _DASH_UI_S(options)) : dash_ui_string(_DASH_UI_S(text), 255);
+    return _dash_mui_field(dash_ui_combo ? dash_ui_combo(_DASH_UI_S(text), _DASH_UI_S(options))
+                                         : dash_ui_string(_DASH_UI_S(text), 255));
 }
 /* (the kit repaints once per wait, so there is nothing to hold back; its lists have no stripes; and a window comes to the
    front when the user says so: Wayland) */
@@ -38197,8 +39144,8 @@ static void _dash_mui_canvas_on_input(APTR obj, LONG id) {
     dash_ui_on(z->h, 4, id);
 }
 static void _dash_mui_canvas_on_move(APTR obj, LONG id) { if (_dash_kz_de(obj)) dash_ui_on(_DASH_UI_H(obj), 5, id); }
-/* (no drags in the kit yet: a click and the pointer's moves) */
-static void _dash_mui_canvas_on_drag(APTR obj, LONG id) { (void)obj; (void)id; }
+/* (a kit from before 2026-12-31 has no class 7: then no drag comes) */
+static void _dash_mui_canvas_on_drag(APTR obj, LONG id) { if (_dash_kz_de(obj)) dash_ui_on(_DASH_UI_H(obj), 7, id); }
 static LONG _dash_mui_canvas_pointer(APTR obj, LONG what) {
     if (!_dash_kz_de(obj)) return 0;
     return dash_ui_canvas_info(_DASH_UI_H(obj), what == 2 ? 5 : what ? 4 : 3);
@@ -38251,6 +39198,7 @@ static LONG _dash_mui_canvas_input(APTR obj, LONG what) {
     case 5:                                                     /* 1 Shift, 2 Ctrl, 4 Alt (Amiga: none here) */
         m = dash_ui_canvas_info(h, 11);
         return (m & 1 ? 1 : 0) | (m & 8 ? 2 : 0) | (m & 2 ? 4 : 0);
+    case 6: return dash_ui_canvas_info(h, 15);                  /* 1 dragging, 2 let go, 0 no drag yet */
     }
     return 0;
 }
@@ -41627,12 +42575,12 @@ static {ret_type} {method_name}({params_str}) {{
                    else f"({pc})({arg})")
             call = f"{func.name}({arg})"
             if rc == "void" or (not func.return_type and self._infer_function_return_type(func) == "void"):
-                body = f"{call}; return _dash_msg_pack(0, _DASH_MSG_VAL);"
+                body = f"{call}; return _dash_msg_result(0, _DASH_MSG_VAL);"
             elif rc == "float":
                 body = (f"union {{ float f; LONG l; }} u; u.f = {call}; "
-                        f"return _dash_msg_pack((_DashP)u.l, _DASH_MSG_VAL);")
+                        f"return _dash_msg_result((_DashP)u.l, _DASH_MSG_VAL);")
             else:
-                body = f"return _dash_msg_pack((_DashP)({call}), {self._msg_kind(func.return_type)});"
+                body = f"return _dash_msg_result((_DashP)({call}), {self._msg_kind(func.return_type)});"
             self.lambda_funcs.append(f"\n/* the bridge of a task of values: {func.name} in the task's heap (T2) */\n"
                                      f"static APTR {bridge}(APTR m) {{ {body} }}\n")
         value = self._generate_expression(arguments[1]) if len(arguments) > 1 else "0"
@@ -41813,7 +42761,7 @@ static {ret_type} {method_name}({params_str}) {{
         if self.uses_mui_canvas:
             self.needs_gfx = True
             self.needs_mui = True
-        if self.uses_mui_timer:
+        if self.uses_mui_timer or self.uses_mui_popup or self.uses_mui_stredit:
             self.needs_mui = True
 
         # Track arena usage

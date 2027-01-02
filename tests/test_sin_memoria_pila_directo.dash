@@ -1,0 +1,23 @@
+# Sin memoria para la pila que pide @stack: el programa no llega a Main y acaba con su error. Antes seguía sin avisar
+# en la del shell, de 4 KB, pisaba la memoria de al lado y se llevaba la máquina por delante (1/1/2027, test_pila_honda
+# al final de una tanda en el A500). Por gcc lo dice libnix, en una ventana que espera un clic.
+# dash-direct:
+# dashos-skip: llena la memoria de la máquina
+# anfitrion-skip: llena la memoria de la máquina
+# no-memcheck: con su salida de más
+# expect-rc: 20
+# expect-out: Error: no hay memoria
+# ignore-out: pedidos
+
+@stack 1900000000
+
+func honda(n) -> Int
+    if n == 0
+        return 0
+    end
+    return honda(n - 1) + 1
+end
+
+Main
+    Print "no debe llegar: #{honda(3000)}"
+end

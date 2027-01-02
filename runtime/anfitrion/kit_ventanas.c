@@ -249,6 +249,40 @@ static void rueda(Kv *v, float y)
     for (; n; n += n > 0 ? -1 : 1) meter(EV_RUEDA, v->id, n > 0 ? 1 : -1, 0, 0);
 }
 
+/* Cortar, copiar, pegar o marcarlo todo en un campo (mui_string_edit): Ctrl y su letra, como si se pulsaran en su
+   ventana. El foco va al campo; si no es un objeto con foco de una ventana abierta, nada y 0 */
+extern __attribute__((weak)) void dash_ui_set_active(int obj);
+extern __attribute__((weak)) int dash_ui_active(int win);
+
+static int *campos, n_campos;      /* los objetos que son campos de texto (mui_string, mui_combo) */
+
+void dash_kit_campo(int obj)
+{
+    int *c = n_campos % 16 ? campos : realloc(campos, (n_campos + 16) * sizeof *campos);
+    if (!c || !obj) return;
+    campos = c;
+    campos[n_campos++] = obj;
+}
+
+int dash_kit_edita(int obj, int que)
+{
+    static const int letra[] = { 45, 46, 47, 30 };            /* X, C, V y A, de evdev */
+    Kv *v;
+    int i = 0;
+    while (i < n_campos && campos[i] != obj) i++;
+    if (i == n_campos || que < 0 || que > 3 || !dash_ui_set_active || !dash_ui_active) return 0;
+    dash_ui_set_active(obj);
+    for (v = ventanas; v; v = v->sig)
+        if (v->programa && dash_ui_active(v->programa) == obj) {
+            meter(EV_TECLA, v->id, 29, 1, 0);
+            meter(EV_TECLA, v->id, letra[que], 1, 0);
+            meter(EV_TECLA, v->id, letra[que], 0, 0);
+            meter(EV_TECLA, v->id, 29, 0, 0);
+            return 1;
+        }
+    return 0;
+}
+
 static void guion_mirar(void)
 {
     unsigned long t;

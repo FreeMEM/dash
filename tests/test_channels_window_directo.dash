@@ -1,7 +1,7 @@
 # test_channels_window.dash por el directo (./dash sin --gcc)
 # On Message c (docs/TAREAS_DISEÑO.md, T3): the EventLoop of a window waits for it and for a channel; a task sends
 # to the channel and the window takes what comes, without stopping.
-# anfitrion-only: en DashOS las tareas todavía comparten la memoria (sin canales)
+# no-dashos: en DashOS las tareas todavía comparten la memoria (sin canales)
 # dash-direct:
 # expect-out: mensajes: 5 suma: 15
 # expect-out: fin

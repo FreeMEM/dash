@@ -53,19 +53,27 @@ Picasso96) and the files of $DASH_EMU_SYS_32_RTG (a 3.2 Workbench on a 16-bit RT
 tools/emu_sys_rtg.sh); skipped without it.
 """
 
+import contextlib
 import os
 import sys
 import re
 import shutil
 import subprocess
 import argparse
+import tempfile
 from pathlib import Path
 from dataclasses import dataclass
 from typing import List, Optional
 import time
 
+try:
+    import fcntl
+except ImportError:
+    fcntl = None        # (Windows: no emulated Amiga tests there)
+
 # Add project root to path
 PROJECT_ROOT = Path(__file__).parent.parent
+NET_WAIT = 600          # seconds a run waits for a port of the network tests that another program has
 sys.path.insert(0, str(PROJECT_ROOT))
 
 
@@ -718,7 +726,6 @@ def partidas_binary() -> Optional[str]:
 class _PartidasServer:
     """The servers of '# emu-partidas:' tests, while the emulator runs."""
     def __init__(self, ports):
-        import tempfile
         self.dir = tempfile.TemporaryDirectory(prefix="dash-partidas-")
         self.procs = []
         for port in ports:
@@ -749,8 +756,68 @@ def net_servers(tests) -> list:
                                {emu_net_port(t) for t in echo if emu_http(t)}, emu_cert_ports(echo),
                                emu_hurry_ports(echo)))
     if games:
-        out.append(_PartidasServer(games))
+        try:
+            out.append(_PartidasServer(games))
+        except OSError:
+            for server in out:
+                server.close()
+            raise
     return out
+
+
+def _net_lock_is_ours(path) -> bool:
+    """Whether a program this one comes from already holds the lock: `flock FILE python3 tests/run_tests.py ...`"""
+    pid = os.getpid()
+    while pid > 1:
+        try:
+            for fd in os.listdir(f"/proc/{pid}/fd"):
+                with contextlib.suppress(OSError):
+                    if os.path.samefile(f"/proc/{pid}/fd/{fd}", path):
+                        return True
+            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError):
+            return False
+    return False
+
+
+@contextlib.contextmanager
+def net_lock():
+    """The turn for the ports of the network tests, which are fixed: only one run of the PC at a time has it (the lock is a
+    file, the one the other sessions use too), and the others wait. tests/dashos_tests.py uses it too"""
+    user = Path(f"/run/user/{os.getuid()}") if hasattr(os, "getuid") else None
+    path = (user if user and user.is_dir() else Path(tempfile.gettempdir())) / "dash-emu-red.lock"
+    if not fcntl or _net_lock_is_ours(path):
+        yield
+        return
+    with open(path, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+@contextlib.contextmanager
+def net_turn(tests):
+    """The servers of these network tests, while it lasts, in their turn (net_lock). Gives None, or what went wrong if
+    another program keeps a port"""
+    with net_lock():
+        started, problem = [], None
+        limit, told = time.time() + NET_WAIT, False
+        while True:
+            try:
+                started = net_servers(tests)
+                break
+            except OSError as e:
+                if time.time() > limit:
+                    problem = f"the servers of the network tests: {e}"
+                    break
+                if not told:
+                    print(f"  (waiting for a port another program has: {e})", flush=True)
+                    told = True
+            time.sleep(3)
+        try:
+            yield problem
+        finally:
+            for server in started:
+                server.close()
 
 
 class _EchoServer:
@@ -921,7 +988,6 @@ class _EchoServer:
         both."""
         import ssl
         import subprocess
-        import tempfile
         ca = Path(os.path.expanduser("~/.cache/dash-amissl/testca"))
         tmp = Path(tempfile.mkdtemp(prefix="dash_tls_"))
         subprocess.run(["openssl", "req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=Dash pruebas intermedia",
@@ -1041,17 +1107,17 @@ def run_emu_tests(tests: List[Path], compiled: set, machine: dict = EMU_MACHINES
             plain = [t for t in plain if not emu_partidas(t)]
         servers = plain + ssl_tests
         if servers:
-            started = net_servers(servers)
-            try:
+            with net_turn(servers) as problem:
+                if problem:
+                    results += show([TestResult(name=f"{prefix}/{t.stem}", passed=False, transpile_ok=True,
+                                                compile_ok=True, error_message=problem) for t in servers])
+                    plain = ssl_tests = []
                 if plain:
                     results += run_emu_boot(plain, machine, rom, os.environ.get(machine["sys_env"]), memcheck,
                                             extra_config="bsdsocket_library = 1\n")
                 if ssl_tests:
                     results += run_emu_boot(ssl_tests, machine, rom, ssl_system, memcheck,
                                             extra_config="bsdsocket_library = 1\n")
-            finally:
-                for server in started:
-                    server.close()
     if mui and not machine["mui_sys_env"]:
         for t in mui:   # MUI 5 for AmigaOS 3 is built for the 68020
             print(f"  {prefix}/{t.stem}: SKIP (MUI needs a 68020)")
@@ -1174,12 +1240,22 @@ def run_disk_tests(runnable: List[Path], machine: dict, rom: Optional[str], memc
             print(f"  {prefix}/{t.stem}: SKIP (needs the partidas server: $DASH_PARTIDAS)")
         runnable = [t for t in runnable if not emu_partidas(t)]
     net = [t for t in runnable if emu_net_port(t) is not None]
-    started = net_servers(net)
-    try:
+    if not net:
         return run_emu_boot(runnable, machine, rom, None, memcheck, disk=disk)
-    finally:
-        for server in started:
-            server.close()
+    results = []
+    with net_turn(net) as problem:
+        if problem:
+            results = show([TestResult(name=f"{prefix}/{t.stem}", passed=False, transpile_ok=True, compile_ok=True,
+                                       error_message=problem) for t in net])
+            runnable = [t for t in runnable if t not in net]
+        return results + run_emu_boot(runnable, machine, rom, None, memcheck, disk=disk)
+
+
+def show(results: List[TestResult]) -> List[TestResult]:
+    """Print these results of the emulator as soon as they are known: a run cut short keeps them"""
+    for r in results:
+        print(f"  {r.name}: {'OK' if r.passed else 'FAIL  ' + (r.error_message or '')[:200]}", flush=True)
+    return results
 
 
 def run_emu_boot(tests: List[Path], machine: dict, rom: Optional[str], system: Optional[str],
@@ -1187,8 +1263,8 @@ def run_emu_boot(tests: List[Path], machine: dict, rom: Optional[str], system: O
                  stall: float = None) -> List[TestResult]:
     """Run these tests in one boot of the machine with these Workbench files (shots: emu_shots of
     the only test, checked after it). One that takes more than stall seconds (default: the machine's) or is
-    still running when the boot's time is up counts as hung, and the machine boots again with the ones after it,
-    so that it does not leave them without their turn."""
+    still running when the boot's time is up goes again, the first of another boot; if it does not end there either, it
+    counts as hung, and the machine boots again with the ones after it, so that it does not leave them without their turn."""
     sys.path.insert(0, str(PROJECT_ROOT / "tools"))
     from emu_run import run_programs
     prefix = machine["prefix"]
@@ -1235,17 +1311,22 @@ def run_emu_boot(tests: List[Path], machine: dict, rom: Optional[str], system: O
                                  screenshot=[(s[0], f) for s, f in zip(shots, shot_files)] or None,
                                  on_disk=lambda hd, todo=todo: catalogs(hd, todo), disk=disk, stall=stall)
         except RuntimeError as e:
-            return [TestResult(name=prefix, passed=False, transpile_ok=True, compile_ok=True,
-                               error_message=str(e))]
+            return show([TestResult(name=prefix, passed=False, transpile_ok=True, compile_ok=True,
+                                    error_message=str(e))])
         hung = next((i for i, r in enumerate(batch) if r.timed_out), None)
-        # (one that never started: the machine did not boot, and would not boot the next time either)
-        if hung is None or hung == len(batch) - 1 or batch[hung].output is None:
+        # (the first one never started: the machine did not boot, and would not boot the next time either)
+        if hung is None or hung == 0 and batch[0].output is None:
             runs += batch
             break
-        print(f"  {prefix}/{todo[hung][0].stem} hung: booting again with the {len(todo) - hung - 1} after it",
-              file=sys.stderr)
-        runs += batch[:hung + 1]
-        todo = todo[hung + 1:]
+        name, after = f"{prefix}/{todo[hung][0].stem}", len(todo) - hung - 1
+        if hung:   # others ran before it: maybe the time of the boot was up, on a busy PC
+            print(f"  {name} did not end: booting again with it first, and the {after} after it", file=sys.stderr)
+            runs += batch[:hung]
+            todo = todo[hung:]
+            continue
+        print(f"  {name} hung: booting again with the {after} after it", file=sys.stderr)
+        runs += batch[:1]
+        todo = todo[1:]
     duration = (time.time() - start_time) / len(selected)
     results = []
     for (test_file, wanted), run in zip(selected, runs):
@@ -1280,7 +1361,7 @@ def run_emu_boot(tests: List[Path], machine: dict, rom: Optional[str], system: O
         results.append(TestResult(name=f"{prefix}/{test_file.stem}", passed=error is None,
                                   transpile_ok=True, compile_ok=True,
                                   error_message=error, duration=duration))
-    return results
+    return show(results)
 
 
 def print_results(results: List[TestResult]):
@@ -1339,7 +1420,14 @@ def main():
     parser.add_argument("--memcheck", action="store_true",
                         help="Build every test as ./dash --memcheck; with --emu, a test also fails on a memory "
                              "warning or on objects/strings alive at exit that did not escape")
+    parser.add_argument("--parte", metavar="I/N", default="1/1",
+                        help="Only part I of N (1/4, 2/4...), to share a long run out. Each part in a worktree of its own: "
+                             "they all write to bin/ and build/. Part 1 also has what is not a .dash test")
     args = parser.parse_args()
+    m = re.fullmatch(r"(\d+)/(\d+)", args.parte)
+    if not m or not 1 <= int(m.group(1)) <= int(m.group(2)):
+        parser.error("--parte I/N, with I from 1 to N")
+    part, parts = int(m.group(1)), int(m.group(2))
 
     test_dir = PROJECT_ROOT / "tests"
 
@@ -1347,7 +1435,7 @@ def main():
         print(f"Error: Test directory not found: {test_dir}")
         sys.exit(1)
 
-    tests = find_tests(test_dir, args.pattern)
+    tests = find_tests(test_dir, args.pattern)[part - 1::parts]
 
     if not tests and not list((test_dir / "errors").glob("*.dash")):
         print("No tests found")
@@ -1370,7 +1458,7 @@ def main():
             print("FAIL")
 
     error_dir = test_dir / "errors"
-    for test_file in find_tests(error_dir, args.pattern) if error_dir.exists() else []:
+    for test_file in find_tests(error_dir, args.pattern)[part - 1::parts] if error_dir.exists() else []:
         print(f"Testing: errors/{test_file.stem}...", end=" ", flush=True)
         result = run_error_test(test_file)
         results.append(result)
@@ -1385,7 +1473,8 @@ def main():
         results.append(result)
         print("OK" if result.passed else "FAIL")
 
-    if args.pattern is None or args.pattern in "docs/builtins":
+    first = part == 1
+    if first and (args.pattern is None or args.pattern in "docs/builtins"):
         print("Testing: docs/builtins...", end=" ", flush=True)
         start_time = time.time()
         check = subprocess.run([sys.executable, str(PROJECT_ROOT / "tools" / "gen_builtins_doc.py"), "--check"],
@@ -1397,7 +1486,7 @@ def main():
         print("OK" if check.returncode == 0 else "FAIL")
 
     # the index and the links back to it in docs/*.md (tools/doc_indices.py)
-    if args.pattern is None or args.pattern in "docs/indices":
+    if first and (args.pattern is None or args.pattern in "docs/indices"):
         print("Testing: docs/indices...", end=" ", flush=True)
         start_time = time.time()
         check = subprocess.run([sys.executable, str(PROJECT_ROOT / "tools" / "doc_indices.py"), "--check"],
@@ -1412,16 +1501,23 @@ def main():
     # tests/<dir>/test_*.py, one result per test
     py_tests = sorted((PROJECT_ROOT / "tests" / "lsp").glob("test_*.py")) + \
         sorted((PROJECT_ROOT / "tests" / "unit").glob("test_*.py"))
-    for lsp_file in py_tests:
+    for lsp_file in py_tests[part - 1::parts]:
         group = lsp_file.parent.name
         if args.pattern is not None and args.pattern not in f"{group}/{lsp_file.stem}" and not args.pattern.startswith(group):
             continue
         print(f"Testing: {group}/{lsp_file.stem}...", end=" ", flush=True)
         start_time = time.time()
         # (con --emu, DASH_TEST_EMU=1: los que también prueban en el emulador, como tests/unit/test_gen_ayuda.py)
-        run = subprocess.run([sys.executable, "-m", "unittest", "-v", str(lsp_file.relative_to(PROJECT_ROOT))],
-                             cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=600,
-                             env=dict(os.environ, DASH_TEST_EMU="1") if args.emu else None)
+        orden = [sys.executable, "-m", "unittest", "-v", str(lsp_file.relative_to(PROJECT_ROOT))]
+        try:
+            run = subprocess.run(orden, cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=600,
+                                 env=dict(os.environ, DASH_TEST_EMU="1") if args.emu else None)
+        except subprocess.TimeoutExpired as e:        # (un fallo de esa prueba, no el final de la batería)
+            dicho = e.stderr or b""
+            dicho = dicho.decode("utf-8", "replace") if isinstance(dicho, bytes) else dicho
+            run = subprocess.CompletedProcess(orden, 1, "", f"{dicho}\nno acabó en 600 segundos\n")
+            results.append(TestResult(name=f"{group}/{lsp_file.stem} (tiempo)", passed=False, transpile_ok=True, compile_ok=True,
+                                      error_message=run.stderr[-400:], duration=600))
         cases = re.findall(r"^(test_\w+) \(.*?\)(?:\n.*?)? ?\.\.\. (ok|FAIL|ERROR)$", run.stderr, re.M)
         for name, status in cases:
             detail = None
@@ -1435,7 +1531,7 @@ def main():
                                       error_message=run.stderr[-400:], duration=time.time() - start_time))
         print("OK" if run.returncode == 0 and cases else "FAIL")
 
-    if args.pattern is None or args.pattern in "editor/tmgrammar":
+    if first and (args.pattern is None or args.pattern in "editor/tmgrammar"):
         # the colours of VS Code come from the compiler (tools/gen_tmgrammar.py)
         print("Testing: editor/tmgrammar...", end=" ", flush=True)
         start_time = time.time()
@@ -1447,7 +1543,7 @@ def main():
                                   duration=time.time() - start_time))
         print("OK" if check.returncode == 0 else "FAIL")
 
-    if args.pattern is None or args.pattern in "runtime":
+    if first and (args.pattern is None or args.pattern in "runtime"):
         print("Testing: runtime/host...", end=" ", flush=True)
         result = run_runtime_host_test()
         if result is None:
@@ -1461,9 +1557,7 @@ def main():
         if not getattr(args, machine["option"]):
             continue
         print(f"Testing: emu ({machine['label']})...", flush=True)
-        for result in run_emu_tests(tests, compiled, machine, args.memcheck):
-            results.append(result)
-            print(f"  {result.name}: {'OK' if result.passed else 'FAIL'}")
+        results += run_emu_tests(tests, compiled, machine, args.memcheck)
 
     success = print_results(results)
     sys.exit(0 if success else 1)

@@ -316,6 +316,7 @@ win = mui_window_begin("Title", 1)      # grupo raíz vertical; 1 = recordar el 
         q = mui_menu_item("Quit", "Q", 9)   # mui_menu_separator()
         g = mui_menu_check("Grid", "G", 10, true)   # mui_get_value(g); mui_submenu_begin("Recent") ... mui_submenu_end()
         m = mui_context_menu_begin("Cells")   # opciones como arriba, mui_menu_end(); mui_set_context_menu(canvas, m): botón derecho
+        # mui_string_edit(campo, n): 0 cortar, 1 copiar, 2 pegar, 3 marcarlo todo
     mui_menu_end()
     tabs = mui_register_begin("A|B")    # páginas; valor = página. También mui_frame_begin("T", false),
     ...                                 # mui_columns_begin(2), mui_scroll_begin(); mui_group_end()

@@ -10,7 +10,7 @@ const char *_dash_stdiowin;
 void _dash_quit(int code)
 {
     _dash_exit_cleanup();
-    exit(code);
+    exit(_dash_sub_rc > code ? _dash_sub_rc : code);   /* (un error en una tarea: _dash_sub_exit) */
 }
 
 void _dash_start(void (*main_fn)(void), const char *const *files, _DashP stack)

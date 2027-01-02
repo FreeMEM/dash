@@ -2,7 +2,7 @@
 # viaja), a una tarea y de vuelta, en listas con sort, en un struct que se copia y en l[a:b]
 # (has, in y {String: Double}, que por C no hay: dashc/tests/double_ceros.dash)
 # memcheck
-# anfitrion-only: en DashOS las tareas todavía comparten la memoria (sin canales)
+# no-dashos: en DashOS las tareas todavía comparten la memoria (sin canales)
 # expect-out: canal de structs: uno 1.0 0.0 -inf | dos 0.1 1.0 inf
 # expect-out: canal de listas: 1.0 0.0 -inf 0.1
 # expect-out: tarea con struct: uno+ 2.0 1.0 -inf

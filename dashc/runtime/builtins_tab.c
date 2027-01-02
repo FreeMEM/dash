@@ -1275,6 +1275,8 @@ const BuiltinInfo builtin_info[] = {
     {"mui_space", 0, 1, 1, 0, 0, 0u, 0u, 0},
     {"mui_string", 2, 1, 0, 0, 0, 1u, 0u, 0},
     {"mui_string", 2, 1, 0, 0, 0, 1u, 0u, 0},
+    {"mui_string_edit", 2, 2, 1, 0, 0, 0u, 0u, 0},
+    {"mui_string_edit", 2, 2, 1, 0, 0, 0u, 0u, 0},
     {"mui_string_pos", 1, 1, 1, 0, 0, 0u, 0u, 0},
     {"mui_string_pos", 1, 1, 1, 0, 0, 0u, 0u, 0},
     {"mui_submenu_begin", 1, 1, 0, 0, 0, 1u, 0u, 0},
@@ -2328,7 +2330,7 @@ const BuiltinInfo builtin_info[] = {
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u, 0},
     {"wm_zip", 1, 2, 1, 0, 0, 0u, 0u, 0},
 };
-const int builtin_count = 2326;
+const int builtin_count = 2328;
 /* On Key "NOMBRE": su código de tecla (compiler/ast_nodes.py KEY_NAMES) */
 const KeyName key_names[] = {
     {"BACKSPACE", 65},

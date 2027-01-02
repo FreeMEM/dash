@@ -93,8 +93,8 @@ has ended it does nothing, nor on Linux, Windows and macOS: there the system sha
 """, ["task_start_with", "image_decode_start"]),
     "task_done": _f(_T_ES + "\nDevuelve `true` cuando la función ha acabado, sin esperar.\n",
                     _T_EN + "\nReturns `true` once the function has finished, without waiting.\n", ["task_result", "task_signal"]),
-    "task_result": _f(_T_ES + "\nDevuelve lo que devolvió la función; si no ha acabado, espera.\n",
-                      _T_EN + "\nReturns what the function returned; if it has not finished, it waits.\n", ["task_done"]),
+    "task_result": _f(_T_ES + "\nDevuelve lo que devolvió la función; si no ha acabado, espera. Da 0 (o `nil`) si la tarea acabó con un error.\n",
+                      _T_EN + "\nReturns what the function returned; if it has not finished, it waits. Gives 0 (or `nil`) if the task ended with an error.\n", ["task_done"]),
     "task_free": _f(_T_ES + "\nLa olvida y deja libre su número; si sigue en marcha, espera a que acabe.\n",
                     _T_EN + "\nForgets it and frees its number; if it is still running, it waits for it to end.\n", ["task_start"]),
     "task_signal": _f("""\

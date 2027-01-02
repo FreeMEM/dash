@@ -8,6 +8,7 @@ clang del sistema y su libc (runtime/anfitrion: DASH_PLAT_POSIX), y lo ejecuta.
 El C es el mismo que el de DashOS (DASH_TARGET=dashos: punteros de 64 bits, textos en UTF-8); cambia la plataforma
 de debajo: Linux (x86-64 y ARM64; desde un PC, ARM64 con tools/sysroot_linux.py) y Windows."""
 import argparse
+import atexit
 import os
 import re
 import shutil
@@ -24,6 +25,8 @@ RT = REPO / "runtime" / "dashos"
 PAQUETE = (REPO / "PAQUETE").exists()
 TERCEROS = REPO / "terceros"
 sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "tools"))
+import temporales  # noqa: E402
 
 # (-ffp-contract=off: sin FMA, como el 68k y el directo; si no, clang junta z * 50.0 + 40.0 y el Float da otro valor)
 CFLAGS = ["-O2", "-ffp-contract=off", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks", "-fwrapv",
@@ -57,7 +60,9 @@ def glibc_viejo(cpu="x64"):
     nueva rehízo con otra versión (acosf de la 2.43, hypot de la 2.35...: mismo prototipo, otros detalles de errno o
     redondeo) se piden con la suya de antes, la de GLIBC_MIN o anterior. Una cabecera con sus .symver, que va en
     todo el C (-include); None si no hay libm de glibc"""
-    with _viejo_lock:          # (no _lib_lock: cflags se llama con él tomado, desde library)
+    # (no _lib_lock: cflags se llama con él tomado, desde library)
+    out_dir("linux", cpu).mkdir(parents=True, exist_ok=True)
+    with temporales.cerrojo(out_dir("linux", cpu) / "glibc_viejo.lock"):
         out = out_dir("linux", cpu) / "glibc_viejo.h"
         s = sysroot("linux", cpu)
         r = subprocess.run(["clang", *([f"--target={TRIPLES[cpu]}", f"--sysroot={s}"] if s else []),
@@ -282,7 +287,6 @@ def out_dir(sistema="linux", cpu="x64"):
 
 
 _lib_lock = threading.Lock()
-_viejo_lock = threading.Lock()
 
 # lo que una biblioteca de compiler/clibs.py pide además en el escritorio: libwebp (imgdec), un config.h vacío para que
 # no busque el SSE2 o el NEON del procesador (solo lleva su C)
@@ -501,7 +505,8 @@ def viejo_libs(sistema="linux", cpu="x64"):
     if sistema != "linux":
         return []
     src = REPO / "runtime" / "anfitrion" / "glibc_viejo.c"
-    with _viejo_lock:
+    out_dir(sistema, cpu).mkdir(parents=True, exist_ok=True)
+    with temporales.cerrojo(out_dir(sistema, cpu) / "libglibc_viejo.lock"):
         out = out_dir(sistema, cpu) / "libglibc_viejo.a"
         if not out.exists() or out.stat().st_mtime < src.stat().st_mtime:
             out.parent.mkdir(parents=True, exist_ok=True)
@@ -526,6 +531,11 @@ def _kit_viejo(lib, sistema, cpu):
     h = glibc_viejo(cpu) if sistema == "linux" else None
     if not h:
         return lib
+    with temporales.cerrojo(lib.with_name("kit_viejo.lock")):          # (dos compilaciones a la vez se la pisaban)
+        return _hace_kit_viejo(lib, h, sistema, cpu)
+
+
+def _hace_kit_viejo(lib, h, sistema, cpu):
     fijadas = set(re.findall(r"\.symver (\w+),", h.read_text()))
     nm = subprocess.run(["llvm-nm", str(lib)], capture_output=True, text=True).stdout
     pide = {l.split()[-1] for l in nm.splitlines() if l.strip().startswith("U ")}
@@ -843,9 +853,52 @@ def _dlls(exe):
     return sorted(Path(exe).parent.glob("*.dll"))
 
 
+# Quien cuida la pantalla de wine: la abre, dice su número y espera. Cuando este programa acaba (también si lo matan, que
+# su tubería se cierra igual) para los programas de ese wine que queden, la pantalla, y borra la carpeta
+_GUARDA_WINE = """Xvfb -displayfd "$1" -screen 0 1920x1200x24 -nolisten tcp >/dev/null 2>&1 &
+x=$!
+read fin
+wineserver -k >/dev/null 2>&1
+kill $x 2>/dev/null
+wait $x 2>/dev/null
+rm -rf "$WINEPREFIX"
+"""
+_wine = {}
+_wine_uno = threading.Lock()
+
+
+def entorno_wine():
+    """El entorno para wine, sin enseñar nada en la pantalla del usuario: una pantalla virtual (Xvfb) y una carpeta de wine
+    propias, las mismas para todo lo que lance este programa (un wineserver que ya esté en marcha en ~/.wine abriría las
+    ventanas en la suya). Sin Xvfb, sin pantalla"""
+    with _wine_uno:
+        if not _wine:
+            env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+            cajon = Path("~/.cache/dash-anfitrion/wine").expanduser()
+            cajon.mkdir(parents=True, exist_ok=True)
+            # (mscoree y mshtml: que no pregunte si instala Mono y Gecko)
+            env.update(WINEPREFIX=tempfile.mkdtemp(prefix="w-", dir=cajon), WINEDEBUG="-all", WINEDLLOVERRIDES="mscoree,mshtml=")
+            if shutil.which("Xvfb"):
+                r, w = os.pipe()
+                # (en su propia sesión: el Ctrl+C de la terminal no lo para antes de limpiar)
+                guarda = subprocess.Popen(["sh", "-c", _GUARDA_WINE, "sh", str(w)], env=env, stdin=subprocess.PIPE, pass_fds=(w,),
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                os.close(w)
+                with os.fdopen(r) as f:
+                    env["DISPLAY"] = ":" + f.readline().strip()
+                atexit.register(lambda: (guarda.stdin.close(), guarda.wait()))
+            else:
+                atexit.register(shutil.rmtree, env["WINEPREFIX"], ignore_errors=True)
+                atexit.register(subprocess.run, ["wineserver", "-k"], env=env, capture_output=True)
+            # (hecha de una vez, antes de que la usen varios)
+            subprocess.run(["wineboot", "-i"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
+            _wine.update(env)
+        return dict(_wine)
+
+
 def run_windows(exe, timeout=30, cwd=None, env=None, args=(), stdin=None):
-    """Un .exe con wine: el de este PC o, si no hay, el de $DASH_WINE_HOST por ssh (pegaso); (código, salida,
-    errores). Por ssh, el cajón cwd se copia allí (y vuelve) y sus rutas en env se cambian por las de allí: wine ve
+    """Un .exe con wine: el de este PC (en una pantalla virtual: entorno_wine) o, si no hay, el de $DASH_WINE_HOST por ssh
+    (pegaso); (código, salida, errores). Por ssh, el cajón cwd se copia allí (y vuelve) y sus rutas en env se cambian por las de allí: wine ve
     las rutas de Unix por la unidad Z:"""
     env = dict(env or {})
     # (stdin: lo que va a la entrada del programa; por ssh, por la de ssh)
@@ -854,7 +907,7 @@ def run_windows(exe, timeout=30, cwd=None, env=None, args=(), stdin=None):
         return run_windows_ssh(exe, timeout, cwd, env, args, data)
     if shutil.which("wine"):
         r = subprocess.run(["wine", str(Path(exe).resolve()), *args], capture_output=True, timeout=timeout,
-                           cwd=cwd, env=dict(os.environ, WINEDEBUG="-all", **env), input=data)
+                           cwd=cwd, env=dict(entorno_wine(), **env), input=data)
     else:
         host = os.environ.get("DASH_WINE_HOST")
         if not host:
@@ -1039,6 +1092,5 @@ def main():
 
 
 if __name__ == "__main__":
-    import temporales
     temporales.preparar()
     main()
