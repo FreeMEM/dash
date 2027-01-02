@@ -32918,14 +32918,20 @@ static LONG _dash_mui_signals(void) {
    only works in the first field of a window, in MUI 5.0). MUI 3.8 marks nothing */
 #include <devices/inputevent.h>
 
-static BOOL _dash_mui_string_key(Object *str, struct Window *w, LONG key, UWORD qual) {
+static BOOL _dash_mui_string_raw(Object *str, struct Window *w, LONG key, UWORD code, UWORD qual) {
     struct IntuiMessage im;
+    APTR dead = NULL;                                 /* (the keys before this one, for the keymap) */
     memset(&im, 0, sizeof(im));
     im.Class = IDCMP_RAWKEY;
-    im.Code = 0x7F;                                   /* (no key of its own: the MUI key says it all) */
+    im.Code = code;
     im.Qualifier = qual;
+    im.IAddress = (APTR)&dead;
     im.IDCMPWindow = w;
     return _DASH_MUI_DO(str, MUIM_HandleEvent, (IPTR)&im, key, 0) != 0;
+}
+
+static BOOL _dash_mui_string_key(Object *str, struct Window *w, LONG key, UWORD qual) {
+    return _dash_mui_string_raw(str, w, key, 0x7F, qual);   /* (no key of its own: the MUI key says it all) */
 }
 
 /* With nothing marked, MUI copies the whole field, but cutting empties it and copies nothing: the text would be lost.
@@ -32965,8 +32971,12 @@ static BOOL _dash_mui_string_edit(APTR obj, LONG what) {
     if ((Object *)active != str) SetAttrs((Object *)win, MUIA_Window_ActiveObject, (IPTR)str, TAG_DONE);
     if (what == 0) return _dash_mui_string_cut(str, (struct Window *)open);
     if (what < 3) return _dash_mui_string_key(str, (struct Window *)open, 22 + what, 0);
+#ifdef __MORPHOS__                                    /* (its MUI marks it all with Amiga+A, and nothing with Shift) */
+    return _dash_mui_string_raw(str, (struct Window *)open, -1, 0x20, IEQUALIFIER_RCOMMAND);
+#else
     _dash_mui_string_key(str, (struct Window *)open, MUIKEY_LINESTART, 0);
     return _dash_mui_string_key(str, (struct Window *)open, MUIKEY_LINEEND, IEQUALIFIER_LSHIFT | IEQUALIFIER_LALT);
+#endif
 }
 
 """
