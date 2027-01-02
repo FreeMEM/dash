@@ -232,6 +232,10 @@ def _one(f, tmp):
             else:
                 rc, out, err = anfitrion.run(exe, timeout=30, cwd=cwd, env=env, args=args, stdin=stdin)
         else:
+            # ("# emu-args:", lo que su Shell le daría: runtime/dashos/dos.c; una entrada redirigida, no)
+            args = (marks(text, "# emu-args:") or [""])[0]
+            if args and "<" not in args:
+                env = {**env, "DASH_ARGS": args}
             rc, out, err = dashos_run.run(exe, timeout=30, cwd=cwd, env=env)
     except subprocess.TimeoutExpired:
         return "timeout", ""

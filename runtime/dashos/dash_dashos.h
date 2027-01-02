@@ -112,6 +112,9 @@ LONG Examine(BPTR lock, struct FileInfoBlock *fib);
 LONG ExNext(BPTR lock, struct FileInfoBlock *fib);
 LONG NameFromLock(BPTR lock, STRPTR buf, LONG len);
 const char *dash_dos_real_path(const char *name);       /* file_real_path */
+long dash_plat_time_unix(void);                         /* time_unix: los segundos desde 1970 (UTC); 0, no se sabe */
+long dash_dos_arg_count(void);                          /* arg_count, arg */
+const char *dash_dos_arg(long i);
 BPTR CreateDir(CONST_STRPTR name);
 LONG DeleteFile(CONST_STRPTR name);
 LONG Rename(CONST_STRPTR a, CONST_STRPTR b);
@@ -157,12 +160,10 @@ void dash_plat_box_free(void *p, unsigned long bytes);
 /* un fichero entero, por su nombre del Amiga ("LOCALE:Catalogs/..."), en memoria de AllocVec con un 0 detrás; NULL si
    no está o no se sabe dónde (los catálogos; los nombres, en runtime/dashos/dos.c) */
 void *dash_plat_file_load(const char *path, long *size);
-/* el selector de ficheros de DashOS: el usuario elige un fichero para leer (save 0: luego es "Elegido:") o una carpeta
-   para guardar (save 1: "Carpeta:"); 1 si eligió, 0 si no, -1 si no hay selector (en Linux, nunca) */
-long dash_plat_choose(int save);
-/* los diálogos de ficheros de un escritorio (dos.c y runtime/anfitrion/dialogos.c): modo 0 abrir, 1 guardar, 2 cajón;
-   el patrón, el cajón y el nombre, como los da el programa. 1 y la ruta entera en out, 0 si se canceló, -1 si no se
-   pudo enseñar (con un aviso) */
+/* los diálogos de ficheros: los del sistema en un escritorio (dos.c y runtime/anfitrion/dialogos.c) y el selector de
+   DashOS en DashOS (dos.c). Modo 0 abrir, 1 guardar, 2 cajón; el patrón, el cajón y el nombre, como los da el programa. 1
+   y la ruta entera en out (en DashOS, "Elegido:..." o "Carpeta:..."), 0 si se canceló, -1 si no se pudo enseñar (en un
+   escritorio, con un aviso) */
 long dash_plat_dialogo(int modo, const char *titulo, const char *patron, const char *cajon, const char *nombre,
                        char *out, long cap);
 /* una variable del entorno (en Linux; en DashOS aún no hay: NULL) */
@@ -175,9 +176,9 @@ unsigned long long dash_plat_now_us(void);
 /* la ruta entera del ejecutable en out (cap bytes); su largo, o 0 si no se sabe */
 long dash_plat_program_path(char *out, long cap);
 /* la memoria libre (o con MEMF_TOTAL, toda) del sistema, como AvailMem: sin chip (MEMF_CHIP da 0); como mucho 2 GB - 1,
-   porque Dash la da en un Int. Solo en el escritorio: en DashOS los builtins mem_* siguen sin estar */
-#ifdef DASH_PLAT_POSIX
+   porque Dash la da en un Int */
 ULONG AvailMem(ULONG flags);
+#ifdef DASH_PLAT_POSIX
 /* hilos del sistema (task_start e image_decode_start en un escritorio): f(arg) en otro hilo con al menos esa pila (0: la
    de serie); su asa, o NULL. Desde el primero, dash_plat_threaded vale 1 y la memoria de plat.c (AllocVec, pools,
    búferes) va con cerrojo */

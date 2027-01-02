@@ -47,6 +47,7 @@ struct SDL_Window {
     SDL_WindowFlags flags;
     int abierta;
     int boton;              /* los botones pulsados, como los da SDL_MOUSE_BUTTON_MASK (1 izquierdo, 2 medio, 4 derecho) */
+    int rx, ry, con_r;      /* (el último sitio del puntero, para decir cuánto se ha movido: kit-c solo dice dónde está) */
 };
 struct SDL_Renderer {
     SDL_Window *w;
@@ -223,6 +224,23 @@ static bool de_cola(SDL_Event *e)
     return true;
 }
 
+/* el puntero, en otro sitio de la zona: dónde y cuánto se ha movido (nada al entrar, que no se sabe de dónde viene) */
+static void mover(SDL_Window *v, SDL_Event *e, int botones)
+{
+    int x = dash_ui_canvas_info(v->zona, 3), y = dash_ui_canvas_info(v->zona, 4);
+    e->type = SDL_EVENT_MOUSE_MOTION;
+    e->motion.state = (uint32_t)botones;
+    e->motion.x = (float)x;
+    e->motion.y = (float)y;
+    if (v->con_r) {
+        e->motion.xrel = (float)(x - v->rx);
+        e->motion.yrel = (float)(y - v->ry);
+    }
+    v->rx = x;
+    v->ry = y;
+    v->con_r = dash_ui_canvas_info(v->zona, 5) != 0;
+}
+
 /* el evento de kit-c `id` como uno de SDL; false si no es de una ventana nuestra o no dice nada */
 static bool traducir(int32_t id, SDL_Event *e)
 {
@@ -263,10 +281,7 @@ static bool traducir(int32_t id, SDL_Event *e)
             return true;
         }
         if (que == 3) {                             /* arrastrar: moverse con el botón pulsado */
-            e->type = SDL_EVENT_MOUSE_MOTION;
-            e->motion.state = 1;
-            e->motion.x = (float)dash_ui_canvas_info(z, 3);
-            e->motion.y = (float)dash_ui_canvas_info(z, 4);
+            mover(v, e, 1);
             return true;
         }
         if (que == 4) {
@@ -277,10 +292,7 @@ static bool traducir(int32_t id, SDL_Event *e)
         }
         return false;
     case 1:                                         /* el puntero se mueve encima */
-        e->type = SDL_EVENT_MOUSE_MOTION;
-        e->motion.state = (uint32_t)v->boton;
-        e->motion.x = (float)dash_ui_canvas_info(z, 3);
-        e->motion.y = (float)dash_ui_canvas_info(z, 4);
+        mover(v, e, v->boton);
         return true;
     case 2:                                         /* hay que pintarla (al verse y con cada tamaño) */
         e->type = SDL_EVENT_WINDOW_EXPOSED;

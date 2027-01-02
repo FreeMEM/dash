@@ -53,15 +53,13 @@ escribir en Dash un editor de catálogos para `SYS:Utilities` de DashOS. Plan ap
   actual. En Linux, `X:` es `$DASH_X_DIR` (`tests/dashos_tests.py` da a cada test su cajón con `RAM`, `T` y `ENV`);
   sin ella, `LOCALE:` es `Locale` y `SYS:`/`PROGDIR:` el cajón actual. El comentario, en Linux, en el atributo
   `user.amiga.comment`. La fecha no se cambia en DashOS (el servicio no tiene orden).
-- El selector de ficheros (`file_open_dialog`, `file_save_dialog`, `dialog_file`, `dialog_file_at`; en DashOS,
-  `DASHOS_ASL_RUNTIME`, sin asl ni GadTools): para abrir, el usuario elige un fichero que el selector cede como asa y
-  el programa lee como `Elegido:` (el nombre no llega: el selector solo da la asa); para guardar, una carpeta, que cede
-  como raíz 3 y es `Carpeta:` (el fichero, el de `dialog_file_at` o "Sin título"). El servicio no deja ceder otra raíz
-  3: la carpeta se elige una vez por ejecución.
+- El selector de ficheros (`file_open_dialog`, `file_save_dialog`, `dialog_file`, `dialog_file_at`, `dialog_drawer`;
+  `DASHOS_ASL_RUNTIME`, el mismo del escritorio, sobre `dash_plat_dialogo`): en DashOS, por la llave que se llama
+  "selector" (`dash_llave` de kit-c) y con el protocolo "SEL2" (docs/referencia/servicios.md de DashOS). Lo que cede va a
+  una lista de 64 (`dos_elegidos`): `Elegido:3/cancion.mod`, `Carpeta:4/Musica`. `Elegido:` a secas es lo último.
 - Qué es cada llave lo sabe el runtime por cuántas trae el programa (DashOS no lo dice): 3, lo de `sesiones` (1 su
   canal, 2 archivos, 3 ventanas); 2, lo de `inicio` (1 ventanas, 2 archivos); 4, la prueba `dash-ventana` (1 ventanas,
   2 archivos, 3 sesiones, 4 selector: `inicio` da los canales en el orden de su lista, no en el del programa).
-  `sesiones` aún no reparte el selector: un programa lanzado por él no lo tiene (el diálogo da false).
 
 ## Bitácora
 
@@ -110,12 +108,27 @@ escribir en Dash un editor de catálogos para `SYS:Utilities` de DashOS. Plan ap
   menús y dice dónde está "Añadir"; el clic no llegó a darse porque antes se paró lo de DashOS (la primera, el
   maximizado de Ajustes; la segunda, `guardian` con la sesión bloqueada), y el guion espera a eso.
 
+- 2027-01-01, lo que pide un programa grande (lo pidió el usuario): `arg_count` y `arg` (los del Shell, por
+  `dash_con_args` de kit-c; `dos_partir_args`), `time_unix` y `clock_days` (llamada 39), `mem_*` (llamada 29),
+  `program_path`, `env_get`, `env_get_text` y `env_set`, `str_compare_locale` y `dos_requesters`. Lo que DashOS aún no
+  tiene (`net_bg_*`, `tls_*`, `rexx_*`) compila y dice que no hay. El selector nuevo. Pruebas: `test_dashos_args.dash` y
+  `test_dashos_sistema.dash`, por los dos caminos.
+  Y el Shell: `dash_plat_write` y `dash_plat_exit` van por `dash_con_escribir` y `dash_con_salir` de kit-c, que se enlaza
+  también en los programas sin ventanas (`_kit_c_con`; con `--gc-sections`, 69 KB uno de consola) con 256 KB de pila: con
+  16, `env_set` se salía. Antes el Shell daba a todo programa de Dash por caído (código 20). Probado en DashOS de PC
+  (QEMU): los argumentos, lo escrito, el código, el selector (abrir) y un programa grande, con su ventana y su sonido.
+  En ARM, solo los tests.
+  Y el ratón en una pantalla propia sin ventanas (`rtg_open_screen`): `mouse_dx` y `mouse_dy` daban siempre 0, porque
+  kit-c dice dónde está el puntero y no cuánto se ha movido (ahora lo cuenta `sdl_kit.c`), y `mouse_button` no veía los
+  botones, tampoco en el escritorio. `mouse_x` y `mouse_y` ahí son 0, como en el Amiga: son de la ventana. Con
+  `mouse_hide` el puntero no se queda dentro de la ventana, como en el escritorio: kit-c no lo tiene. Probado en QEMU.
+
 ### Qué toca después
 
 1. Menús: probar casillas, opciones y submenús de un programa de Dash en la pantalla de DashOS (`arranque-virt-menus`
    usa `dash-ventana`, que solo tiene menús sencillos).
-2. Que `sesiones` reparta el selector (DashOS): sin él, el editor de catálogos lanzado desde el disco no puede abrir
-   ni guardar con diálogo. Y que el selector diga el nombre de lo elegido y deje escribir el de lo que se guarda.
+2. Que el selector de DashOS empiece en lo del usuario (`Home:`): hoy empieza en `Pruebas`, que en la imagen de usar no
+   está.
 3. Las asignaciones de DashOS (ya en `revision`: `dashos::asignaciones`, la tabla que da `sesiones`): `ENV:`, `RAM:`,
    `LOCALE:` de verdad. Solo cambia `dos_volumen` de `runtime/dashos/dos.c`.
 4. `file_notify` y `file_real_path` en DashOS.

@@ -176,6 +176,10 @@ def build(src, exe, linux=True, memcheck=False, pie=False, be=False):
         elif gui:                                    # (las ventanas y pantallas de amiga_gui.c: sdl_kit.c, si hay kit-c)
             objs += _kit_c_gui(be)
             stack = max(stack, UI_STACK)
+        if not linux:
+            con = _kit_c_con(objs, be)
+            objs += con
+            stack = max(stack, UI_STACK if con else 0)
         r = subprocess.run(["ld.lld", *link_flags("_start", stack, pie), *objs, "-o", str(exe)], capture_output=True, text=True)
         if r.returncode:
             return False, r.stderr
@@ -192,6 +196,14 @@ def _kit_c_gui(be):
     va sin pantalla, como antes."""
     ui, _ = kit_c(be) if not be else (None, "")
     return [str(ui), "--undefined-glob=dash_ui_*"] if ui else []
+
+
+def _kit_c_con(libs, be):
+    """Lo que enlaza un programa para DashOS mismo para hablar con el Shell que lo lanzó (sus argumentos, lo que escribe y
+    su código al acabar: dash_con_* de kit-c, en runtime/dashos/plat.c y dos.c): kit-c, si está. Sin él va al registro.
+    Si solo lo quiere para eso, sin lo que no usa (--gc-sections: un programa de consola no lleva las letras)."""
+    ui, _ = kit_c(be) if not be else (None, "")
+    return [*([] if str(ui) in libs else [str(ui), "--gc-sections"]), "--undefined-glob=dash_con_*"] if ui else []
 
 
 def _link_inputs(enlaces, obj, tmp, be):
@@ -285,6 +297,10 @@ def build_direct(src, exe, linux=True, memcheck=False, pie=False, be=False):
         elif not be and _direct_gui(nm, rt_build):   # (las ventanas y pantallas de amiga_gui.c: sdl_kit.c, si hay kit-c)
             libs += _kit_c_gui(be)
             stack = UI_STACK
+        if not linux:
+            con = _kit_c_con(libs, be)
+            libs += con
+            stack = max(stack, UI_STACK if con else 0)
         r = subprocess.run(["ld.lld", *link_flags("_dash_entry", stack, pie),
                             str(o), *linked, str(rt), str(plat), *libs, str(rt), "-o", str(exe)], capture_output=True, text=True)
         if r.returncode:

@@ -5392,13 +5392,22 @@ assigns (`ENV:`, `RAM:`, `Work:`...) will come later.
 
 `file_open_dialog`, `file_save_dialog`, `dialog_file` and `dialog_file_at` open DashOS's file selector:
 
-- To open, the user picks a file and the program can read it as `Elegido:`, which is what `file_fullpath()` gives.
-  The program does not know the file's name.
-- To save, the user picks a folder, which is `Carpeta:`. The file is named as the one given to `dialog_file_at` (or
-  "Sin título"). Only one folder is picked per run: the next times nobody is asked. `dialog_drawer` picks that
-  folder too and returns `"Carpeta:"`.
-- For now only a program that gets the selector as its fourth key has it. `sesiones` does not give it yet to what it
-  launches; without it, the dialog gives false (or `""`).
+- The program gets only what the user picks, with its name but not its path: a file is `"Elegido:3/song.mod"` and a
+  drawer (`dialog_drawer`) is `"Carpeta:4/Music"`. The number is that choice's: the name opens it while the program runs,
+  and is no longer valid the next time it starts.
+- To open, the file is read-only. To save, the user types the name in the selector (it proposes the one given to
+  `dialog_file_at`) and, if it exists, the selector asks.
+- The pattern counts if it is a simple one (`#?.mod`); with alternatives (`#?.(mod|med)`) everything is shown. The title
+  and the drawer are not used: the selector starts where it decides and shows who is asking.
+- Without a selector (the system's programs, another person's) or if it is cancelled, the dialog gives false (or `""`).
+
+Started from DashOS's Shell, the arguments (`arg_count`, `arg`) are those typed there, split as AmigaDOS does; what
+`Print` writes shows in its window and the Shell sees the program's return code. Ctrl-C stops it when it writes. Without
+a Shell (the bar, the dock), what it writes goes to the system log.
+
+There is no network, TLS or
+ARexx yet: `net_connect`, `net_bg_open` and `tls_connect` give -1 and `rexx_port` gives false, without stopping the
+program. `time_unix` gives 0 while the machine does not know the time.
 
 On the PC, with qemu, the files are Linux's: `X:` is the drawer in the variable `DASH_X_DIR` (`DASH_RAM_DIR`,
 `DASH_T_DIR`...) and there is no selector.
